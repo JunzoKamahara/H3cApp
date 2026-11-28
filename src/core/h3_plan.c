@@ -219,7 +219,11 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
     }
     plan->video_encoder_bytes = input->visual_count ?
         (uint64_t)(pixels_held + largest_encode + video_encoder_margin) : 0;
-    plan->vision_encoder_bytes = input->visual_count ? (uint64_t)(
+    /* A light text encoder reads the pictures with its own vision tower,
+     * inside its footprint (Qwen3.5: at most 5.3 GB for the whole process
+     * with four pictures, measured); the 32B's does not run. */
+    plan->vision_encoder_bytes =
+        input->visual_count && !input->light_text_encoder_bytes ? (uint64_t)(
         pixels_held + vision_fixed + largest_patches * vision_per_patch +
         (double)input->vision_tokens * vision_output_per_token +
         (input->full_sdpa ? 0.0 : chunked_sdpa_scores)) : 0;

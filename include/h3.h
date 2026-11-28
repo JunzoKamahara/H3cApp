@@ -326,7 +326,10 @@ typedef struct {
      * count. */
     const float *video_sigmas;
     int video_sigma_count;
-    /* A light text encoder in place of H3's own (text to video only):
+    /* A light text encoder in place of H3's own. A Qwen3.5's BF16 release
+     * also reads pictures (first and last frames, image references) with
+     * its own vision tower; the others take text only, and none takes
+     * reference videos or audio, RefMods, given audio or a continuation:
      * text_projection is a key or projection file (ClipProj, fit.py's
      * matrices, Plato's Key, the H3 projection of Qwen3.5), and
      * text_encoder_directory the model it reads - a small Qwen3-VL or a

@@ -36,4 +36,27 @@ int h3_vision_encode_bf16(const char *weight_directory,
                           char *error, size_t error_size);
 void h3_vision_output_free(h3_vision_output *output);
 
+/* Called after each linear weight of the tower is placed on the GPU (the
+ * blocks' attn.qkv, attn.proj, mlp.linear_fc1, mlp.linear_fc2 and the
+ * mergers' linear_fc1, linear_fc2), with its name without ".weight":
+ * where a LoRA is added to the weights as they are read (Qwen3.5's H3
+ * LoRA). Returns 0 with an error to stop. */
+typedef int (*h3_vision_weight_hook)(void *opaque, const char *module,
+                                     h3_gpu_tensor *weight, uint64_t rows,
+                                     uint64_t columns, char *error,
+                                     size_t error_size);
+
+/* The same with the hook. A tower without deepstack mergers (Qwen3.5's)
+ * leaves output->deepstack NULL. */
+int h3_vision_encode_hooked_bf16(const char *weight_directory,
+                                 const char *shader_source_path,
+                                 const float *pixels, int frames,
+                                 int height, int width,
+                                 h3_vision_weight_hook hook,
+                                 void *hook_opaque,
+                                 h3_vision_progress progress,
+                                 void *progress_opaque,
+                                 h3_vision_output *output,
+                                 char *error, size_t error_size);
+
 #endif

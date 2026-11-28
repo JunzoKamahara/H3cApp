@@ -523,6 +523,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     h3_vision_output *vision_outputs = NULL;
     size_t vision_output_count = 0;
     h3_reference_presentation *presentations = NULL;
+    h3_qwen35_picture *qwen35_pictures = NULL;
+    size_t qwen35_picture_count = 0;
     double **presentation_timestamps = NULL;
     h3_layout_ref *layout_references = NULL;
     int keyframes[2 + 17] = {0};
@@ -631,13 +633,26 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                       "fitted on (H3_TEXT_PROJECTION_ENCODER)";
         else if (text_projection_lora && !text_projection_qwen35)
             problem = "takes a LoRA only on a Qwen3.5 encoder";
-        else if (ref2va || params->first_frame || params->last_frame ||
-                 params->first_frame_latent || params->last_frame_latent ||
-                 params->reference_count || params->forced_audio_path ||
-                 params->continue_latent_path || params->initial_latent_path)
+        else if (!text_projection_qwen35 &&
+                 (ref2va || params->first_frame || params->last_frame ||
+                  params->first_frame_latent || params->last_frame_latent ||
+                  params->reference_count || params->forced_audio_path ||
+                  params->continue_latent_path || params->initial_latent_path))
             problem = "supports text-to-video only: no first or last frame, "
                       "no references, no given audio and no earlier clip or "
                       "latent to start from";
+        else if (text_projection_qwen35 &&
+                 (params->forced_audio_path || params->continue_latent_path ||
+                  params->initial_latent_path))
+            problem = "takes pictures (a first or last frame, image "
+                      "references) but no given audio and no earlier clip or "
+                      "latent to start from";
+        for (size_t index = 0; !problem && text_projection_qwen35 &&
+                               ref2va && index < params->reference_count;
+             index++)
+            if (params->references[index].kind != H3_REFERENCE_IMAGE)
+                problem = "takes image references only: no reference video, "
+                          "audio or RefMod";
         if (problem) {
             h3_set_error(ctx, "the light text encoder %s", problem);
             goto cleanup;
@@ -1238,6 +1253,13 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             goto cleanup;
         }
         size_t vision_cursor = 0;
+        if (text_projection_qwen35 && visual_count) {
+            qwen35_pictures = calloc(visual_count, sizeof(*qwen35_pictures));
+            if (!qwen35_pictures) {
+                h3_set_error(ctx, "out of memory listing the pictures");
+                goto cleanup;
+            }
+        }
         for (size_t image = 0; image < visual_count; image++) {
             size_t reference_index = visual_reference_indices[image];
             if (!ref2va ||
@@ -1248,6 +1270,18 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                         condition_widths[image], detail, sizeof(detail))) {
                     h3_set_error(ctx, "%s", detail);
                     goto cleanup;
+                }
+                if (text_projection_qwen35) {
+                    /* Qwen3.5's own vision tower reads the picture with
+                     * the prompt, below. */
+                    qwen35_pictures[qwen35_picture_count++] =
+                        (h3_qwen35_picture){condition_pixels[image],
+                                            condition_heights[image],
+                                            condition_widths[image]};
+                    if (ref2va)
+                        presentations[reference_index].vision = NULL;
+                    vision_cursor++;
+                    continue;
                 }
                 if (!text_rows_file && !h3_pooled_vision_encode(
                         text_path, condition_pixels[image],
@@ -1303,7 +1337,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "Qwen reference vision count mismatch");
             goto cleanup;
         }
-        for (size_t image = 0; image < vision_output_count; image++) {
+        for (size_t image = 0; !text_projection_qwen35 &&
+                               image < vision_output_count; image++) {
             size_t bytes = vision_outputs[image].tokens * H3_VISION_OUTPUT_WIDTH *
                            sizeof(uint16_t);
             h3_debug_hash("vision merged", vision_outputs[image].merged, bytes);
@@ -1314,8 +1349,21 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         if (text_rows_file)
             fprintf(stderr, "h3: text rows from the file %s\n",
                     text_rows_file);
+        if (text_projection)
+            fprintf(stderr, "h3: text rows from the projection %s on %s%s%s, "
+                    "with %zu picture%s\n",
+                    text_projection, text_projection_encoder,
+                    text_projection_lora ? " with the LoRA " : "",
+                    text_projection_lora ? text_projection_lora : "",
+                    qwen35_picture_count, qwen35_picture_count == 1 ? "" : "s");
         int text_ok = text_rows_file ? h3_text_rows_load(
                 text_rows_file, &text, detail, sizeof(detail)) :
+            text_projection_qwen35 ? h3_qwen35_encode_pictures_bf16(
+                text_projection_encoder, text_projection, text_projection_lora,
+                text_projection_lora_strength, "h3_shaders.metal", prompt,
+                qwen35_pictures, qwen35_picture_count,
+                h3_text_progress_bridge, &progress, &text, NULL, NULL,
+                detail, sizeof(detail)) :
             ref2va ? h3_multimodal_encode_ref2va_bf16(
                 tokenizer, text_path, "h3_shaders.metal", prompt,
                 presentations, params->reference_count,
@@ -1333,6 +1381,11 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         }
         for (size_t image = 0; image < vision_output_count; image++)
             h3_vision_output_free(&vision_outputs[image]);
+        for (size_t image = 0; text_projection_qwen35 && image < visual_count;
+             image++) {
+            free(condition_pixels[image]);
+            condition_pixels[image] = NULL;
+        }
     } else {
         if (!h3_tokenizer_encode(tokenizer, prompt, 1, &ids, &token_count,
                                  detail, sizeof(detail))) {
@@ -1997,6 +2050,7 @@ cleanup:
     free(reference_visual_indices);
     free(vision_outputs);
     free(presentations);
+    free(qwen35_pictures);
     free(presentation_timestamps);
     free(layout_references);
     free(condition_video_rows);

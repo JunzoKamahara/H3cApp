@@ -721,7 +721,7 @@ struct ImportPlan {
         // Text encoder
         if withoutTextEncoder {
             items.append(item("text", String(localized: "文章の部分（テキストエンコーダー）"), .info,
-                              String(localized: "入れません。このモデルは、詳細設定の「基本」で選ぶ軽量のテキストエンコーダ（Qwen3-VL-4B・2B、Qwen3.5-9B）で使います。文章からの動画だけで、最初・最後の画像や参照は使えません。Qwen3-VL-32B（約18GB）を置かずに済みます。")))
+                              String(localized: "入れません。このモデルは、詳細設定の「基本」で選ぶ軽量のテキストエンコーダ（Qwen3-VL-4B・2B、Qwen3.5-9B）で使います。最初・最後の画像と参照画像はQwen3.5-9B（BF16）でだけ使え、参照の動画・音声と続きの生成は使えません。Qwen3-VL-32B（約18GB）を置かずに済みます。")))
         } else if let te = textEncoder, let info = te.info {
             let trimmed = info.textLayers > 50
             let written = trimmed ? info.fileBytes / UInt64(info.textLayers) * 50 : 0
@@ -1196,7 +1196,7 @@ struct ModelImportView: View {
                     Text("標準のテキストエンコーダ（Qwen3-VL-32B）を入れない（軽量のテキストエンコーダだけで使う）").font(.caption)
                 }
                 .toggleStyle(.checkbox)
-                .help("Qwen3-VL-32B（約18GB）を置かずに取り込みます。生成は、詳細設定の「基本」で選ぶ軽量のテキストエンコーダで、文章からの動画だけになります。")
+                .help("Qwen3-VL-32B（約18GB）を置かずに取り込みます。生成は、詳細設定の「基本」で選ぶ軽量のテキストエンコーダで行います。画像を使えるのはQwen3.5-9B（BF16）だけで、参照の動画・音声と続きの生成は使えません。")
                 ForEach(plan.items) { item in reviewRow(item) }
                 ForEach(plan.problems, id: \.self) { problem in
                     Label(problem, systemImage: "xmark.octagon.fill")

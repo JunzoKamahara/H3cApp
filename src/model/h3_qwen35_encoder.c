@@ -7,6 +7,7 @@
 #include "h3_safetensors.h"
 #include "h3_text_projection.h"
 #include "h3_tokenizer.h"
+#include "h3_vision_encoder.h"
 #include "h3_weights.h"
 
 #include <Accelerate/Accelerate.h>
@@ -51,6 +52,10 @@ typedef struct {
      * 1 + w and the short convolution channels-last, [C, K, 1]; the
      * release stores w and [C, 1, K]. The layout tells them apart. */
     int norms_hold_one;
+    /* The tokens around a picture's rows, and the one its rows replace. */
+    uint32_t vision_start, vision_end, image_pad;
+    /* Rotary frequencies per axis of a multimodal position (T, H, W). */
+    uint32_t mrope[3];
     uint8_t linear[Q35_MAX_LAYERS]; /* 1: Gated DeltaNet, 0: attention */
 } q35_shape;
 
@@ -88,6 +93,9 @@ typedef struct {
     double linear_num_key_heads, linear_num_value_heads;
     double linear_key_head_dim, linear_value_head_dim, linear_conv_kernel_dim;
     double rms_norm_eps, rope_theta, partial_rotary_factor;
+    double vision_start_token_id, vision_end_token_id, image_token_id;
+    int mrope_section[3];
+    int mrope_count;
     int attn_output_gate;
     int layer_types[Q35_MAX_LAYERS];
     int layer_type_count;
@@ -143,7 +151,30 @@ static int read_config_value(h3_json_cursor *cursor, const char *key,
         {"rope_theta", &config->rope_theta},
         {"partial_rotary_factor", &config->partial_rotary_factor},
     };
+    struct { const char *name; double *slot; } top[] = {
+        {"vision_start_token_id", &config->vision_start_token_id},
+        {"vision_end_token_id", &config->vision_end_token_id},
+        {"image_token_id", &config->image_token_id},
+    };
+    for (size_t index = 0; index < sizeof(top) / sizeof(*top); index++)
+        if (!strcmp(key, top[index].name))
+            return json_number(cursor, top[index].slot);
     if (!text_level && strcmp(key, "text_config")) return h3_json_skip(cursor);
+    if (!strcmp(key, "mrope_section")) {
+        /* [T, H, W]: how the rotary frequencies are shared out among the
+         * three axes of a multimodal position. */
+        if (!h3_json_take(cursor, '[')) return 0;
+        config->mrope_count = 0;
+        while (h3_json_peek(cursor) != ']') {
+            int value = 0;
+            if (!h3_json_int(cursor, &value)) return 0;
+            if (config->mrope_count < 3)
+                config->mrope_section[config->mrope_count] = value;
+            config->mrope_count++;
+            if (h3_json_peek(cursor) == ',') h3_json_take(cursor, ',');
+        }
+        return h3_json_take(cursor, ']');
+    }
     if (!strcmp(key, "text_config") || !strcmp(key, "rope_parameters")) {
         if (h3_json_peek(cursor) != '{') return h3_json_skip(cursor);
         return read_config_object(cursor, config, 1);
@@ -429,9 +460,12 @@ static int lora_add(const q35_reader *reader, const char *module,
     q35_lora *lora = reader->lora;
     if (!lora || !lora->open || lora->scale == 0.0f) return 1;
     char name_a[256], name_b[256], name_alpha[256];
-    snprintf(name_a, sizeof(name_a), "%s%s.lora_A", PREFIX, module);
-    snprintf(name_b, sizeof(name_b), "%s%s.lora_B", PREFIX, module);
-    snprintf(name_alpha, sizeof(name_alpha), "%s%s.alpha", PREFIX, module);
+    /* A language layer's module is named from the language model on; a
+     * full name (the vision tower's) is used as it is. */
+    const char *prefix = strncmp(module, "model.", 6) ? PREFIX : "";
+    snprintf(name_a, sizeof(name_a), "%s%s.lora_A", prefix, module);
+    snprintf(name_b, sizeof(name_b), "%s%s.lora_B", prefix, module);
+    snprintf(name_alpha, sizeof(name_alpha), "%s%s.alpha", prefix, module);
     const h3_st_tensor *a = h3_st_find(&lora->header, name_a);
     const h3_st_tensor *b = h3_st_find(&lora->header, name_b);
     if (!a && !b) return 1;
@@ -563,6 +597,17 @@ static int read_shape(const q35_reader *reader, const char *directory,
     }
     shape->rope_dims = (uint32_t)rope;
     shape->rope_theta = (float)config.rope_theta;
+    shape->vision_start = (uint32_t)config.vision_start_token_id;
+    shape->vision_end = (uint32_t)config.vision_end_token_id;
+    shape->image_pad = (uint32_t)config.image_token_id;
+    if (config.mrope_count == 3 &&
+        (uint32_t)(config.mrope_section[0] + config.mrope_section[1] +
+                   config.mrope_section[2]) == shape->rope_dims / 2) {
+        for (int axis = 0; axis < 3; axis++)
+            shape->mrope[axis] = (uint32_t)config.mrope_section[axis];
+    } else {
+        shape->mrope[0] = shape->rope_dims / 2;   /* text only: one axis */
+    }
     shape->epsilon = (float)config.rms_norm_eps;
     const h3_st_tensor *embed = find(reader, "embed_tokens.weight", NULL);
     if (!embed || embed->ndim != 2) {
@@ -908,14 +953,102 @@ int h3_qwen35_encode_projected_bf16(const char *weight_directory,
                                     h3_text_embedding *output,
                                     uint32_t **token_ids, size_t *token_count,
                                     char *error, size_t error_size) {
+    return h3_qwen35_encode_pictures_bf16(
+        weight_directory, projection_path, lora_path, lora_strength,
+        shader_source_path, prompt, NULL, 0, progress, progress_opaque,
+        output, token_ids, token_count, error, error_size);
+}
+
+/* The vision tower's weights with the LoRA added (h3_vision_weight_hook). */
+static int vision_lora_hook(void *opaque, const char *module,
+                            h3_gpu_tensor *weight, uint64_t rows,
+                            uint64_t columns, char *error, size_t error_size) {
+    const q35_reader *reader = opaque;
+    if (!reader->lora || !reader->lora->open || reader->lora->scale == 0.0f)
+        return 1;
+    char name_a[256];
+    snprintf(name_a, sizeof(name_a), "%s.lora_A", module);
+    if (!h3_st_find(&reader->lora->header, name_a)) return 1;
+    size_t count = (size_t)(rows * columns);
+    uint16_t *bits = malloc(count * sizeof(*bits));
+    float *values = malloc(count * sizeof(*values));
+    int ok = bits && values && h3_gpu_tensor_read_bf16(weight, bits, count);
+    for (size_t index = 0; ok && index < count; index++)
+        values[index] = bf16_value(bits[index]);
+    q35_reader own = *reader;
+    own.error = error;
+    own.error_size = error_size;
+    ok = ok && lora_add(&own, module, rows, columns, values);
+    for (size_t index = 0; ok && index < count; index++)
+        bits[index] = bf16_bits(values[index]);
+    ok = ok && h3_gpu_tensor_write_bf16(weight, bits, count);
+    if (!ok && error && !error[0])
+        fail(error, error_size, "cannot add the LoRA to %s", module);
+    free(bits);
+    free(values);
+    return ok;
+}
+
+int h3_qwen35_row_count(const h3_tokenizer *tokenizer, const char *prompt,
+                        const h3_qwen35_picture *pictures,
+                        size_t picture_count, size_t *rows,
+                        char *error, size_t error_size) {
+    if (rows) *rows = 0;
+    if (!tokenizer || !prompt || !rows || (picture_count && !pictures)) {
+        fail(error, error_size, "invalid Qwen3.5 row count arguments");
+        return 0;
+    }
+    uint32_t *ids = NULL;
+    size_t total = 0;
+    if (!h3_tokenizer_encode(tokenizer, prompt, 0, &ids, &total, error,
+                             error_size))
+        return 0;
+    h3_tokenizer_ids_free(ids);
+    for (size_t index = 0; index < picture_count; index++) {
+        char label[32];
+        size_t label_count = 0;
+        snprintf(label, sizeof(label), "<Picture %zu>: ", index + 1);
+        if (!h3_tokenizer_encode(tokenizer, label, 0, &ids, &label_count,
+                                 error, error_size))
+            return 0;
+        h3_tokenizer_ids_free(ids);
+        total += label_count + 2 + (size_t)(pictures[index].height / 32) *
+                                   (size_t)(pictures[index].width / 32);
+    }
+    *rows = total;
+    return 1;
+}
+
+int h3_qwen35_encode_pictures_bf16(const char *weight_directory,
+                                   const char *projection_path,
+                                   const char *lora_path,
+                                   float lora_strength,
+                                   const char *shader_source_path,
+                                   const char *prompt,
+                                   const h3_qwen35_picture *pictures,
+                                   size_t picture_count,
+                                   h3_text_progress progress,
+                                   void *progress_opaque,
+                                   h3_text_embedding *output,
+                                   uint32_t **token_ids, size_t *token_count,
+                                   char *error, size_t error_size) {
     if (output) memset(output, 0, sizeof(*output));
     if (token_ids) *token_ids = NULL;
     if (token_count) *token_count = 0;
     if (!weight_directory || !projection_path || !shader_source_path ||
-        !prompt || !output || !isfinite(lora_strength)) {
+        !prompt || !output || !isfinite(lora_strength) ||
+        (picture_count && !pictures) || picture_count > 64) {
         fail(error, error_size, "invalid Qwen3.5 encoder arguments");
         return 0;
     }
+    for (size_t index = 0; index < picture_count; index++)
+        if (!pictures[index].pixels || pictures[index].height < 32 ||
+            pictures[index].width < 32 || pictures[index].height % 32 ||
+            pictures[index].width % 32) {
+            fail(error, error_size, "picture %zu is not a multiple of 32 on "
+                 "each side", index + 1);
+            return 0;
+        }
     h3_text_projection projection;
     if (!h3_text_projection_load(projection_path, &projection, error,
                                  error_size))
@@ -926,6 +1059,12 @@ int h3_qwen35_encode_projected_bf16(const char *weight_directory,
     q35_lora lora = {0};
     uint32_t *ids = NULL;
     size_t count = 0;
+    /* The whole sequence (pictures, then the prompt), its tags and its
+     * multimodal positions (3 x count, axis-major). */
+    uint32_t *sequence = NULL;
+    uint8_t *tags = NULL;
+    uint32_t *positions = NULL;
+    h3_vision_output *visions = NULL;
     float *sum = NULL, *cosines = NULL, *sines = NULL;
     uint16_t *host_a = NULL, *host_b = NULL, *host_c = NULL, *host_d = NULL;
     uint16_t *mixed = NULL;
@@ -960,12 +1099,113 @@ int h3_qwen35_encode_projected_bf16(const char *weight_directory,
     q35_shape shape;
     const q35_shape *S = &shape;
     if (!read_shape(&reader, weight_directory, &shape)) goto done;
+    if (picture_count && S->norms_hold_one) {
+        fail(error, error_size, "pictures with an MLX conversion of Qwen3.5 "
+             "are not supported yet; use the BF16 release");
+        goto done;
+    }
+    if (picture_count && (!S->vision_start || !S->vision_end ||
+                          !S->image_pad)) {
+        fail(error, error_size, "the Qwen3.5 config.json lacks the picture "
+             "tokens");
+        goto done;
+    }
+    {
+        /* The sequence: "<Picture n>: " <|vision_start|> rows
+         * <|vision_end|> for each picture, then the prompt. Positions as
+         * Qwen3.5's get_rope_index: text one by one; a picture's rows on
+         * its merged grid from the position it starts at (the same on the
+         * time axis), the next text after the larger side of the grid. */
+        size_t total = count;
+        uint32_t *labels[64] = {NULL};
+        size_t label_counts[64] = {0};
+        int built = 1;
+        for (size_t index = 0; built && index < picture_count; index++) {
+            char label[32];
+            snprintf(label, sizeof(label), "<Picture %zu>: ", index + 1);
+            built = h3_tokenizer_encode(tokenizer, label, 0, &labels[index],
+                                        &label_counts[index], error,
+                                        error_size);
+            size_t rows = (size_t)(pictures[index].height / 32) *
+                          (size_t)(pictures[index].width / 32);
+            total += label_counts[index] + 2 + rows;
+        }
+        if (built && total > Q35_MAX_TOKENS) {
+            fail(error, error_size, "the prompt and pictures are too long for "
+                 "the Qwen3.5 encoder (%zu tokens)", total);
+            built = 0;
+        }
+        sequence = built ? malloc(total * sizeof(*sequence)) : NULL;
+        tags = built ? malloc(total) : NULL;
+        positions = built ? malloc(3 * total * sizeof(*positions)) : NULL;
+        if (built && (!sequence || !tags || !positions)) {
+            fail(error, error_size, "out of memory for the Qwen3.5 encoder");
+            built = 0;
+        }
+        size_t at = 0;
+        uint32_t position = 0;
+#define TEXT(id, tag) do {                                                     \
+    sequence[at] = (id); tags[at] = (tag);                                     \
+    for (int axis = 0; axis < 3; axis++)                                       \
+        positions[(size_t)axis * total + at] = position;                       \
+    at++; position++;                                                          \
+} while (0)
+        for (size_t index = 0; built && index < picture_count; index++) {
+            for (size_t token = 0; token < label_counts[index]; token++)
+                TEXT(labels[index][token], 1);
+            TEXT(S->vision_start, 0);
+            uint32_t grid_h = (uint32_t)pictures[index].height / 32;
+            uint32_t grid_w = (uint32_t)pictures[index].width / 32;
+            for (uint32_t row = 0; row < grid_h; row++)
+                for (uint32_t column = 0; column < grid_w; column++) {
+                    sequence[at] = S->image_pad;
+                    tags[at] = 0;
+                    positions[at] = position;
+                    positions[total + at] = position + row;
+                    positions[2 * total + at] = position + column;
+                    at++;
+                }
+            position += grid_h > grid_w ? grid_h : grid_w;
+            TEXT(S->vision_end, 0);
+        }
+        for (size_t token = 0; built && token < count; token++)
+            TEXT(ids[token], 1);
+#undef TEXT
+        for (size_t index = 0; index < picture_count; index++)
+            h3_tokenizer_ids_free(labels[index]);
+        if (!built) goto done;
+        h3_tokenizer_ids_free(ids);
+        ids = NULL;
+        count = total;
+    }
     for (size_t index = 0; index < count; index++)
-        if (ids[index] >= S->vocab) {
+        if (sequence[index] >= S->vocab) {
             fail(error, error_size, "token ID %u is outside the Qwen3.5 "
-                 "vocabulary", ids[index]);
+                 "vocabulary", sequence[index]);
             goto done;
         }
+    if (picture_count) {
+        /* The pictures' rows: Qwen3.5's vision tower, the LoRA added. */
+        visions = calloc(picture_count, sizeof(*visions));
+        if (!visions) {
+            fail(error, error_size, "out of memory for the Qwen3.5 encoder");
+            goto done;
+        }
+        for (size_t index = 0; index < picture_count; index++) {
+            if (!h3_vision_encode_hooked_bf16(
+                    weight_directory, shader_source_path,
+                    pictures[index].pixels, 1, pictures[index].height,
+                    pictures[index].width, vision_lora_hook, &reader, NULL,
+                    NULL, &visions[index], error, error_size))
+                goto done;
+            if (visions[index].width != S->hidden) {
+                fail(error, error_size, "the Qwen3.5 vision tower gives rows "
+                     "%zu wide, the language model is %u wide",
+                     visions[index].width, S->hidden);
+                goto done;
+            }
+        }
+    }
     if (projection.input_width != S->hidden) {
         fail(error, error_size, "the text projection is for a model %zu wide, "
              "this Qwen3.5 is %u wide", projection.input_width, S->hidden);
@@ -1038,9 +1278,16 @@ int h3_qwen35_encode_projected_bf16(const char *weight_directory,
     for (uint32_t t = 0; t < tokens; t++)
         for (uint32_t d = 0; d < S->rope_dims; d++) {
             uint32_t i = d % half;
+            /* Interleaved multimodal RoPE: frequency i takes the height
+             * axis when i % 3 == 1 within the first 3 x mrope[1], the width
+             * axis when i % 3 == 2 within the first 3 x mrope[2], else the
+             * time axis. */
+            int axis = (i % 3 == 1 && i < 3 * S->mrope[1]) ? 1 :
+                       (i % 3 == 2 && i < 3 * S->mrope[2]) ? 2 : 0;
             float frequency = 1.0f / powf(S->rope_theta,
                                           (float)(2 * i) / (float)S->rope_dims);
-            float angle = (float)t * frequency;
+            float angle = (float)positions[(size_t)axis * tokens + t] *
+                          frequency;
             cosines[(size_t)t * S->rope_dims + d] = round_bf16(cosf(angle));
             sines[(size_t)t * S->rope_dims + d] = round_bf16(sinf(angle));
         }
@@ -1048,9 +1295,24 @@ int h3_qwen35_encode_projected_bf16(const char *weight_directory,
     {
         float *row = malloc(H * sizeof(*row));
         int read = row != NULL;
+        size_t picture = 0, picture_row = 0;
         for (uint32_t t = 0; read && t < tokens; t++) {
+            if (picture_count && sequence[t] == S->image_pad && tags[t] == 0) {
+                /* A picture's row: the vision tower's, in place. */
+                while (picture < picture_count &&
+                       picture_row >= visions[picture].tokens) {
+                    picture++;
+                    picture_row = 0;
+                }
+                if (picture >= picture_count) { read = 0; break; }
+                memcpy(host_a + (size_t)t * H,
+                       visions[picture].merged + picture_row * H,
+                       H * sizeof(*host_a));
+                picture_row++;
+                continue;
+            }
             read = read_rows_f32(&reader, "embed_tokens.weight", S->vocab, H,
-                                 ids[t], 1, row);
+                                 sequence[t], 1, row);
             for (uint32_t c = 0; read && c < H; c++)
                 host_a[(size_t)t * H + c] = bf16_bits(row[c]);
         }
@@ -1266,9 +1528,13 @@ int h3_qwen35_encode_projected_bf16(const char *weight_directory,
     }
     output->tokens = tokens;
     output->width = projection.output_width;
+    if (picture_count) {
+        output->tags = tags;
+        tags = NULL;
+    }
     if (token_ids) {
         *token_ids = malloc(count * sizeof(**token_ids));
-        if (*token_ids) memcpy(*token_ids, ids, count * sizeof(*ids));
+        if (*token_ids) memcpy(*token_ids, sequence, count * sizeof(*sequence));
     }
     if (token_count) *token_count = count;
     ok = 1;
@@ -1290,6 +1556,12 @@ done:
     free(gdn.conv); free(gdn.a_log); free(gdn.dt_bias); free(gdn.norm);
     free(q_norm); free(k_norm);
     h3_tokenizer_ids_free(ids);
+    free(sequence);
+    free(tags);
+    free(positions);
+    for (size_t index = 0; visions && index < picture_count; index++)
+        h3_vision_output_free(&visions[index]);
+    free(visions);
     h3_tokenizer_free(tokenizer);
     lora_close(&lora);
     if (store) h3_weight_store_free(store);

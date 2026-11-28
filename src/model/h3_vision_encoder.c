@@ -26,8 +26,25 @@ enum {
 typedef struct {
     uint32_t hidden, intermediate, layers, head_dim, rope_half;
     uint32_t merge_dim, output_width;
+    /* 0 for a tower without deepstack mergers (Qwen3.5), else 3. */
+    unsigned deepstacks;
     int deepstack[H3_VISION_DEEPSTACKS];
+    h3_vision_weight_hook hook;
+    void *hook_opaque;
 } vision_shape;
+
+/* A linear weight, placed, then given to the hook (a LoRA added to it). */
+static int hooked(const vision_shape *S, const char *name,
+                  h3_gpu_tensor *weight, uint64_t rows, uint64_t columns,
+                  char *error, size_t error_size) {
+    if (!weight || !S->hook) return weight != NULL;
+    char module[192];
+    size_t length = strlen(name);
+    snprintf(module, sizeof(module), "%.*s", (int)(length > 7 ? length - 7 : length),
+             name);
+    return S->hook(S->hook_opaque, module, weight, rows, columns, error,
+                   error_size);
+}
 
 static int read_vision_shape(const h3_weight_store *store, vision_shape *S,
                              char *error, size_t error_size);
@@ -270,7 +287,8 @@ static int load_block_weights(const vision_shape *S,
 #define LOAD2(field, suffix, rows, columns) do {                              \
     snprintf(name, sizeof(name), "%s%s", prefix, suffix);                    \
     weights->field = bf2(store, gpu, name, rows, columns, error, error_size);  \
-    if (!weights->field) goto failed;                                          \
+    if (!hooked(S, name, weights->field, rows, columns, error, error_size))   \
+        goto failed;                                                           \
 } while (0)
     LOAD1(norm1_w, "norm1.weight", S->hidden);
     LOAD1(norm1_b, "norm1.bias", S->hidden);
@@ -385,6 +403,10 @@ static h3_gpu_tensor *run_merger(const vision_shape *S,
                                 S->output_width, S->merge_dim, error, error_size);
     h3_gpu_tensor *fc2_b = bf1(weights, gpu, NAME("linear_fc2.bias"),
                                 S->output_width, error, error_size);
+    int hooks_ok = hooked(S, NAME("linear_fc1.weight"), fc1_w, S->merge_dim,
+                          S->merge_dim, error, error_size) &&
+                   hooked(S, NAME("linear_fc2.weight"), fc2_w,
+                          S->output_width, S->merge_dim, error, error_size);
 #undef NAME
     h3_gpu_tensor *norm = h3_gpu_tensor_new_bf16(
         gpu, (size_t)patch_rows * S->hidden);
@@ -394,8 +416,8 @@ static h3_gpu_tensor *run_merger(const vision_shape *S,
         gpu, (size_t)rows * S->merge_dim);
     h3_gpu_tensor *output = h3_gpu_tensor_new_bf16(
         gpu, (size_t)rows * S->output_width);
-    if (!norm_w || !norm_b || !fc1_w || !fc1_b || !fc2_w || !fc2_b ||
-        !norm || !fc1 || !activated || !output) {
+    if (!hooks_ok || !norm_w || !norm_b || !fc1_w || !fc1_b || !fc2_w ||
+        !fc2_b || !norm || !fc1 || !activated || !output) {
         if (!error || !*error)
             fail(error, error_size, "cannot allocate Qwen vision merger: %s",
                  h3_gpu_error(gpu));
@@ -443,6 +465,22 @@ int h3_vision_encode_bf16(const char *weight_directory,
                           h3_vision_progress progress, void *progress_opaque,
                           h3_vision_output *output,
                           char *error, size_t error_size) {
+    return h3_vision_encode_hooked_bf16(weight_directory, shader_source_path,
+                                        pixels, frames, height, width, NULL,
+                                        NULL, progress, progress_opaque,
+                                        output, error, error_size);
+}
+
+int h3_vision_encode_hooked_bf16(const char *weight_directory,
+                                 const char *shader_source_path,
+                                 const float *pixels, int frames,
+                                 int height, int width,
+                                 h3_vision_weight_hook hook,
+                                 void *hook_opaque,
+                                 h3_vision_progress progress,
+                                 void *progress_opaque,
+                                 h3_vision_output *output,
+                                 char *error, size_t error_size) {
     if (output) memset(output, 0, sizeof(*output));
     if (error && error_size) error[0] = '\0';
     if (!weight_directory || !shader_source_path || !pixels || !output ||
@@ -476,6 +514,8 @@ int h3_vision_encode_bf16(const char *weight_directory,
         h3_weight_store_free(weights);
         return 0;
     }
+    shape.hook = hook;
+    shape.hook_opaque = hook_opaque;
 
     size_t patch_elements = (size_t)rows * PATCH_DIM;
     size_t hidden_elements = (size_t)rows * S->hidden;
@@ -588,7 +628,7 @@ int h3_vision_encode_bf16(const char *weight_directory,
         }
         if (progress) progress(layer + 1, (int)S->layers, progress_opaque);
         int index = -1;
-        for (unsigned each = 0; each < H3_VISION_DEEPSTACKS; each++)
+        for (unsigned each = 0; each < S->deepstacks; each++)
             if (S->deepstack[each] == layer) index = (int)each;
         if (index >= 0) {
             deepstack[index] = run_merger(S, weights, gpu, hidden, rows, 1,
@@ -610,14 +650,15 @@ int h3_vision_encode_bf16(const char *weight_directory,
     if (ok) {
         size_t output_elements = (size_t)merged_rows * S->output_width;
         output->merged = malloc(output_elements * sizeof(*output->merged));
-        for (unsigned index = 0; index < H3_VISION_DEEPSTACKS; index++)
+        ok = output->merged != NULL;
+        for (unsigned index = 0; index < S->deepstacks; index++) {
             output->deepstack[index] = malloc(
                 output_elements * sizeof(*output->deepstack[index]));
-        ok = output->merged && output->deepstack[0] && output->deepstack[1] &&
-             output->deepstack[2];
+            if (!output->deepstack[index]) ok = 0;
+        }
         if (ok) ok = h3_gpu_tensor_read_bf16(
             merged, output->merged, output_elements);
-        for (unsigned index = 0; index < H3_VISION_DEEPSTACKS && ok; index++)
+        for (unsigned index = 0; index < S->deepstacks && ok; index++)
             ok = h3_gpu_tensor_read_bf16(
                 deepstack[index], output->deepstack[index], output_elements);
         if (ok) ok = h3_gpu_get_stats(gpu, &output->gpu_stats);
@@ -680,11 +721,14 @@ static int read_vision_shape(const h3_weight_store *store, vision_shape *S,
         snprintf(name, sizeof(name), "model.visual.blocks.%u.norm1.weight", layers);
         if (!h3_weight_find(store, name, NULL)) break;
     }
-    /* deepstack_visual_indexes of the released configs. */
+    /* deepstack_visual_indexes of the released configs; none where the tower
+     * has no deepstack mergers (Qwen3.5). */
     static const int deepstack_32b[] = {8, 16, 24}, deepstack_4b[] = {5, 11, 17};
+    int has_deepstack = h3_weight_find(
+        store, "model.visual.deepstack_merger_list.0.norm.weight", NULL) != NULL;
     const int *deepstack = layers == 27 ? deepstack_32b :
                            layers == 24 ? deepstack_4b : NULL;
-    if (!deepstack) {
+    if (has_deepstack && !deepstack) {
         fail(error, error_size, "a Qwen vision tower of %u blocks is not one "
              "of the released ones (27 or 24)", layers);
         return 0;
@@ -696,6 +740,9 @@ static int read_vision_shape(const h3_weight_store *store, vision_shape *S,
     S->rope_half = S->head_dim / 2;
     S->merge_dim = (uint32_t)hidden * MERGE * MERGE;
     S->output_width = (uint32_t)out->shape[0];
-    memcpy(S->deepstack, deepstack, sizeof(S->deepstack));
+    S->deepstacks = has_deepstack ? H3_VISION_DEEPSTACKS : 0;
+    if (has_deepstack) memcpy(S->deepstack, deepstack, sizeof(S->deepstack));
+    else for (unsigned index = 0; index < H3_VISION_DEEPSTACKS; index++)
+        S->deepstack[index] = -1;
     return 1;
 }

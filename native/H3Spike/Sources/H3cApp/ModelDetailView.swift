@@ -208,7 +208,7 @@ struct ModelDetail: Sendable {
             // the model runs with a light text encoder.
             text = true
             part.rows.append(Row(title: String(localized: "文章の部分"), status: .info,
-                                 lines: [String(localized: "入れていません（詳細設定の「基本」で選ぶ軽量のテキストエンコーダで、文章からの動画だけをつくります）")]))
+                                 lines: [String(localized: "入れていません（詳細設定の「基本」で選ぶ軽量のテキストエンコーダで使います。画像を使えるのはQwen3.5-9B（BF16）だけです）")]))
         } else {
             part.rows.append(Row(title: String(localized: "文章の部分"), status: .missing,
                                  lines: [String(localized: "ありません")]))

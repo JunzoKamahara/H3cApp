@@ -282,20 +282,13 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
     }
     size_t text_tokens = 0;
     int counted;
-    if (ref2va) {
-        counted = h3_multimodal_ref2va_token_count(
-            tokenizer, prompt, presentations, reference_count, &text_tokens,
-            detail, sizeof(detail));
-    } else if (vision_count) {
-        counted = h3_multimodal_fl2va_token_count(
-            tokenizer, prompt, visions, vision_count, &text_tokens,
-            detail, sizeof(detail));
-    } else {
-        /* A Qwen3.5 text encoder (H3_TEXT_PROJECTION) cuts the prompt with
-         * its own tokenizer, another vocabulary than H3's. */
+    /* A Qwen3.5 text encoder (H3_TEXT_PROJECTION) cuts the prompt with its
+     * own tokenizer, another vocabulary than H3's, and presents the
+     * pictures its own way. */
+    h3_tokenizer *own = NULL;
+    {
         h3_text_projection_choice choice;
         char choice_error[256];
-        h3_tokenizer *own = NULL;
         if (h3_text_projection_choose(params, &choice, choice_error,
                                       sizeof(choice_error)) &&
             choice.projection && choice.encoder &&
@@ -305,13 +298,38 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                                                sizeof(detail)) : NULL;
             free(own_path);
         }
-        uint32_t *ids = NULL;
-        counted = h3_tokenizer_encode(own ? own : tokenizer, prompt, !own,
-                                      &ids, &text_tokens, detail,
-                                      sizeof(detail));
-        h3_tokenizer_ids_free(ids);
-        h3_tokenizer_free(own);
     }
+    if (own) {
+        h3_qwen35_picture *pictures = vision_count ?
+            calloc(vision_count, sizeof(*pictures)) : NULL;
+        if (vision_count && !pictures) {
+            snprintf(detail, sizeof(detail), "out of memory");
+            counted = 0;
+        } else {
+            for (size_t index = 0; index < vision_count; index++)
+                pictures[index] = (h3_qwen35_picture){
+                    NULL, visions[index].grid_h * 16,
+                    visions[index].grid_w * 16};
+            counted = h3_qwen35_row_count(own, prompt, pictures, vision_count,
+                                          &text_tokens, detail,
+                                          sizeof(detail));
+        }
+        free(pictures);
+    } else if (ref2va) {
+        counted = h3_multimodal_ref2va_token_count(
+            tokenizer, prompt, presentations, reference_count, &text_tokens,
+            detail, sizeof(detail));
+    } else if (vision_count) {
+        counted = h3_multimodal_fl2va_token_count(
+            tokenizer, prompt, visions, vision_count, &text_tokens,
+            detail, sizeof(detail));
+    } else {
+        uint32_t *ids = NULL;
+        counted = h3_tokenizer_encode(tokenizer, prompt, 1, &ids,
+                                      &text_tokens, detail, sizeof(detail));
+        h3_tokenizer_ids_free(ids);
+    }
+    h3_tokenizer_free(own);
     if (!counted || text_tokens > INT_MAX) {
         snprintf(message, message_size, "%s",
                  counted ? "the prompt is too long" : detail);
@@ -411,7 +429,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
             !params->use_slower_bf16_qkv &&
             !params->use_slower_bf16_attention_output,
         decoder_int8, decoded_pixel_frames, params->preview_denoise != 0,
-        pixel_head_tokens};
+        pixel_head_tokens, 0};
     {
         /* A light text encoder: its own footprint, not the 32B's. */
         h3_text_projection_choice choice;

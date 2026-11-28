@@ -111,9 +111,9 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
         case .qwen3vl2b:
             return String(localized: "いちばん小さい選択肢です。4Bより32Bから少し離れます。")
         case .qwen35_9b:
-            return String(localized: "日本語の地の文に強く、32Bより文に近い絵になることがあります。漢字の台詞は崩れやすいので、台詞はかなで書くのがおすすめです。")
+            return String(localized: "日本語の地の文に強く、32Bより文に近い絵になることがあります。漢字の台詞は崩れやすいので、台詞はかなで書くのがおすすめです。最初・最後の画像と参照画像も読めます。")
         case .qwen35_9bMLX4:
-            return String(localized: "Qwen3.5-9BのMLX 4ビット版です。ダウンロードは小さく、条件はBF16版から少し離れます（絵は保ちますが構図が変わります）。")
+            return String(localized: "Qwen3.5-9BのMLX 4ビット版です。ダウンロードは小さく、条件はBF16版から少し離れます（絵は保ちますが構図が変わります）。画像はまだ読めず、文章からの動画だけです。")
         }
     }
 
@@ -186,11 +186,22 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
         Self.allCases.filter { $0 != self && $0.components.contains(component) }
     }
 
-    /// Why a request cannot use it, or nil: the light encoders read text
-    /// only.
-    static func textOnlyProblem(firstFrame: Bool, lastFrame: Bool, references: Bool,
-                                continuation: Bool, forcedAudio: Bool) -> String? {
-        guard firstFrame || lastFrame || references || continuation || forcedAudio else { return nil }
+    /// Whether it reads pictures (first and last frames, image references):
+    /// Qwen3.5-9B's BF16 release with its own vision tower (plan Q2). The
+    /// others read text only.
+    var takesPictures: Bool { self == .standard || self == .qwen35_9b }
+
+    /// Why a request cannot use it, or nil. references lists the kinds of
+    /// the request's references (empty for none).
+    func requestProblem(firstFrame: Bool, lastFrame: Bool, references: [H3ReferenceKind],
+                        referenceMode: Bool, continuation: Bool, forcedAudio: Bool) -> String? {
+        if self == .standard { return nil }
+        if takesPictures {
+            let otherReference = references.contains { $0 != .image }
+            guard otherReference || continuation || forcedAudio else { return nil }
+            return String(localized: "選んだテキストエンコーダは、文章と画像（最初・最後の画像、参照画像）だけを読みます（参照の動画・音声・RefMod、続きの生成、音声の指定は使えません）。テキストエンコーダを「標準」に戻すか、それらを外してください。")
+        }
+        guard firstFrame || lastFrame || referenceMode || continuation || forcedAudio else { return nil }
         return String(localized: "選んだテキストエンコーダは、文章からの動画だけに使えます（最初・最後の画像、参照、続きの生成、音声の指定は使えません）。テキストエンコーダを「標準」に戻すか、画像や音声を外してください。")
     }
 }
@@ -376,7 +387,8 @@ final class TextEncoderSetup: ObservableObject {
         TextEncoderChoice.allCases.map { choice in
             var item: [String: Any] = ["id": choice.rawValue, "label": choice.label,
                                        "ready": choice.isReady, "selected": choice == current,
-                                       "text_to_video_only": choice != .standard]
+                                       "text_to_video_only": !choice.takesPictures,
+                                       "takes_images": choice.takesPictures]
             if choice != .standard {
                 item["download_bytes"] = choice.totalBytes
                 item["missing_bytes"] = choice.missingBytes
@@ -420,7 +432,7 @@ struct TextEncoderSetupView: View {
             Text(choice.summary)
                 .font(.caption).foregroundStyle(palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("H3に付属のテキストエンコーダ（Qwen3-VL-32B）の代わりに、小さいモデルと、その出力をH3の条件へ写すファイルを使います。文章からの動画だけに使えます（最初・最後の画像、参照、続きの生成、音声の指定は使えません）。下のファイルを配布元の固定した版からダウンロードし、SHA-256を照合します。保存先は「\(TextEncoderComponent.root)」です。")
+            Text("H3に付属のテキストエンコーダ（Qwen3-VL-32B）の代わりに、小さいモデルと、その出力をH3の条件へ写すファイルを使います。下のファイルを配布元の固定した版からダウンロードし、SHA-256を照合します。保存先は「\(TextEncoderComponent.root)」です。")
                 .font(.caption).foregroundStyle(palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             licenseNotice
@@ -600,10 +612,12 @@ extension GenerationViewModel {
         if !textEncoder.isReady {
             return String(localized: "テキストエンコーダ「\(textEncoder.label)」はまだ準備されていません。詳細設定の「基本」の「準備…」から準備してください")
         }
-        return TextEncoderChoice.textOnlyProblem(
+        let referenceMode = creationMethod == .image && imageInputMode == .referenceImage
+        return textEncoder.requestProblem(
             firstFrame: creationMethod == .image && imageInputMode == .firstLastFrame,
             lastFrame: false,
-            references: creationMethod == .image && imageInputMode == .referenceImage,
+            references: referenceMode ? referenceImages.map(\.kind) : [],
+            referenceMode: referenceMode,
             continuation: continuation != nil || isChained || usesCustomClips,
             forcedAudio: forcedAudioPath != nil)
     }
