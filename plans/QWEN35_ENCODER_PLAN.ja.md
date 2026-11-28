@@ -1050,3 +1050,56 @@ tja2〜4 を 32B と v2 でも作った（`logs/batch10.sh`、`q0/review/vl4b28_
 - **BF16 と Q4_K_M の行は、ほぼ同じ。** 中央値 0.9987〜0.9988、最小 0.979〜0.998、最初の行 1.0000（tja1〜4、ten2）。エンジンの Q4_K_M の 32B は、公式の重みをよく写している。
 - **絵も、ほぼ同じ。** 音楽室（机の楽譜と西日）、朝市（漁協の建物の壁）、駅舎（ベンチに 3 人、蜜柑もおじいさんも無い）は、構図までほぼ同じで、看板の字だけが違う。花屋だけは構図が変わり、雨の夜に店の外から撮る形になったが、エプロンの青年もバケツも無い。
 - **32B が日本語の地の文を守れないのは、量子化のせいではない。** H3 の 32B（とその学習）が日本語の地の文に弱い。v2 が 32B より文に近い絵を出すのは、Qwen3.5-9B が日本語を読み、投影＋LoRA が英語の行に近い形に写すためと見られる。
+
+### A.10 2026-11-28 利用者の判断と、Q1 への着手
+
+利用者の指示（2026-11-28）: 「コミットして、A,B両方を使えるように実装する。MLX 4bitもダウンロードしてよい。Q1に進んで。作った2Bと4Bの行列はまだ公開されていないもののはずなので、HF にアップロードして公開する方向で検討して。」
+
+- ここでの A は「4B＋自分で求めた行列（補助が地の文を英語で書く前提）」、B は「9B＋投影＋LoRA（日本語のまま受ける）」。どちらもエンジンで使えるようにする。
+- コミット: Q0 の道具をワークツリーの `qwen35-q0`（`e3bc335`）に、計画書を `prompt-p0`（`6322f04`）に。Q1 はワークツリーの `qwen35-q1`（`qwen35-q0` から切った）。
+- MLX 4-bit: `mlx-community/Qwen3.5-9B-MLX-4bit`（`938d8919`、2 ファイル 5.95 GB）を `~/H3cApp-models/qwen35/mlx4` に取得した。
+
+#### Q1 で足したもの（文章だけ）
+
+| 部品 | 内容 |
+|---|---|
+| 写し方のファイル（`h3_text_projection.c`） | 3 つの形を中身で見分ける。ClipProj（今までどおり）、fit.py の `h3capp_text_ridge_v1`（`layers` の並び、`depth`、`tags` = keep / quotes。層ごとに掛けて足す。`depth` の番号は最終の正規化のあと）、Qwen3.5 の H3 投影（行列＋Linear・GELU・Linear の MLP、先頭行の固定なし） |
+| Qwen3-VL の経路（`h3_text_encoder.c`） | 複数の層を通るたびに足し込む。`tags` が keep なら `<d>`・`</d>` の ID をそのまま、quotes なら 4B 自身の “ ” に置き換えて通す。ClipProj は今までどおり断る |
+| Qwen3.5 のエンコーダ（新規 `h3_qwen35_encoder.c`） | 形は `config.json` から読み、重みの形と名前で確かめる（層の種類は `linear_attn.*` か `self_attn.*`）。大きい行列積は GPU、Gated DeltaNet（短い畳み込み、L2 正規化、状態の更新、ゲート付きの正規化）と出力ゲート付きの注意（頭ごとの正規化、先頭 64 次元の RoPE、因果的な GQA）はホストの F32（Accelerate）。参照（transformers）が BF16 に丸める所で同じように丸める。LoRA は層を読んだ直後に F32 で `B @ A` を足して BF16 に丸める。埋め込みはプロンプトの行だけ読む |
+| RMSNorm（F32 の重み） | Qwen3.5 の正規化は (1 + w) を掛けるので、F32 の重みを受けるカーネル `h3_rms_norm_f32w_bf16` を足した |
+| トークナイザー（`h3_tokenizer.m`） | Qwen3.5 の分け方（文字の並びに結合文字 `\p{M}` を含める）を `tokenizer.json` の正規表現で見分ける |
+| MLX の重み | アフィン量子化（4 ビット、64 ずつの組）を行ごとに戻す。mlx-lm で変換したファイルは RMSNorm を 1 + w で持ち、畳み込みを [C, K, 1] で持つ（BF16 版は w と [C, 1, K]）。畳み込みの形で見分ける |
+| 設定 | `H3_TEXT_PROJECTION_ENCODER` が Qwen3.5 のフォルダなら B の経路。`H3_TEXT_PROJECTION_LORA`、`H3_TEXT_PROJECTION_LORA_STRENGTH` を足した（キャッシュの鍵にも入れた）。台詞タグを h3.c で断るのをやめ、エンコーダの側で断る（ClipProj だけ） |
+| 道具 | `h3_qwen35_embed`（1 件の行）、`h3_tokenize`（トークン ID）、`tools/qwen35_phase0/rows_diff.py`、`tokens_check.py`。`run.py` に、エンジンが行を求める版 `ev2`・`ev2mlx4`・`evl4b28` |
+
+#### 参照との照合
+
+| 経路 | 件 | 結果 |
+|---|---|---|
+| A: 4B・28 層（`<d>` 入り） | tstation | コサイン中央値 0.99996、最小 0.99962、相対差の中央値 0.98% |
+| A: 4B・0/16/24/36 層 | tstation、tja1 | 0.99996、相対差の中央値 1.05%・1.15% |
+| B: 9B BF16＋投影 v2＋LoRA v2 | e1〜e3、j1、j2、d1、d2、d2k、tja1〜4、tstation、tstationk、tenl（15 件） | トークン ID はすべて一致。コサイン最小 0.99989、相対差の中央値 0.56〜0.71%、先頭行 1.0000 |
+| Qwen3.5 のトークナイザー | 学習用のプロンプト、新しいプロンプト、分解した結合文字・ヒンディー語・タイ語・アラビア語・絵文字など 520 本 | すべて transformers と一致。32B のトークナイザーも 520 本すべて一致のまま |
+
+- B は 1 件 5 秒前後（BF16、20 層を SSD から読む）、プロセスの最大の常駐は約 7 GB。
+- 単体の試験（`h3_tests`）に fit.py の形式の読み込みと断り方を足した。
+
+#### 作った行列の公開について（2026-11-28、検討。アップロードはしていない）
+
+MiniMax H3 Community License（`MiniMaxAI/MiniMax-H3` の `LICENSE`、revision `6818f6c3`）を読んだ。法的な判断ではない。
+
+- **I.11 の「Model Derivatives」の (iii)**: MiniMax H3 の重み・動作・Outputs のパターンを別のモデルに移して作ったモデルで、H3 に似た振る舞いをするもの。蒸留、中間の表現を使う方法、合成した Outputs での学習を例に挙げる。32B の行に合わせた行列は、これに当たると読める。
+- **V.3**: MiniMax H3 の Works とその Outputs を、MiniMax H3 とその派生物以外の AI モデルの改良に使ってはならない。行列は Qwen3-VL-4B を H3 のエンコーダに近づけるもので、この条項に触れうる。派生物の例外がこの形に及ぶかは文面から決まらない。
+- **I.3・I.5・V.4**: 使用・配布は「Applicable Territory」の中だけ。EU、英国、韓国、米国は除かれる。Hugging Face の公開リポジトリは、除かれた地域からも取得できる。
+- **配布するなら**: ライセンスの写し（III.1）、`NOTICE`（III.4 の定型文）、受け取る人を V 章と付録 A（使用制限）に縛る条件（V.2）。別の条件（Apache-2.0 など）を付けてはならない（III の末尾）。
+- 配布元の `Alissonerdx/TE-PK-Minimax-H3` などは Apache-2.0 で公開されているが、それが許される根拠にはならない。
+- 選択肢: (1) MiniMax に問い合わせて許可を得てから公開する、(2) H3 のライセンスの下で、ライセンスの写しと NOTICE を付け、条件への同意を求める限定公開にする（地域の制限は Hugging Face では技術的に守れない）、(3) 行列は公開せず、作り方（`corpus.py`・`collect.py`・`fit.py`。H3 の出力を含まない自分のコード）だけを公開し、各自が自分の環境で求める。判断は利用者に委ねる。
+
+#### 公開の形式（2026-11-28、利用者の指示「すでに公開されている形式に合わせて、ComfyUIで使えるかも考慮して。もちろん、H3cAppでダウンロードして使う前提で」）
+
+- **形式は Plato's Key v3 に合わせる**（`Alissonerdx/TE-PK-Minimax-H3` の Qwen3.5 用と同じ。`R`・`donor_mean`・`target_mean`・`scale`、メタデータ `format: platos_key_v3_streaming_ridge`、`method: ridge`、`donor_model`、`donor_layer`、`donor_num_layers`、`target_layer: 50_unnormalized` など）。fit.py の標準化は `R` に畳み込めるので、計算は同じ（`tools/qwen35_phase0/to_pk.py`。書いたファイルを元の行列と照らし、相対差 5e-8）。足したのは、32B の先頭の行 `sink_out`（余分な tensor）、`h3capp_tags: keep`、`standardized_folded` などのメタデータだけ。
+- **エンジンは Plato's Key v3 を読む**（`h3_text_projection.c`）。`donor_layer` は transformers の `hidden_states` の番号（負は後ろから。-1 は最終の正規化のあと）。配布元の Qwen3.5 用の行列も、そのまま読める。PK の形に直した 4B の行列から、エンジンは元の行列と同じ行を出した（tstation、相対差の最大 0.04%）。
+- **置き方と名前**は配布元に合わせる: 系列のフォルダ（`qwen3-vl/`）に `minimax_h3_32b_pk_ridge_qwen3vl_4b.safetensors`・`…_2b.safetensors`（52 MB・42 MB）。下書きは `~/H3cApp-models/qwen35/publish/draft/`（README.md、NOTICE、SHA256SUMS。LICENSE の写しはまだ置いていない）。
+- **ComfyUI で使えるかは、まだ確かめていない。** ノード（`alisson-anjos/ComfyUI-H3-Text-Encoders`）の README と文書から分かったこと: 鍵は `ComfyUI/models/clip_projections/` に手で置く（自動の取得は無い）。ドナーは ComfyUI の CLIPLoader（Qwen3.5・Gemma 4 など）か、transformers のモデルを読むローダー。プロンプトは定型文なしでそのまま。先頭の行は既定でノードが自分の値を戻す（`inject_token0_sink`）。分からないこと: Qwen3-VL をドナーにできるか、途中の層（`donor_layer` 28・20）を最終の正規化なしで取れるか（ノードは隠れ状態に RMSNorm をかけると書いている）、余分な `sink_out` を許すか、`<d>` をどう切るか（transformers の Qwen3-VL のトークナイザーには `<d>` が無いので、文字として 3 トークンに切れる。行列は特別なトークンの ID で合わせてある）。ノードのコードは GPL-3.0 で読まない方針なので、確かめるには ComfyUI とノードを入れて実際に通す（ダウンロードの許可が要る）。
+- **H3cApp での取得**（Q3）: 公開したリポジトリから revision と SHA-256 を固定して行列を取り、ドナーは Qwen の公式の `Qwen/Qwen3-VL-4B-Instruct`（BF16、8.88 GB）をそのまま取る。小さくするなら、Qwen3-VL の経路に MLX のアフィン量子化の読み込みを足す（Qwen3.5 の経路には足した）。量子化したドナーでは隠れ状態が変わるので、行列との相性は測り直す。
+- **ライセンスの論点は残る**（上の節）。形式を合わせても、I.11・V.3・V.4 の問題は変わらない。アップロードは、利用者がライセンスの扱いを決めてから。
