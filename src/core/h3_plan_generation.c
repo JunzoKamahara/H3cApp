@@ -291,10 +291,24 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
             tokenizer, prompt, visions, vision_count, &text_tokens,
             detail, sizeof(detail));
     } else {
+        /* A Qwen3.5 text encoder (H3_TEXT_PROJECTION) cuts the prompt with
+         * its own tokenizer, another vocabulary than H3's. */
+        const char *projection = h3_option("H3_TEXT_PROJECTION");
+        const char *encoder = h3_option("H3_TEXT_PROJECTION_ENCODER");
+        h3_tokenizer *own = NULL;
+        if (projection && projection[0] && encoder && encoder[0] &&
+            h3_qwen35_is_model(encoder)) {
+            char *own_path = h3_path(encoder, "tokenizer.json");
+            own = own_path ? h3_tokenizer_load(own_path, detail,
+                                               sizeof(detail)) : NULL;
+            free(own_path);
+        }
         uint32_t *ids = NULL;
-        counted = h3_tokenizer_encode(tokenizer, prompt, 1, &ids, &text_tokens,
-                                      detail, sizeof(detail));
+        counted = h3_tokenizer_encode(own ? own : tokenizer, prompt, !own,
+                                      &ids, &text_tokens, detail,
+                                      sizeof(detail));
         h3_tokenizer_ids_free(ids);
+        h3_tokenizer_free(own);
     }
     if (!counted || text_tokens > INT_MAX) {
         snprintf(message, message_size, "%s",
