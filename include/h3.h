@@ -329,7 +329,8 @@ typedef struct {
     /* A light text encoder in place of H3's own. A Qwen3.5 also reads
      * pictures (first and last frames, image references) with
      * its own vision tower; the others take text only, and none takes
-     * reference videos or audio, RefMods, given audio or a continuation:
+     * reference videos or audio, given audio or a continuation (a
+     * Qwen3.5 takes RefMods, which no text encoder is shown):
      * text_projection is a key or projection file (ClipProj, fit.py's
      * matrices, Plato's Key, the H3 projection of Qwen3.5), and
      * text_encoder_directory the model it reads - a small Qwen3-VL or a

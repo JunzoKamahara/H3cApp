@@ -197,9 +197,9 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
                         referenceMode: Bool, continuation: Bool, forcedAudio: Bool) -> String? {
         if self == .standard { return nil }
         if takesPictures {
-            let otherReference = references.contains { $0 != .image }
+            let otherReference = references.contains { $0 != .image && $0 != .refmod }
             guard otherReference || continuation || forcedAudio else { return nil }
-            return String(localized: "選んだテキストエンコーダは、文章と画像（最初・最後の画像、参照画像）だけを読みます（参照の動画・音声・RefMod、続きの生成、音声の指定は使えません）。テキストエンコーダを「標準」に戻すか、それらを外してください。")
+            return String(localized: "選んだテキストエンコーダは、文章と画像（最初・最後の画像、参照画像）だけを読みます（参照の動画・音声、続きの生成、音声の指定は使えません。RefModは使えます）。テキストエンコーダを「標準」に戻すか、それらを外してください。")
         }
         guard firstFrame || lastFrame || referenceMode || continuation || forcedAudio else { return nil }
         return String(localized: "選んだテキストエンコーダは、文章からの動画だけに使えます（最初・最後の画像、参照、続きの生成、音声の指定は使えません）。テキストエンコーダを「標準」に戻すか、画像や音声を外してください。")

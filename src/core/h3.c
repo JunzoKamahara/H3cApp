@@ -650,9 +650,10 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         for (size_t index = 0; !problem && text_projection_qwen35 &&
                                ref2va && index < params->reference_count;
              index++)
-            if (params->references[index].kind != H3_REFERENCE_IMAGE)
-                problem = "takes image references only: no reference video, "
-                          "audio or RefMod";
+            if (params->references[index].kind != H3_REFERENCE_IMAGE &&
+                params->references[index].kind != H3_REFERENCE_REFMOD)
+                problem = "takes image references and RefMods only: no "
+                          "reference video or audio";
         if (problem) {
             h3_set_error(ctx, "the light text encoder %s", problem);
             goto cleanup;
