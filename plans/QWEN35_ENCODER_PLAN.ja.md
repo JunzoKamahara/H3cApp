@@ -1120,3 +1120,14 @@ MiniMax H3 Community License（`MiniMaxAI/MiniMax-H3` の `LICENSE`、revision `
 - したがって、行列が合わせた先は Apache-2.0 の Qwen3-VL-32B-Instruct の 50 層目の出力で、元は Apache-2.0 の Qwen3-VL-2B・4B。H3 の動画モデル（DiT）の出力は、できた行列を見て聞いて確かめることにだけ使い、行列の値には入っていない。利用者の見方のとおり、Qwen の側（Apache-2.0）に合わせるのが筋と考える。前の節の I.11・V.3 の読みは、32B が MiniMax の手を加えたものだと思っていたための懸念で、取り下げる。
 - 残る細かい点: (1) `<d>`・`</d>` の ID（151669・151670）は MiniMax のトークナイザーの設定から来ている。値ではなく番号の取り決めだけで、行列はその ID を通した 4B の出力で合わせた。(2) 合わせに使ったプロンプトは MiniMax H3 の書き方の指針の形式（欄の名前、ショットの区切り、台詞の書き方）に倣ったが、文は自分の語の表から作った（`corpus2.py`）。(3) 法的な判断ではない。
 - 下書きの README は Apache-2.0 に直し、`base_model` に Qwen3-VL-32B-Instruct を足し、H3 のエンコーダが Qwen の配布物と同じであることと、関係の否定を書いた。MiniMax の NOTICE は外した。
+
+#### 公開した（2026-11-28）
+
+利用者の指示: 4B・2B の 2 本と複数の層の行列、アカウント kamahara、リポジトリ名はおすすめ（`Qwen3-VL-PK-MiniMax-H3`）。モデルカードに、H3 のテキストエンコーダと同じ語彙・トークナイザーのモデルで Plato's Key を作ったこと、複数の層を使う実装例、ComfyUI では試していないこと、Mac 専用の H3cApp でだけ試していることを書く。
+
+- **`kamahara/Qwen3-VL-PK-MiniMax-H3`**、revision `7fd37b0104f3f8ed055de9b50946be33554a843a`、公開、Apache-2.0。
+- ファイル: `qwen3-vl/minimax_h3_32b_pk_ridge_qwen3vl_4b.safetensors`（52 MB、SHA-256 `ae622995…`）、`…_qwen3vl_2b.safetensors`（42 MB、`0d2120d3…`）、`…_pk_ridge_4layer_qwen3vl_4b.safetensors`（210 MB、`6d450d2c…`）、`examples/encode_prompt.py`、`SHA256SUMS`、README。アップロード後に、配布ページの LFS の SHA-256 が手元と一致することを確かめた。
+- 複数の層の行列は、Plato's Key v3 の書き方に `donor_layers`（JSON の並び）を足した形。エンジンは読む。
+- `examples/encode_prompt.py`（transformers。H3 のタグを Qwen3-VL のトークナイザーに H3 の順で足す）は、エンジンと同じトークン ID、行のコサイン中央値 0.99996 を出すことを確かめた（1 層・4 層の 4B、tstation）。
+- ComfyUI での確認は、利用者が別の CUDA の機械で行う。
+- H3cApp の取得（Q3）は、この revision と SHA-256 で固定する。
