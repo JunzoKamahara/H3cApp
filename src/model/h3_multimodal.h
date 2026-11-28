@@ -22,6 +22,19 @@ int h3_multimodal_encode_fl2va_bf16(
                         h3_text_embedding *output,
                         char *error, size_t error_size);
 
+/* The same through a small Qwen3-VL and a projection (a light text
+ * encoder): `images` from that model's own vision tower. */
+int h3_multimodal_encode_fl2va_projected_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size);
+
 /* The length of the sequence h3_multimodal_encode_fl2va_bf16 would encode
  * (prompt, labels and image tokens), without running anything: `images`
  * need only their tokens and grid set. */
@@ -85,6 +98,20 @@ typedef struct {
 int h3_multimodal_encode_ref2va_bf16(
                         const h3_tokenizer *tokenizer,
                         const char *weight_directory,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_reference_presentation *references,
+                        size_t reference_count,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size);
+
+/* The same through a small Qwen3-VL and a projection (a light text
+ * encoder): the references' vision outputs from that model's own tower. */
+int h3_multimodal_encode_ref2va_projected_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *projection_path,
                         const char *shader_source_path,
                         const char *prompt,
                         const h3_reference_presentation *references,

@@ -705,6 +705,7 @@ extension GenerationViewModel {
                 "last_frame": lastFramePath as Any? ?? NSNull(),
                 "references": referenceImages.map(\.path),
                 "image": ["prompt": imagePrompt, "size": imageSizeProfile.rawValue,
+                          "text_encoder": imageTextEncoder.rawValue,
                           "width": Int(imageSizeProfile.dimensions.width),
                           "height": Int(imageSizeProfile.dimensions.height), "count": imageCount,
                           // The pictures of an edit, in the prompt's order,
@@ -823,7 +824,7 @@ extension GenerationViewModel {
     /// order. Without it the image is made from the prompt alone.
     private func handleImageGenerateRequest(_ json: [String: Any]) -> HTTPResponse {
         let known: Set<String> = ["kind", "prompt", "image_size", "seed", "count", "references",
-                                  "reference_short_edge", "reference_latents"]
+                                  "reference_short_edge", "reference_latents", "text_encoder"]
         let extra = Set(json.keys).subtracting(known)
         guard extra.isEmpty else {
             return .error(400, "an image request takes \(known.sorted().joined(separator: ", ")); not \(extra.sorted().joined(separator: ", "))")
@@ -886,6 +887,13 @@ extension GenerationViewModel {
             }
             shortEdge = parsed
         }
+        var textEncoderChoice = TextEncoderChoice.standard
+        if let value = json["text_encoder"] {
+            guard let text = value as? String, let choice = TextEncoderChoice(rawValue: text) else {
+                return .error(400, "\"text_encoder\" must be one of \(TextEncoderChoice.allCases.map(\.rawValue).joined(separator: ", "))")
+            }
+            textEncoderChoice = choice
+        }
         var referenceLatents: Bool?
         if let value = json["reference_latents"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
@@ -907,6 +915,7 @@ extension GenerationViewModel {
         imageSeedFixed = seed != nil
         if let seed { imageSeedText = String(seed) }
         imageCount = count
+        imageTextEncoder = textEncoderChoice
         guard canGenerateImage else {
             return .error(409, imageValidationMessage ?? "a generation is already running")
         }

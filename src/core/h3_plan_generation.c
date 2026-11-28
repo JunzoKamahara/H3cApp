@@ -311,7 +311,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                     NULL, visions[index].grid_h * 16,
                     visions[index].grid_w * 16};
             counted = h3_qwen35_row_count(own, prompt, pictures, vision_count,
-                                          &text_tokens, detail,
+                                          NULL, &text_tokens, detail,
                                           sizeof(detail));
         }
         free(pictures);

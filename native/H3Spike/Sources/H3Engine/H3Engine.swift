@@ -321,7 +321,7 @@ public struct H3GenerationParams: Sendable {
     public var latentPreviewEvery: Int32 = 0
     // h3_params.text_projection / text_encoder_directory / text_encoder_lora
     // / text_encoder_lora_strength: a light text encoder in place of H3's
-    // own (Qwen3-VL-32B), text to video only - a key or projection file,
+    // own (Qwen3-VL-32B) - a key or projection file,
     // the model folder it reads (a small Qwen3-VL or a Qwen3.5), and for a
     // Qwen3.5 its LoRA. nil: H3's own text encoder.
     public var textProjection: String?
@@ -354,7 +354,7 @@ public func h3AlignedFrameCount(seconds: Double) -> Int32 {
 }
 
 /* Calls `body` with a C string for `string`, or nil if `string` is nil. */
-private func withOptionalCString<R>(_ string: String?, _ body: (UnsafePointer<CChar>?) -> R) -> R {
+func withOptionalCString<R>(_ string: String?, _ body: (UnsafePointer<CChar>?) -> R) -> R {
     if let string {
         return string.withCString(body)
     }

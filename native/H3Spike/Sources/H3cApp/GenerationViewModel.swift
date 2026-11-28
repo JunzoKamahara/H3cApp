@@ -766,6 +766,9 @@ final class GenerationViewModel: ObservableObject {
     @Published var imageSeedText: String = ""
     /// 枚数: images per press of generate.
     @Published var imageCount: Int = 1
+    /// The image side's text encoder (MiniMax H3 Image only): the shared
+    /// Qwen3-VL-32B, or a light one as the video side offers.
+    @Published var imageTextEncoder = TextEncoderChoice.standard
     @Published var projectImages: [ProjectImage] = []
     /// The project image in the preview (instead of a video).
     @Published var displayedImage: ProjectImage?

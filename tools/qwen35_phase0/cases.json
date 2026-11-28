@@ -242,6 +242,30 @@
    "group": "fresh english",
    "seed": 34,
    "prompt": "Inside a dim observatory, an astronomer turns the brass focus wheel of a huge telescope, then leans back as pale starlight spills across her face. The dome motor hums low."
+  },
+  {
+   "id": "tstation2",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops and shifts the heavy box in her arms. Her younger brother catches up beside her, and the teenage boy with a clear, slightly eager voice (S1) says: <d>[Japanese] 荷物、重かったら半分持つよ</d> She laughs and lets him take one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141,
+   "note": "the same as tstation with the speaker fixed: the brother, who carries nothing, offers to take half"
+  },
+  {
+   "id": "tstationk2",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops and shifts the heavy box in her arms. Her younger brother catches up beside her, and the teenage boy with a clear, slightly eager voice (S1) says: <d>[Japanese] にもつ、おもかったらはんぶんもつよ</d> She laughs and lets him take one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141,
+   "note": "the same as tstationk with the speaker fixed: the brother, who carries nothing, offers to take half"
+  },
+  {
+   "id": "tenl2",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops and shifts the heavy box in her arms. Her younger brother catches up beside her, and the teenage boy with a clear, slightly eager voice (S1) says: <d>[English] If it's too heavy, I'll take half.</d> She laughs and lets him take one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141,
+   "note": "the same as tenl with the speaker fixed: the brother, who carries nothing, offers to take half"
   }
  ],
  "few_step": {
@@ -253,6 +277,10 @@
   "hyperflow_6": {
    "model": "~/Library/Application Support/H3cApp/Imported/HyperFlow H3 Flash INT8 ConvRot",
    "steps": 6
+  },
+  "pi_h3_2": {
+   "lora": "~/H3cApp-models/pi-h3/weights/pi_h3_2step_dwd_adapter_int8_convrot.safetensors",
+   "steps": 2
   }
  }
 }

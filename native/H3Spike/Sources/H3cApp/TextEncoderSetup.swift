@@ -181,6 +181,21 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
         params.textEncoderLoRAStrength = 1
     }
 
+    /// The same for an image (MiniMax H3 Image).
+    func apply(to params: inout H3ImageParams) {
+        guard let encoderComponentID, let projection else {
+            params.textProjection = nil
+            params.textEncoderDirectory = nil
+            params.textEncoderLoRA = nil
+            params.textEncoderLoRAStrength = 1
+            return
+        }
+        params.textProjection = TextEncoderComponent.named(projection.component).path(projection.file)
+        params.textEncoderDirectory = TextEncoderComponent.named(encoderComponentID).directory
+        params.textEncoderLoRA = lora.map { TextEncoderComponent.named($0.component).path($0.file) }
+        params.textEncoderLoRAStrength = 1
+    }
+
     /// The other choices that read this component's files.
     func sharing(_ component: TextEncoderComponent) -> [TextEncoderChoice] {
         Self.allCases.filter { $0 != self && $0.components.contains(component) }

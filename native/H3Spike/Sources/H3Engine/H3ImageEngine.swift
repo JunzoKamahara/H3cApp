@@ -41,6 +41,14 @@ public struct H3ImageParams: Sendable {
     /// the noise level `initStrength` instead of making one from noise.
     public var initImagePath: String?
     public var initStrength: Float
+    /// A light text encoder in place of the shared Qwen3-VL-32B (MiniMax H3
+    /// Image only), as H3GenerationParams has it: the key or projection
+    /// file, the model folder it reads, and for a Qwen3.5 its LoRA. nil:
+    /// the 32B. Reference images need a Qwen3.5.
+    public var textProjection: String?
+    public var textEncoderDirectory: String?
+    public var textEncoderLoRA: String?
+    public var textEncoderLoRAStrength: Float = 1
 
     public init(prompt: String, width: Int32, height: Int32, seed: UInt64,
                 references: [H3ImageReference] = [], referenceMaxShortEdge: Int32 = 0,
@@ -159,6 +167,9 @@ public final class H3ImageEngine: @unchecked Sendable {
     public let canEdit: Bool
     /// As many references as this model's edits take (16, P-H3-Image 8).
     public let referenceLimit: Int
+    /// Whether there is a text encoder to read (false: a MiniMax H3 Image
+    /// used with a light text encoder only).
+    public let hasTextEncoder: Bool
 
     /// Checks the folder (transformer/, vae/, text_encoder/, tokenizer/ and
     /// that the transformer is a still-image checkpoint); loads nothing yet.
@@ -181,6 +192,7 @@ public final class H3ImageEngine: @unchecked Sendable {
         steps = Int(info.steps)
         canEdit = info.can_edit != 0
         referenceLimit = info.max_references > 0 ? Int(info.max_references) : Self.maxReferences
+        hasTextEncoder = info.has_text_encoder != 0
     }
 
     deinit {
@@ -207,6 +219,22 @@ public final class H3ImageEngine: @unchecked Sendable {
         }
     }
 
+    /* The light text encoder's paths, alive for the call. */
+    private static func withTextEncoder<R>(_ params: H3ImageParams, _ cParams: inout h3_image_params,
+                                           _ body: (inout h3_image_params) -> R) -> R {
+        withOptionalCString(params.textProjection) { projection in
+            withOptionalCString(params.textEncoderDirectory) { directory in
+                withOptionalCString(params.textEncoderLoRA) { lora in
+                    cParams.text_projection = projection
+                    cParams.text_projection_encoder = directory
+                    cParams.text_projection_lora = lora
+                    cParams.text_projection_lora_strength = params.textEncoderLoRAStrength
+                    return body(&cParams)
+                }
+            }
+        }
+    }
+
     /// What generating `params` will take (h3_image_plan): the tokens of the
     /// text encoder and the DiT, and each stage's memory on this Mac. Reads
     /// the references' sizes and loads the tokenizer (a fraction of a
@@ -227,7 +255,7 @@ public final class H3ImageEngine: @unchecked Sendable {
             return Self.withReferences(params) { references, count in
                 cParams.references = references
                 cParams.reference_count = count
-                return h3_image_plan(ctx, &cParams, &plan)
+                return Self.withTextEncoder(params, &cParams) { h3_image_plan(ctx, &$0, &plan) }
             }
         }
         return planned != 0 ? H3GenerationPlan(plan) : nil
@@ -288,7 +316,9 @@ public final class H3ImageEngine: @unchecked Sendable {
                         return Self.withReferences(params) { references, count -> Bool in
                             cParams.references = references
                             cParams.reference_count = count
-                            return h3_image_generate(ctx, &cParams, &result, &error, error.count) != 0
+                            return Self.withTextEncoder(params, &cParams) {
+                                h3_image_generate(ctx, &$0, &result, &error, error.count) != 0
+                            }
                         }
                     }
                     if ok {

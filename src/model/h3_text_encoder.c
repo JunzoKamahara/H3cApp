@@ -824,8 +824,7 @@ static int text_encode_bf16_impl(
                         char *error, size_t error_size) {
     if (output) memset(output, 0, sizeof(*output));
     if (!weight_directory || !shader_source_path || !token_ids || !token_count ||
-        !output || token_count > UINT32_MAX || layer_count < 1 ||
-        (projection && span_count)) {
+        !output || token_count > UINT32_MAX || layer_count < 1) {
         fail(error, error_size, "invalid Qwen text encoder arguments");
         return 0;
     }
@@ -1287,14 +1286,17 @@ int h3_text_encode_bf16(const char *weight_directory,
         output, error, error_size);
 }
 
-int h3_text_encode_projected_bf16(const char *weight_directory,
-                                  const char *projection_path,
-                                  const char *shader_source_path,
-                                  const uint32_t *token_ids, size_t token_count,
-                                  h3_text_progress progress,
-                                  void *progress_opaque,
-                                  h3_text_embedding *output,
-                                  char *error, size_t error_size) {
+/* The projected rows, with or without pictures (spans, positions and
+ * tags as h3_text_encode_multimodal_bf16 takes them, or NULL and 0). */
+static int projected_impl(const char *weight_directory,
+                          const char *projection_path,
+                          const char *shader_source_path,
+                          const uint32_t *token_ids, size_t token_count,
+                          const h3_text_vision_span *spans, size_t span_count,
+                          const uint32_t *position_ids, const uint8_t *tags,
+                          h3_text_progress progress, void *progress_opaque,
+                          h3_text_embedding *output,
+                          char *error, size_t error_size) {
     h3_text_projection projection;
     if (output) memset(output, 0, sizeof(*output));
     if (!h3_text_projection_load(projection_path, &projection, error,
@@ -1340,11 +1342,46 @@ int h3_text_encode_projected_bf16(const char *weight_directory,
     }
     int ok = text_encode_bf16_impl(
         weight_directory, shader_source_path, fed ? fed : token_ids,
-        token_count, NULL, 0, NULL, NULL, TEXT_MAX_LAYERS, &projection,
-        progress, progress_opaque, output, error, error_size);
+        token_count, spans, span_count, position_ids, tags, TEXT_MAX_LAYERS,
+        &projection, progress, progress_opaque, output, error, error_size);
     free(fed);
     h3_text_projection_free(&projection);
     return ok;
+}
+
+int h3_text_encode_projected_bf16(const char *weight_directory,
+                                  const char *projection_path,
+                                  const char *shader_source_path,
+                                  const uint32_t *token_ids, size_t token_count,
+                                  h3_text_progress progress,
+                                  void *progress_opaque,
+                                  h3_text_embedding *output,
+                                  char *error, size_t error_size) {
+    return projected_impl(weight_directory, projection_path,
+                          shader_source_path, token_ids, token_count, NULL, 0,
+                          NULL, NULL, progress, progress_opaque, output,
+                          error, error_size);
+}
+
+int h3_text_encode_multimodal_projected_bf16(
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const uint32_t *token_ids, size_t token_count,
+                        const h3_text_vision_span *spans, size_t span_count,
+                        const uint32_t *position_ids, const uint8_t *tags,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    if (!spans || !span_count || !position_ids || !tags) {
+        if (output) memset(output, 0, sizeof(*output));
+        fail(error, error_size, "multimodal Qwen presentation is incomplete");
+        return 0;
+    }
+    return projected_impl(weight_directory, projection_path,
+                          shader_source_path, token_ids, token_count, spans,
+                          span_count, position_ids, tags, progress,
+                          progress_opaque, output, error, error_size);
 }
 
 int h3_text_encode_multimodal_bf16(

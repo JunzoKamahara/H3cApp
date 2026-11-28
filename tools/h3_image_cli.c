@@ -14,7 +14,9 @@
  * (default 2048); plan prints what the generation would take
  * (h3_image_plan) and generates nothing. init=<image> redraws that picture
  * (image to image, read at WxH) from the noise level strength= (default
- * 0.6). Writes an 8-bit PPM and, next to
+ * 0.6). projection=<file> encoder=<folder> [lora=<file>] use a light text
+ * encoder in place of the 32B (h3_image_params.text_projection). Writes an
+ * 8-bit PPM and, next to
  * it, <out>.latent.f32:
  * the normalized latent [24, H/16, W/16] as raw little-endian F32. */
 #include "h3_image.h"
@@ -61,6 +63,7 @@ int main(int argc, char **argv) {
     int reference_count = 0, short_edge = 0, plan_only = 0;
     const char *init_path = NULL;
     float init_strength = 0.6f;
+    const char *projection = NULL, *encoder = NULL, *lora = NULL;
     for (int index = 7; index < argc; index++) {
         if (!strcmp(argv[index], "plan")) {
             plan_only = 1;
@@ -78,6 +81,12 @@ int main(int argc, char **argv) {
             init_path = argv[index] + 5;
         } else if (!strncmp(argv[index], "strength=", 9)) {
             init_strength = (float)atof(argv[index] + 9);
+        } else if (!strncmp(argv[index], "projection=", 11)) {
+            projection = argv[index] + 11;
+        } else if (!strncmp(argv[index], "encoder=", 8)) {
+            encoder = argv[index] + 8;
+        } else if (!strncmp(argv[index], "lora=", 5)) {
+            lora = argv[index] + 5;
         } else if (reference_count == H3_IMAGE_MAX_REFERENCES) {
             fprintf(stderr, "at most %d references\n", H3_IMAGE_MAX_REFERENCES);
             return 2;
@@ -91,7 +100,10 @@ int main(int argc, char **argv) {
                               .reference_count = reference_count,
                               .reference_max_short_edge = short_edge,
                               .init_image_path = init_path,
-                              .init_strength = init_strength};
+                              .init_strength = init_strength,
+                              .text_projection = projection,
+                              .text_projection_encoder = encoder,
+                              .text_projection_lora = lora};
     if (plan_only) {
         h3_plan plan;
         int planned = h3_image_plan(ctx, &params, &plan);

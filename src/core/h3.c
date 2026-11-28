@@ -633,22 +633,13 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                       "fitted on (H3_TEXT_PROJECTION_ENCODER)";
         else if (text_projection_lora && !text_projection_qwen35)
             problem = "takes a LoRA only on a Qwen3.5 encoder";
-        else if (!text_projection_qwen35 &&
-                 (ref2va || params->first_frame || params->last_frame ||
-                  params->first_frame_latent || params->last_frame_latent ||
-                  params->reference_count || params->forced_audio_path ||
-                  params->continue_latent_path || params->initial_latent_path))
-            problem = "supports text-to-video only: no first or last frame, "
-                      "no references, no given audio and no earlier clip or "
-                      "latent to start from";
-        else if (text_projection_qwen35 &&
-                 (params->forced_audio_path || params->continue_latent_path ||
-                  params->initial_latent_path))
+        else if (params->forced_audio_path || params->continue_latent_path ||
+                 params->initial_latent_path)
             problem = "takes pictures (a first or last frame, image "
                       "references) but no given audio and no earlier clip or "
                       "latent to start from";
-        for (size_t index = 0; !problem && text_projection_qwen35 &&
-                               ref2va && index < params->reference_count;
+        for (size_t index = 0; !problem && ref2va &&
+                               index < params->reference_count;
              index++)
             if (params->references[index].kind != H3_REFERENCE_IMAGE &&
                 params->references[index].kind != H3_REFERENCE_REFMOD)
@@ -1284,8 +1275,11 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                     vision_cursor++;
                     continue;
                 }
+                /* A small Qwen3-VL behind a projection reads the picture
+                 * with its own vision tower. */
                 if (!text_rows_file && !h3_pooled_vision_encode(
-                        text_path, condition_pixels[image],
+                        text_projection ? text_projection_encoder : text_path,
+                        condition_pixels[image],
                         1, condition_heights[image], condition_widths[image],
                         h3_vision_progress_bridge, &progress,
                         &vision_outputs[vision_cursor], detail, sizeof(detail))) {
@@ -1362,8 +1356,19 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             text_projection_qwen35 ? h3_qwen35_encode_pictures_bf16(
                 text_projection_encoder, text_projection, text_projection_lora,
                 text_projection_lora_strength, "h3_shaders.metal", prompt,
-                qwen35_pictures, qwen35_picture_count,
+                qwen35_pictures, qwen35_picture_count, NULL,
                 h3_text_progress_bridge, &progress, &text, NULL, NULL,
+                detail, sizeof(detail)) :
+            text_projection && ref2va ?
+            h3_multimodal_encode_ref2va_projected_bf16(
+                tokenizer, text_projection_encoder, text_projection,
+                "h3_shaders.metal", prompt, presentations,
+                params->reference_count, h3_text_progress_bridge, &progress,
+                &text, detail, sizeof(detail)) :
+            text_projection ? h3_multimodal_encode_fl2va_projected_bf16(
+                tokenizer, text_projection_encoder, text_projection,
+                "h3_shaders.metal", prompt, vision_outputs, visual_count,
+                h3_text_progress_bridge, &progress, &text,
                 detail, sizeof(detail)) :
             ref2va ? h3_multimodal_encode_ref2va_bf16(
                 tokenizer, text_path, "h3_shaders.metal", prompt,

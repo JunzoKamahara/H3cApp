@@ -97,6 +97,17 @@ typedef struct {
      * image, or an edit. Not with references. */
     const char *init_image_path;
     float init_strength;
+    /* A light text encoder in place of the shared Qwen3-VL-32B (MiniMax H3
+     * Image only, not P-H3-Image), as h3_params has it: text_projection a
+     * key or projection file, text_projection_encoder the model it reads
+     * (a small Qwen3-VL or a Qwen3.5), text_projection_lora an optional
+     * LoRA for a Qwen3.5 at text_projection_lora_strength (0 means 1).
+     * Reference images need a Qwen3.5 (its own vision tower). NULL: the
+     * 32B. */
+    const char *text_projection;
+    const char *text_projection_encoder;
+    const char *text_projection_lora;
+    float text_projection_lora_strength;
 } h3_image_params;
 
 typedef struct {
@@ -157,7 +168,9 @@ h3_image_ctx *h3_image_load_dir(const char *model_directory,
 /* The same, with the text encoder read from text_encoder_directory (a
  * video model's FL2VA/text_encoder, which MiniMax H3 Image shares) and not
  * from the folder's own text_encoder/, which then need not be there. NULL:
- * the folder's own, as h3_image_load_dir. */
+ * the folder's own, as h3_image_load_dir. A MiniMax H3 Image folder with
+ * no text encoder at all loads too: it is then used with a light text
+ * encoder only (h3_image_params.text_projection). */
 h3_image_ctx *h3_image_load_parts(const char *model_directory,
                                   const char *text_encoder_directory,
                                   const char *shader_source_path,
@@ -181,6 +194,9 @@ typedef struct {
     int steps;
     int can_edit;          /* takes reference images */
     int max_references;
+    /* 0: no text encoder to read (MiniMax H3 Image with a light text
+     * encoder only, h3_image_params.text_projection). */
+    int has_text_encoder;
 } h3_image_info;
 
 #define H3_IMAGE_PH3_MAX_REFERENCES 8

@@ -259,6 +259,9 @@ struct ImageDraft: Codable, Equatable {
     /// in order - paths, relative when inside the project (as the video
     /// draft's inputs). Absent: an image from the prompt alone.
     var references: [String]? = nil
+    /// The text encoder (TextEncoderChoice's raw value); absent: the
+    /// standard one (Qwen3-VL-32B, shared from a video model).
+    var textEncoder: String? = nil
 
     /// The image side as a new window has it.
     static let blank = ImageDraft(prompt: "", model: nil, size: ImageSizeProfile.default.rawValue,

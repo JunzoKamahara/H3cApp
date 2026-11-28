@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &start);
     if (!h3_qwen35_encode_pictures_bf16(argv[1], argv[2], lora, strength,
                                         shaders, prompt, pictures,
-                                        picture_count, progress, NULL,
+                                        picture_count, NULL, progress, NULL,
                                         &text, &ids, &count, error,
                                         sizeof(error))) {
         fprintf(stderr, "text encoder: %s\n", error);

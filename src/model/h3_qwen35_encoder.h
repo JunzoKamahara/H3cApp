@@ -47,7 +47,8 @@ typedef struct {
 } h3_qwen35_picture;
 
 /* The same with pictures (plan Q2), presented as the H3 projection of
- * Qwen3.5 was trained: for each picture "<Picture n>: ", then
+ * Qwen3.5 was trained: for each picture its label (label, a format with
+ * one %zu for n; NULL is "<Picture %zu>: ", H3's video models'), then
  * <|vision_start|>, the picture's rows from Qwen3.5's vision tower (the
  * LoRA added to it too) and <|vision_end|>; then the prompt. Positions are
  * Qwen3.5's multimodal ones (a picture's rows on its grid). The output's
@@ -61,6 +62,7 @@ int h3_qwen35_encode_pictures_bf16(const char *weight_directory,
                                    const char *prompt,
                                    const h3_qwen35_picture *pictures,
                                    size_t picture_count,
+                                   const char *label,
                                    h3_text_progress progress,
                                    void *progress_opaque,
                                    h3_text_embedding *output,
@@ -72,7 +74,8 @@ int h3_qwen35_encode_pictures_bf16(const char *weight_directory,
  * the Qwen3.5 tokenizer given (the model folder's tokenizer.json). */
 int h3_qwen35_row_count(const h3_tokenizer *tokenizer, const char *prompt,
                         const h3_qwen35_picture *pictures,
-                        size_t picture_count, size_t *rows,
+                        size_t picture_count, const char *label,
+                        size_t *rows,
                         char *error, size_t error_size);
 
 #endif

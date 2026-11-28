@@ -761,6 +761,21 @@ struct CreationFormView: View {
                 .pickerStyle(.inline)
                 Divider()
             }
+            // The text encoder MiniMax H3 Image reads: the shared 32B or a
+            // light one (P-H3-Image has its own).
+            Picker("テキストエンコーダ", selection: $viewModel.imageTextEncoder) {
+                ForEach(TextEncoderChoice.allCases) { choice in
+                    Text(choice.isReady ? choice.label : String(localized: "\(choice.label)（未準備）")).tag(choice)
+                }
+            }
+            .pickerStyle(.inline)
+            if viewModel.imageTextEncoder != .standard {
+                Button(viewModel.imageTextEncoder.isReady ? String(localized: "テキストエンコーダの管理…")
+                                                          : String(localized: "テキストエンコーダの準備…")) {
+                    viewModel.textEncoderSetupShown = viewModel.imageTextEncoder
+                }
+            }
+            Divider()
             Button("画像モデルをダウンロード（MiniMax H3 Image）…") { imageModelSetup = .h3 }
             Button("画像モデルをダウンロード（P-H3-Image）…") { imageModelSetup = .ph3 }
             Button("画像モデルをダウンロード（P-H3-Image、動画モデルを使う）…") { imageModelSetup = .ph3LoRA }

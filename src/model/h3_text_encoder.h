@@ -43,7 +43,8 @@ int h3_text_encode_bf16(const char *weight_directory,
 /* The same text rows from a small Qwen3-VL and a ClipProj projection
  * (h3_text_projection.h) instead of H3's own text encoder: the layers of
  * `weight_directory` up to the hidden state the projection reads, then the
- * projection. Text only; a token ID of H3's own tags is refused. */
+ * projection. A token ID of H3's own tags is refused unless the projection
+ * was fitted with them. */
 int h3_text_encode_projected_bf16(const char *weight_directory,
                                   const char *projection_path,
                                   const char *shader_source_path,
@@ -59,6 +60,20 @@ int h3_text_encode_projected_bf16(const char *weight_directory,
  * [3,tokens], and tags carries the DiT modality tag for every text row. */
 int h3_text_encode_multimodal_bf16(
                         const char *weight_directory,
+                        const char *shader_source_path,
+                        const uint32_t *token_ids, size_t token_count,
+                        const h3_text_vision_span *spans, size_t span_count,
+                        const uint32_t *position_ids, const uint8_t *tags,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size);
+
+/* The same presentation through a small Qwen3-VL and a projection (as
+ * h3_text_encode_projected_bf16): the small model's own vision tower gave
+ * the spans; every row, a picture's too, goes through the projection. */
+int h3_text_encode_multimodal_projected_bf16(
+                        const char *weight_directory,
+                        const char *projection_path,
                         const char *shader_source_path,
                         const uint32_t *token_ids, size_t token_count,
                         const h3_text_vision_span *spans, size_t span_count,

@@ -955,7 +955,7 @@ int h3_qwen35_encode_projected_bf16(const char *weight_directory,
                                     char *error, size_t error_size) {
     return h3_qwen35_encode_pictures_bf16(
         weight_directory, projection_path, lora_path, lora_strength,
-        shader_source_path, prompt, NULL, 0, progress, progress_opaque,
+        shader_source_path, prompt, NULL, 0, NULL, progress, progress_opaque,
         output, token_ids, token_count, error, error_size);
 }
 
@@ -991,8 +991,8 @@ static int vision_lora_hook(void *opaque, const char *module,
 
 int h3_qwen35_row_count(const h3_tokenizer *tokenizer, const char *prompt,
                         const h3_qwen35_picture *pictures,
-                        size_t picture_count, size_t *rows,
-                        char *error, size_t error_size) {
+                        size_t picture_count, const char *label,
+                        size_t *rows, char *error, size_t error_size) {
     if (rows) *rows = 0;
     if (!tokenizer || !prompt || !rows || (picture_count && !pictures)) {
         fail(error, error_size, "invalid Qwen3.5 row count arguments");
@@ -1005,10 +1005,11 @@ int h3_qwen35_row_count(const h3_tokenizer *tokenizer, const char *prompt,
         return 0;
     h3_tokenizer_ids_free(ids);
     for (size_t index = 0; index < picture_count; index++) {
-        char label[32];
+        char text[64];
         size_t label_count = 0;
-        snprintf(label, sizeof(label), "<Picture %zu>: ", index + 1);
-        if (!h3_tokenizer_encode(tokenizer, label, 0, &ids, &label_count,
+        snprintf(text, sizeof(text), label ? label : "<Picture %zu>: ",
+                 index + 1);
+        if (!h3_tokenizer_encode(tokenizer, text, 0, &ids, &label_count,
                                  error, error_size))
             return 0;
         h3_tokenizer_ids_free(ids);
@@ -1027,6 +1028,7 @@ int h3_qwen35_encode_pictures_bf16(const char *weight_directory,
                                    const char *prompt,
                                    const h3_qwen35_picture *pictures,
                                    size_t picture_count,
+                                   const char *label,
                                    h3_text_progress progress,
                                    void *progress_opaque,
                                    h3_text_embedding *output,
@@ -1116,9 +1118,10 @@ int h3_qwen35_encode_pictures_bf16(const char *weight_directory,
         size_t label_counts[64] = {0};
         int built = 1;
         for (size_t index = 0; built && index < picture_count; index++) {
-            char label[32];
-            snprintf(label, sizeof(label), "<Picture %zu>: ", index + 1);
-            built = h3_tokenizer_encode(tokenizer, label, 0, &labels[index],
+            char text[64];
+            snprintf(text, sizeof(text), label ? label : "<Picture %zu>: ",
+                     index + 1);
+            built = h3_tokenizer_encode(tokenizer, text, 0, &labels[index],
                                         &label_counts[index], error,
                                         error_size);
             size_t rows = (size_t)(pictures[index].height / 32) *

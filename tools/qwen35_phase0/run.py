@@ -40,12 +40,17 @@ ENGINE = {
                 "H3_TEXT_PROJECTION_LORA": W + "adapter/minimax_h3_qwen3.5_9b_lora_v2.safetensors"},
     "epk9": {"H3_TEXT_PROJECTION": W + "pk/qwen3.5/minimax_h3_32b_pk_ridge_qwen3.5_9b.safetensors",
              "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3.5-9B"},
+    # The published key (kamahara/Qwen3-VL-PK-MiniMax-H3), as the app uses it.
+    "epk4b": {"H3_TEXT_PROJECTION": W + "publish/draft/qwen3-vl/minimax_h3_32b_pk_ridge_qwen3vl_4b.safetensors",
+              "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
+    "epk4b4": {"H3_TEXT_PROJECTION": W + "publish/draft/qwen3-vl/minimax_h3_32b_pk_ridge_4layer_qwen3vl_4b.safetensors",
+               "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
     "evl4b28": {"H3_TEXT_PROJECTION": W + "m4/round2/keys/vl4b_L28.safetensors",
                 "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
 }
 MODEL = os.environ.get("Q0_MODEL", SUPPORT + "/Imported/MiniMax-H3 GGUF")
 CACHE = os.environ.get("Q0_CACHE", SUPPORT + "/cache/B1596340-9D23-4162-8168-FA732395DFC3")
-CLI = os.path.join(ROOT, "build/bin/h3_generate_cli")
+CLI = os.environ.get("Q0_CLI", os.path.join(ROOT, "build/bin/h3_generate_cli"))
 SPEC = json.load(open(os.path.join(HERE, "cases.json")))
 
 

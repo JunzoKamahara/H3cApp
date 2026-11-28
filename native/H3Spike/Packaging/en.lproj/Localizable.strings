@@ -1365,7 +1365,6 @@
 "配布元の一覧にある「%@」が、記録してある版のもの（大きさ・SHA-256）と一致しません。ダウンロードは始めていません。" = "\"%@\" in the source's listing does not match the recorded revision (size or SHA-256). The download has not started.";
 "「%@」のSHA-256が、記録してある版のものと一致しません。このファイルは削除しました。もう一度ダウンロードしてください。" = "The SHA-256 of \"%@\" does not match the recorded revision. The file has been deleted. Please download it again.";
 "「%@」を取得できませんでした（詳細: %@）" = "Could not fetch \"%@\" (details: %@)";
-"画像モデルは、動画モデルと同じテキストエンコーダを使います。先に動画モデル（MiniMax-H3）を導入してから、もう一度お試しください。" = "The image model uses the same text encoder as a video model. Install a video model (MiniMax-H3) first, then try again.";
 "テキストエンコーダを複製できませんでした（詳細: %@）" = "Could not copy the text encoder (details: %@)";
 "取得した内容のSHA-256が記録と一致しません" = "the SHA-256 of what was fetched does not match the record";
 "画像モデルを削除" = "Delete the Image Model";
@@ -1669,3 +1668,9 @@
 "標準のテキストエンコーダ（Qwen3-VL-32B）を入れない（軽量のテキストエンコーダだけで使う）" = "Leave out the standard text encoder (Qwen3-VL-32B) and use a light one only";
 "選んだテキストエンコーダは、文章と画像（最初・最後の画像、参照画像）だけを読みます（参照の動画・音声、続きの生成、音声の指定は使えません。RefModは使えます）。テキストエンコーダを「標準」に戻すか、それらを外してください。" = "The chosen text encoder reads text and images only (first and last frames, image references): no reference videos or audio, no continuations and no given audio (RefMods work). Set the text encoder back to Standard, or remove them.";
 "実験的な機能です。文章と画像（最初・最後の画像、参照画像）に使えます（参照の動画・音声、続きの生成、つなげて生成、音声の指定は使えません）。同じシードでも、標準とは別の動画になります。" = "An experimental feature. It works with text and images (first and last frames, image references), not with reference videos or audio, continuations, joined clips or given audio. The same seed gives a different video than the standard encoder.";
+"画像モデル「%@」が読むテキストエンコーダ（Qwen3-VL-32B）がありません。軽量のテキストエンコーダを選んでください" = "Image model \"%@\" has no text encoder (Qwen3-VL-32B) to read. Choose a light text encoder.";
+"軽量のテキストエンコーダは MiniMax H3 Image で使えます。P-H3-Image では「標準」を選んでください" = "The light text encoders work with MiniMax H3 Image. With P-H3-Image, choose Standard.";
+"テキストエンコーダ「%@」はまだ準備されていません。画像モデルのメニューの「テキストエンコーダの準備…」から準備してください" = "The text encoder \"%@\" is not set up yet. Set it up with \"Set Up Text Encoder…\" in the image model menu.";
+"テキストエンコーダ「%@」は文章だけを読みます。参照画像を使うときは、Qwen3.5-9B か「標準」を選んでください" = "The text encoder \"%@\" reads text only. For reference images, choose Qwen3.5-9B or Standard.";
+"テキストエンコーダの管理…" = "Manage Text Encoder…";
+"テキストエンコーダの準備…" = "Set Up Text Encoder…";
