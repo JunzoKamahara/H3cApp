@@ -845,7 +845,8 @@ static void test_text_projection(void) {
                                 0, 2.0f};
         write_projection_file(path, &good);
         CHECK(h3_text_projection_load(path, &projection, error, sizeof(error)));
-        CHECK(projection.tap == 24 && projection.input_width == PROJECTION_IN &&
+        CHECK(projection.taps[0] == 24 && projection.tap_count == 1 &&
+              projection.input_width == PROJECTION_IN &&
               projection.output_width == PROJECTION_OUT);
         CHECK(h3_text_projection_apply(&projection, hidden, 2, rows, error,
                                        sizeof(error)));
@@ -872,6 +873,31 @@ static void test_text_projection(void) {
         write_projection_file(path, &file);
         CHECK(!h3_text_projection_load(path, &projection, error, sizeof(error)));
         CHECK(strstr(error, "tap") != NULL && projection.weight == NULL);
+    }
+    /* fit.py's format: the layers as a JSON list, the depth they count
+     * to, how H3's tags were fed. */
+    projection_case ridge = {"\"format\":\"h3capp_text_ridge_v1\","
+                             "\"layers\":\"[24]\",\"depth\":\"36\","
+                             "\"tags\":\"quotes\"", 0, 0, 0, 0, 2.0f};
+    write_projection_file(path, &ridge);
+    CHECK(h3_text_projection_load(path, &projection, error, sizeof(error)));
+    CHECK(projection.tap_count == 1 && projection.taps[0] == 24 &&
+          projection.depth == 36 && projection.tags == H3_TEXT_TAGS_QUOTES &&
+          h3_text_projection_last_tap(&projection) == 24);
+    h3_text_projection_free(&projection);
+    const char *bad_ridges[] = {
+        "\"format\":\"h3capp_text_ridge_v1\",\"layers\":\"[40]\",\"depth\":\"36\"",
+        "\"format\":\"h3capp_text_ridge_v1\",\"layers\":\"[24,24]\",\"depth\":\"36\"",
+        "\"format\":\"h3capp_text_ridge_v1\",\"layers\":\"[24]\"",
+        "\"format\":\"h3capp_text_ridge_v1\",\"layers\":\"24\",\"depth\":\"36\"",
+        "\"format\":\"h3capp_text_ridge_v1\",\"layers\":\"[24]\",\"depth\":\"36\",\"tags\":\"other\"",
+        "\"format\":\"another_v9\",\"tap\":\"24\""};
+    for (size_t index = 0; index < sizeof(bad_ridges) / sizeof(*bad_ridges);
+         index++) {
+        projection_case file = {bad_ridges[index], 0, 0, 0, 0, 2.0f};
+        write_projection_file(path, &file);
+        CHECK(!h3_text_projection_load(path, &projection, error, sizeof(error)));
+        CHECK(projection.weight == NULL);
     }
     projection_case residual = {"\"tap\":\"24\"", 1, 0, 1, 0, 2.0f};
     write_projection_file(path, &residual);

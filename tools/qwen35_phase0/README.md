@@ -115,3 +115,26 @@ Q=~/H3cApp-models/qwen35; T="$HOME/Library/Application Support/H3cApp/Imported/M
 ./run.py gen vl2b d2 d2k
 ```
 
+
+### The engine's own encoders (plan Q1)
+
+`H3_TEXT_PROJECTION` with `H3_TEXT_PROJECTION_ENCODER` now takes either
+method: a small Qwen3-VL with a ClipProj or `fit.py` matrix (one or more
+layers, `<d>` fed as the key says), or Qwen3.5 with the H3 projection and
+`H3_TEXT_PROJECTION_LORA` (BF16 release or an MLX affine conversion).
+
+```sh
+make -j8 h3_generate_cli build/bin/h3_qwen35_embed build/bin/h3_tokenize CCV_DIR=...
+A=$Q/adapter
+(cd ../../build/bin && ./h3_qwen35_embed $Q/Qwen3.5-9B $A/minimax_h3_qwen3.5_9b_projection_v2.safetensors \
+    $A/minimax_h3_qwen3.5_9b_lora_v2.safetensors 1 @$Q/q0/d2/prompt.txt $Q/q1/d2_v2.safetensors)
+$PY -I rows_diff.py $Q/q1/d2_v2.safetensors $Q/q0/d2/rows_v2.safetensors     # engine vs encode.py
+$PY -I tokens_check.py $Q/Qwen3.5-9B ../../build/bin/h3_tokenize $Q/fit/prompts/*.txt
+./run.py gen ev2 tja2          # the engine computes the rows (run.py's ENGINE table)
+./run.py gen evl4b28 tstation
+```
+
+| File | |
+|---|---|
+| `rows_diff.py` | Two files of text rows: per-row cosine and relative difference, the token IDs compared. |
+| `tokens_check.py` | The engine's tokenizer against transformers' on text files. |

@@ -16,6 +16,10 @@ typedef struct {
 @interface H3Tokenizer : NSObject {
 @public
     int16_t byteDecoder[324];
+    /* Qwen3.5's pre-tokenizer: a combining mark (\p{M}) belongs to a run of
+     * letters, and never to one of punctuation. Qwen2's (H3's) has \p{L}
+     * alone there. */
+    int marksJoinLetters;
 }
 @property(nonatomic, strong) NSDictionary<NSString *, NSNumber *> *vocab;
 @property(nonatomic, strong) NSArray *inverseVocab;
@@ -90,6 +94,15 @@ static int h3_space(uint32_t value) {
            (value >= 0x1c && value <= 0x1f);
 }
 
+/* A letter of the pre-tokenizer's letter runs: \p{L}, or [\p{L}\p{M}]. */
+static int h3_word(uint32_t value, int marks) {
+    if (h3_letter(value)) return 1;
+    if (!marks) return 0;
+    int8_t category = u_charType((UChar32)value);
+    return category == U_NON_SPACING_MARK || category == U_ENCLOSING_MARK ||
+           category == U_COMBINING_SPACING_MARK;
+}
+
 static NSString *h3_slice(NSString *text, const H3Codepoint *points,
                           size_t start, size_t stop) {
     NSUInteger location = points[start].location;
@@ -116,7 +129,7 @@ static size_t h3_contraction(const H3Codepoint *points, size_t count,
     return 0;
 }
 
-static NSArray<NSString *> *h3_pretokenize(NSString *input) {
+static NSArray<NSString *> *h3_pretokenize(NSString *input, int marks) {
     NSString *text = input.precomposedStringWithCanonicalMapping;
     size_t count = 0;
     H3Codepoint *points = h3_codepoints(text, &count);
@@ -132,17 +145,17 @@ static NSArray<NSString *> *h3_pretokenize(NSString *input) {
         }
         uint32_t value = points[index].value;
         ptrdiff_t letter_start = (ptrdiff_t)index;
-        if (h3_letter(value)) {
+        if (h3_word(value, marks)) {
             /* Already at the first letter. */
         } else if (value != '\r' && value != '\n' && !h3_number(value) &&
-                   index + 1 < count && h3_letter(points[index + 1].value)) {
+                   index + 1 < count && h3_word(points[index + 1].value, marks)) {
             letter_start++;
         } else {
             letter_start = -1;
         }
         if (letter_start >= 0) {
             size_t stop = (size_t)letter_start;
-            while (stop < count && h3_letter(points[stop].value)) stop++;
+            while (stop < count && h3_word(points[stop].value, marks)) stop++;
             [pieces addObject:h3_slice(text, points, index, stop)];
             index = stop;
             continue;
@@ -155,11 +168,11 @@ static NSArray<NSString *> *h3_pretokenize(NSString *input) {
         size_t punct_start = index +
             (value == ' ' && index + 1 < count &&
              !h3_space(points[index + 1].value) &&
-             !h3_letter(points[index + 1].value) &&
+             !h3_word(points[index + 1].value, marks) &&
              !h3_number(points[index + 1].value));
         size_t stop = punct_start;
         while (stop < count && !h3_space(points[stop].value) &&
-               !h3_letter(points[stop].value) &&
+               !h3_word(points[stop].value, marks) &&
                !h3_number(points[stop].value)) stop++;
         if (stop > punct_start) {
             while (stop < count &&
@@ -257,7 +270,8 @@ static NSArray<NSNumber *> *h3_bpe(H3Tokenizer *tokenizer, NSString *piece,
 static int h3_encode_plain(H3Tokenizer *tokenizer, NSString *text,
                            NSMutableArray<NSNumber *> *output,
                            NSString **failure) {
-    NSArray<NSString *> *pieces = h3_pretokenize(text);
+    NSArray<NSString *> *pieces = h3_pretokenize(text,
+                                                 tokenizer->marksJoinLetters);
     if (!pieces) {
         if (failure) *failure = @"unable to pre-tokenize input";
         return 0;
@@ -367,6 +381,23 @@ h3_tokenizer *h3_tokenizer_load(const char *path, char *error,
             return NULL;
         }
         H3Tokenizer *tokenizer = [[H3Tokenizer alloc] init];
+        /* The pre-tokenizer's letter runs: Qwen3.5 writes [\p{L}\p{M}]+
+         * where Qwen2 writes \p{L}+. */
+        NSDictionary *pre = config[@"pre_tokenizer"];
+        if ([pre isKindOfClass:NSDictionary.class]) {
+            NSArray *steps = [pre[@"pretokenizers"] isKindOfClass:NSArray.class] ?
+                pre[@"pretokenizers"] : @[pre];
+            for (NSDictionary *step in steps) {
+                if (![step isKindOfClass:NSDictionary.class] ||
+                    ![step[@"type"] isEqual:@"Split"]) continue;
+                NSDictionary *pattern = step[@"pattern"];
+                NSString *regex = [pattern isKindOfClass:NSDictionary.class] ?
+                    pattern[@"Regex"] : nil;
+                if ([regex isKindOfClass:NSString.class] &&
+                    [regex containsString:@"[\\p{L}\\p{M}]+"])
+                    tokenizer->marksJoinLetters = 1;
+            }
+        }
         tokenizer.vocab = model[@"vocab"];
         NSUInteger maximum_id = 0;
         for (NSNumber *number in tokenizer.vocab.allValues) {

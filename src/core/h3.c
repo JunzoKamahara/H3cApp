@@ -585,19 +585,44 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             goto cleanup;
         }
     }
-    /* H3_TEXT_PROJECTION (diagnostic): the text rows from a small Qwen3-VL
-     * and a ClipProj projection instead of H3's own text encoder. Only
-     * where the prompt is all the text encoder reads, and never a prompt
-     * with H3's dialogue tags, which that Qwen3-VL never learned. */
+    /* H3_TEXT_PROJECTION (diagnostic): the text rows from a small model
+     * and a projection instead of H3's own text encoder. Only where the
+     * prompt is all the text encoder reads. H3's dialogue tags are refused
+     * by the encoder unless the projection was fitted with them. */
     const char *text_projection = h3_option("H3_TEXT_PROJECTION");
     const char *text_projection_encoder =
         h3_option("H3_TEXT_PROJECTION_ENCODER");
+    const char *text_projection_lora = h3_option("H3_TEXT_PROJECTION_LORA");
+    const char *strength_text = h3_option("H3_TEXT_PROJECTION_LORA_STRENGTH");
     if (text_projection && !text_projection[0]) text_projection = NULL;
+    if (text_projection_lora && !text_projection_lora[0])
+        text_projection_lora = NULL;
+    float text_projection_lora_strength = 1.0f;
+    int text_projection_qwen35 = 0;
+    if (strength_text && strength_text[0]) {
+        char *end = NULL;
+        text_projection_lora_strength = strtof(strength_text, &end);
+        if (!end || *end || !isfinite(text_projection_lora_strength)) {
+            h3_set_error(ctx, "H3_TEXT_PROJECTION_LORA_STRENGTH is not a "
+                         "number: %s", strength_text);
+            goto cleanup;
+        }
+    }
+    if (text_projection_lora && !text_projection) {
+        h3_set_error(ctx, "H3_TEXT_PROJECTION_LORA needs H3_TEXT_PROJECTION");
+        goto cleanup;
+    }
     if (text_projection) {
         const char *problem = NULL;
+        if (text_projection_encoder && text_projection_encoder[0])
+            text_projection_qwen35 =
+                h3_qwen35_is_model(text_projection_encoder);
         if (!text_projection_encoder || !text_projection_encoder[0])
             problem = "needs H3_TEXT_PROJECTION_ENCODER, the folder of the "
-                      "Qwen3-VL the projection was fitted on";
+                      "model the projection was fitted on";
+        else if (text_projection_lora && !text_projection_qwen35)
+            problem = "takes a LoRA (H3_TEXT_PROJECTION_LORA) only on a "
+                      "Qwen3.5 encoder";
         else if (ref2va || params->first_frame || params->last_frame ||
                  params->first_frame_latent || params->last_frame_latent ||
                  params->reference_count || params->forced_audio_path ||
@@ -605,9 +630,6 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             problem = "supports text-to-video only: no first or last frame, "
                       "no references, no given audio and no earlier clip or "
                       "latent to start from";
-        else if (strstr(prompt, "<d>") || strstr(prompt, "</d>"))
-            problem = "does not carry H3's dialogue tags (<d>...</d>): "
-                      "remove the tags or use H3's own text encoder";
         if (problem) {
             h3_set_error(ctx, "H3_TEXT_PROJECTION %s", problem);
             goto cleanup;
@@ -1307,13 +1329,21 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         h3_progress_emit(&progress, "text encoder", 0, 50);
         void *text_pool = h3_autorelease_push();
         if (text_projection)
-            fprintf(stderr, "h3: text rows from the projection %s on %s\n",
-                    text_projection, text_projection_encoder);
+            fprintf(stderr, "h3: text rows from the projection %s on %s%s%s\n",
+                    text_projection, text_projection_encoder,
+                    text_projection_lora ? " with the LoRA " : "",
+                    text_projection_lora ? text_projection_lora : "");
         if (text_rows_file)
             fprintf(stderr, "h3: text rows from the file %s\n",
                     text_rows_file);
         int text_ok = text_rows_file ? h3_text_rows_load(
                 text_rows_file, &text, detail, sizeof(detail)) :
+            text_projection && text_projection_qwen35 ?
+            h3_qwen35_encode_projected_bf16(
+                text_projection_encoder, text_projection, text_projection_lora,
+                text_projection_lora_strength, "h3_shaders.metal", prompt,
+                h3_text_progress_bridge, &progress, &text, NULL, NULL,
+                detail, sizeof(detail)) :
             text_projection ? h3_text_encode_projected_bf16(
                 text_projection_encoder, text_projection, "h3_shaders.metal",
                 ids, token_count, h3_text_progress_bridge, &progress, &text,

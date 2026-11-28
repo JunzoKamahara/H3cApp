@@ -20,6 +20,7 @@
 #include "h3_refmod.h"
 #include "h3_safetensors.h"
 #include "h3_text_encoder.h"
+#include "h3_qwen35_encoder.h"
 #include "h3_tokenizer.h"
 #include "h3_video_encoder.h"
 #include "h3_video_vae.h"

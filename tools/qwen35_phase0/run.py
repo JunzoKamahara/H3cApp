@@ -29,6 +29,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.environ.get("Q0_OUT", os.path.expanduser("~/H3cApp-models/qwen35/q0"))
 SUPPORT = os.path.expanduser("~/Library/Application Support/H3cApp")
+# Variants whose rows the engine computes itself (plan Q1), not a file.
+W = "~/H3cApp-models/qwen35/"
+ENGINE = {
+    "ev2": {"H3_TEXT_PROJECTION": W + "adapter/minimax_h3_qwen3.5_9b_projection_v2.safetensors",
+            "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3.5-9B",
+            "H3_TEXT_PROJECTION_LORA": W + "adapter/minimax_h3_qwen3.5_9b_lora_v2.safetensors"},
+    "ev2mlx4": {"H3_TEXT_PROJECTION": W + "adapter/minimax_h3_qwen3.5_9b_projection_v2.safetensors",
+                "H3_TEXT_PROJECTION_ENCODER": W + "mlx4",
+                "H3_TEXT_PROJECTION_LORA": W + "adapter/minimax_h3_qwen3.5_9b_lora_v2.safetensors"},
+    "evl4b28": {"H3_TEXT_PROJECTION": W + "m4/round2/keys/vl4b_L28.safetensors",
+                "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
+}
 MODEL = os.environ.get("Q0_MODEL", SUPPORT + "/Imported/MiniMax-H3 GGUF")
 CACHE = os.environ.get("Q0_CACHE", SUPPORT + "/cache/B1596340-9D23-4162-8168-FA732395DFC3")
 CLI = os.path.join(ROOT, "build/bin/h3_generate_cli")
@@ -83,6 +95,8 @@ def run(case, name, variant, overrides=None, dump=False):
     rows = None
     if dump:
         env["H3_TEXT_INPUT_DUMP"] = directory
+    elif variant in ENGINE:
+        env.update({key: os.path.expanduser(value) for key, value in ENGINE[variant].items()})
     elif variant != "32b":
         rows = os.path.join(directory, "rows_%s.safetensors" % variant)
         if not os.path.exists(rows):
