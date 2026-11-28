@@ -1159,3 +1159,9 @@ MiniMax H3 Community License（`MiniMaxAI/MiniMax-H3` の `LICENSE`、revision `
   - 断る: 最初の画像つき、準備前の 2B。
   - まだ: アプリの画面を目で見ること、2B と MLX 4-bit の準備（本体のダウンロード）、32B を置かない構成でのモデルの取り込み（いまは取り込みの画面が 32B を求める）。
 - **英語の比較**（利用者の依頼。d1「Good morning! Your coffee is ready.」）: 32B、Qwen3.5-9B＋配布元の行列（`pk9`、前に作ったもの）、Qwen3-VL-4B＋行列（エンジンで新しく作った `evl4b28`）を同じシードで並べた（`q0/review/english_coffee_3encoders.mp4`、テロップは英語）。3 本とも同じ場面（バリスタが紙コップを差し出して笑う）。配布元の 9B 用の行列も、エンジンの行が PyTorch と合う（コサイン中央値 0.99993、相対差 1.4%）。
+
+#### ComfyUI での確認の結果（段階 0・1、2026-11-28、CUDA の機械）
+
+- 段階 0（transformers だけ）: 15 通り（5 件 × 3 本）すべて合格。トークン ID は一致し、コサインの中央値 0.99994〜0.99996、相対差 1.0〜1.3%。
+- 段階 1（ComfyUI-H3-Text-Encoders の「Load Any HF Text Encoder」）: 3 本とも読める。層はファイルの値どおり、正規化はかけない。台詞の無い文は、先頭の行を除けば H3cApp と同じ行（0.99994〜0.99996）。台詞のある文は、素の Qwen3-VL のトークナイザーが `<d>` を文字に分けるので、行が 2 つずれる（0.77〜0.85）。先頭の行は、ノードが自分の値に置き換える（1 層: 向きは同じ、ノルム 16,021 対 15,567。4 層: 向きが逆、コサイン −0.95）。
+- 手当ての候補: H3 の `tokenizer_config.json` は、Qwen3-VL のものに 7 つのタグを足しただけ。Qwen3-VL の設定に 7 つを足したファイル（`comfy_check/donor_tokenizer_h3/`）で、5 件すべてが H3cApp と同じトークン ID になることを M5 で確かめた。CUDA の側で段階 1b（このファイルでノードを動かす）と段階 3（動画）を頼んだ（`plans/QWEN35_COMFY_CHECK_ADDENDUM1.ja.md`）。
