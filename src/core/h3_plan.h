@@ -52,7 +52,19 @@ typedef struct {
      * where that head gives the frames in place of the video decoder
      * (h3_pixel_head.h); 0 otherwise. */
     size_t pixel_head_tokens;
+    /* A light text encoder (h3_params.text_projection) in place of H3's
+     * own: its measured footprint (h3_plan_light_text_encoder_bytes), which
+     * replaces the Qwen3-VL-32B estimate; 0 for H3's own. */
+    uint64_t light_text_encoder_bytes;
 } h3_plan_input;
+
+/* What a light text encoder holds at its peak: a small Qwen3-VL by the size
+ * of its folder's weights, a Qwen3.5 a fixed figure; plus its projection.
+ * Measured with the engine's tools (plan Q3): Qwen3-VL-4B 1.9 GB (2.2 with
+ * the 4-layer key), 2B 1.2 GB, Qwen3.5-9B with its LoRA 4.2-7.1 GB (BF16
+ * and MLX 4-bit alike), whatever the prompt's length. */
+uint64_t h3_plan_light_text_encoder_bytes(int qwen35, uint64_t weight_bytes,
+                                          uint64_t projection_bytes);
 
 /* Qwen's causal attention: its fast kernel keeps one F32 score row per
  * threadgroup in 32 KiB (less 1 KiB of its own), and the MPSGraph fallback

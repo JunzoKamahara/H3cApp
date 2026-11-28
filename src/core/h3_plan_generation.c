@@ -412,6 +412,28 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
             !params->use_slower_bf16_attention_output,
         decoder_int8, decoded_pixel_frames, params->preview_denoise != 0,
         pixel_head_tokens};
+    {
+        /* A light text encoder: its own footprint, not the 32B's. */
+        h3_text_projection_choice choice;
+        char choice_error[256];
+        if (h3_text_projection_choose(params, &choice, choice_error,
+                                      sizeof(choice_error)) &&
+            choice.projection && choice.encoder) {
+            h3_component_info weights;
+            char inventory_error[256];
+            memset(&weights, 0, sizeof(weights));
+            struct stat projection_stat;
+            uint64_t projection_bytes =
+                stat(choice.projection, &projection_stat) == 0 ?
+                (uint64_t)projection_stat.st_size : 0;
+            int qwen35 = h3_qwen35_is_model(choice.encoder);
+            if (!h3_st_inventory_dir(choice.encoder, &weights, inventory_error,
+                                     sizeof(inventory_error)))
+                memset(&weights, 0, sizeof(weights));
+            input.light_text_encoder_bytes = h3_plan_light_text_encoder_bytes(
+                qwen35, weights.tensor_bytes, projection_bytes);
+        }
+    }
     h3_plan_compute(&input, plan);
     ok = 1;
 
