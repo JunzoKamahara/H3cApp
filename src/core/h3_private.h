@@ -119,6 +119,15 @@ int h3_forced_audio_clean(const h3_params *params);
 char *h3_prepared_key(const char *conditioning,
                              const h3_params *params,
                              int render_width, int render_height);
+/* h3_text_rows.c: the diagnostics H3_TEXT_ROWS_FILE and H3_TEXT_INPUT_DUMP. */
+int h3_text_rows_load(const char *path, h3_text_embedding *output,
+                      char *error, size_t error_size);
+int h3_text_dump_image(const char *directory, size_t ordinal,
+                       const float *pixels, int height, int width,
+                       char *error, size_t error_size);
+int h3_text_dump_rows(const char *directory, const char *prompt,
+                      size_t image_count, const h3_text_embedding *text,
+                      char *error, size_t error_size);
 int h3_conditioning_cache_store(
         h3_ctx *ctx, const char *key, const h3_text_embedding *text,
         const float *video, size_t video_elements,

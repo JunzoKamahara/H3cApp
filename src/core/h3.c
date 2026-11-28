@@ -613,6 +613,32 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             goto cleanup;
         }
     }
+    /* H3_TEXT_ROWS_FILE (diagnostic): the text rows as computed elsewhere,
+     * in place of the text encoder and of Qwen's vision tower.
+     * H3_TEXT_INPUT_DUMP (diagnostic): a folder that receives what the text
+     * encoder is given and the rows it gives (h3_text_rows.c). Neither
+     * describes a reference video's frames. */
+    const char *text_rows_file = h3_option("H3_TEXT_ROWS_FILE");
+    const char *text_input_dump = h3_option("H3_TEXT_INPUT_DUMP");
+    if (text_rows_file && !text_rows_file[0]) text_rows_file = NULL;
+    if (text_input_dump && !text_input_dump[0]) text_input_dump = NULL;
+    if (text_rows_file || text_input_dump) {
+        const char *problem = NULL;
+        if (text_rows_file && text_projection)
+            problem = "H3_TEXT_ROWS_FILE and H3_TEXT_PROJECTION both give "
+                      "the text rows: set one";
+        for (size_t index = 0; ref2va && index < params->reference_count;
+             index++)
+            if (params->references[index].kind == H3_REFERENCE_VIDEO ||
+                params->references[index].kind == H3_REFERENCE_VIDEO_AUDIO)
+                problem = "H3_TEXT_ROWS_FILE and H3_TEXT_INPUT_DUMP take "
+                          "image references only, not a reference video";
+        if (problem) {
+            h3_set_error(ctx, "%s", problem);
+            goto cleanup;
+        }
+    }
+    size_t text_dumped_images = 0;
     char plan_error[512];
     if (!h3_continuation_plan(params, latent_h, latent_w, temporal,
                               &continuation, plan_error, sizeof(plan_error)) ||
@@ -1181,7 +1207,14 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             size_t reference_index = visual_reference_indices[image];
             if (!ref2va ||
                 params->references[reference_index].kind == H3_REFERENCE_IMAGE) {
-                if (!h3_pooled_vision_encode(
+                if (text_input_dump && !h3_text_dump_image(
+                        text_input_dump, ++text_dumped_images,
+                        condition_pixels[image], condition_heights[image],
+                        condition_widths[image], detail, sizeof(detail))) {
+                    h3_set_error(ctx, "%s", detail);
+                    goto cleanup;
+                }
+                if (!text_rows_file && !h3_pooled_vision_encode(
                         text_path, condition_pixels[image],
                         1, condition_heights[image], condition_widths[image],
                         h3_vision_progress_bridge, &progress,
@@ -1243,7 +1276,12 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         }
         h3_progress_emit(&progress, "text encoder", 0, 50);
         void *text_pool = h3_autorelease_push();
-        int text_ok = ref2va ? h3_multimodal_encode_ref2va_bf16(
+        if (text_rows_file)
+            fprintf(stderr, "h3: text rows from the file %s\n",
+                    text_rows_file);
+        int text_ok = text_rows_file ? h3_text_rows_load(
+                text_rows_file, &text, detail, sizeof(detail)) :
+            ref2va ? h3_multimodal_encode_ref2va_bf16(
                 tokenizer, text_path, "h3_shaders.metal", prompt,
                 presentations, params->reference_count,
                 h3_text_progress_bridge, &progress, &text,
@@ -1271,7 +1309,12 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         if (text_projection)
             fprintf(stderr, "h3: text rows from the projection %s on %s\n",
                     text_projection, text_projection_encoder);
-        int text_ok = text_projection ? h3_text_encode_projected_bf16(
+        if (text_rows_file)
+            fprintf(stderr, "h3: text rows from the file %s\n",
+                    text_rows_file);
+        int text_ok = text_rows_file ? h3_text_rows_load(
+                text_rows_file, &text, detail, sizeof(detail)) :
+            text_projection ? h3_text_encode_projected_bf16(
                 text_projection_encoder, text_projection, "h3_shaders.metal",
                 ids, token_count, h3_text_progress_bridge, &progress, &text,
                 detail, sizeof(detail)) :
@@ -1284,6 +1327,12 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "%s", detail);
             goto cleanup;
         }
+    }
+    if (text_input_dump && !h3_text_dump_rows(
+            text_input_dump, prompt, text_dumped_images, &text,
+            detail, sizeof(detail))) {
+        h3_set_error(ctx, "%s", detail);
+        goto cleanup;
     }
     if (continuation.active) {
         /* With Ref2VA references the pinned steps go before the reference

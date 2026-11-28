@@ -116,6 +116,7 @@ int main(int argc, char **argv) {
     params.width = env_int("H3SPIKE_WIDTH", size);
     params.height = env_int("H3SPIKE_HEIGHT", size);
     params.first_frame = getenv("H3SPIKE_FIRST_FRAME");
+    params.last_frame = getenv("H3SPIKE_LAST_FRAME");
     /* Forced audio (lip sync): H3SPIKE_FORCED_AUDIO=<file>, optional
      * H3SPIKE_FORCED_AUDIO_OFFSET=<seconds>. */
     params.forced_audio_path = getenv("H3SPIKE_FORCED_AUDIO");
@@ -148,6 +149,19 @@ int main(int argc, char **argv) {
     if (reference.path && *reference.path) {
         params.references = &reference;
         params.reference_count = 1;
+    }
+    /* Several reference images: H3SPIKE_REF_IMAGES=<file>;<file>;... */
+    static h3_reference references[8];
+    if (getenv("H3SPIKE_REF_IMAGES") && *getenv("H3SPIKE_REF_IMAGES")) {
+        char *list = strdup(getenv("H3SPIKE_REF_IMAGES"));
+        size_t count = 0;
+        for (char *item = strtok(list, ";"); item && count < 8;
+             item = strtok(NULL, ";")) {
+            references[count].kind = H3_REFERENCE_IMAGE;
+            references[count++].path = item;   /* list is kept alive for the run */
+        }
+        params.references = references;
+        params.reference_count = count;
     }
     /* One LoRA: H3SPIKE_LORA=<file>, H3SPIKE_LORA_STRENGTH (default 1);
      * H3SPIKE_SAMPLER=1 for the re-noise step rule, H3SPIKE_AUDIO_SHIFT. */

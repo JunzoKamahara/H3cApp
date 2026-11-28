@@ -387,6 +387,10 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
          !h3_key_append(&key, "|text-projection-encoder=%s",
                         projection_encoder ? projection_encoder : "")))
         goto failed;
+    /* So are rows read from a file. */
+    const char *rows_file = h3_option("H3_TEXT_ROWS_FILE");
+    if (rows_file && rows_file[0] &&
+        !h3_key_file(&key, "text-rows", rows_file)) goto failed;
     if (!ref2va && !params->first_frame && !params->last_frame &&
         !params->continue_latent_path) return key.text;
     if (!h3_key_append(&key, "|render=%dx%d|frames=%d|image-size=%d",
