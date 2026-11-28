@@ -38,6 +38,8 @@ ENGINE = {
     "ev2mlx4": {"H3_TEXT_PROJECTION": W + "adapter/minimax_h3_qwen3.5_9b_projection_v2.safetensors",
                 "H3_TEXT_PROJECTION_ENCODER": W + "mlx4",
                 "H3_TEXT_PROJECTION_LORA": W + "adapter/minimax_h3_qwen3.5_9b_lora_v2.safetensors"},
+    "epk9": {"H3_TEXT_PROJECTION": W + "pk/qwen3.5/minimax_h3_32b_pk_ridge_qwen3.5_9b.safetensors",
+             "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3.5-9B"},
     "evl4b28": {"H3_TEXT_PROJECTION": W + "m4/round2/keys/vl4b_L28.safetensors",
                 "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
 }
