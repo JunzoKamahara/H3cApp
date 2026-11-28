@@ -1145,3 +1145,17 @@ MiniMax H3 Community License（`MiniMaxAI/MiniMax-H3` の `LICENSE`、revision `
 - 生成の計画が数えるトークンを、Qwen3.5 では Qwen3.5 自身のトークナイザーで数えるようにした（d2: 280。H3 のトークナイザーでは 282）。
 - 残るもの（Q2 以降）: 画像つき（B の画像の塔と LoRA の画像の部分、A は文章だけで、画像の行は行列の外）、メモリ計画のテキストエンコーダの段階の値（今は 32B の式。9B では見積もり 8.5 GiB、実測のプロセスの常駐は約 7 GB）、層の先読み（今は 1 層ずつ順に読む。BF16 の 9B で 1 件約 5 秒）、Qwen3-VL の経路での MLX の重み。
 - ブランチ: `qwen35-q1`（ワークツリー）、最後のコミット。
+
+### A.11 2026-11-28 Q3（アプリ、文章だけの A と B）
+
+利用者の指示: 「Q3を先に、AとBの文章だけで進めて」「テキストエンコーダーの選択肢としては、Qwen3.5以外に、作成した行列のQwen3-VL-2B/4Bも使えるようにします」。ブランチ `qwen35-q3`（ワークツリー）。
+
+- **エンジン**（`1b8f2a1`）: 軽量エンコーダを `h3_params` の項目（`text_projection`・`text_encoder_directory`・`text_encoder_lora`・`text_encoder_lora_strength`）で受ける。無いときは `H3_TEXT_PROJECTION*` の環境設定（診断用）を読む。生成・計画のトークン数・条件のキャッシュの鍵が同じ選択を見る（`h3_text_projection_choose`）。モデルのフォルダに `FL2VA/text_encoder` が無くても開け、軽量エンコーダなら生成でき、無ければ理由を示して断る（32B を除いたフォルダで確かめた）。Plato's Key の複数の層（`donor_layers`）も読む（`bfa278f`）。
+- **固定表**（`TextEncoderCatalog.swift`、`tools/qwen35_phase0/encoder_catalog.py` が作る）: 6 リポジトリ 30 ファイルの revision・大きさ・SHA-256。手元のファイルから計算し、Hugging Face のその版の一覧と照らした（LFS は SHA-256、小さいファイルは大きさ）。
+- **アプリ**（`e5373e3`）: 詳細設定の「基本」に「テキストエンコーダ」（標準／4B＋行列／4B＋行列（4 層）／2B＋行列／9B＋投影＋LoRA／9B 4 ビット＋投影＋LoRA）。「準備…」でライセンスを示し、固定した版をダウンロードして照合し、`H3_TEXT_ENCODER_PROVENANCE.json` を書く（置き場所 `Application Support/H3cApp/TextEncoders/<リポジトリ名>/`。`H3_TEXT_ENCODER_DIR` で変えられる）。選択はプロジェクト・プリセット・動画の記録に残る。準備前、画像・参照・続き・つなげて生成・音声の指定があるときは、理由を示して生成しない。API は `GET /api/text-encoders`・`POST /api/text-encoders/setup`・`text_encoder`。日英の文言、API の文書、`THIRD_PARTY_NOTICES`。
+- **アプリでの確認**（試験用のフォルダを指して起動）:
+  - 準備: 本体（4B・9B）は手元の複製で照合だけ、行列（`kamahara/Qwen3-VL-PK-MiniMax-H3`、0.3 GB、40 秒）と投影・LoRA（`Alissonerdx/Qwen3.5-9B-Minimax-H3`、0.5 GB、64 秒）は実際にダウンロードして照合と記録まで通った。
+  - 生成: 4B＋行列で駅の件、9B＋投影＋LoRA で花屋の件（日本語の地の文）。9B は文のとおり（エプロンの青年、バケツ、雨のガラス）。
+  - 断る: 最初の画像つき、準備前の 2B。
+  - まだ: アプリの画面を目で見ること、2B と MLX 4-bit の準備（本体のダウンロード）、32B を置かない構成でのモデルの取り込み（いまは取り込みの画面が 32B を求める）。
+- **英語の比較**（利用者の依頼。d1「Good morning! Your coffee is ready.」）: 32B、Qwen3.5-9B＋配布元の行列（`pk9`、前に作ったもの）、Qwen3-VL-4B＋行列（エンジンで新しく作った `evl4b28`）を同じシードで並べた（`q0/review/english_coffee_3encoders.mp4`、テロップは英語）。3 本とも同じ場面（バリスタが紙コップを差し出して笑う）。配布元の 9B 用の行列も、エンジンの行が PyTorch と合う（コサイン中央値 0.99993、相対差 1.4%）。
