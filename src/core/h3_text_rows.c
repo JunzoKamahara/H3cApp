@@ -9,6 +9,7 @@
 #include "h3_safetensors.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,4 +184,59 @@ int h3_text_dump_rows(const char *directory, const char *prompt,
                    error, error_size);
     free(tags);
     return ok;
+}
+
+int h3_text_projection_choose(const h3_params *params,
+                              h3_text_projection_choice *choice,
+                              char *error, size_t error_size) {
+    memset(choice, 0, sizeof(*choice));
+    choice->strength = 1.0f;
+    snprintf(choice->strength_text, sizeof(choice->strength_text), "1");
+    if (params && params->text_projection && params->text_projection[0]) {
+        choice->projection = params->text_projection;
+        choice->encoder = params->text_encoder_directory &&
+            params->text_encoder_directory[0] ?
+            params->text_encoder_directory : NULL;
+        choice->lora = params->text_encoder_lora &&
+            params->text_encoder_lora[0] ? params->text_encoder_lora : NULL;
+        if (params->text_encoder_lora_strength != 0.0f) {
+            if (!isfinite(params->text_encoder_lora_strength)) {
+                snprintf(error, error_size, "the text encoder's LoRA "
+                         "strength is not a number");
+                return 0;
+            }
+            choice->strength = params->text_encoder_lora_strength;
+            snprintf(choice->strength_text, sizeof(choice->strength_text),
+                     "%.9g", (double)choice->strength);
+        }
+        return 1;
+    }
+    const char *projection = h3_option("H3_TEXT_PROJECTION");
+    if (!projection || !projection[0]) {
+        const char *lora = h3_option("H3_TEXT_PROJECTION_LORA");
+        if (lora && lora[0]) {
+            snprintf(error, error_size,
+                     "H3_TEXT_PROJECTION_LORA needs H3_TEXT_PROJECTION");
+            return 0;
+        }
+        return 1;
+    }
+    choice->projection = projection;
+    const char *encoder = h3_option("H3_TEXT_PROJECTION_ENCODER");
+    choice->encoder = encoder && encoder[0] ? encoder : NULL;
+    const char *lora = h3_option("H3_TEXT_PROJECTION_LORA");
+    choice->lora = lora && lora[0] ? lora : NULL;
+    const char *strength = h3_option("H3_TEXT_PROJECTION_LORA_STRENGTH");
+    if (strength && strength[0]) {
+        char *end = NULL;
+        choice->strength = strtof(strength, &end);
+        if (!end || *end || !isfinite(choice->strength)) {
+            snprintf(error, error_size, "H3_TEXT_PROJECTION_LORA_STRENGTH is "
+                     "not a number: %s", strength);
+            return 0;
+        }
+        snprintf(choice->strength_text, sizeof(choice->strength_text), "%s",
+                 strength);
+    }
+    return 1;
 }

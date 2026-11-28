@@ -150,6 +150,21 @@ int h3_augment_conditions(const h3_params *params, int ref2va,
                                  float *audio, size_t audio_elements);
 void h3_core_fail(char *error, size_t error_size, const char *format, ...);
 char *h3_path(const char *root, const char *relative);
+/* The light text encoder a generation uses: from h3_params when it names
+ * one, else from the H3_TEXT_PROJECTION* environment settings. projection
+ * NULL: H3's own text encoder. strength_text is what the key of the
+ * conditioning cache records ("1" when none was given). */
+typedef struct {
+    const char *projection;
+    const char *encoder;
+    const char *lora;
+    float strength;
+    char strength_text[32];
+} h3_text_projection_choice;
+int h3_text_projection_choose(const h3_params *params,
+                              h3_text_projection_choice *choice,
+                              char *error, size_t error_size);
+
 int h3_dir_has_gguf(const char *root, const char *component);
 int h3_valid_params(h3_ctx *ctx, const h3_params *params);
 void h3_debug_hash_frames(h3_debug_video_hash *state,

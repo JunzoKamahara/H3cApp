@@ -326,6 +326,18 @@ typedef struct {
      * count. */
     const float *video_sigmas;
     int video_sigma_count;
+    /* A light text encoder in place of H3's own (text to video only):
+     * text_projection is a key or projection file (ClipProj, fit.py's
+     * matrices, Plato's Key, the H3 projection of Qwen3.5), and
+     * text_encoder_directory the model it reads - a small Qwen3-VL or a
+     * Qwen3.5, told apart by its weights. text_encoder_lora is an optional
+     * LoRA added to a Qwen3.5's layers, at text_encoder_lora_strength
+     * (0 means 1). With text_projection NULL the H3_TEXT_PROJECTION
+     * environment settings apply (diagnostics), else H3's own encoder. */
+    const char *text_projection;
+    const char *text_encoder_directory;
+    const char *text_encoder_lora;
+    float text_encoder_lora_strength;
 } h3_params;
 
 enum {

@@ -59,6 +59,16 @@ static int h3_inventory(h3_ctx *ctx, const char *relative,
     return ok;
 }
 
+/* 1 when the model folder has H3's own text encoder for this mode. */
+static int h3_text_encoder_present(const char *root, int ref2va) {
+    char *path = h3_path(root, ref2va ? "Ref2VA/text_encoder" :
+                                        "FL2VA/text_encoder");
+    struct stat info;
+    int present = path && stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+    free(path);
+    return present;
+}
+
 /* 1 when a component directory holds a file with this suffix. */
 static int h3_dir_has_suffix(const char *root, const char *component,
                              const char *suffix) {
@@ -101,9 +111,19 @@ h3_ctx *h3_load_dir(const char *model_dir) {
         free(ctx);
         return NULL;
     }
+    /* H3's own text encoder (Qwen3-VL-32B) may be absent: a model folder
+     * set up for a light text encoder only (h3_params.text_projection).
+     * A generation that needs it then says so. */
+    char *text_encoder_dir = h3_path(ctx->model_dir, "FL2VA/text_encoder");
+    struct stat text_encoder_stat;
+    int has_text_encoder = text_encoder_dir &&
+        stat(text_encoder_dir, &text_encoder_stat) == 0 &&
+        S_ISDIR(text_encoder_stat.st_mode);
+    free(text_encoder_dir);
     if (!h3_require_file(ctx, "FL2VA/transformer/config.json") ||
         !h3_require_file(ctx, "FL2VA/tokenizer/tokenizer.json") ||
-        !h3_inventory(ctx, "FL2VA/text_encoder", &ctx->model.text_encoder) ||
+        (has_text_encoder &&
+         !h3_inventory(ctx, "FL2VA/text_encoder", &ctx->model.text_encoder)) ||
         !h3_inventory(ctx, "FL2VA/transformer", &ctx->model.fl2va_transformer) ||
         !h3_inventory(ctx, "FL2VA/video_vae/source", &ctx->model.video_vae) ||
         !h3_inventory(ctx, "FL2VA/audio_vae", &ctx->model.audio_vae)) {
@@ -589,40 +609,28 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
      * and a projection instead of H3's own text encoder. Only where the
      * prompt is all the text encoder reads. H3's dialogue tags are refused
      * by the encoder unless the projection was fitted with them. */
-    const char *text_projection = h3_option("H3_TEXT_PROJECTION");
-    const char *text_projection_encoder =
-        h3_option("H3_TEXT_PROJECTION_ENCODER");
-    const char *text_projection_lora = h3_option("H3_TEXT_PROJECTION_LORA");
-    const char *strength_text = h3_option("H3_TEXT_PROJECTION_LORA_STRENGTH");
-    if (text_projection && !text_projection[0]) text_projection = NULL;
-    if (text_projection_lora && !text_projection_lora[0])
-        text_projection_lora = NULL;
-    float text_projection_lora_strength = 1.0f;
-    int text_projection_qwen35 = 0;
-    if (strength_text && strength_text[0]) {
-        char *end = NULL;
-        text_projection_lora_strength = strtof(strength_text, &end);
-        if (!end || *end || !isfinite(text_projection_lora_strength)) {
-            h3_set_error(ctx, "H3_TEXT_PROJECTION_LORA_STRENGTH is not a "
-                         "number: %s", strength_text);
-            goto cleanup;
-        }
-    }
-    if (text_projection_lora && !text_projection) {
-        h3_set_error(ctx, "H3_TEXT_PROJECTION_LORA needs H3_TEXT_PROJECTION");
+    h3_text_projection_choice text_choice;
+    char choice_error[256] = "";
+    if (!h3_text_projection_choose(params, &text_choice, choice_error,
+                                   sizeof(choice_error))) {
+        h3_set_error(ctx, "%s", choice_error);
         goto cleanup;
     }
+    const char *text_projection = text_choice.projection;
+    const char *text_projection_encoder = text_choice.encoder;
+    const char *text_projection_lora = text_choice.lora;
+    float text_projection_lora_strength = text_choice.strength;
+    int text_projection_qwen35 = 0;
     if (text_projection) {
         const char *problem = NULL;
-        if (text_projection_encoder && text_projection_encoder[0])
+        if (text_projection_encoder)
             text_projection_qwen35 =
                 h3_qwen35_is_model(text_projection_encoder);
-        if (!text_projection_encoder || !text_projection_encoder[0])
-            problem = "needs H3_TEXT_PROJECTION_ENCODER, the folder of the "
-                      "model the projection was fitted on";
+        if (!text_projection_encoder)
+            problem = "needs the folder of the model its projection was "
+                      "fitted on (H3_TEXT_PROJECTION_ENCODER)";
         else if (text_projection_lora && !text_projection_qwen35)
-            problem = "takes a LoRA (H3_TEXT_PROJECTION_LORA) only on a "
-                      "Qwen3.5 encoder";
+            problem = "takes a LoRA only on a Qwen3.5 encoder";
         else if (ref2va || params->first_frame || params->last_frame ||
                  params->first_frame_latent || params->last_frame_latent ||
                  params->reference_count || params->forced_audio_path ||
@@ -631,9 +639,14 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                       "no references, no given audio and no earlier clip or "
                       "latent to start from";
         if (problem) {
-            h3_set_error(ctx, "H3_TEXT_PROJECTION %s", problem);
+            h3_set_error(ctx, "the light text encoder %s", problem);
             goto cleanup;
         }
+    } else if (!h3_text_encoder_present(ctx->model_dir, ref2va)) {
+        h3_set_error(ctx, "this model folder has no text encoder (%s): choose "
+                     "a light text encoder", ref2va ? "Ref2VA/text_encoder" :
+                     "FL2VA/text_encoder");
+        goto cleanup;
     }
     /* H3_TEXT_ROWS_FILE (diagnostic): the text rows as computed elsewhere,
      * in place of the text encoder and of Qwen's vision tower.

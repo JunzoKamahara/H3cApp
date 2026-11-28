@@ -293,12 +293,14 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
     } else {
         /* A Qwen3.5 text encoder (H3_TEXT_PROJECTION) cuts the prompt with
          * its own tokenizer, another vocabulary than H3's. */
-        const char *projection = h3_option("H3_TEXT_PROJECTION");
-        const char *encoder = h3_option("H3_TEXT_PROJECTION_ENCODER");
+        h3_text_projection_choice choice;
+        char choice_error[256];
         h3_tokenizer *own = NULL;
-        if (projection && projection[0] && encoder && encoder[0] &&
-            h3_qwen35_is_model(encoder)) {
-            char *own_path = h3_path(encoder, "tokenizer.json");
+        if (h3_text_projection_choose(params, &choice, choice_error,
+                                      sizeof(choice_error)) &&
+            choice.projection && choice.encoder &&
+            h3_qwen35_is_model(choice.encoder)) {
+            char *own_path = h3_path(choice.encoder, "tokenizer.json");
             own = own_path ? h3_tokenizer_load(own_path, detail,
                                                sizeof(detail)) : NULL;
             free(own_path);
