@@ -319,6 +319,15 @@ public struct H3GenerationParams: Sendable {
     /// (reused steps are not counted; never the last step); 0 is off. Each
     /// costs one wait for the GPU.
     public var latentPreviewEvery: Int32 = 0
+    // h3_params.text_projection / text_encoder_directory / text_encoder_lora
+    // / text_encoder_lora_strength: a light text encoder in place of H3's
+    // own (Qwen3-VL-32B), text to video only - a key or projection file,
+    // the model folder it reads (a small Qwen3-VL or a Qwen3.5), and for a
+    // Qwen3.5 its LoRA. nil: H3's own text encoder.
+    public var textProjection: String?
+    public var textEncoderDirectory: String?
+    public var textEncoderLoRA: String?
+    public var textEncoderLoRAStrength: Float = 1
     public init() {}
 }
 
@@ -350,6 +359,23 @@ private func withOptionalCString<R>(_ string: String?, _ body: (UnsafePointer<CC
         return string.withCString(body)
     }
     return body(nil)
+}
+
+/* The light text encoder's three paths, alive for the call: sets them (and
+ * the strength) on cParams before running body. */
+private func withTextEncoder<R>(_ params: H3GenerationParams, _ cParams: inout h3_params,
+                                _ body: (inout h3_params) -> R) -> R {
+    withOptionalCString(params.textProjection) { projection in
+        withOptionalCString(params.textEncoderDirectory) { directory in
+            withOptionalCString(params.textEncoderLoRA) { lora in
+                cParams.text_projection = projection
+                cParams.text_encoder_directory = directory
+                cParams.text_encoder_lora = lora
+                cParams.text_encoder_lora_strength = params.textEncoderLoRAStrength
+                return body(&cParams)
+            }
+        }
+    }
 }
 
 /* Same nesting trick as withReferenceArray below, for h3_lora paths. */
@@ -613,7 +639,9 @@ public final class H3Engine: @unchecked Sendable {
                             cParams.continue_latent_path = continueLatentC
                             cParams.references = refBuffer.baseAddress
                             cParams.reference_count = refBuffer.count
-                            return h3_plan_generation(ctx, promptC, &cParams, &plan)
+                            return withTextEncoder(params, &cParams) { cParams in
+                                h3_plan_generation(ctx, promptC, &cParams, &plan)
+                            }
                         }
                     }
                 }
@@ -739,6 +767,11 @@ public final class H3Engine: @unchecked Sendable {
                       params.forcedAudioPath == nil ? 0 : 1, params.forcedAudioOffset,
                       params.continueLatentPath == nil ? 0 : 1, params.continueFrames,
                       params.latentPreviewEvery, cParams.seed)
+                if let projection = params.textProjection {
+                    NSLog("h3: light text encoder - %@ on %@%@", projection,
+                          params.textEncoderDirectory ?? "(none)",
+                          params.textEncoderLoRA.map { " with the LoRA \($0) (\(params.textEncoderLoRAStrength))" } ?? "")
+                }
                 if params.initialLatentPath != nil || !params.videoSigmas.isEmpty {
                     NSLog("h3: regeneration - initial latent %@, sigmas %@",
                           params.initialLatentPath ?? "(none)",
@@ -780,7 +813,9 @@ public final class H3Engine: @unchecked Sendable {
                                         cParams.reference_count = refBuffer.count
                                         cParams.loras = loraBuffer.baseAddress
                                         cParams.lora_count = loraBuffer.count
-                                        return h3_generate(ctx, promptC, &cParams)
+                                        return withTextEncoder(params, &cParams) { cParams in
+                                            h3_generate(ctx, promptC, &cParams)
+                                        }
                                     }
                                     }
                                     }

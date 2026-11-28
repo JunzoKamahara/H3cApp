@@ -8,6 +8,7 @@ struct AdvancedSettingsView: View {
     @Binding var showingModelManager: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @State private var settingUpEncoder: TextEncoderChoice?
     /// The tab last open (AdvancedSettingsTab's raw value); the API's
     /// window/show can set it.
     @AppStorage(AdvancedSettingsTab.defaultsKey) private var tabName = AdvancedSettingsTab.basic.rawValue
@@ -40,6 +41,7 @@ struct AdvancedSettingsView: View {
                         stepsSection
                         chainSection
                         seedSection
+                        textEncoderSection
                     case .speed:
                         computeModeSection
                         if viewModel.isHyperFlow {
@@ -449,6 +451,44 @@ struct AdvancedSettingsView: View {
                     Text(message).font(.caption).foregroundStyle(palette.errorColor)
                 }
             }
+        }
+    }
+
+    /// テキストエンコーダ: H3's own, or a light one (TextEncoderSetup.swift).
+    private var textEncoderSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("テキストエンコーダ").font(.caption).foregroundStyle(palette.textSecondary)
+            HStack {
+                Picker("テキストエンコーダ", selection: $viewModel.textEncoder) {
+                    ForEach(TextEncoderChoice.allCases) { choice in
+                        Text(choice.isReady ? choice.label : String(localized: "\(choice.label)（未準備）"))
+                            .tag(choice)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 340)
+                if viewModel.textEncoder != .standard {
+                    Button(viewModel.textEncoder.isReady ? String(localized: "管理…") : String(localized: "準備…")) {
+                        settingUpEncoder = viewModel.textEncoder
+                    }
+                    .font(.caption)
+                }
+            }
+            Text(viewModel.textEncoder.summary)
+                .font(.caption).foregroundStyle(palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if viewModel.textEncoder != .standard {
+                Text("実験的な機能です。文章からの動画だけに使えます（最初・最後の画像、参照、続きの生成、つなげて生成、音声の指定は使えません）。同じシードでも、標準とは別の動画になります。")
+                    .font(.caption).foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let message = viewModel.textEncoderValidationMessage {
+                Text(message).font(.caption).foregroundStyle(palette.errorColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .sheet(item: $settingUpEncoder) { choice in
+            TextEncoderSetupView(choice: choice) { settingUpEncoder = nil }
         }
     }
 

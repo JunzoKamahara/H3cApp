@@ -110,6 +110,9 @@ struct ProjectDraft: Codable, Equatable {
     /// otherwise and in drafts from before Sol-Attn (fastAttention says
     /// whether 高速 was chosen).
     var solTau: Double? = nil
+    /// The text encoder (TextEncoderChoice.rawValue) when not H3's own.
+    /// Absent otherwise and in drafts from before the light encoders.
+    var textEncoder: String? = nil
 
     /// The draft with every path in customClips passed through `map`.
     func mappingClipPaths(_ map: (String) -> String) -> ProjectDraft {
@@ -755,7 +758,8 @@ extension GenerationViewModel {
             clipReferences: storedClipReferences,
             chainCustom: chainCustom ? true : nil,
             customClips: customClips.isEmpty ? nil : customClips,
-            solTau: solAttention ? solStrength.tau : nil)
+            solTau: solAttention ? solStrength.tau : nil,
+            textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue)
     }
 
     /// Puts a draft into the form. Relative paths resolve against
@@ -801,6 +805,7 @@ extension GenerationViewModel {
         fastAttention = draft.fastAttention && fastAttentionAvailable
         solAttention = draft.solTau != nil && fastAttentionAvailable
         if let tau = draft.solTau { solStrength = SolStrength(tau: tau) }
+        textEncoder = draft.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
         seedText = draft.seed
         seedFixed = draft.seedFixed
         let missing = draft.loras.filter { library.loraEntry(forPath: $0.path) == nil }.map(\.path)
@@ -1573,7 +1578,8 @@ extension ResolvedResult {
             clipPrompts: (draft.chained ?? false) ? draft.clipPrompts : nil,
             clipReferences: (draft.chained ?? false) ? draft.clipReferences : nil,
             customClips: (draft.chained ?? false) && (draft.chainCustom ?? false) ? draft.customClips : nil,
-            modelFamily: draft.modelFamily)
+            modelFamily: draft.modelFamily,
+            textEncoder: draft.textEncoder)
     }
 }
 

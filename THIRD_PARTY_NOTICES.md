@@ -218,6 +218,42 @@ Base model notice, as the repository's `NOTICE` states it: "MiniMax H3 is
 licensed under the MiniMax H3 Community License Agreement, Copyright © 2026
 MiniMax. All Rights Reserved."
 
+## Light text encoders (Qwen3-VL-2B/4B with H3cApp's keys, Qwen3.5-9B with the H3 projection and LoRA; no weights bundled)
+
+For text-to-video, H3cApp can make H3's text conditioning with a small
+model in place of H3's own text encoder (the first 50 layers of
+Qwen/Qwen3-VL-32B-Instruct, which MiniMax H3 ships unchanged). The engine
+runs these models with its own C/Metal code: the small Qwen3-VL as for the
+32B, Qwen3.5 in `src/model/h3_qwen35_encoder.c`, written from the models'
+published configurations and weights with Hugging Face transformers'
+Qwen3.5 implementation (Apache-2.0) as the reference for the arithmetic; no
+code from it is included. The tokenizer reads each model's own
+`tokenizer.json`.
+
+The weights are **not bundled**. The app downloads them when the user
+sets up a light encoder, each file pinned by revision and SHA-256
+(`TextEncoderCatalog.swift`), and keeps a record beside them
+(`H3_TEXT_ENCODER_PROVENANCE.json`). Every repository's model card
+declares Apache License 2.0:
+
+| Repository | Revision | Files |
+|---|---|---|
+| [Qwen/Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct) | `ebb281ec70b05090aa6165b016eac8ec08e71b17` | the model as published |
+| [Qwen/Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) | `89644892e4d85e24eaac8bacfd4f463576704203` | the model as published |
+| [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B) | `c202236235762e1c871ad0ccb60c8ee5ba337b9a` | the model as published, with its `LICENSE` |
+| [mlx-community/Qwen3.5-9B-MLX-4bit](https://huggingface.co/mlx-community/Qwen3.5-9B-MLX-4bit) | `938d8919941c6e7efd3c7150eff7fe9d12afa631` | the MLX 4-bit conversion as published |
+| [Alissonerdx/Qwen3.5-9B-Minimax-H3](https://huggingface.co/Alissonerdx/Qwen3.5-9B-Minimax-H3) | `d47830a2576ffac2f20ff31bcf754d73250dea33` | `minimax_h3_qwen3.5_9b_projection_v2.safetensors`, `minimax_h3_qwen3.5_9b_lora_v2.safetensors` |
+| [kamahara/Qwen3-VL-PK-MiniMax-H3](https://huggingface.co/kamahara/Qwen3-VL-PK-MiniMax-H3) | `7fd37b0104f3f8ed055de9b50946be33554a843a` | the three keys of `qwen3-vl/` (fitted by H3cApp's tools, `tools/qwen35_phase0/`) |
+
+The keys follow the layout of the Plato's Key files published for MiniMax
+H3 ([Alissonerdx/TE-PK-Minimax-H3](https://huggingface.co/Alissonerdx/TE-PK-Minimax-H3)),
+after Hazy Research's Plato's Key; the engine also reads those files. The
+ComfyUI nodes that use them (`alisson-anjos/ComfyUI-Qwen3.5-H3`,
+`alisson-anjos/ComfyUI-H3-Text-Encoders`, GPL-3.0) were not used as a
+source: the formulas come from the model cards and the files' own
+metadata. Videos made with any text encoder remain subject to MiniMax H3's
+license, as before.
+
 ## HyperFlow H3 Flash (a model family the app can import; no weights bundled)
 
 H3cApp runs the GGUF files of [VideoRebirthAI/hyperflow-h3-flash](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash)

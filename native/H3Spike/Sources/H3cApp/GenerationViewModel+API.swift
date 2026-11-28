@@ -312,6 +312,31 @@ extension GenerationViewModel {
                 item.merge(upscaler.method.apiFields) { _, new in new }
                 return item
             })
+        case ("GET", "/api/text-encoders"):
+            // The text encoders a video can be made with: H3's own
+            // ("standard") and the light ones (text to video only), with
+            // what each downloads and whether it is here and checked.
+            return .json(200, ["text_encoders": TextEncoderSetup.apiList(current: textEncoder),
+                               "selected": textEncoder.rawValue,
+                               "directory": TextEncoderComponent.root,
+                               "setup": TextEncoderSetup.shared.phase.apiText,
+                               "setup_id": TextEncoderSetup.shared.choice?.rawValue as Any,
+                               "license_accepted": TextEncoderSetup.licenseAcceptedAt != nil,
+                               "license_notice": "Every file is declared Apache-2.0 by its model card; the Qwen models are kept as published. Videos made with them remain under MiniMax H3's license."])
+        case ("POST", "/api/text-encoders/setup"):
+            // {"id": a light text encoder, "confirm_license": true}: lists
+            // its pinned revisions, downloads what is missing and checks
+            // the files' SHA-256 (the sheet's button).
+            let json = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]) ?? [:]
+            guard let id = json["id"] as? String, let choice = TextEncoderChoice(rawValue: id), choice != .standard else {
+                return .error(400, "\"id\" must be one of " + TextEncoderChoice.allCases.filter { $0 != .standard }.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))
+            }
+            guard (json["confirm_license"] as? Bool) == true else {
+                return .error(400, "confirm_license must be true: the license notice (GET /api/text-encoders) was read")
+            }
+            guard !TextEncoderSetup.shared.isBusy else { return .error(409, "a text encoder is being set up") }
+            TextEncoderSetup.shared.start(choice)
+            return .json(200, ["ok": true, "setup": TextEncoderSetup.shared.phase.apiText])
         case ("POST", "/api/upscalers/openH3/setup"):
             // Lists the pinned revision, downloads what is missing, checks
             // the files' SHA-256 against it, extracts the refiner (ranks
@@ -643,6 +668,8 @@ extension GenerationViewModel {
             "engine_state": engineStateText,
             "device": deviceLine,
             "is_generating": isGenerating,
+            // The text encoder the form uses (GET /api/text-encoders).
+            "text_encoder": textEncoder.rawValue,
             // 2倍に拡大 (project video or file): running, how far, and the
             // window's last word on it (also in GET /api/project).
             "upscaling_video": isUpscalingVideo,
@@ -1574,6 +1601,16 @@ extension GenerationViewModel {
         }
         // Sol-Attn (experimental): "sol_attention": true, with "sol_tau"
         // 0.5 (default) or 1.0 - the two values 詳細設定 offers.
+        // "text_encoder": "standard" (H3's own, the default) or a light one
+        // (GET /api/text-encoders), text to video only.
+        if let value = json["text_encoder"] {
+            guard let id = value as? String, let choice = TextEncoderChoice(rawValue: id) else {
+                return .error(400, "\"text_encoder\" must be one of " + TextEncoderChoice.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))
+            }
+            textEncoder = choice
+        } else {
+            textEncoder = .standard
+        }
         if let sol = json["sol_attention"] {
             guard let sol = sol as? Bool else {
                 return .error(400, "\"sol_attention\" must be true or false")
