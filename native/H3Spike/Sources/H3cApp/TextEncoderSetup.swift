@@ -113,7 +113,7 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
         case .qwen35_9b:
             return String(localized: "日本語の地の文に強く、32Bより文に近い絵になることがあります。漢字の台詞は崩れやすいので、台詞はかなで書くのがおすすめです。最初・最後の画像と参照画像も読めます。")
         case .qwen35_9bMLX4:
-            return String(localized: "Qwen3.5-9BのMLX 4ビット版です。ダウンロードは小さく、条件はBF16版から少し離れます（絵は保ちますが構図が変わります）。画像はまだ読めず、文章からの動画だけです。")
+            return String(localized: "Qwen3.5-9BのMLX 4ビット版です。ダウンロードは小さく、条件はBF16版から少し離れます（絵は保ちますが構図が変わります）。最初・最後の画像と参照画像も読めます。")
         }
     }
 
@@ -187,9 +187,9 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
     }
 
     /// Whether it reads pictures (first and last frames, image references):
-    /// Qwen3.5-9B's BF16 release with its own vision tower (plan Q2). The
-    /// others read text only.
-    var takesPictures: Bool { self == .standard || self == .qwen35_9b }
+    /// Qwen3.5-9B with its own vision tower (plan Q2; the MLX conversion
+    /// keeps the tower in BF16). The Qwen3-VL keys read text only.
+    var takesPictures: Bool { self == .standard || self == .qwen35_9b || self == .qwen35_9bMLX4 }
 
     /// Why a request cannot use it, or nil. references lists the kinds of
     /// the request's references (empty for none).

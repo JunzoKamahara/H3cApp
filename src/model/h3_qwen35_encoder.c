@@ -1099,11 +1099,6 @@ int h3_qwen35_encode_pictures_bf16(const char *weight_directory,
     q35_shape shape;
     const q35_shape *S = &shape;
     if (!read_shape(&reader, weight_directory, &shape)) goto done;
-    if (picture_count && S->norms_hold_one) {
-        fail(error, error_size, "pictures with an MLX conversion of Qwen3.5 "
-             "are not supported yet; use the BF16 release");
-        goto done;
-    }
     if (picture_count && (!S->vision_start || !S->vision_end ||
                           !S->image_pad)) {
         fail(error, error_size, "the Qwen3.5 config.json lacks the picture "
