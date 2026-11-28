@@ -50,7 +50,11 @@ extension GenerationViewModel {
             // the sheets down.
             let json = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]) ?? [:]
             guard let name = json["panel"] as? String, let panel = WindowPanel(rawValue: name) else {
-                return .error(400, "\"panel\" must be \"advanced_settings\", \"model_manager\" or \"none\"")
+                return .error(400, "\"panel\" must be \"advanced_settings\", \"model_manager\", \"text_encoder_setup\", \"model_download\" or \"none\"")
+            }
+            if panel == .textEncoderSetup, let section = json["section"] as? String,
+               TextEncoderChoice(rawValue: section).map({ $0 == .standard }) ?? true {
+                return .error(400, "for \"text_encoder_setup\", \"section\" must be a light text encoder of GET /api/text-encoders")
             }
             if panel == .advancedSettings, let section = json["section"] as? String,
                AdvancedSettingsTab(rawValue: section) == nil {
@@ -556,8 +560,12 @@ extension GenerationViewModel {
             .map { id in bases.first { $0.id == id } } ?? bases.first
         let ref2va = json["ref2va"] as? [String] ??
             picks.filter { $0.info?.role == .dit && $0.looksLikeRef2VA }.map(\.path)
+        // "without_text_encoder": true leaves Qwen3-VL-32B out: the model
+        // is then used with a light text encoder (text to video) only.
+        let withoutTextEncoder = json["without_text_encoder"] as? Bool ?? false
         let plan = ImportPlan(files: picks, ref2vaPaths: Set(ref2va), base: base,
-                              availableBytes: availableBytes(at: importedModelsDirectory))
+                              availableBytes: availableBytes(at: importedModelsDirectory),
+                              withoutTextEncoder: withoutTextEncoder)
         if json["dry_run"] as? Bool == true {
             // What the wizard's review page would show, nothing written.
             return .json(200, [
@@ -584,7 +592,7 @@ extension GenerationViewModel {
             let path = try await importer.importNow(.init(
                 name: json["name"] as? String ?? "MiniMax-H3 GGUF", dit: dit,
                 ref2vaDit: plan.ref2vaDit, textEncoder: plan.textEncoder,
-                vision: plan.vision, base: base))
+                vision: plan.vision, base: base, withoutTextEncoder: withoutTextEncoder))
             library.addModel(path: path)
             let entry = library.models.first { $0.path == path }
             return .json(200, ["id": entry?.id.uuidString ?? "", "path": path,

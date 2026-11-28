@@ -36,6 +36,7 @@ struct ContentView: View {
     private func installPanelHook() {
         let manager = $showingModelManager
         let managerSection = $modelManagerSection
+        let download = $showingDownloadWizard
         let model = viewModel
         model.showPanel = { [weak model] panel, section in
             guard let model else { return }
@@ -49,6 +50,9 @@ struct ContentView: View {
             }
             model.showingAdvancedSettings = panel == .advancedSettings
             manager.wrappedValue = panel == .modelManager
+            download.wrappedValue = panel == .modelDownload
+            model.textEncoderSetupShown = panel == .textEncoderSetup
+                ? TextEncoderChoice(rawValue: section ?? "") ?? .qwen3vl4b : nil
         }
     }
 
@@ -244,6 +248,9 @@ struct ContentView: View {
             Text(viewModel.projectMessage ?? "")
         }
         .sheet(isPresented: $showingModelManager) { modelManagerSheet }
+        .sheet(item: $viewModel.textEncoderSetupShown) { choice in
+            TextEncoderSetupView(choice: choice) { viewModel.textEncoderSetupShown = nil }
+        }
         .sheet(isPresented: $showingDownloadWizard) {
             ModelDownloadWizardView(
                 suggestedDestination: viewModel.library.activeModel?.path ?? defaultH3ModelDownloadPath,

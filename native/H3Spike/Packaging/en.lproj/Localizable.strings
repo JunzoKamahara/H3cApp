@@ -1656,3 +1656,14 @@
 "途中まで（続きから再開します）" = "Partly downloaded (resumes where it stopped)";
 "%@のファイル一覧を確認しています…" = "Checking the file list of %@…";
 "モデル本体を削除…" = "Delete the Model…";
+
+/* Models without the standard text encoder (ModelImport.swift, ModelDownloadWizardView.swift, ModelDetailView.swift) */
+"入れていません（詳細設定の「基本」で選ぶ軽量のテキストエンコーダで、文章からの動画だけをつくります）" = "Not included (text-to-video only, with a light text encoder chosen under Basics in Advanced Settings)";
+"軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。文章からの動画だけで、Qwen3-VL-32B（約18GB〜）をダウンロードしません" = "Used with a light text encoder only (Basics in Advanced Settings): text to video only, without downloading Qwen3-VL-32B (about 18 GB or more)";
+"標準のテキストエンコーダ（Qwen3-VL-32B）を入れない" = "Leave out the standard text encoder (Qwen3-VL-32B)";
+"入れません" = "Not included";
+"標準のテキストエンコーダ（Qwen3-VL-32B）を入れない設定なので使いません" = "Not used: the standard text encoder (Qwen3-VL-32B) is left out";
+"入れません。このモデルは、詳細設定の「基本」で選ぶ軽量のテキストエンコーダ（Qwen3-VL-4B・2B、Qwen3.5-9B）で使います。文章からの動画だけで、最初・最後の画像や参照は使えません。Qwen3-VL-32B（約18GB）を置かずに済みます。" = "Not included. This model is used with a light text encoder chosen under Basics in Advanced Settings (Qwen3-VL-4B or 2B, Qwen3.5-9B): text to video only, without first or last frames or references. It saves keeping Qwen3-VL-32B (about 18 GB).";
+"入れません（Qwen3-VL-32Bを入れないので、画像を使う生成はできません）。" = "Not included (without Qwen3-VL-32B, generations that use images are not possible).";
+"Qwen3-VL-32B（約18GB）を置かずに取り込みます。生成は、詳細設定の「基本」で選ぶ軽量のテキストエンコーダで、文章からの動画だけになります。" = "Imports without Qwen3-VL-32B (about 18 GB). Generations then use a light text encoder chosen under Basics in Advanced Settings, text to video only.";
+"標準のテキストエンコーダ（Qwen3-VL-32B）を入れない（軽量のテキストエンコーダだけで使う）" = "Leave out the standard text encoder (Qwen3-VL-32B) and use a light one only";

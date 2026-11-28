@@ -286,7 +286,14 @@ final class GenerationViewModel: ObservableObject {
         case none
         case advancedSettings = "advanced_settings"
         case modelManager = "model_manager"
+        /// テキストエンコーダを準備 for the choice named by "section".
+        case textEncoderSetup = "text_encoder_setup"
+        /// モデルをダウンロード (the download wizard).
+        case modelDownload = "model_download"
     }
+    /// The テキストエンコーダを準備 sheet over the window (POST
+    /// /api/window/show; 詳細設定 opens its own).
+    @Published var textEncoderSetupShown: TextEncoderChoice?
     var showPanel: (WindowPanel, String?) -> Void = { _, _ in }
     // Settings presets live in PresetStore (shared by all windows); this
     // window's active one, and one waiting for a name in the save dialog.
