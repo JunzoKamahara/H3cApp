@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A one-layer matrix of fit.py (format h3capp_text_ridge_v1) rewritten in
+"""A matrix of fit.py (format h3capp_text_ridge_v1) rewritten in
 the published Plato's Key layout (format platos_key_v3_streaming_ridge, as
 the keys of Alissonerdx/TE-PK-Minimax-H3 are stored), for one file that
 H3cApp and loaders of those keys both read.
@@ -15,7 +15,10 @@ The arithmetic is unchanged: fit.py's standardization is folded into R,
     target_mean = mean_out, scale = 1.
 
 donor_layer is the hidden state's number in transformers' hidden_states
-(0 the embedding, k the input of layer k). sink_out (the 32B's measured
+(0 the embedding, k the input of layer k, donor_num_layers the output
+after the final norm). A matrix over several hidden states has
+donor_layers, a JSON list, instead: R, donor_mean are the layers' blocks
+one under the other. sink_out (the 32B's measured
 first row) is kept as an extra tensor unless --no-sink; h3capp_tags says
 how H3's <d> and </d> were fed when fitting. The written file is checked
 against the original on random hidden states.
@@ -42,7 +45,6 @@ def main():
         key = {name: f.get_tensor(name).double() for name in f.keys()}
     assert meta.get("format") == "h3capp_text_ridge_v1", meta.get("format")
     layers = json.loads(meta["layers"])
-    assert len(layers) == 1, "one layer only: the published layout has one donor_layer"
     report = json.load(open(args.report))
     held = report["description"]["held"]
 
@@ -56,10 +58,7 @@ def main():
         "format": "platos_key_v3_streaming_ridge",
         "method": "ridge",
         "donor_model": args.donor_model,
-        "donor_layer": str(layers[0]),
         "donor_num_layers": meta["depth"],
-        "tap_layer": str(layers[0]),
-        "tap_tag": "layer%d" % layers[0],
         "target_layer": "50_unnormalized",
         "target_model": "Qwen/Qwen3-VL-32B-Instruct (MiniMax-H3 native layer 50 unnormalized, 5120-dim)",
         "d_donor": str(r.shape[0]),
@@ -75,6 +74,13 @@ def main():
         "h3capp_tags": meta["tags"],
         "h3capp_source_format": "h3capp_text_ridge_v1",
     }
+    if len(layers) == 1:
+        metadata.update({"donor_layer": str(layers[0]), "tap_layer": str(layers[0]),
+                         "tap_tag": "layer%d" % layers[0]})
+    else:
+        # Several hidden states side by side: R's rows are the layers'
+        # blocks in this order (the same as adding each layer's product).
+        metadata["donor_layers"] = json.dumps(layers)
     save_file(tensors, args.out, metadata=metadata)
 
     # The same rows from both files, on hidden states around the donor's.
@@ -85,8 +91,8 @@ def main():
         written = {name: f.get_tensor(name).double() for name in f.keys()}
     after = (h - written["donor_mean"]) @ written["R"] * written["scale"] + written["target_mean"]
     difference = ((after - before).norm(dim=-1) / before.norm(dim=-1)).max().item()
-    print("wrote %s: R %s, donor_layer %s of %s; largest relative difference %.2e"
-          % (args.out, tuple(r.shape), metadata["donor_layer"], metadata["donor_num_layers"], difference))
+    print("wrote %s: R %s, layers %s of %s; largest relative difference %.2e"
+          % (args.out, tuple(r.shape), layers, metadata["donor_num_layers"], difference))
     assert difference < 1e-5, difference
 
 

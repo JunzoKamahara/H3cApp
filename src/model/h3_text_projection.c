@@ -175,25 +175,46 @@ static int load_platos_key(const h3_st_header *header,
         h3_st_tensor_elements(scale_tensor) != 1 ||
         r->shape[0] != donor->shape[0] || r->shape[1] != target->shape[0] ||
         target->shape[0] != H3_TEXT_HIDDEN_SIZE || !r->shape[0] ||
-        r->shape[0] > PROJECTION_MAX_INPUT) {
+        r->shape[0] > (uint64_t)PROJECTION_MAX_INPUT *
+                      H3_TEXT_PROJECTION_MAX_TAPS) {
         fail(error, error_size, "the key lacks R [donor, %u], donor_mean, "
              "target_mean or a single scale", H3_TEXT_HIDDEN_SIZE);
         return 0;
     }
     long layer = 0, depth = 0;
     const char *layer_text = h3_st_metadata(header, "donor_layer");
-    if (!parse_count(layer_text, -PROJECTION_MAX_TAP - 1, PROJECTION_MAX_TAP,
-                     &layer) ||
-        !parse_count(h3_st_metadata(header, "donor_num_layers"), 1,
-                     PROJECTION_MAX_TAP, &depth) ||
-        (layer < 0 ? depth + 1 + layer : layer) < 1 ||
-        (layer < 0 ? depth + 1 + layer : layer) > depth) {
-        fail(error, error_size, "the key's donor_layer and donor_num_layers "
-             "do not name a hidden state past the embedding");
+    const char *layers_text = h3_st_metadata(header, "donor_layers");
+    if (!parse_count(h3_st_metadata(header, "donor_num_layers"), 1,
+                     PROJECTION_MAX_TAP, &depth)) {
+        fail(error, error_size, "the key lacks donor_num_layers");
         return 0;
     }
-    projection->taps[0] = (int)(layer < 0 ? depth + 1 + layer : layer);
-    projection->tap_count = 1;
+    if (layers_text && !layer_text) {
+        /* Several hidden states, R's blocks in the list's order. */
+        if (!parse_layers(layers_text, projection)) {
+            fail(error, error_size, "the key's donor_layers is not a list of "
+                 "hidden states");
+            return 0;
+        }
+        for (int index = 0; index < projection->tap_count; index++)
+            if (projection->taps[index] > depth) {
+                fail(error, error_size, "the key reads hidden state %d of a "
+                     "model of %ld layers", projection->taps[index], depth);
+                return 0;
+            }
+    } else {
+        if (!parse_count(layer_text, -PROJECTION_MAX_TAP - 1,
+                         PROJECTION_MAX_TAP, &layer) ||
+            (layer < 0 ? depth + 1 + layer : layer) < 1 ||
+            (layer < 0 ? depth + 1 + layer : layer) > depth) {
+            fail(error, error_size, "the key's donor_layer and "
+                 "donor_num_layers do not name a hidden state past the "
+                 "embedding");
+            return 0;
+        }
+        projection->taps[0] = (int)(layer < 0 ? depth + 1 + layer : layer);
+        projection->tap_count = 1;
+    }
     projection->depth = (int)depth;
     const char *tags = h3_st_metadata(header, "h3capp_tags");
     projection->tags = !tags ? H3_TEXT_TAGS_REFUSE :
@@ -206,7 +227,13 @@ static int load_platos_key(const h3_st_header *header,
     }
     size_t input_width = (size_t)r->shape[0];
     size_t output_width = H3_TEXT_HIDDEN_SIZE;
-    projection->input_width = input_width;
+    if (input_width % (size_t)projection->tap_count ||
+        input_width / (size_t)projection->tap_count > PROJECTION_MAX_INPUT) {
+        fail(error, error_size, "the key's R does not split into its %d "
+             "layers", projection->tap_count);
+        return 0;
+    }
+    projection->input_width = input_width / (size_t)projection->tap_count;
     projection->output_width = output_width;
     float scale = 0.0f;
     float *scale_value = read_values(header, "scale", 1, 0, error, error_size);
@@ -238,7 +265,9 @@ static int load_platos_key(const h3_st_header *header,
                                        error, error_size);
         if (!projection->sink) return 0;
     }
-    snprintf(projection->kind, sizeof(projection->kind), "Plato's Key");
+    snprintf(projection->kind, sizeof(projection->kind), "Plato's Key, %d "
+             "layer%s", projection->tap_count,
+             projection->tap_count == 1 ? "" : "s");
     return 1;
 }
 
