@@ -149,19 +149,32 @@
     <section class="section" id="sound" aria-labelledby="sound-title">
       <h2 id="sound-title">音声付きで見る</h2>
       <p>pi-H3でも、映像と音声を一緒につくります。下はpi-H3の4ステップ（画素ヘッド）でAIが生成した動画そのものです（音声付き、再生ボタンを押すと音も流れます）。</p>
+      <p>v0.12.3までは、pi-H3の音に、100Hzより下の大きなうなりが入っていました。配布元の進め方では、最後の段階で音声のノイズが少なくなりすぎ、そこでアダプタの音声が崩れるためです。v0.13.0からは、音声を映像と同じノイズの段階で進めます。同じプロンプトとシードで、左がv0.13.0、右がv0.12.3までの音です。</p>
       <div class="examples examples-wide">
         <figure class="example">
           <div class="media">
-            <video controls playsinline preload="none" width="672" height="384" poster="assets/pi-h3/cat/p4.jpg" aria-label="pi-H3 4ステップ（画素ヘッド）：木の床で毛糸玉と遊ぶ猫">
+            <video controls playsinline preload="none" width="672" height="384" poster="assets/pi-h3/cat/p4-v013.jpg" aria-label="pi-H3 4ステップ（画素ヘッド）、v0.13.0：木の床で毛糸玉と遊ぶ猫">
+              <source src="assets/pi-h3/cat/p4-sound-v013.mp4" type="video/mp4">
+              <a href="assets/pi-h3/cat/p4-sound-v013.mp4">動画ファイルを開く</a>
+            </video>
+          </div>
+          <figcaption>
+            <p class="spec">v0.13.0：音声を映像と同じ段階で進める（既定）</p>
+          </figcaption>
+        </figure>
+        <figure class="example">
+          <div class="media">
+            <video controls playsinline preload="none" width="672" height="384" poster="assets/pi-h3/cat/p4.jpg" aria-label="pi-H3 4ステップ（画素ヘッド）、v0.12.3まで：木の床で毛糸玉と遊ぶ猫">
               <source src="assets/pi-h3/cat/p4-sound.mp4" type="video/mp4">
               <a href="assets/pi-h3/cat/p4-sound.mp4">動画ファイルを開く</a>
             </video>
           </div>
           <figcaption>
-            <p class="spec">pi-H3 4ステップ（画素ヘッド）・横長・中（672×384）・5秒・音声あり</p>
+            <p class="spec">v0.12.3まで：配布元と同じ進め方（低いうなりが入る）</p>
           </figcaption>
         </figure>
       </div>
+      <p class="small muted">どちらもpi-H3 4ステップ（画素ヘッド）・横長・中（672×384）・5秒・シード42。この2本で、静かな部分の雑音はおよそ-19dBから-35dBに下がりました。音声と映像は一緒につくるので、絵も少し変わります。4ステップでは、試した場面すべてで雑音が大きく下がりました。2ステップでは、試した5つの場面のうち4つで下がり、1つ（512×512・3秒の猫）ではうなりが残りました。モデル管理でpi-H3の「音声シフト」を3にすると、v0.12.3までと同じ進め方に戻ります。</p>
     </section>
 
     <section class="section section-narrow" id="numbers" aria-labelledby="numbers-title">

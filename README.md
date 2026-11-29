@@ -34,7 +34,7 @@ M1–M4 Macs can also use the resident or SSD-streaming compute modes, but proce
 
 ## Models and disk space
 
-You download a MiniMax H3 model separately from the app.
+You download a MiniMax H3 model separately from the app. Not sure which? See [Which model to choose](https://junzokamahara.github.io/H3cApp/en/choose-model.html).
 
 | Model configuration | Approximate model storage | Best for |
 |---|---:|---|
@@ -52,6 +52,8 @@ Still images use an **image model**, installed separately from the video model.
 | MiniMax H3 Image | 22 GB | Uses a video model's text encoder, so install a video model first |
 | P-H3-Image (Pruna AI) | 29 GB | No video model needed; at its best at about 8 megapixels |
 | P-H3-Image (using the video model) | 10 GB | Uses the DiT of an installed video model; images take about twice as long |
+
+A **light text encoder** (experimental, from v0.13.0) can take the place of the model's own Qwen3-VL-32B text encoder (about 18 GB): Qwen3-VL-4B or 2B with a key, or Qwen3.5-9B with a projection and LoRA (downloads of about 4.6 to 19.9 GB). It is chosen and downloaded under Basics in the Advanced Settings, and a model can be imported without the 32B. It works for text to video, first and last frames, reference images and RefMods, and for MiniMax H3 Image, but not for reference videos or audio, continuations or given audio; the same seed gives a different video. See [the settings guide](https://junzokamahara.github.io/H3cApp/en/settings.html#text-encoder).
 
 On supported M5 Macs, an optional speed-up cache uses about **19 GB of extra disk space per model**; using Ref2VA as well adds another cache of about 19 GB for it. Leave additional space for downloads, temporary files and generated videos. Models can be stored on an external SSD (for an image model, choose the place under “Location” in its download sheet; from v0.10.1).
 

@@ -148,20 +148,33 @@
 
     <section class="section" id="sound" aria-labelledby="sound-title">
       <h2 id="sound-title">With sound</h2>
-      <p>pi-H3 makes the video and the sound together too. Below is a video as AI generated it with pi-H3 at 4 steps (pixel head), with its sound (press play to hear it).</p>
+      <p>pi-H3 makes the video and the sound together too. Below are videos as AI generated them with pi-H3 at 4 steps (pixel head), with their sound (press play to hear it).</p>
+      <p>Up to v0.12.3, pi-H3's sound carried a loud rumble under 100 Hz: its publisher's sampler leaves the audio too little noise at the last step, and there the adapters' sound breaks. From v0.13.0 the audio steps on the video's noise levels. With the same prompt and seed, the left is v0.13.0 and the right the sound up to v0.12.3.</p>
       <div class="examples examples-wide">
         <figure class="example">
           <div class="media">
-            <video controls playsinline preload="none" width="672" height="384" poster="../assets/pi-h3/cat/p4.jpg" aria-label="pi-H3, 4 steps (pixel head): a cat playing with a ball of yarn on a wooden floor">
+            <video controls playsinline preload="none" width="672" height="384" poster="../assets/pi-h3/cat/p4-v013.jpg" aria-label="pi-H3, 4 steps (pixel head), v0.13.0: a cat playing with a ball of yarn on a wooden floor">
+              <source src="../assets/pi-h3/cat/p4-sound-v013.mp4" type="video/mp4">
+              <a href="../assets/pi-h3/cat/p4-sound-v013.mp4">Open the video file</a>
+            </video>
+          </div>
+          <figcaption>
+            <p class="spec">v0.13.0: the audio on the video's noise levels (the default)</p>
+          </figcaption>
+        </figure>
+        <figure class="example">
+          <div class="media">
+            <video controls playsinline preload="none" width="672" height="384" poster="../assets/pi-h3/cat/p4.jpg" aria-label="pi-H3, 4 steps (pixel head), up to v0.12.3: a cat playing with a ball of yarn on a wooden floor">
               <source src="../assets/pi-h3/cat/p4-sound.mp4" type="video/mp4">
               <a href="../assets/pi-h3/cat/p4-sound.mp4">Open the video file</a>
             </video>
           </div>
           <figcaption>
-            <p class="spec">pi-H3, 4 steps (pixel head) · landscape, medium (672×384) · 5 seconds · with sound</p>
+            <p class="spec">Up to v0.12.3: the publisher's timing (a low rumble)</p>
           </figcaption>
         </figure>
       </div>
+      <p class="small muted">Both are pi-H3 at 4 steps (pixel head), landscape medium (672×384), 5 seconds, seed 42. Between these two, the noise in the quiet parts went from about -19 dB to -35 dB. The video and the sound are made together, so the picture changes a little too. At 4 steps the noise came out much lower in every scene tried; at 2 steps it did in four of the five scenes tried, and in one (the cat at 512×512 for 3 seconds) the rumble stayed. Setting pi-H3's audio shift to 3 in the model manager gives back the timing up to v0.12.3.</p>
     </section>
 
     <section class="section section-narrow" id="numbers" aria-labelledby="numbers-title">

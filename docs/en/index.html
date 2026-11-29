@@ -58,7 +58,7 @@
           <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/latest">Download the latest version</a>
           <a class="button button-secondary" href="getting-started.html">How to get started</a>
         </div>
-        <p class="cta-note">For Apple Silicon Macs with macOS 15 Sequoia or later. The MiniMax H3 model is a separate download (about 144 GB and up for the official model, or about 35–45 GB as a <a href="gguf.html">quantized model (GGUF)</a>) and comes under MiniMax H3's own license. Still images need an image model as well (about 10–29 GB).</p>
+        <p class="cta-note">For Apple Silicon Macs with macOS 15 Sequoia or later. The MiniMax H3 model is a separate download (about 144 GB and up for the official model, or about 35–45 GB as a <a href="gguf.html">quantized model (GGUF)</a>; <a href="choose-model.html">which to choose</a>) and comes under MiniMax H3's own license. Still images need an image model as well (about 10–29 GB).</p>
       </div>
       <figure class="hero-shot">
         <img src="../assets/images/app-window-en.jpg" width="1520" height="1304" alt="The H3cApp window in English. The preview shows a generated landscape video of a person playing guitar in a stone plaza at dusk, with Export Video…, Settings Used…, Use as Reference and Show in Finder buttons above it, and the collapsed prompt panel with a summary line and the up-arrow generate button below.">
@@ -69,9 +69,9 @@
     <section class="section updates" id="updates" aria-labelledby="updates-title">
       <h2 id="updates-title">Updates</h2>
       <ul class="update-list">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.0"><strong>v0.13.0</strong><span class="update-date"> (<time datetime="2026-11-29">November 29, 2026</time>) </span>experimental light text encoders (Qwen3-VL-4B and 2B with a key, Qwen3.5-9B with a projection and LoRA) that take the place of Qwen3-VL-32B for videos from text and pictures and for MiniMax H3 Image, also offered by the model download wizard; less low rumble in pi-H3’s sound</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.12.3"><strong>v0.12.3</strong><span class="update-date"> (<time datetime="2026-11-26">November 26, 2026</time>) </span>experimental Sol-Attn (sparse) under Attention (on an M5, 20-step denoising 16–20% shorter at 512x512 and 24–37% at 960x544); the custom size is set with Custom… in the prompt panel’s Size menu; the Advanced Settings in three tabs (Basics, Performance, Add-on Models); a smaller layer count leaves out blocks in HyperFlow H3 Flash’s order</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.12.2"><strong>v0.12.2</strong><span class="update-date"> (<time datetime="2026-11-22">November 22, 2026</time>) </span>with HyperFlow H3 Flash selected, add-on models (LoRA) left checked are no longer named under the prompt as if they applied; the line under the prompt and the Model Manager say they are not used</a></li>
-        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.12.1"><strong>v0.12.1</strong><span class="update-date"> (<time datetime="2026-11-22">November 22, 2026</time>) </span>pi-H3 with the pixel head is also read from the files in the folders (<code>pi_h3_4step_dwd_adapter</code> and the like, 3.8 GB); the reason an add-on model can't be loaded is shown to its end</a></li>
       </ul>
       <p class="small"><a href="updates.html">All updates (every version)</a></p>
     </section>
@@ -256,7 +256,7 @@
         </li>
         <li>
           <h3>Get the model</h3>
-          <p>From the window shown at first launch, download the model (about 144 GB). Depending on your connection this can take several hours or more. An interrupted download resumes.</p>
+          <p>From the window shown at first launch, download the model (about 45 GB for the recommended GGUF set). Depending on your connection this can take several hours or more. An interrupted download resumes. Not sure which to choose? See <a href="choose-model.html">Which model to choose</a>.</p>
           <p class="small"><a href="getting-started.html#models">Getting the model</a></p>
         </li>
         <li>
@@ -292,13 +292,13 @@
 
     <section class="section" id="download" aria-labelledby="dl-title">
       <h2 id="dl-title">Download</h2>
-      <p>The latest version is on the GitHub releases page. As of November 26, 2026, the latest is v0.12.3 (released November 26, 2026).</p>
+      <p>The latest version is on the GitHub releases page. As of November 29, 2026, the latest is v0.13.0 (released November 29, 2026).</p>
       <div class="cta-row">
         <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/latest">Download the latest version</a>
         <a class="button button-secondary" href="getting-started.html#install">Installing</a>
       </div>
       <div class="note">
-        <p>Under <strong>Assets</strong> on the releases page, choose the <strong>.dmg</strong> file, such as <code>H3cApp-0.12.3.dmg</code>. “Source code (zip)” and “Source code (tar.gz)” are for developers and are not used for a normal install.</p>
+        <p>Under <strong>Assets</strong> on the releases page, choose the <strong>.dmg</strong> file, such as <code>H3cApp-0.13.0.dmg</code>. “Source code (zip)” and “Source code (tar.gz)” are for developers and are not used for a normal install.</p>
       </div>
       <p class="small">See each release's notes for what changed.</p>
     </section>

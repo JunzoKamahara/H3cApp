@@ -57,6 +57,7 @@
           <li><a href="#steps">生成ステップ数</a></li>
           <li><a href="#chain">つなげて生成の1本の長さ</a></li>
           <li><a href="#seed">ランダムさ（シード）</a></li>
+          <li><a href="#text-encoder">テキストエンコーダ（試験的）</a></li>
           <li><a href="#compute">計算方式</a></li>
           <li><a href="#speed">速度と注意の計算（試験的）</a></li>
           <li><a href="#reuse">ノイズ除去の再利用（reuse）</a></li>
@@ -77,7 +78,7 @@
       <p>プロンプト欄の右上にある「<span class="ui">詳細設定</span>」ボタン、または⌘,で開きます。ウィンドウごとの設定で、開いているウィンドウの生成に使われます。変更は次の生成から使われます。生成中に変えても、実行中の生成には影響しません。</p>
       <p>項目は3つのタブに分かれています。下の「<span class="ui">既定に戻す</span>」と「<span class="ui">閉じる</span>」は、どのタブでも同じです。</p>
       <ul>
-        <li><strong>基本</strong>：<a href="#size">サイズ</a>（表示のみ）、<a href="#steps">生成ステップ数</a>、<a href="#chain">つなげて生成の1本の長さ</a>、<a href="#seed">ランダムさ</a>。</li>
+        <li><strong>基本</strong>：<a href="#size">サイズ</a>（表示のみ）、<a href="#steps">生成ステップ数</a>、<a href="#chain">つなげて生成の1本の長さ</a>、<a href="#seed">ランダムさ</a>、<a href="#text-encoder">テキストエンコーダ（試験的）</a>。</li>
         <li><strong>速さ</strong>：<a href="#compute">計算方式</a>、<a href="#speed">速度</a>、<a href="#attention">注意の計算（試験的）</a>、<a href="#reuse">ノイズ除去の再利用（reuse）</a>、<a href="#layers">使用する層数（DiTブロック）</a>。モデルにHyperFlow H3 Flashを選んでいるときは、速度・reuse・層数の代わりに、それらを使わないという説明が出ます。</li>
         <li><strong>追加モデル</strong>：<a href="#lora">追加モデル（LoRA）</a>の一覧。</li>
       </ul>
@@ -98,6 +99,7 @@
             <tr><th scope="row"><a href="#steps">生成ステップ数</a></th><td>基本</td><td class="num">20</td><td class="num">2〜40</td><td>多いほど遅く、少ないと品質が落ちる</td></tr>
             <tr><th scope="row"><a href="#chain">つなげて生成の1本の長さ</a></th><td>基本</td><td>約7秒</td><td>約7秒／約5秒</td><td>長いほどつなぎ目が少ない</td></tr>
             <tr><th scope="row"><a href="#seed">ランダムさ</a></th><td>基本</td><td>毎回変える</td><td>毎回変える／固定する</td><td>同じ結果を再現するかどうか</td></tr>
+            <tr><th scope="row"><a href="#text-encoder">テキストエンコーダ（試験的）</a></th><td>基本</td><td>標準（Qwen3-VL-32B）</td><td>標準と、軽量の5種類</td><td>必要なファイルとメモリ、仕上がり</td></tr>
             <tr><th scope="row"><a href="#compute">計算方式</a></th><td>速さ</td><td>M5クラスでは高速（int8キャッシュ）、それ以外は省メモリ（SSDストリーミング）</td><td>3種類</td><td>速さと必要なメモリ・ディスク</td></tr>
             <tr><th scope="row"><a href="#speed">速度</a></th><td>速さ</td><td>標準（高品質）</td><td>標準（高品質）／高速／最速</td><td>速くなるが仕上がりが変わる</td></tr>
             <tr><th scope="row"><a href="#attention">注意の計算（試験的）</a></th><td>速さ</td><td>標準</td><td>標準／高速（int8）／Sol-Attn（疎）（対応環境のみ表示）</td><td>速くなるが、同じシードでも仕上がりが変わる</td></tr>
@@ -158,6 +160,31 @@
       <p>プロンプト・サイズ・長さ・設定がすべて同じなら、同じシードで同じ動画になります。ひとつだけ設定を変えて違いを比べるときに便利です。ただし、<a href="#speed">速度</a>や<a href="#attention">注意の計算</a>、層数、<a href="#compute">計算方式</a>を変えると、同じシードでも映像は変わることがあります。</p>
       <p>プロジェクトで複数本を続けて生成するときに「固定する」にしていると、1本目だけそのシードを使い、2本目以降はランダムなシードで生成します。</p>
       <p>できた動画のシードは、プレビュー上部の「<span class="ui">使用した設定…</span>」で確認でき、「<span class="ui">同じシードを使う</span>」でこの欄に戻せます。</p>
+    </section>
+
+    <section class="section section-narrow" id="text-encoder" aria-labelledby="text-encoder-title">
+      <h2 id="text-encoder-title">テキストエンコーダ（試験的）</h2>
+      <p>プロンプト（と画像）を、動画モデルが読む形に変える部分です。既定の「<span class="ui">標準（Qwen3-VL-32B）</span>」は、MiniMax H3に付属のもので、モデルのフォルダにあります（約18GB）。v0.13.0から、代わりに小さなモデルを使う「軽量のテキストエンコーダ」を選べます。32Bを置かずに済み、文章を読む段階のメモリも少なくなります。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">選択肢</th><th scope="col">ダウンロード</th><th scope="col">向いていること・注意</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Qwen3-VL-4B＋行列</th><td class="num">約9.2GB</td><td>H3と同じトークナイザーで、漢字の台詞を正しく話しやすく、英語も保ちます。日本語の地の文は32Bと同じく弱いので、場面は英語で書くのがおすすめです。</td></tr>
+            <tr><th scope="row">Qwen3-VL-4B＋行列（4層）</th><td class="num">約9.2GB</td><td>4Bの4つの層を使う行列です。数字では1層より32Bに近く、試した台詞の場面では32Bと同じ構図を保ちました。</td></tr>
+            <tr><th scope="row">Qwen3-VL-2B＋行列</th><td class="num">約4.6GB</td><td>いちばん小さい選択肢です。4Bより32Bから少し離れます。</td></tr>
+            <tr><th scope="row">Qwen3.5-9B＋投影＋LoRA</th><td class="num">約19.9GB</td><td>日本語の地の文に強く、32Bより文に近い絵になることがあります。漢字の台詞は崩れやすいので、台詞はかなで書くのがおすすめです。</td></tr>
+            <tr><th scope="row">Qwen3.5-9B（4ビット）＋投影＋LoRA</th><td class="num">約6.5GB</td><td>9BのMLX 4ビット版です。ダウンロードは小さく、9Bより少し32Bから離れます（絵は保ちますが構図が変わります）。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><strong>使えるもの</strong>：文章からの動画、最初・最後の画像、参照画像、RefMod。画像モデルのMiniMax H3 Imageでも、画像のメニューの「テキストエンコーダ」で選べ、参照画像を使った編集にも使えます（P-H3-Imageは「標準」だけ）。</li>
+        <li><strong>使えないもの</strong>：参照の動画・音声、続きの生成、つなげて生成、音声の指定。これらを含む生成では、理由を表示して始めません。</li>
+        <li><strong>画像の読み取り</strong>：Qwen3-VLの行列は文章で求めたものなので、画像の読み取りは9Bより32Bから離れます。試した範囲では、人物や物は保たれましたが、構図が変わることがありました。</li>
+        <li><strong>同じシードでも</strong>、標準とは別の動画になります。</li>
+      </ul>
+      <p><strong>準備のしかた</strong>：詳細設定の「<span class="ui">基本</span>」タブの「<span class="ui">テキストエンコーダ</span>」で選び、「<span class="ui">準備…</span>」を押します。Hugging Faceから、アプリが固定した版のファイルをダウンロードし、すべてのファイルのSHA-256を確かめます（中断しても続きから再開できます）。どのファイルもモデルカードでApache-2.0とされています。これで作った動画にも、MiniMax H3のライセンスが適用されます。準備したものは、「<span class="ui">管理…</span>」の「<span class="ui">モデル本体を削除…</span>」で削除できます。</p>
+      <p>モデルの取り込みでは、Qwen3-VL-32Bを置かずに取り込むこともできます。そのときは、軽量のテキストエンコーダで生成します。どのテキストエンコーダを使ったかは、動画の「<span class="ui">使用した設定…</span>」に残ります。</p>
     </section>
 
     <section class="section section-narrow" id="compute" aria-labelledby="compute-title">

@@ -67,7 +67,7 @@
           <strong>Check your Mac.</strong> In the Apple menu, open “About This Mac” and confirm the chip is “Apple M…” and macOS is 15 (Sequoia) or later. Intel Macs and macOS 14 or earlier will not work.
         </li>
         <li>
-          <strong>Download the DMG.</strong> Open the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a> and, under <strong>Assets</strong>, click <code>H3cApp-0.12.3.dmg</code> (about 26.5 MB; the number changes with the version). The files labeled “Source code” are for developers, not for installing.
+          <strong>Download the DMG.</strong> Open the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a> and, under <strong>Assets</strong>, click <code>H3cApp-0.13.0.dmg</code> (about 26.7 MB; the number changes with the version). The files labeled “Source code” are for developers, not for installing.
         </li>
         <li>
           <strong>Open the DMG.</strong> Double-click the downloaded DMG file; a window with the H3cApp icon opens.
@@ -95,8 +95,9 @@
       </div>
       <div class="note">
         <p><strong>To use less disk space, a quantized model (GGUF) works too.</strong> From v0.6.0 you can download and use a quantized model of about 35–45 GB instead of the official one. See <a href="gguf.html">Using GGUF (quantized) models</a>.</p>
+        <p><strong>About 18 GB less again (experimental).</strong> From v0.13.0, turning on “<span class="ui">Leave out the standard text encoder (Qwen3-VL-32B)</span>” for the GGUF download lets you choose a <a href="settings.html#text-encoder">light text encoder</a> to use in its place, set up together with the model. Reference videos and audio and continuations then do not work.</p>
       </div>
-      <p>If no model is registered when H3cApp starts, a window titled “<span class="ui">Download the MiniMax-H3 Model</span>” opens.</p>
+      <p>If no model is registered when H3cApp starts, a window titled “<span class="ui">Set Up the MiniMax-H3 Model</span>” opens. “<span class="ui">GGUF (quantized) and needed parts</span>” (recommended, about 45 GB) is selected at first; pressing “<span class="ui">Download and Import</span>” sets it up (<a href="gguf.html#wizard">Using GGUF</a>). Not sure which to choose? See <a href="choose-model.html">Which model to choose</a>. The steps below are for “<span class="ui">Official model (BF16)</span>”.</p>
 
       <h3>To download</h3>
       <ol class="steps">

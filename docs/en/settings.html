@@ -56,6 +56,7 @@
           <li><a href="#steps">Steps</a></li>
           <li><a href="#chain">Clip length for joined generation</a></li>
           <li><a href="#seed">Randomness (seed)</a></li>
+          <li><a href="#text-encoder">Text encoder (experimental)</a></li>
           <li><a href="#compute">Compute mode</a></li>
           <li><a href="#speed">Speed and attention (experimental)</a></li>
           <li><a href="#reuse">Denoiser reuse (reuse)</a></li>
@@ -76,7 +77,7 @@
       <p>Open it with the “<span class="ui">Advanced Settings</span>” button at the top right of the prompt panel, or with ⌘,. These settings belong to each window and are used for that window's generations. Changes apply from the next generation; changing something while a video is being generated doesn't affect that run.</p>
       <p>The items are on three tabs. “<span class="ui">Restore Defaults</span>” and “<span class="ui">Close</span>” at the bottom are the same on every tab.</p>
       <ul>
-        <li><strong>Basics</strong>: <a href="#size">size</a> (shown only), <a href="#steps">steps</a>, <a href="#chain">clip length for joined generation</a> and <a href="#seed">randomness</a>.</li>
+        <li><strong>Basics</strong>: <a href="#size">size</a> (shown only), <a href="#steps">steps</a>, <a href="#chain">clip length for joined generation</a>, <a href="#seed">randomness</a> and the <a href="#text-encoder">text encoder (experimental)</a>.</li>
         <li><strong>Performance</strong>: <a href="#compute">compute mode</a>, <a href="#speed">speed</a>, <a href="#attention">attention (experimental)</a>, <a href="#reuse">denoiser reuse</a> and <a href="#layers">layer count (DiT blocks)</a>. With HyperFlow H3 Flash as the model, a note saying they are not used takes the place of speed, reuse and layer count.</li>
         <li><strong>Add-on Models</strong>: the list of <a href="#lora">add-on models (LoRA)</a>.</li>
       </ul>
@@ -97,6 +98,7 @@
             <tr><th scope="row"><a href="#steps">Steps</a></th><td>Basics</td><td class="num">20</td><td class="num">2–40</td><td>More is slower; fewer lowers quality</td></tr>
             <tr><th scope="row"><a href="#chain">Clip length for joined generation</a></th><td>Basics</td><td>About 7 s</td><td>About 7 s / About 5 s</td><td>Longer means fewer seams</td></tr>
             <tr><th scope="row"><a href="#seed">Randomness</a></th><td>Basics</td><td>Random each time</td><td>Random each time / Fixed</td><td>Whether a result can be reproduced</td></tr>
+            <tr><th scope="row"><a href="#text-encoder">Text encoder (experimental)</a></th><td>Basics</td><td>Standard (Qwen3-VL-32B)</td><td>Standard and five light ones</td><td>The files and memory needed, and the result</td></tr>
             <tr><th scope="row"><a href="#compute">Compute mode</a></th><td>Performance</td><td>Fast (int8 cache) on M5-class Macs, otherwise Low memory (SSD streaming)</td><td>3 modes</td><td>Speed, and the memory and disk needed</td></tr>
             <tr><th scope="row"><a href="#speed">Speed</a></th><td>Performance</td><td>Standard (best quality)</td><td>Standard (best quality) / Fast / Fastest</td><td>Faster, but the result changes</td></tr>
             <tr><th scope="row"><a href="#attention">Attention (experimental)</a></th><td>Performance</td><td>Standard</td><td>Standard / Fast (int8) / Sol-Attn (sparse) (shown only where supported)</td><td>Faster, but the result changes even with the same seed</td></tr>
@@ -157,6 +159,31 @@
       <p>With the same prompt, size, length and settings, the same seed gives the same video, which is handy for comparing the effect of a single setting. Changing the <a href="#speed">speed</a>, the <a href="#attention">attention</a> setting, the layer count or the <a href="#compute">compute mode</a> can change the video even with the same seed.</p>
       <p>When a project makes several videos in a row with Fixed selected, only the first video uses that seed; the rest get random seeds.</p>
       <p>You can see a finished video's seed under “<span class="ui">Settings Used…</span>” above the preview, and “<span class="ui">Use the Same Seed</span>” puts it back in this field.</p>
+    </section>
+
+    <section class="section section-narrow" id="text-encoder" aria-labelledby="text-encoder-title">
+      <h2 id="text-encoder-title">Text encoder (experimental)</h2>
+      <p>The part that turns the prompt (and pictures) into what the video model reads. The default, <span class="ui">Standard (Qwen3-VL-32B)</span>, is the one MiniMax H3 ships with, in the model folder (about 18 GB). From v0.13.0 a light text encoder, a small model in its place, can be chosen instead: the 32B need not be kept, and reading the prompt takes less memory.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Choice</th><th scope="col">Download</th><th scope="col">Good at, and what to watch</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Qwen3-VL-4B + key</th><td class="num">about 9.2 GB</td><td>The same tokenizer as H3: Japanese lines written in kanji are spoken more faithfully, and English holds. Japanese prose is weak, as with the 32B, so describe the scene in English.</td></tr>
+            <tr><th scope="row">Qwen3-VL-4B + key (4 layers)</th><td class="num">about 9.2 GB</td><td>A key that reads four layers of the 4B. Closer to the 32B by the numbers than the one-layer key; in the dialogue scenes tried it kept the 32B's composition.</td></tr>
+            <tr><th scope="row">Qwen3-VL-2B + key</th><td class="num">about 4.6 GB</td><td>The smallest choice. A little further from the 32B than the 4B.</td></tr>
+            <tr><th scope="row">Qwen3.5-9B + projection + LoRA</th><td class="num">about 19.9 GB</td><td>Strong at Japanese prose, sometimes closer to the prompt than the 32B. Lines in kanji tend to break, so write spoken lines in kana.</td></tr>
+            <tr><th scope="row">Qwen3.5-9B (4-bit) + projection + LoRA</th><td class="num">about 6.5 GB</td><td>The 9B's MLX 4-bit conversion: a smaller download, a little further from the 32B than the 9B (the picture holds, the composition changes).</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><strong>Works with</strong>: text to video, first and last frames, reference images and RefMods. MiniMax H3 Image takes them too, from "Text encoder" in the image model menu, also for edits with reference images (P-H3-Image uses Standard only).</li>
+        <li><strong>Does not work with</strong>: reference videos and audio, continuations, joined generation and given audio. A generation that needs them does not start and says why.</li>
+        <li><strong>Reading pictures</strong>: the Qwen3-VL keys were fitted on text, so their reading of pictures is further from the 32B's than the 9B's. In the scenes tried, people and objects held, but the composition sometimes changed.</li>
+        <li><strong>The same seed</strong> gives a different video from Standard.</li>
+      </ul>
+      <p><strong>Setting one up</strong>: choose it under "<span class="ui">Text encoder</span>" on the <span class="ui">Basics</span> tab of the Advanced Settings and press <span class="ui">Set up…</span>. The app downloads the files of the revisions it pins from Hugging Face and checks every file's SHA-256 (a download that stops resumes where it left off). Every file is declared Apache-2.0 by its model card; videos made with them remain under MiniMax H3's license. A light text encoder that is set up can be deleted with <span class="ui">Manage…</span>, then <span class="ui">Delete the Model…</span>.</p>
+      <p>A model can also be imported without Qwen3-VL-32B; its videos are then made with a light text encoder. Which text encoder a video was made with is shown in its <span class="ui">Settings Used…</span>.</p>
     </section>
 
     <section class="section section-narrow" id="compute" aria-labelledby="compute-title">

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en" data-alt-href="../choose-model.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="../assets/js/lang.js"></script>
+  <title>Which model to choose (for first-time users) — H3cApp</title>
+  <meta name="description" content="How to choose the MiniMax H3 model for H3cApp: the recommended set, the disk space each needs, how long a video takes and how the results differ, by what matters most to you.">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/en/choose-model.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/choose-model.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/choose-model.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/choose-model.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="Which model to choose (for first-time users) — H3cApp">
+  <meta property="og:description" content="The recommended set, and what to pick for disk space, speed or quality.">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/en/choose-model.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="../assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="../assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="./#examples">Examples</a></li>
+          <li><a href="./#requirements">Requirements</a></li>
+          <li><a href="getting-started.html" aria-current="page">Getting started</a></li>
+          <li><a href="guide.html">Guide</a></li>
+          <li><a href="image.html">Images</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">Troubleshooting</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="../choose-model.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>Which model to choose (for first-time users)</h1>
+      <p class="lead">To make videos with H3cApp, you download a MiniMax H3 “model” (the AI's weight files) separately. There are a few ways to set it up, but <strong>if you are unsure, keep the recommended choice that the window shown at first launch already has selected.</strong> This page sorts the choices by what matters most to you: disk space, the time a video takes, or the result.</p>
+      <nav class="toc" aria-label="Contents">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#recommend">If you are unsure</a></li>
+          <li><a href="#by-priority">Choose by what matters to you</a></li>
+          <li><a href="#compare">All the choices</a></li>
+          <li><a href="#time">How long a video takes</a></li>
+          <li><a href="#mac">Differences between Macs</a></li>
+          <li><a href="#where">Where to choose in the app</a></li>
+          <li><a href="#terms">Terms</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="recommend" aria-labelledby="recommend-title">
+      <h2 id="recommend-title">If you are unsure</h2>
+      <div class="note">
+        <p><strong>Recommended: the standard GGUF (quantized) set</strong> (about 45 GB to download)</p>
+        <ul>
+          <li>In “<span class="ui">Set Up the MiniMax-H3 Model</span>”, the window that opens at first launch, the “<span class="ui">GGUF (quantized) and needed parts</span>” tab is already selected. Just press “<span class="ui">Download and Import</span>”.</li>
+          <li>It is under a third of the official model's size (about 145 GB). Its difference from the official weights is about the size of the quantization error.</li>
+          <li>Almost everything works: video from text, from a first and last image, continuing a clip, and more.</li>
+          <li>On an M5 Mac with 24 GB of memory, a 512x512 video of 5 seconds takes about 6 minutes (20 steps).</li>
+        </ul>
+        <p>Only the features that use reference images, videos or audio need another part (Ref2VA). It can be added when you need it.</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="by-priority" aria-labelledby="by-priority-title">
+      <h2 id="by-priority-title">Choose by what matters to you</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">What matters</th><th scope="col">Recommended</th><th scope="col">Download</th><th scope="col">In short</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Just getting started (balanced)</th><td>GGUF, standard</td><td class="num">about 45 GB</td><td>The recommended set above.</td></tr>
+            <tr><th scope="row">Less disk space</th><td>GGUF, smaller (the DiT in Q4_K)</td><td class="num">about 35 GB</td><td>Less space; fine detail tends to suffer.</td></tr>
+            <tr><th scope="row">Even less disk space (experimental)</th><td>GGUF with a light text encoder</td><td class="num">about 22–47 GB</td><td>A small model in place of Qwen3-VL-32B (about 18 GB). Reference videos and audio and continuations do not work.</td></tr>
+            <tr><th scope="row">Speed</th><td>GGUF, standard, with pi-H3 (an add-on model)</td><td class="num">+ about 2.2 GB</td><td>Generates in 2 or 4 steps. At 672x384 for 5 s, about 10 min 45 s at 20 steps becomes about 1–2 minutes.</td></tr>
+            <tr><th scope="row">The result closest to the original</th><td>GGUF, standard, at 20 steps</td><td class="num">about 45 GB</td><td>The official model (about 145 GB) can be chosen too, but it differs from GGUF only by about the quantization error.</td></tr>
+            <tr><th scope="row">Reference images, videos or audio</th><td>Turn on “Include Ref2VA”</td><td class="num">+ about 11–21 GB</td><td>It can also be added later in the Model Manager.</td></tr>
+            <tr><th scope="row">Describing scenes in Japanese (experimental)</th><td>The light text encoder “Qwen3.5-9B”</td><td class="num">+ about 19.9 GB</td><td>Strong at Japanese prose, but spoken lines in kanji tend to break, so write them in kana.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">Sizes are what is downloaded; the imported model takes about the same. With a light text encoder: for example about 22 GB with the DiT in Q4_K and the 2B, about 37 GB with Q8_0 and the 4B, about 47 GB with Q8_0 and the 9B.</p>
+    </section>
+
+    <section class="section section-narrow" id="compare" aria-labelledby="compare-title">
+      <h2 id="compare-title">All the choices</h2>
+      <h3>The video model (one is needed)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Set</th><th scope="col">Download</th><th scope="col">Result</th><th scope="col">What does not work</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">GGUF, standard (recommended)</th><td class="num">about 45 GB</td><td>Differs from the official weights by about the quantization error (its VAE was checked to be indistinguishable from the official one).</td><td>Reference images, videos and audio (they work once Ref2VA is added)</td></tr>
+            <tr><th scope="row">GGUF, smaller</th><td class="num">about 35 GB</td><td>The DiT's error is larger than the standard's (about 7% against Q8_0); fine detail tends to suffer.</td><td>The same</td></tr>
+            <tr><th scope="row">GGUF with a light text encoder (experimental)</th><td class="num">about 22–47 GB</td><td>The same seed gives a different video from the standard one. What each is good at is in <a href="settings.html#text-encoder">the settings guide</a>.</td><td>Reference videos and audio, continuations, joined generation, given audio</td></tr>
+            <tr><th scope="row">The official model (BF16)</th><td class="num">about 145 GB</td><td>The original weights themselves.</td><td>Reference images, videos and audio (about 290 GB with Ref2VA)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="warn">Even in GGUF, a DiT made only of Q2_K breaks badly: people melt and the sound turns into a drone. Choose Q3_K_M or better (the app warns too).</p>
+
+      <h3>Add-ons for speed (some are experimental)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Add-on</th><th scope="col">Size</th><th scope="col">Steps</th><th scope="col">What it is like</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="pi-h3.html">pi-H3</a> (add-on model)</th><td class="num">about 2.2 GB</td><td>2, 4</td><td>The fastest choice. The version with the pixel head also turns the result into frames faster.</td></tr>
+            <tr><th scope="row">Turbo LoRA (add-on model)</th><td class="num">about 1.4 GB</td><td>4</td><td>Tends to give a crisp picture, with more flicker.</td></tr>
+            <tr><th scope="row"><a href="hyperflow.html">HyperFlow H3 Flash</a> (another model)</th><td class="num">DiT about 9 GB</td><td>4, 6, 8</td><td>Less flicker. Set up a regular model first: it borrows its text encoder and VAE.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Still images use a separate <a href="image.html">image model</a> (MiniMax H3 Image is about 22 GB).</p>
+    </section>
+
+    <section class="section section-narrow" id="time" aria-labelledby="time-title">
+      <h2 id="time-title">How long a video takes</h2>
+      <p>Measured on an M5 Mac with 24 GB of memory: landscape medium (672x384), 5 seconds, compute mode “Fast (int8 cache)”, the average of three prompts.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">How it is made</th><th scope="col">Time</th><th scope="col">What the result is like</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Regular, 20 steps</th><td class="num">10 min 45 s</td><td>The most natural result</td></tr>
+            <tr><th scope="row">HyperFlow, 6 steps</th><td class="num">3 min 36 s</td><td>About Turbo's picture quality, with about half the flicker</td></tr>
+            <tr><th scope="row">Turbo LoRA, 4 steps</th><td class="num">3 min 02 s</td><td>Crisp, with more flicker</td></tr>
+            <tr><th scope="row">pi-H3, 4 steps (pixel head)</th><td class="num">2 min 18 s</td><td>Fine detail a little softer</td></tr>
+            <tr><th scope="row">pi-H3, 2 steps (pixel head)</th><td class="num">1 min 08 s</td><td>The fastest; a rumble can stay in the sound</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">The time changes with the prompt and the size. At 512x512 for 5 seconds, 20 steps took about 6 minutes. Larger and longer takes more (512x512 for 15 seconds, about 30 minutes). A light text encoder takes about the same time. The details are on the <a href="hyperflow.html#numbers">HyperFlow</a> and <a href="pi-h3.html#numbers">pi-H3</a> pages.</p>
+    </section>
+
+    <section class="section section-narrow" id="mac" aria-labelledby="mac-title">
+      <h2 id="mac-title">Differences between Macs</h2>
+      <ul>
+        <li><strong>M5 with 24 GB or more</strong>: the fastest. An “int8 cache” of about 19 GB per model makes it faster, so leave disk space for it too.</li>
+        <li><strong>M1–M4</strong>: work with the compute modes “Resident” and “Low memory (SSD streaming)”, more slowly than an M5. To read less from the SSD, HyperFlow reads about 80% as much per step.</li>
+        <li><strong>16 GB of memory or less</strong>: not tested.</li>
+      </ul>
+      <p>On any Mac, leave free space beyond the model's size for downloads, temporary files and your videos. Models can also be kept on an external SSD.</p>
+    </section>
+
+    <section class="section section-narrow" id="where" aria-labelledby="where-title">
+      <h2 id="where-title">Where to choose in the app</h2>
+      <ol class="steps">
+        <li><strong>At first launch</strong>, “<span class="ui">Set Up the MiniMax-H3 Model</span>” opens. Choose “<span class="ui">GGUF (quantized) and needed parts</span>” (recommended) or “<span class="ui">Official model (BF16)</span>” at the top.</li>
+        <li>With GGUF you can choose the file of each part (it starts with the recommended, checked set). For reference images, turn on “<span class="ui">Include Ref2VA</span>”; to save space, turn on “<span class="ui">Leave out the standard text encoder (Qwen3-VL-32B)</span>” and choose the light text encoder to use.</li>
+        <li>The button shows the total download and the free space where it goes; it cannot be pressed when there is not enough.</li>
+        <li><strong>Later</strong>, the <span class="ui">Model Manager</span> adds another model, adds Ref2VA, and registers add-on models (pi-H3, Turbo LoRA). A light text encoder is chosen on the <span class="ui">Basics</span> tab of the Advanced Settings.</li>
+      </ol>
+      <p>The steps in detail are in <a href="getting-started.html#models">Getting started</a> and <a href="gguf.html">Using GGUF</a>.</p>
+    </section>
+
+    <section class="section section-narrow" id="terms" aria-labelledby="terms-title">
+      <h2 id="terms-title">Terms</h2>
+      <ul>
+        <li><strong>DiT</strong>: the core of the model, which finishes the video and sound little by little. The largest file.</li>
+        <li><strong>Text encoder</strong>: turns the prompt and pictures into what the DiT reads. The standard one is Qwen3-VL-32B (about 18 GB).</li>
+        <li><strong>VAE</strong>: turns the finished result into video frames and sound.</li>
+        <li><strong>GGUF, quantization</strong>: the weights' numbers written with fewer digits, for smaller files. Q8_0 has a small error, Q4_K is smaller still, Q2_K breaks.</li>
+        <li><strong>FL2VA, Ref2VA</strong>: FL2VA is the DiT for video from text and from a first and last image; Ref2VA is the one for reference images, videos and audio.</li>
+        <li><strong>Steps</strong>: how many times the model refines from noise. Fewer is faster, with add-on models made for it (pi-H3, Turbo LoRA) or HyperFlow.</li>
+      </ul>
+      <p>The video models (GGUF, HyperFlow and pi-H3 included) come under the MiniMax H3 license; the text encoders (Qwen) under the Apache License 2.0. Read <a href="faq.html#license">the license notes</a> before downloading.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">Report a problem (Issues)</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.md">README</a></li>
+        <li><a href="faq.html#license">License</a></li>
+        <li><a href="../choose-model.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+      </ul>
+      <p>H3cApp by Junzo Kamahara, Faculty of Data Science, Osaka Seikei University</p>
+      <p class="small muted">H3cApp is a macOS app based on <a href="https://github.com/antirez/h3.c">h3.c</a> by Salvatore Sanfilippo (antirez) (MIT License). Videos are generated with <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>, a video generation model by MiniMax, which comes under its own license, the MiniMax H3 Community License.</p>
+    </div>
+  </footer>
+  <script src="../assets/js/main.js" defer></script>
+</body>
+</html>

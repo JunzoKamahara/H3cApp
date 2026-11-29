@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ja" data-alt-href="en/choose-model.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="assets/js/lang.js"></script>
+  <title>どのモデルを選ぶか（はじめての方へ） — H3cApp</title>
+  <meta name="description" content="H3cAppで使うMiniMax H3のモデルの選び方。おすすめの組み合わせ、必要なディスク容量、生成にかかる時間、仕上がりの違いを、重視することごとにまとめました。">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/choose-model.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/choose-model.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/choose-model.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/choose-model.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="どのモデルを選ぶか（はじめての方へ） — H3cApp">
+  <meta property="og:description" content="おすすめの組み合わせと、容量・時間・仕上がりで選ぶときの目安。">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/choose-model.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="サイト内">
+        <ul>
+          <li><a href="./#examples">生成例</a></li>
+          <li><a href="./#requirements">動作条件</a></li>
+          <li><a href="getting-started.html" aria-current="page">はじめ方</a></li>
+          <li><a href="guide.html">使い方</a></li>
+          <li><a href="image.html">静止画</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">困ったとき</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="en/choose-model.html?lang=en" hreflang="en" lang="en">English</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>どのモデルを選ぶか（はじめての方へ）</h1>
+      <p class="lead">H3cAppで動画をつくるには、MiniMax H3の「モデル」（AIの重みのファイル）を別にダウンロードします。選び方はいくつかありますが、<strong>迷ったら、初めて起動したときの画面で最初に選ばれている「おすすめ」のままで大丈夫です。</strong>このページでは、ディスクの容量・生成にかかる時間・仕上がりのどれを重視するかで、選び方をまとめます。</p>
+      <nav class="toc" aria-label="このページの目次">
+        <p>このページの内容</p>
+        <ol>
+          <li><a href="#recommend">迷ったらこれ</a></li>
+          <li><a href="#by-priority">重視することで選ぶ</a></li>
+          <li><a href="#compare">選択肢の一覧</a></li>
+          <li><a href="#time">生成にかかる時間の目安</a></li>
+          <li><a href="#mac">お使いのMacによる違い</a></li>
+          <li><a href="#where">アプリのどこで選ぶか</a></li>
+          <li><a href="#terms">ことばの説明</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="recommend" aria-labelledby="recommend-title">
+      <h2 id="recommend-title">迷ったらこれ</h2>
+      <div class="note">
+        <p><strong>おすすめ：GGUF（量子化）の標準の組み合わせ</strong>（ダウンロード約45GB）</p>
+        <ul>
+          <li>初めて起動したときに開く「<span class="ui">MiniMax-H3 モデルの用意</span>」の画面で、「<span class="ui">GGUF（量子化）と必要な部品</span>」のタブが最初から選ばれています。そのまま「<span class="ui">ダウンロードして取り込む</span>」を押します。</li>
+          <li>公式のモデル（約145GB）の3分の1以下の容量です。公式の重みとの差は、量子化の誤差ていどです。</li>
+          <li>文章からの動画、最初・最後の画像からの動画、続きの生成など、ほとんどの機能が使えます。</li>
+          <li>メモリ24GBのM5のMacで、512×512・5秒の動画が約6分（20ステップ）でできます。</li>
+        </ul>
+        <p>参照画像・参照動画・参照音声を使う機能だけは、別の部品（Ref2VA）が要ります。必要になってから追加できます。</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="by-priority" aria-labelledby="by-priority-title">
+      <h2 id="by-priority-title">重視することで選ぶ</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">重視すること</th><th scope="col">おすすめ</th><th scope="col">ダウンロードの目安</th><th scope="col">ひとこと</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">迷わずに始めたい（バランス）</th><td>GGUF・標準</td><td class="num">約45GB</td><td>上の「おすすめ」です。</td></tr>
+            <tr><th scope="row">ディスクの容量を節約したい</th><td>GGUF・小さめ（DiTをQ4_K）</td><td class="num">約35GB</td><td>容量は減りますが、細部の画質は落ちる方向です。</td></tr>
+            <tr><th scope="row">容量をもっと節約したい（試験的）</th><td>GGUF＋軽量のテキストエンコーダ</td><td class="num">約22〜47GB</td><td>Qwen3-VL-32B（約18GB）の代わりに小さなモデルを使います。参照の動画・音声と続きの生成は使えません。</td></tr>
+            <tr><th scope="row">速くつくりたい</th><td>GGUF・標準＋pi-H3（追加モデル）</td><td class="num">＋約2.2GB</td><td>2ステップや4ステップで生成します。672×384・5秒で、20ステップの約10分45秒が約1〜2分に。</td></tr>
+            <tr><th scope="row">仕上がりをいちばん元に近く</th><td>GGUF・標準のまま、20ステップ</td><td class="num">約45GB</td><td>公式のモデル（約145GB）も選べますが、GGUFとの差は量子化の誤差ていどです。</td></tr>
+            <tr><th scope="row">参照画像・動画・音声を使いたい</th><td>「Ref2VA も含める」をオン</td><td class="num">＋約11〜21GB</td><td>あとからモデル管理で追加することもできます。</td></tr>
+            <tr><th scope="row">日本語の文章で場面を書きたい（試験的）</th><td>軽量のテキストエンコーダ「Qwen3.5-9B」</td><td class="num">＋約19.9GB</td><td>日本語の地の文に強い一方、漢字の台詞は崩れやすいので、台詞はかなで書きます。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">容量は、ダウンロードの大きさの目安です。取り込んだあとのモデルも、ほぼ同じ大きさになります。軽量のテキストエンコーダの容量は、例えばDiTがQ4_Kと2Bで約22GB、Q8_0と4Bで約37GB、Q8_0と9Bで約47GBです。</p>
+    </section>
+
+    <section class="section section-narrow" id="compare" aria-labelledby="compare-title">
+      <h2 id="compare-title">選択肢の一覧</h2>
+      <h3>動画のモデル（どれか1つが必要）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">組み合わせ</th><th scope="col">ダウンロード</th><th scope="col">仕上がり</th><th scope="col">使えない機能</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">GGUF・標準（おすすめ）</th><td class="num">約45GB</td><td>公式の重みとの差は量子化の誤差ていど（VAEは公式のものと見分けがつかないことを確かめています）。</td><td>参照画像・動画・音声（Ref2VAを足せば使えます）</td></tr>
+            <tr><th scope="row">GGUF・小さめ</th><td class="num">約35GB</td><td>DiTの誤差が標準より大きく（Q8_0に対して約7%）、細部は落ちる方向です。</td><td>同上</td></tr>
+            <tr><th scope="row">GGUF＋軽量のテキストエンコーダ（試験的）</th><td class="num">約22〜47GB</td><td>同じシードでも、標準とは別の動画になります。向き不向きは<a href="settings.html#text-encoder">設定の解説</a>にあります。</td><td>参照の動画・音声、続きの生成、つなげて生成、音声の指定</td></tr>
+            <tr><th scope="row">公式のモデル（BF16）</th><td class="num">約145GB</td><td>元の重みそのものです。</td><td>参照画像・動画・音声（Ref2VAも含めると約290GB）</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="warn">GGUFでも、Q2_KだけでできたDiTは、人物が溶ける・音声がうなりになるなど大きく崩れます。Q3_K_M以上を選んでください（アプリも警告します）。</p>
+
+      <h3>速くするための追加（どれも試験的なものを含みます）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">追加するもの</th><th scope="col">大きさ</th><th scope="col">ステップ数</th><th scope="col">特徴</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="pi-h3.html">pi-H3</a>（追加モデル）</th><td class="num">約2.2GB</td><td>2・4</td><td>いちばん速い選択肢です。画素ヘッドつきの版は、映像への変換も速くなります。</td></tr>
+            <tr><th scope="row">Turbo LoRA（追加モデル）</th><td class="num">約1.4GB</td><td>4</td><td>くっきりした絵になりやすい一方、ちらつきは増えます。</td></tr>
+            <tr><th scope="row"><a href="hyperflow.html">HyperFlow H3 Flash</a>（別のモデル）</th><td class="num">DiT約9GB</td><td>4・6・8</td><td>ちらつきが少なめです。通常のモデルを先に用意し、そこから文章の部分とVAEを借ります。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>静止画をつくるには、動画とは別の<a href="image.html">画像モデル</a>を使います（MiniMax H3 Imageは約22GB）。</p>
+    </section>
+
+    <section class="section section-narrow" id="time" aria-labelledby="time-title">
+      <h2 id="time-title">生成にかかる時間の目安</h2>
+      <p>メモリ24GBのM5のMacで、横長・中（672×384）・5秒の動画を、計算方式「高速（int8キャッシュ）」でつくったときの実測です（3つのプロンプトの平均）。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">つくり方</th><th scope="col">生成時間</th><th scope="col">仕上がりの傾向</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">通常の20ステップ</th><td class="num">10分45秒</td><td>いちばん素直な仕上がり</td></tr>
+            <tr><th scope="row">HyperFlow 6ステップ</th><td class="num">3分36秒</td><td>画質はTurboとほぼ同じで、ちらつきは約半分</td></tr>
+            <tr><th scope="row">Turbo LoRA 4ステップ</th><td class="num">3分02秒</td><td>くっきりしやすいが、ちらつきが多め</td></tr>
+            <tr><th scope="row">pi-H3 4ステップ（画素ヘッド）</th><td class="num">2分18秒</td><td>細部は少し柔らかめ</td></tr>
+            <tr><th scope="row">pi-H3 2ステップ（画素ヘッド）</th><td class="num">1分08秒</td><td>いちばん速い。音にうなりが残ることがある</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">プロンプトや大きさで時間は変わります。512×512・5秒なら、通常の20ステップで約6分でした。大きくするほど、長くするほど時間がかかります（512×512・15秒なら約30分）。軽量のテキストエンコーダを選んでも、時間はほぼ変わりません。数値の詳細は<a href="hyperflow.html#numbers">HyperFlow</a>と<a href="pi-h3.html#numbers">pi-H3</a>のページにあります。</p>
+    </section>
+
+    <section class="section section-narrow" id="mac" aria-labelledby="mac-title">
+      <h2 id="mac-title">お使いのMacによる違い</h2>
+      <ul>
+        <li><strong>M5でメモリ24GB以上</strong>：いちばん速く使えます。モデルごとに約19GBの「int8キャッシュ」を作ると速くなるので、その分のディスクの空きも見込んでください。</li>
+        <li><strong>M1〜M4</strong>：計算方式「常駐」か「省メモリ（SSDストリーミング）」で使えます。M5より時間がかかります。SSDから読む量を減らしたいときは、HyperFlowが1ステップの読み込みを約8割にします。</li>
+        <li><strong>メモリ16GB以下</strong>：動作を確かめていません。</li>
+      </ul>
+      <p>どのMacでも、ダウンロードや一時ファイル、つくった動画のために、モデルの容量より余裕を持った空きが必要です。モデルは外付けのSSDにも置けます。</p>
+    </section>
+
+    <section class="section section-narrow" id="where" aria-labelledby="where-title">
+      <h2 id="where-title">アプリのどこで選ぶか</h2>
+      <ol class="steps">
+        <li><strong>初めて起動したとき</strong>に「<span class="ui">MiniMax-H3 モデルの用意</span>」が開きます。上のタブで「<span class="ui">GGUF（量子化）と必要な部品</span>」（おすすめ）か「<span class="ui">公式のモデル（BF16）</span>」を選びます。</li>
+        <li>GGUFでは、部品ごとにファイルを選べます（最初はおすすめの組み合わせが入っています）。参照画像などを使うなら「<span class="ui">Ref2VA も含める</span>」、容量を減らすなら「<span class="ui">標準のテキストエンコーダ（Qwen3-VL-32B）を入れない</span>」をオンにして、使う軽量のテキストエンコーダを選びます。</li>
+        <li>ボタンに、ダウンロードの合計と、保存先の空き容量が表示されます。足りないときは押せません。</li>
+        <li><strong>あとから</strong>は、「<span class="ui">モデル管理</span>」で、別のモデルの追加・Ref2VAの追加・追加モデル（pi-H3、Turbo LoRA）の登録ができます。軽量のテキストエンコーダは、詳細設定の「<span class="ui">基本</span>」タブで選べます。</li>
+      </ol>
+      <p>くわしい手順は<a href="getting-started.html#models">はじめ方</a>と<a href="gguf.html">GGUFを使う</a>にあります。</p>
+    </section>
+
+    <section class="section section-narrow" id="terms" aria-labelledby="terms-title">
+      <h2 id="terms-title">ことばの説明</h2>
+      <ul>
+        <li><strong>DiT</strong>：映像と音声を少しずつ仕上げる、モデルの中心の部分です。いちばん大きなファイルです。</li>
+        <li><strong>テキストエンコーダ（文章の部分）</strong>：プロンプトや画像を、DiTが読める形に変える部分です。標準はQwen3-VL-32B（約18GB）です。</li>
+        <li><strong>VAE</strong>：仕上がったものを、映像のフレームと音声に変える部分です。</li>
+        <li><strong>GGUF・量子化</strong>：重みの数字を少ない桁で表して、ファイルを小さくしたものです。Q8_0は誤差が小さく、Q4_Kはさらに小さく、Q2_Kは崩れます。</li>
+        <li><strong>FL2VA・Ref2VA</strong>：FL2VAは文章や最初・最後の画像から、Ref2VAは参照画像・動画・音声から動画をつくるためのDiTです。</li>
+        <li><strong>ステップ数</strong>：ノイズから仕上げるくり返しの回数です。少ないほど速く、そのために作られた追加モデル（pi-H3、Turbo LoRA）やHyperFlowで使います。</li>
+      </ul>
+      <p>動画のモデル（GGUF、HyperFlow、pi-H3を含みます）には、MiniMax H3のライセンスが適用されます。テキストエンコーダ（Qwen）はApache License 2.0です。ダウンロードの前に<a href="faq.html#license">ライセンスの要点</a>を確認してください。</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">不具合の報告（Issues）</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.ja.md">README</a></li>
+        <li><a href="faq.html#license">ライセンス</a></li>
+        <li><a href="en/choose-model.html?lang=en" hreflang="en" lang="en">English</a></li>
+      </ul>
+      <p>H3cApp：大阪成蹊大学データサイエンス学部 鎌原淳三／Junzo Kamahara</p>
+      <p class="small muted">H3cAppは、Salvatore Sanfilippo氏（antirez）による<a href="https://github.com/antirez/h3.c">h3.c</a>をもとにしたmacOSアプリです（MIT License）。動画の生成にはMiniMaxの動画生成モデル<a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>を使っています。モデルにはMiniMax H3独自のライセンス（MiniMax H3 Community License）が適用されます。</p>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>
