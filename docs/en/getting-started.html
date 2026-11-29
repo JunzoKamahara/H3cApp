@@ -91,27 +91,27 @@
         <p><strong>Before downloading, check the model's license.</strong> MiniMax H3 comes under its own, somewhat unusual license, the MiniMax H3 Community License, separate from the app's MIT License. It differs from typical open-source licenses: for example, it only applies in certain regions. The key points are in <a href="faq.html#license">Licenses and terms</a>; the exact terms are in the <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE">full license</a>.</p>
       </div>
       <div class="warn">
-        <p><strong>Start when you have time and disk space to spare.</strong> “FL2VA”, used to generate from text and from first/last images, is about 144.1 GB on its own (shown in the app as about 134.2 GB). Depending on your connection it can take several hours or more.</p>
+        <p><strong>Start when you have time and disk space to spare.</strong> “FL2VA”, used to generate from text and from first/last images, is about 144.1 GB on its own. Depending on your connection it can take several hours or more.</p>
       </div>
       <div class="note">
         <p><strong>To use less disk space, a quantized model (GGUF) works too.</strong> From v0.6.0 you can download and use a quantized model of about 35–45 GB instead of the official one. See <a href="gguf.html">Using GGUF (quantized) models</a>.</p>
-        <p><strong>About 18 GB less again (experimental).</strong> From v0.13.0, turning on “<span class="ui">Leave out the standard text encoder (Qwen3-VL-32B)</span>” for the GGUF download lets you choose a <a href="settings.html#text-encoder">light text encoder</a> to use in its place, set up together with the model. Reference videos and audio and continuations then do not work.</p>
+        <p><strong>About 18 GB less again (experimental).</strong> From v0.13.0, turning on “<span class="ui">Leave out the standard text encoder (Qwen3-VL-32B)</span>” for the GGUF download lets you choose a <a href="settings.html#text-encoder">light text encoder</a> to use in its place, set up together with the model. Reference videos and audio, continuations, joined generation and given audio then do not work.</p>
       </div>
       <p>If no model is registered when H3cApp starts, a window titled “<span class="ui">Set Up the MiniMax-H3 Model</span>” opens. “<span class="ui">GGUF (quantized) and needed parts</span>” (recommended, about 45 GB) is selected at first; pressing “<span class="ui">Download and Import</span>” sets it up (<a href="gguf.html#wizard">Using GGUF</a>). Not sure which to choose? See <a href="choose-model.html">Which model to choose</a>. The steps below are for “<span class="ui">Official model (BF16)</span>”.</p>
 
       <h3>To download</h3>
       <ol class="steps">
         <li>
-          <strong>Choose where to save it.</strong> “<span class="ui">Save to</span>” starts at <code>~/Library/Application Support/H3cApp/MiniMax-H3</code> on the internal disk. To use another disk, pick a folder with “<span class="ui">Change…</span>” (a MiniMax-H3 folder is created inside it). The model is read during generation, so disk speed affects generation time; an external disk is not necessarily as fast as the internal SSD.
+          <strong>Choose where to save it.</strong> “<span class="ui">Location</span>” starts at <code>~/Library/Application Support/H3cApp</code> on the internal disk and “<span class="ui">Folder name</span>” at <code>MiniMax-H3</code>. To use another disk, choose the place with “<span class="ui">Browse…</span>” (a folder of that name is created inside it). The model is read during generation, so disk speed affects generation time; an external disk is not necessarily as fast as the internal SSD.
         </li>
         <li>
           <strong>Decide which models you need.</strong> At first, we recommend leaving “<span class="ui">Also include Ref2VA (reference images and videos; roughly doubles the size)</span>” <strong>off</strong>. You can add the reference images/videos/audio feature later.
         </li>
         <li>
-          <strong>Click “<span class="ui">Check Size…</span>”.</strong> After it checks the Hugging Face file list, the real total appears, for example “134.2GB in total (81 files)”. Make sure the destination has enough free space.
+          <strong>Check the total.</strong> When the tab opens, it checks the Hugging Face file list by itself (“<span class="ui">Checking the file list…</span>”) and shows the total size and the number of files. When the destination does not have enough free space, the download button cannot be pressed.
         </li>
         <li>
-          <strong>Click “<span class="ui">Start Download</span>”.</strong> Progress, file count and speed are shown. If you “<span class="ui">Cancel</span>” or the connection drops, it resumes where it left off next time. If it fails, click “<span class="ui">Resume</span>”.
+          <strong>Click “<span class="ui">Start Download (…)</span>”.</strong> Progress, file count and speed are shown. If you “<span class="ui">Cancel</span>” or the connection drops, it resumes where it left off next time. If it fails, click “<span class="ui">Resume Download</span>”.
         </li>
         <li>
           <strong>When “<span class="ui">Download complete.</span>” appears, click “<span class="ui">Done</span>”.</strong> The model is registered and starts loading.
@@ -175,8 +175,8 @@
       <h2 id="first-title">4. Make and save your first video</h2>
       <p>Start with one small 5-second video to make sure everything works.</p>
       <figure class="shot">
-        <img src="../assets/images/app-composer-en.jpg" width="1600" height="995" loading="lazy" alt="The H3cApp window in English. In the panel at the bottom: a From text / From images switch at the top left, Presets and Advanced Settings at the top right, the prompt field in the middle, buttons reading Landscape, Medium ×2, 5 s and ×1 below it, and the up-arrow generate button at the bottom right.">
-        <figcaption>The bottom panel (real v0.4.4 screen; this one is set to Landscape, Medium ×2). Below the prompt field are Shape, Size, Length and the video count; the generate button (↑) is at the bottom right.</figcaption>
+        <img src="../assets/images/app-composer-en.jpg" width="1600" height="1054" loading="lazy" alt="The H3cApp window in English. In the panel at the bottom: a Video menu and a From text / From images switch at the top left, Match a Voice or Song (Lip Sync)… below them, Presets and Advanced Settings at the top right, the prompt field in the middle, buttons reading Landscape, Medium, 5 s and ×1 below it, and the up-arrow generate button at the bottom right.">
+        <figcaption>The bottom panel (real v0.13.0 screen; this one is set to Landscape, Medium). The Video menu at the top left switches to making still images. Below the prompt field are Shape, Size, Length and the video count; the generate button (↑) is at the bottom right.</figcaption>
       </figure>
       <ol class="steps">
         <li>Make sure the status icon shows “Ready”.</li>

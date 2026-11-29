@@ -61,8 +61,8 @@
         <p class="cta-note">For Apple Silicon Macs with macOS 15 Sequoia or later. The MiniMax H3 model is a separate download (about 144 GB and up for the official model, or about 35–45 GB as a <a href="gguf.html">quantized model (GGUF)</a>; <a href="choose-model.html">which to choose</a>) and comes under MiniMax H3's own license. Still images need an image model as well (about 10–29 GB).</p>
       </div>
       <figure class="hero-shot">
-        <img src="../assets/images/app-window-en.jpg" width="1520" height="1304" alt="The H3cApp window in English. The preview shows a generated landscape video of a person playing guitar in a stone plaza at dusk, with Export Video…, Settings Used…, Use as Reference and Show in Finder buttons above it, and the collapsed prompt panel with a summary line and the up-arrow generate button below.">
-        <figcaption>The real H3cApp v0.4.4 window, showing example 3 (the panel shrinks while generating).</figcaption>
+        <img src="../assets/images/app-window-en.jpg" width="1520" height="1001" alt="The H3cApp window in English. The preview shows a generated landscape video of a person playing guitar in a stone plaza at dusk, with Export Video…, Settings Used…, Use as Reference and Show in Finder buttons above it, and the collapsed prompt panel with a summary line, Continue and the up-arrow generate button below.">
+        <figcaption>The real H3cApp v0.13.0 window, showing a video made from the guitar player prompt (the panel shrinks while generating).</figcaption>
       </figure>
     </section>
 
@@ -210,7 +210,7 @@
             </tr>
             <tr>
               <th scope="row">Other Apple Silicon</th>
-              <td>Runs with “Low memory (SSD streaming)” or “Resident (for plenty of memory)”. Speed and memory needs depend on the Mac and the settings, and are not M5-equivalent.</td>
+              <td>Runs with “Low memory (SSD streaming)” or “Resident (for plenty of memory, no cache)”. Speed and memory needs depend on the Mac and the settings, and are not M5-equivalent.</td>
             </tr>
             <tr>
               <th scope="row">Memory</th>
@@ -222,22 +222,22 @@
             </tr>
             <tr>
               <th scope="row">AI model (from text, first/last image)</th>
-              <td>MiniMax H3 FL2VA: about 144.1 GB (134.2 GiB). Needed first.</td>
+              <td>About 45 GB for the recommended GGUF set (about 35 GB smaller, from about 22 GB with a <a href="settings.html#text-encoder">light text encoder</a>); the official model (FL2VA) is about 144.1 GB. Needed first (<a href="choose-model.html">Which model to choose</a>).</td>
             </tr>
             <tr>
               <th scope="row">AI model (reference images, videos, audio)</th>
-              <td>MiniMax H3 Ref2VA: another 144.1 GB or so, about 288.1 GB (268.3 GiB) in total. Add it when you need it.</td>
+              <td>MiniMax H3 Ref2VA: another 11–21 GB or so in GGUF, or another 144.1 GB or so for the official model (about 288.1 GB in total). Add it when you need it.</td>
             </tr>
             <tr>
               <th scope="row">AI model (still images, from v0.10.0)</th>
-              <td>MiniMax H3 Image: about 22 GB (needs the video model). P-H3-Image: about 29 GB, or about 10 GB using the video model. Add one when you need it.</td>
+              <td>MiniMax H3 Image: about 22 GB (install the video model first; it reads the video model's text encoder or a light text encoder). P-H3-Image: about 29 GB, or about 10 GB using the video model. Add one when you need it.</td>
             </tr>
             <tr>
               <th scope="row">Other space</th>
               <td>About 19.3 GB per int8 cache (when used on an M5-class Mac), generated videos, copies of reference files, and working space.</td>
             </tr>
           </tbody>
-          <caption>As of October 10, 2026, version 0.4.4 (the still-image models: version 0.10.0). Model sizes are the totals of the Hugging Face file listing. The app labels sizes “GB” but computes them in GiB (1 GiB = 1,073,741,824 bytes), so FL2VA shows as about 134.2.</caption>
+          <caption>As of November 29, 2026, version 0.13.0. Model sizes are the totals of the Hugging Face file listing.</caption>
         </table>
       </div>
       <div class="warn" id="model-license">

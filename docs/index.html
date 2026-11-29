@@ -61,8 +61,8 @@
         <p class="cta-note">Apple SiliconのMac・macOS 15 Sequoia以降が対象です。アプリとは別に、MiniMax H3のモデルのダウンロードが必要です（公式のモデルで約144GB〜、<a href="gguf.html">量子化モデル（GGUF）</a>なら約35〜45GB。<a href="choose-model.html">選び方</a>）。静止画には、別に画像モデル（約10〜29GB）を入れます。モデルにはMiniMax H3独自のライセンスが適用されます。</p>
       </div>
       <figure class="hero-shot">
-        <img src="assets/images/app-window.jpg" width="1520" height="1304" alt="H3cAppのウィンドウ。プレビューに生成した横長の動画（夕暮れの石畳の広場でギターを弾く人）が表示され、上に「動画を書き出す…」「使用した設定…」「参照に使う」のボタン、下に折りたたんだパネルとプロンプトの要約、上向き矢印の生成ボタンがある。">
-        <figcaption>H3cApp v0.4.4の実際の画面（生成例3を表示したところ。生成中はパネルが小さくなります）。</figcaption>
+        <img src="assets/images/app-window.jpg" width="1520" height="1002" alt="H3cAppのウィンドウ。プレビューに生成した横長の動画（夕暮れの石畳の広場でギターを弾く人）が表示され、上に「動画を書き出す…」「使用した設定…」「参照に使う」「Finderで表示」のボタン、下に折りたたんだパネルとプロンプトの要約、「続きを生成」と上向き矢印の生成ボタンがある。">
+        <figcaption>H3cApp v0.13.0の実際の画面（ギターを弾く人のプロンプトで生成した動画を表示したところ。生成中はパネルが小さくなります）。</figcaption>
       </figure>
     </section>
 
@@ -210,7 +210,7 @@
             </tr>
             <tr>
               <th scope="row">それ以外のApple Silicon</th>
-              <td>「省メモリ（SSDストリーミング）」や「常駐（大容量メモリ向け）」で動きます。速度と必要なメモリは機種と条件によって変わり、M5と同じ速さにはなりません。</td>
+              <td>「省メモリ（SSDストリーミング）」や「常駐（大容量メモリ向け、キャッシュ不要）」で動きます。速度と必要なメモリは機種と条件によって変わり、M5と同じ速さにはなりません。</td>
             </tr>
             <tr>
               <th scope="row">メモリ</th>
@@ -222,22 +222,22 @@
             </tr>
             <tr>
               <th scope="row">AIモデル（文章・最初/最後の画像から）</th>
-              <td>MiniMax H3のFL2VA：約144.1GB（134.2GiB）。最初に必要です。</td>
+              <td>おすすめのGGUFで約45GB（小さめなら約35GB、<a href="settings.html#text-encoder">軽量のテキストエンコーダ</a>なら約22GBから）。公式のモデル（FL2VA）なら約144.1GB。最初に必要です（<a href="choose-model.html">モデルの選び方</a>）。</td>
             </tr>
             <tr>
               <th scope="row">AIモデル（参照画像・動画・音声を使う場合）</th>
-              <td>MiniMax H3のRef2VA：さらに約144.1GB。合計約288.1GB（268.3GiB）。必要になってから追加できます。</td>
+              <td>MiniMax H3のRef2VA：GGUFならさらに約11〜21GB、公式のモデルならさらに約144.1GB（合計約288.1GB）。必要になってから追加できます。</td>
             </tr>
             <tr>
               <th scope="row">AIモデル（静止画、v0.10.0から）</th>
-              <td>MiniMax H3 Image：約22GB（動画モデルが必要）。P-H3-Image：約29GB、または動画モデルを使って約10GB。必要になってから追加できます。</td>
+              <td>MiniMax H3 Image：約22GB（先に動画モデルを入れておきます。文章の部分は動画モデルのもの、または軽量のテキストエンコーダを使います）。P-H3-Image：約29GB、または動画モデルを使って約10GB。必要になってから追加できます。</td>
             </tr>
             <tr>
               <th scope="row">そのほかに必要な容量</th>
               <td>int8キャッシュ（M5クラスで使う場合）1つにつき約19.3GB、生成した動画、参照ファイルのコピー、作業用の空き容量。</td>
             </tr>
           </tbody>
-          <caption>2026年10月10日時点・v0.4.4の情報（静止画のモデルはv0.10.0）。モデルの容量はHugging Faceのファイル一覧の合計です。アプリの画面では「GB」と表示されますが、計算はGiB（1GiB＝1,073,741,824バイト）で、FL2VAは約134.2と表示されます。</caption>
+          <caption>2026年11月29日時点・v0.13.0の情報。モデルの容量はHugging Faceのファイル一覧の合計です。</caption>
         </table>
       </div>
       <div class="warn" id="model-license">

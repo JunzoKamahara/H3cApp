@@ -48,7 +48,7 @@
   <main id="main">
     <div class="page-head">
       <h1>詳細設定と全体設定の解説</h1>
-      <p class="lead">設定は2か所にあります。ウィンドウごとの生成の設定は「<a href="#overview">詳細設定</a>」、アプリ全体の設定は「<a href="#general">全体設定</a>」です。それぞれの項目が何を変えるのかを、画面の上から順に説明します。<strong>最初は既定のままで問題ありません。</strong>待ち時間や仕上がりを調整したくなったときに読んでください。内容はH3cApp v0.7.1に合わせています。</p>
+      <p class="lead">設定は2か所にあります。ウィンドウごとの生成の設定は「<a href="#overview">詳細設定</a>」、アプリ全体の設定は「<a href="#general">全体設定</a>」です。それぞれの項目が何を変えるのかを、画面の上から順に説明します。<strong>最初は既定のままで問題ありません。</strong>待ち時間や仕上がりを調整したくなったときに読んでください。内容はH3cApp v0.13.0に合わせています。</p>
       <nav class="toc" aria-label="このページの目次">
         <p>このページの内容</p>
         <ol>
@@ -84,12 +84,12 @@
       </ul>
       <p>既定から変えた項目があるタブには、名前の横に小さな緑の点が付きます。最後に開いたタブは覚えていて、次に開いたときもそのタブが表示されます。既定から変えた項目があると、プロンプト欄のボタンの表示も「<span class="ui">詳細設定・変更あり</span>」になります。</p>
       <figure class="shot">
-        <img src="assets/images/app-advanced.jpg" width="1080" height="1440" loading="lazy" alt="「詳細設定」の画面の「基本」タブ。上に「基本」「速さ」「追加モデル」のタブがあり、その下に「サイズ」（現在: 正方形 512×512、このMacでの目安）、「生成ステップ数」20、「つなげて生成の1本の長さ」約7秒（標準）、「ランダムさ」毎回変えるが並び、下に「既定に戻す」と「閉じる」のボタンがある。">
-        <figcaption>「詳細設定」を開き、「既定に戻す」を押した状態の「基本」タブ（v0.12.3の実画面、M5のMac）。</figcaption>
+        <img src="assets/images/app-advanced.jpg" width="1080" height="1440" loading="lazy" alt="「詳細設定」の画面の「基本」タブ。上に「基本」「速さ」「追加モデル」のタブがあり、その下に「サイズ」（現在: 正方形 512×512、このMacでの目安）、「生成ステップ数」20、「つなげて生成の1本の長さ」約7秒（標準）、「ランダムさ」毎回変える、「テキストエンコーダ」標準（Qwen3-VL-32B）が並び、下に「既定に戻す」と「閉じる」のボタンがある。">
+        <figcaption>「詳細設定」を開き、「既定に戻す」を押した状態の「基本」タブ（v0.13.0の実画面、M5のMac）。</figcaption>
       </figure>
       <figure class="shot">
         <img src="assets/images/app-advanced-speed.jpg" width="1080" height="1440" loading="lazy" alt="「詳細設定」の画面の「速さ」タブ。上から「計算方式」高速（int8キャッシュ）、「速度」標準（高品質）・高速・最速、「注意の計算（試験的）」標準・高速（int8）・Sol-Attn（疎）、「ノイズ除去の再利用（reuse）」2（高速）、「使用する層数（DiTブロック）」が並び、下に「既定に戻す」と「閉じる」のボタンがある。">
-        <figcaption>同じ状態の「速さ」タブ（v0.12.3の実画面、M5のMac）。「注意の計算（試験的）」は「標準」です。</figcaption>
+        <figcaption>同じ状態の「速さ」タブ（v0.13.0の実画面、M5のMac）。「注意の計算（試験的）」は「標準」です。</figcaption>
       </figure>
       <div class="table-wrap">
         <table>
@@ -284,15 +284,18 @@
     <section class="section section-narrow" id="general" aria-labelledby="general-title">
       <h2 id="general-title">全体設定の一覧と開き方</h2>
       <p>アプリのメニュー（H3cApp）の「<span class="ui">全体設定…</span>」（⌥⌘,）で開きます。ツールバーの状態アイコン（「<span class="ui">準備完了</span>」など）を押して出る欄の「<span class="ui">全体設定…</span>」からも開けます。</p>
-      <p>アプリ全体の設定で、すべてのウィンドウに効きます。「<span class="ui">生成</span>」「<span class="ui">保存画質</span>」「<span class="ui">API</span>」の3つのタブがあります。生成中に変えたときは、次の1本から使われます。</p>
+      <p>アプリ全体の設定で、すべてのウィンドウに効きます。「<span class="ui">生成</span>」「<span class="ui">保存画質</span>」「<span class="ui">API</span>」「<span class="ui">チュートリアル</span>」の4つのタブがあります。生成中に変えたときは、次の1本から使われます。</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th scope="col">タブ</th><th scope="col">項目</th><th scope="col">既定</th><th scope="col">主な影響</th></tr></thead>
           <tbody>
             <tr><th scope="row">生成</th><td><a href="#adaln">条件の計算を近似で速くする</a></td><td>オン</td><td>1本あたり約10秒速くなる</td></tr>
-            <tr><th scope="row">生成</th><td><a href="#preview">生成中に途中の様子を表示する</a></td><td>オフ</td><td>途中の1コマを表示（生成時間はほぼ変わらない）</td></tr>
+            <tr><th scope="row">生成</th><td><a href="#preview">画像の生成中に途中の様子を表示する</a></td><td>オン</td><td>画像のできあがりつつある様子を表示（生成時間はほぼ変わらない）</td></tr>
+            <tr><th scope="row">生成</th><td><a href="#preview">動画の生成中に途中の様子を表示する</a></td><td>オフ</td><td>途中の1コマを表示（生成時間はほぼ変わらない）</td></tr>
             <tr><th scope="row">保存画質</th><td><a href="#saved-quality">保存する動画の画質</a></td><td>高画質</td><td>画質とファイルの大きさ</td></tr>
+            <tr><th scope="row">API</th><td><a href="#api">APIを使う</a></td><td>オフ</td><td>スクリプトなどからHTTPでアプリを操作できるかどうか</td></tr>
             <tr><th scope="row">API</th><td><a href="#api">同じネットワークのほかの機器からAPIを使えるようにする</a></td><td>オフ</td><td>ほかのMacやスマートフォンからAPIを使えるかどうか</td></tr>
+            <tr><th scope="row">チュートリアル</th><td>初めて使う機能のチュートリアルを表示する／新機能のチュートリアルを表示する</td><td>オン</td><td>機能の案内（ツアー）を自動で出すかどうか（ヘルプメニューの「チュートリアル」からはいつでも開けます）</td></tr>
           </tbody>
         </table>
       </div>
@@ -310,7 +313,7 @@
 
     <section class="section section-narrow" id="preview" aria-labelledby="preview-title">
       <h2 id="preview-title">生成中の途中の様子（全体設定 &gt; 生成）</h2>
-      <p>「<span class="ui">生成中に途中の様子を表示する</span>」をオンにすると、ノイズを取り除いている途中で、できあがりつつある動画の1コマを、プレビュー欄に数回表示します（1本の動画で約5回）。思っていた動画と違えば、最後まで待たずに止められます。つなげて生成や複数本の生成でも、1本ごとに表示します。</p>
+      <p>「<span class="ui">途中の様子</span>」には2つのスイッチがあります。「<span class="ui">画像の生成中に途中の様子を表示する</span>」（既定はオン）は、画像のできあがりつつある様子をステップごとに表示します。アプリに入っている小さな変換を使うので、ダウンロードは要りません。以下は「<span class="ui">動画の生成中に途中の様子を表示する</span>」（既定はオフ）の説明です。オンにすると、ノイズを取り除いている途中で、できあがりつつある動画の1コマを、プレビュー欄に数回表示します（1本の動画で約5回）。思っていた動画と違えば、最後まで待たずに止められます。つなげて生成や複数本の生成でも、1本ごとに表示します。</p>
       <ul>
         <li><strong>しくみ</strong>：モデルがその時点で予測している完成形を、小さなデコーダ（madebyollin/taehv の taeh3、MITライセンス）で絵にします。重い動画用のVAEは使わないので、生成時間はほとんど変わりません（M5で、横長・小・3秒・20ステップの生成時間に差は出ませんでした）。</li>
         <li><strong>最初の表示</strong>：ノイズ除去が少し進んでから表示します（20ステップなら3ステップ目ごろ）。それまでは「途中の様子は、ノイズ除去が少し進むと表示されます」と出ます。</li>
@@ -332,7 +335,7 @@
 
     <section class="section section-narrow" id="api" aria-labelledby="api-title">
       <h2 id="api-title">API（全体設定 &gt; API）</h2>
-      <p>H3cAppは起動しているあいだ、このMacの中からだけ使えるAPIを開いています。スクリプトから生成を始めたり、状態を調べたりできます。くわしくは<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIの説明</a>をご覧ください。このタブには、APIを使うのに必要なものがまとまっています。</p>
+      <p>「<span class="ui">APIを使う</span>」をオンにすると、このMacの中から使えるAPIを開きます（既定はオフ。オンにした設定は次の起動にも引き継がれます）。スクリプトから生成を始めたり、状態を調べたりできます。くわしくは<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIの説明</a>をご覧ください。このタブには、APIを使うのに必要なものがまとまっています。</p>
       <ul>
         <li><strong>状態とアドレス</strong>：APIが受け付けているかどうかと、アドレス（<code>http://127.0.0.1:8420</code>）を表示します。アドレスは「<span class="ui">コピー</span>」でコピーできます。</li>
         <li><strong>アクセストークン</strong>：APIへのリクエストには、「<code>Authorization: Bearer &lt;トークン&gt;</code>」ヘッダーが必要です。トークンは「<span class="ui">表示</span>」で見て、「<span class="ui">コピー</span>」でコピーできます。「<span class="ui">作り直す…</span>」を押すと新しいトークンになり、今のトークンはすぐに使えなくなります。</li>

@@ -91,27 +91,27 @@
         <p><strong>ダウンロードの前に、モデルのライセンスを確認してください。</strong>MiniMax H3には、アプリ本体（MIT License）とは別に、MiniMax H3独自の少し特殊なライセンス（MiniMax H3 Community License）が適用されます。利用できる地域が限られているなど、一般的なオープンソースのライセンスとは条件が異なります。要点は<a href="faq.html#license">ライセンスと利用条件</a>に、正確な条件は<a href="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE">ライセンス本文</a>にあります。</p>
       </div>
       <div class="warn">
-        <p><strong>容量と時間に余裕のあるときに始めてください。</strong>文章から・最初/最後の画像からの生成に使う「FL2VA」だけで約144.1GB（アプリの表示では約134.2GB）あります。回線の速さによっては数時間以上かかります。</p>
+        <p><strong>容量と時間に余裕のあるときに始めてください。</strong>文章から・最初/最後の画像からの生成に使う「FL2VA」だけで約144.1GBあります。回線の速さによっては数時間以上かかります。</p>
       </div>
       <div class="note">
         <p><strong>容量を減らしたいときは、量子化モデル（GGUF）も使えます。</strong>v0.6.0からは、公式のモデルの代わりに約35〜45GBの量子化モデルをダウンロードして使えます。くわしくは<a href="gguf.html">GGUF（量子化モデル）を使う</a>を参照してください。</p>
-        <p><strong>さらに約18GB減らせます（試験的）。</strong>v0.13.0からは、GGUFのダウンロードで「<span class="ui">標準のテキストエンコーダ（Qwen3-VL-32B）を入れない</span>」をオンにすると、代わりに使う<a href="settings.html#text-encoder">軽量のテキストエンコーダ</a>を選べ、モデルと一緒に準備されます。参照の動画・音声と続きの生成は使えません。</p>
+        <p><strong>さらに約18GB減らせます（試験的）。</strong>v0.13.0からは、GGUFのダウンロードで「<span class="ui">標準のテキストエンコーダ（Qwen3-VL-32B）を入れない</span>」をオンにすると、代わりに使う<a href="settings.html#text-encoder">軽量のテキストエンコーダ</a>を選べ、モデルと一緒に準備されます。参照の動画・音声、続きの生成、つなげて生成、音声の指定は使えません。</p>
       </div>
       <p>モデルが登録されていない状態でH3cAppを起動すると、「<span class="ui">MiniMax-H3 モデルの用意</span>」という画面が開きます。最初は「<span class="ui">GGUF（量子化）と必要な部品</span>」（おすすめ、約45GB）が選ばれていて、そのまま「<span class="ui">ダウンロードして取り込む</span>」を押せば準備できます（<a href="gguf.html#wizard">GGUFを使う</a>）。どれを選ぶか迷ったら、<a href="choose-model.html">モデルの選び方</a>をご覧ください。下の手順は、「<span class="ui">公式のモデル（BF16）</span>」を選んだ場合です。</p>
 
       <h3>ダウンロードする場合</h3>
       <ol class="steps">
         <li>
-          <strong>保存先を選びます。</strong>「<span class="ui">保存先</span>」には最初、内蔵ディスクの <code>~/Library/Application Support/H3cApp/MiniMax-H3</code> が入っています。別のディスクに置く場合は「<span class="ui">変更…</span>」でフォルダを選びます（選んだフォルダの中に MiniMax-H3 フォルダが作られます）。生成中もモデルを読み込むため、ディスクの速さは生成時間に影響します。外付けディスクが内蔵SSDと同じ速さになるとは限りません。
+          <strong>保存先を選びます。</strong>「<span class="ui">保存する場所</span>」には最初、内蔵ディスクの <code>~/Library/Application Support/H3cApp</code> が、「<span class="ui">フォルダ名</span>」には <code>MiniMax-H3</code> が入っています。別のディスクに置く場合は「<span class="ui">参照…</span>」で場所を選びます（その中に、フォルダ名のフォルダが作られます）。生成中もモデルを読み込むため、ディスクの速さは生成時間に影響します。外付けディスクが内蔵SSDと同じ速さになるとは限りません。
         </li>
         <li>
           <strong>必要なモデルを決めます。</strong>最初は「<span class="ui">Ref2VA も含める（参照画像・動画機能。おおよそ倍のサイズになります）</span>」を<strong>オフのまま</strong>にしておくのがおすすめです。参照画像・動画・音声を使う機能は、必要になってから追加できます。
         </li>
         <li>
-          <strong>「<span class="ui">サイズを確認…</span>」を押します。</strong>Hugging Faceのファイル一覧を確認したあと、「合計 134.2GB（81ファイル）」のように実際の合計が表示されます。保存先の空き容量が足りるか確認してください。
+          <strong>合計の大きさを確かめます。</strong>タブを開くと、Hugging Faceのファイル一覧を自動で確認し（「<span class="ui">ファイル一覧を確認しています…</span>」）、合計の大きさとファイルの数が表示されます。保存先の空き容量が足りないときは、ダウンロードのボタンを押せません。
         </li>
         <li>
-          <strong>「<span class="ui">ダウンロード開始</span>」を押します。</strong>進み具合、ファイル数、速度が表示されます。途中で「<span class="ui">中止</span>」したり通信が切れたりしても、次回は続きから再開します。失敗した場合は「<span class="ui">再開</span>」を押します。
+          <strong>「<span class="ui">ダウンロード開始（…）</span>」を押します。</strong>進み具合、ファイル数、速度が表示されます。途中で「<span class="ui">中止</span>」したり通信が切れたりしても、次回は続きから再開します。失敗した場合は「<span class="ui">続きからダウンロード</span>」を押します。
         </li>
         <li>
           <strong>「<span class="ui">ダウンロードが完了しました。</span>」と出たら「<span class="ui">完了</span>」を押します。</strong>モデルが登録され、読み込みが始まります。
@@ -175,8 +175,8 @@
       <h2 id="first-title">4. 最初の動画をつくって保存する</h2>
       <p>まずは小さなサイズ・5秒で1本つくり、動くことを確かめます。</p>
       <figure class="shot">
-        <img src="assets/images/app-composer.jpg" width="1600" height="995" loading="lazy" alt="H3cAppのウィンドウ下部のパネル。左上に「文章から」「画像から」の切り替え、右上に「プリセット」と「詳細設定」、中央にプロンプト欄、その下に「横長」「中 ×2」「5秒」「1本」のボタン、右下に上向き矢印の生成ボタンがある。">
-        <figcaption>下のパネル（v0.4.4の実画面。この写真は横長・中・2倍の設定です）。プロンプト欄の下に「画面の形」「大きさ」「長さ」「本数」、右下に生成ボタン（↑）があります。</figcaption>
+        <img src="assets/images/app-composer.jpg" width="1600" height="1054" loading="lazy" alt="H3cAppのウィンドウ下部のパネル。左上に「動画」のメニューと「文章から」「画像から」の切り替え、その下に「音声に合わせる（リップシンク）…」、右上に「プリセット」と「詳細設定」、中央にプロンプト欄、その下に「横長」「中」「5秒」「1本」のボタン、右下に上向き矢印の生成ボタンがある。">
+        <figcaption>下のパネル（v0.13.0の実画面。この写真は横長・中の設定です）。左上の「動画」のメニューで、静止画をつくる側に切り替えられます。プロンプト欄の下に「画面の形」「大きさ」「長さ」「本数」、右下に生成ボタン（↑）があります。</figcaption>
       </figure>
       <ol class="steps">
         <li>状態アイコンが「準備完了」になっていることを確認します。</li>
@@ -191,7 +191,7 @@
               <span class="copy-status" id="copy-status-1" role="status" aria-live="polite">文字を選択して <kbd>⌘</kbd><kbd>C</kbd> でもコピーできます。</span>
             </div>
           </div>
-          <p class="small muted">これは入力の一例で、同じ映像や音になることは保証しません。英語での例です。日本語のプロンプトでの仕上がりは確認していません。</p>
+          <p class="small muted">これは入力の一例で、同じ映像や音になることは保証しません。英語での例です。標準のテキストエンコーダでは、日本語の地の文は指示どおりになりにくいことがあります（<a href="settings.html#text-encoder">テキストエンコーダ</a>）。</p>
         </li>
         <li>プロンプト欄の下で、「<span class="ui">画面の形</span>」を「<span class="ui">正方形</span>」、「<span class="ui">大きさ</span>」を「<span class="ui">小（256×256）</span>」、「<span class="ui">長さ</span>」を「<span class="ui">5 秒</span>」、本数を「<span class="ui">1 本</span>」にします。最初は大きさが「中（512×512）」になっているので、「小」に変えてください。</li>
         <li>パネル右上の「<span class="ui">詳細設定</span>」は変えずにそのままにします。</li>

@@ -119,7 +119,7 @@
           <thead><tr><th scope="col"></th><th scope="col">MiniMax H3 Image</th><th scope="col">P-H3-Image</th></tr></thead>
           <tbody>
             <tr><th scope="row">Made by</th><td>MiniMax</td><td>Pruna AI (an image model built on MiniMax H3)</td></tr>
-            <tr><th scope="row">Download</th><td>About 22 GB. It uses the text encoder of your installed video model, so the video model comes first.</td><td>About 29 GB (no video model needed). With a video model installed, about 10 GB instead: the included LoRA is applied to the video model's DiT (generation takes about twice as long).</td></tr>
+            <tr><th scope="row">Download</th><td>About 22 GB. Install the video model first: it uses the video model's text encoder. From v0.13.0, a <a href="settings.html#text-encoder">light text encoder</a> can also be chosen under “<span class="ui">Text encoder</span>” in the image model menu, so images can be made even when the video model has no Qwen3-VL-32B.</td><td>About 29 GB (no video model needed). With a video model installed, about 10 GB instead: the included LoRA is applied to the video model's DiT (generation takes about twice as long).</td></tr>
             <tr><th scope="row">Steps</th><td>6</td><td>8</td></tr>
             <tr><th scope="row">Strengths</th><td>Speed, and edits with many references</td><td>Photographic texture. Best at 8 megapixels (the “<span class="ui">Extra Large</span>” size)</td></tr>
             <tr><th scope="row">References for an edit</th><td>Up to 16 (15 for square pictures)</td><td>Up to 8</td></tr>

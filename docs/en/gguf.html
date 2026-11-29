@@ -104,7 +104,7 @@
               </tbody>
             </table>
           </div>
-          For the most certain text-encoder quality, choose Qwen's own Q8_0 (34.8 GB, tested). The import then cuts it to the 50 layers used (about 27 GB written), so that much more space is needed; it has no image part, so the mmproj (F16, 1.2 GB) is added automatically. To generate with reference images, video or audio too, turn on “<span class="ui">Include Ref2VA</span>”.
+          For the most certain text-encoder quality, choose Qwen's own Q8_0 (34.8 GB, tested). The import then cuts it to the 50 layers used (about 27 GB written), so that much more space is needed; it has no image part, so the mmproj (F16, 1.2 GB) is added automatically. To generate with reference images, video or audio too, turn on “<span class="ui">Include Ref2VA</span>”. To save more space, turn on “<span class="ui">Leave out the standard text encoder (Qwen3-VL-32B)</span>”: the text encoder (about 18 GB) is left out and you choose a <a href="settings.html#text-encoder">light text encoder</a> to use in its place (from v0.13.0, experimental). Once its license notice is read and the box ticked, it is set up together with the model.
         </li>
         <li><strong>Choose where it goes.</strong> The “<span class="ui">Location</span>” and “<span class="ui">Folder name</span>” become the imported model's folder; the downloads are kept inside it until imported. Even on an external disk, the import clones within that disk, so the space isn't doubled.</li>
         <li><strong>Press “<span class="ui">Download and Import</span>”.</strong> Download, import and registration in Model Manager run on their own. An interrupted download resumes next time.</li>
@@ -128,7 +128,7 @@
       <h2 id="import-title">Importing GGUF files you have</h2>
       <p>With GGUF files already on disk, use Model Manager's “<span class="ui">Import GGUF…</span>”.</p>
       <ol class="steps">
-        <li><strong>Choose files.</strong> “<span class="ui">Add GGUF Files…</span>” adds files; “<span class="ui">Add from Folder…</span>” adds a folder's (three levels down). Each file is inspected and shown as a DiT, text encoder or vision part. FL2VA and Ref2VA DiTs have the same tensors, so a file whose name contains <code>ref2va</code> is taken as Ref2VA (you can switch it). Missing parts show where to get them, with a “<span class="ui">Download…</span>” button.</li>
+        <li><strong>Choose files.</strong> “<span class="ui">Add Model Files…</span>” adds files; “<span class="ui">Add from Folder…</span>” adds a folder's (three levels down). Each file is inspected and shown as a DiT, text encoder or vision part. FL2VA and Ref2VA DiTs have the same tensors, so a file whose name contains <code>ref2va</code> is taken as Ref2VA (you can switch it). Missing parts show where to get them, with a “<span class="ui">Download…</span>” button.</li>
         <li><strong>Review.</strong> The file used for each part and what is missing are shown; with several files for one part, pick one. “<span class="ui">Clone parts from</span>” chooses where the tokenizer, VAEs and configs come from: a model in Model Manager, a folder picked with “<span class="ui">Register Folder…</span>”, or the official shared parts fetched with “<span class="ui">Download Shared Parts…</span>”.</li>
         <li><strong>Press “<span class="ui">Import</span>”.</strong> The model folder is created in <code>~/Library/Application Support/H3cApp/Imported/</code> and registered.</li>
       </ol>

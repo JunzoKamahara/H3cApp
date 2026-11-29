@@ -156,7 +156,7 @@
         <li><strong>Choose the video.</strong> There are three ways in.
           <ul>
             <li>The video on screen: <span class="ui">Video</span> → <span class="ui">Enlarge the Video Shown…</span> in the menu bar</li>
-            <li>A project video: in <span class="ui">Project Videos…</span>, the video's <span class="ui">More</span> → <span class="ui">Make an Enlarged Copy…</span></li>
+            <li>A project video: in <span class="ui">Project Videos and Images…</span>, the video's <span class="ui">More</span> → <span class="ui">Make an Enlarged Copy…</span></li>
             <li>Any other video file: <span class="ui">Video</span> → <span class="ui">Enlarge a Video File…</span></li>
           </ul>
         </li>
@@ -346,7 +346,7 @@
             <tr><th scope="row">3x or 4x is not listed</th><td>A limit was reached: 4096 pixels a side, GPU memory, or Open-H3's 1344×768. The limit is shown below the scale. Choose a smaller scale, or enlarge with Standard</td></tr>
             <tr><th scope="row">"This upscaler can't enlarge this video."</th><td>No scale fits this Mac's memory or the other limits. Choose another method</td></tr>
             <tr><th scope="row">Open-H3 says the video's latent file (.h3lt) is missing</th><td>The video is from before v0.5.0, or its latent file is gone. Open-H3 can't be used; choose another method</td></tr>
-            <tr><th scope="row">"Open-H3 regeneration works only on project videos (with a latent file)."</th><td>You opened a file outside a project. Open it again from the project video's <span class="ui">More</span> menu</td></tr>
+            <tr><th scope="row">"Open-H3 regeneration works only on videos this app generated (with a record and a latent file)."</th><td>You opened a file outside a project. Open it again from the project video's <span class="ui">More</span> menu</td></tr>
             <tr><th scope="row">Open-H3 says the frame counts differ</th><td>This is a joined video. Regenerate each clip before joining</td></tr>
             <tr><th scope="row">A face or eyes changed</th><td>With Open-H3, go down to <span class="ui">Light</span>. With SeedVR2 or SwiftVR, try "SwiftVR, restore at 4x then shrink"</td></tr>
             <tr><th scope="row">A pattern appeared that was not in the source</th><td>Real-ESRGAN or SwiftVR added it. Change to "SwiftVR, restore at 4x then shrink" or Standard</td></tr>
