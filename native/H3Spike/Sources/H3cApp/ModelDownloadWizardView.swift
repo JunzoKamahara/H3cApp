@@ -66,13 +66,18 @@ struct ModelDownloadWizardView: View {
     init(suggestedDestination: String, onCompleted: @escaping (_ path: String, _ chosenByUser: Bool) -> Void,
          onCancelled: @escaping () -> Void,
          library: ModelLibrary? = nil, onImported: ((_ path: String, _ use: Bool) -> Void)? = nil,
-         onTextEncoderChosen: ((TextEncoderChoice) -> Void)? = nil) {
+         onTextEncoderChosen: ((TextEncoderChoice) -> Void)? = nil,
+         startingLight: TextEncoderChoice? = nil) {
         self.onCompleted = onCompleted
         self.suggestedDestination = suggestedDestination
         self.onCancelled = onCancelled
         self.library = library
         self.onImported = onImported
         self.onTextEncoderChosen = onTextEncoderChosen
+        if let startingLight {
+            _withoutTextEncoder = State(initialValue: true)
+            _lightEncoder = State(initialValue: startingLight)
+        }
         _officialParent = State(initialValue: (suggestedDestination as NSString).deletingLastPathComponent)
         _officialName = State(initialValue: (suggestedDestination as NSString).lastPathComponent)
         _source = State(initialValue: library != nil ? .gguf : .official)

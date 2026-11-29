@@ -17,6 +17,10 @@ struct ContentView: View {
     /// The section モデル管理 opens at when POST /api/window/show asks for one.
     @State private var modelManagerSection: String?
     @State private var showingDownloadWizard = false
+    /// POST /api/window/show's "section" for the download wizard: a light
+    /// text encoder to open it with, 32B left out (for a script that
+    /// photographs it); nil otherwise.
+    @State private var downloadWizardLight: TextEncoderChoice?
     // Auto-offer the download wizard once per launch when the engine can't
     // load a model - not on every relaunch attempt the user might trigger
     // via "もう一度試す", and not re-shown after they dismiss it once.
@@ -37,6 +41,7 @@ struct ContentView: View {
         let manager = $showingModelManager
         let managerSection = $modelManagerSection
         let download = $showingDownloadWizard
+        let downloadLight = $downloadWizardLight
         let model = viewModel
         model.showPanel = { [weak model] panel, section in
             guard let model else { return }
@@ -50,6 +55,8 @@ struct ContentView: View {
             }
             model.showingAdvancedSettings = panel == .advancedSettings
             manager.wrappedValue = panel == .modelManager
+            downloadLight.wrappedValue = panel == .modelDownload
+                ? section.flatMap(TextEncoderChoice.init(rawValue:)).flatMap { $0 == .standard ? nil : $0 } : nil
             download.wrappedValue = panel == .modelDownload
             model.textEncoderSetupShown = panel == .textEncoderSetup
                 ? TextEncoderChoice(rawValue: section ?? "") ?? .qwen3vl4b : nil
@@ -251,7 +258,7 @@ struct ContentView: View {
         .sheet(item: $viewModel.textEncoderSetupShown) { choice in
             TextEncoderSetupView(choice: choice) { viewModel.textEncoderSetupShown = nil }
         }
-        .sheet(isPresented: $showingDownloadWizard) {
+        .sheet(isPresented: $showingDownloadWizard, onDismiss: { downloadWizardLight = nil }) {
             ModelDownloadWizardView(
                 suggestedDestination: viewModel.library.activeModel?.path ?? defaultH3ModelDownloadPath,
                 onCompleted: { path, chosenByUser in
@@ -274,7 +281,8 @@ struct ContentView: View {
                     }
                     showingDownloadWizard = false
                 },
-                onTextEncoderChosen: { viewModel.textEncoder = $0 }
+                onTextEncoderChosen: { viewModel.textEncoder = $0 },
+                startingLight: downloadWizardLight
             )
         }
         .focusedSceneObject(viewModel)

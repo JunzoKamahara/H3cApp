@@ -56,6 +56,10 @@ extension GenerationViewModel {
                TextEncoderChoice(rawValue: section).map({ $0 == .standard }) ?? true {
                 return .error(400, "for \"text_encoder_setup\", \"section\" must be a light text encoder of GET /api/text-encoders")
             }
+            if panel == .modelDownload, let section = json["section"] as? String,
+               TextEncoderChoice(rawValue: section).map({ $0 == .standard }) ?? true {
+                return .error(400, "for \"model_download\", \"section\" must be a light text encoder of GET /api/text-encoders (the wizard then opens without the standard text encoder)")
+            }
             if panel == .advancedSettings, let section = json["section"] as? String,
                AdvancedSettingsTab(rawValue: section) == nil {
                 return .error(400, "for \"advanced_settings\", \"section\" must be \"basic\", \"speed\" or \"lora\"")
