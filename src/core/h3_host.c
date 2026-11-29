@@ -200,15 +200,16 @@ int h3_serving_schedule_build_shifted(int evaluations, float audio_shift,
     return 1;
 }
 
-int h3_pi_h3_schedule_build(int steps, h3_sigma_schedule *schedule) {
+int h3_pi_h3_schedule_build(int steps, double audio_shift,
+                            h3_sigma_schedule *schedule) {
     if (!schedule || (steps != 2 && steps != 4)) return 0;
+    if (!(audio_shift > 0.0)) audio_shift = H3_PI_H3_AUDIO_SIGMA_SHIFT;
     memset(schedule, 0, sizeof(*schedule));
     schedule->steps = steps;
     const double max_raw = steps == 2 ? 0.93 : 0.96;
     const double final_scale = 0.6;
     const double last = max_raw * final_scale / ((double)steps - 1.0 + final_scale);
     const double video_shift = (double)H3_VIDEO_SIGMA_SHIFT;
-    const double audio_shift = (double)H3_AUDIO_SIGMA_SHIFT;
     for (int index = 0; index < steps; index++) {
         /* numpy.linspace in float32, as the scheduler computes it */
         float raw = (float)(max_raw + (last - max_raw) * (double)index /

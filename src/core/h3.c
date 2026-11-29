@@ -1571,29 +1571,23 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         if (pi_h3 == H3_PI_H3_PIXELS) pixel_adapter = params->loras[index].path;
     }
     if (pi_h3) {
-        if (!h3_pi_h3_schedule_build(params->steps, &sigmas)) {
+        /* An audio shift given with the request (or H3_PI_H3_AUDIO_SHIFT)
+         * replaces the default, the video's; 3 is LakonLab's own. */
+        const char *audio_shift = h3_option("H3_PI_H3_AUDIO_SHIFT");
+        double shift = params->audio_sigma_shift > 0.0f
+            ? (double)params->audio_sigma_shift
+            : audio_shift ? strtod(audio_shift, NULL) : 0.0;
+        if (!h3_pi_h3_schedule_build(params->steps, shift, &sigmas)) {
             h3_set_error(ctx, "a pi-H3 adapter samples in 2 or 4 steps, "
                          "not %d", params->steps);
             goto cleanup;
         }
         fprintf(stderr, "h3: pi-H3 %d-step schedule, video sigmas from "
-                "%.4f to %.4f\n", params->steps, (double)sigmas.video[0],
-                (double)sigmas.video[params->steps - 1]);
-        const char *audio_shift = h3_option("H3_PI_H3_AUDIO_SHIFT");
-        double shift = audio_shift ? strtod(audio_shift, NULL) : 0.0;
-        if (shift > 0.0) {
-            /* Diagnostic: the same raw times under another audio shift. */
-            const double video_shift = (double)H3_VIDEO_SIGMA_SHIFT;
-            for (int index = 0; index < params->steps; index++) {
-                double v = (double)sigmas.video[index];
-                double raw = v / (video_shift - (video_shift - 1.0) * v);
-                sigmas.audio[index] = (float)(shift * raw /
-                                              (1.0 + (shift - 1.0) * raw));
-            }
-            fprintf(stderr, "h3: pi-H3 audio shift %.2f, audio sigmas from "
-                    "%.4f to %.4f\n", shift, (double)sigmas.audio[0],
-                    (double)sigmas.audio[params->steps - 1]);
-        }
+                "%.4f to %.4f, audio from %.4f to %.4f\n", params->steps,
+                (double)sigmas.video[0],
+                (double)sigmas.video[params->steps - 1],
+                (double)sigmas.audio[0],
+                (double)sigmas.audio[params->steps - 1]);
     }
     /* Its few steps are each evaluated whole: with token reduction the
      * picture breaks (doubled subjects, seams), and the pixel head reads

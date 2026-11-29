@@ -278,7 +278,8 @@ typedef struct {
      * DMD-style rule few-step students such as DMAD are trained with.
      * Re-noise evaluates every step, so it requires denoise_reuse 1. */
     int sampler;
-    /* Audio sigma-schedule shift. 0 keeps the default (3.0); some few-step
+    /* Audio sigma-schedule shift. 0 keeps the default (3.0; with a pi-H3
+     * adapter, the video's 12, h3_pi_h3_schedule_build); some few-step
      * adapters were trained with another value (DMAD uses 2.0). */
     float audio_sigma_shift;
     /* Forced audio (lip sync): when set, the audio of this file from
