@@ -478,9 +478,7 @@ struct AdvancedSettingsView: View {
                 .font(.caption).foregroundStyle(palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if viewModel.textEncoder != .standard {
-                Text(viewModel.textEncoder.takesPictures
-                     ? String(localized: "実験的な機能です。文章と画像（最初・最後の画像、参照画像）に使えます（参照の動画・音声、続きの生成、つなげて生成、音声の指定は使えません）。同じシードでも、標準とは別の動画になります。")
-                     : String(localized: "実験的な機能です。文章からの動画だけに使えます（最初・最後の画像、参照、続きの生成、つなげて生成、音声の指定は使えません）。同じシードでも、標準とは別の動画になります。"))
+                Text("実験的な機能です。文章と画像（最初・最後の画像、参照画像）に使えます（参照の動画・音声、続きの生成、つなげて生成、音声の指定は使えません）。同じシードでも、標準とは別の動画になります。")
                     .font(.caption).foregroundStyle(palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

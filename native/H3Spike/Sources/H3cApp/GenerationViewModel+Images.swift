@@ -169,9 +169,8 @@ extension GenerationViewModel {
     }
 
     /// The same for the image side's text encoder choice: a light one needs
-    /// no 32B, but must be ready, is for MiniMax H3 Image only, and reads
-    /// reference images only if it takes pictures (Qwen3.5).
-    func imageTextEncoderProblem(model: H3ModelEntry, references: Bool? = nil) -> String? {
+    /// no 32B, but must be ready and is for MiniMax H3 Image only.
+    func imageTextEncoderProblem(model: H3ModelEntry) -> String? {
         let choice = imageTextEncoder
         if choice == .standard {
             if let problem = Self.imageTextEncoderProblem(model: model.path, name: model.name,
@@ -188,9 +187,6 @@ extension GenerationViewModel {
         }
         if !choice.isReady {
             return String(localized: "テキストエンコーダ「\(choice.label)」はまだ準備されていません。画像モデルのメニューの「テキストエンコーダの準備…」から準備してください")
-        }
-        if (references ?? !imageEditReferences.isEmpty) && !choice.takesPictures {
-            return String(localized: "テキストエンコーダ「\(choice.label)」は文章だけを読みます。参照画像を使うときは、Qwen3-VL-4B、Qwen3.5-9B か「標準」を選んでください")
         }
         return nil
     }

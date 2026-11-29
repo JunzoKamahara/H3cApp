@@ -23,7 +23,7 @@ extension GenerationViewModel {
             }
             // As for generating: not while the text encoder is compared or
             // chosen, and not without one to read.
-            return imageTextEncoderProblem(model: model, references: false)
+            return imageTextEncoderProblem(model: model)
         case .frame(let upscaler):
             if !upscaler.method.isAvailable { return upscaler.method.missingReason }
             return upscaleBlockedReason(upscaler)

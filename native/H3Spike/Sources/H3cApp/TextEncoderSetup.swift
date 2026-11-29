@@ -109,7 +109,7 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
         case .qwen3vl4bFourLayer:
             return String(localized: "4Bの4つの層を使う行列です。数字では1層より32Bに近く、試した台詞の場面では32Bと同じ構図を保ちました。最初・最後の画像と参照画像も読めます。")
         case .qwen3vl2b:
-            return String(localized: "いちばん小さい選択肢です。4Bより32Bから少し離れます。")
+            return String(localized: "いちばん小さい選択肢です。4Bより32Bから少し離れます。最初・最後の画像と参照画像も読めます（画像の読み取りは9Bより32Bから離れます）。")
         case .qwen35_9b:
             return String(localized: "日本語の地の文に強く、32Bより文に近い絵になることがあります。漢字の台詞は崩れやすいので、台詞はかなで書くのがおすすめです。最初・最後の画像と参照画像も読めます。")
         case .qwen35_9bMLX4:
@@ -202,24 +202,20 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
     }
 
     /// Whether it reads pictures (first and last frames, image references):
-    /// Qwen3.5-9B with its own vision tower (plan Q2; the MLX conversion
-    /// keeps the tower in BF16), and the Qwen3-VL-4B keys with the 4B's
-    /// (plan Q4; the keys were fitted on text, so its picture rows are
-    /// further from the 32B's). The 2B, not tried with pictures, reads text.
-    var takesPictures: Bool { self != .qwen3vl2b }
+    /// every choice. Qwen3.5-9B with its own vision tower (plan Q2; the MLX
+    /// conversion keeps the tower in BF16), the Qwen3-VL keys with the small
+    /// model's (plan Q4; the keys were fitted on text, so their picture rows
+    /// are further from the 32B's).
+    var takesPictures: Bool { true }
 
     /// Why a request cannot use it, or nil. references lists the kinds of
     /// the request's references (empty for none).
     func requestProblem(firstFrame: Bool, lastFrame: Bool, references: [H3ReferenceKind],
                         referenceMode: Bool, continuation: Bool, forcedAudio: Bool) -> String? {
         if self == .standard { return nil }
-        if takesPictures {
-            let otherReference = references.contains { $0 != .image && $0 != .refmod }
-            guard otherReference || continuation || forcedAudio else { return nil }
-            return String(localized: "選んだテキストエンコーダは、文章と画像（最初・最後の画像、参照画像）だけを読みます（参照の動画・音声、続きの生成、音声の指定は使えません。RefModは使えます）。テキストエンコーダを「標準」に戻すか、それらを外してください。")
-        }
-        guard firstFrame || lastFrame || referenceMode || continuation || forcedAudio else { return nil }
-        return String(localized: "選んだテキストエンコーダは、文章からの動画だけに使えます（最初・最後の画像、参照、続きの生成、音声の指定は使えません）。テキストエンコーダを「標準」に戻すか、画像や音声を外してください。")
+        let otherReference = references.contains { $0 != .image && $0 != .refmod }
+        guard otherReference || continuation || forcedAudio else { return nil }
+        return String(localized: "選んだテキストエンコーダは、文章と画像（最初・最後の画像、参照画像）だけを読みます（参照の動画・音声、続きの生成、音声の指定は使えません。RefModは使えます）。テキストエンコーダを「標準」に戻すか、それらを外してください。")
     }
 }
 

@@ -45,6 +45,8 @@ ENGINE = {
               "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
     "epk4b4": {"H3_TEXT_PROJECTION": W + "publish/draft/qwen3-vl/minimax_h3_32b_pk_ridge_4layer_qwen3vl_4b.safetensors",
                "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
+    "epk2b": {"H3_TEXT_PROJECTION": W + "publish/draft/qwen3-vl/minimax_h3_32b_pk_ridge_qwen3vl_2b.safetensors",
+              "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-2B"},
     "evl4b28": {"H3_TEXT_PROJECTION": W + "m4/round2/keys/vl4b_L28.safetensors",
                 "H3_TEXT_PROJECTION_ENCODER": W + "Qwen3-VL-4B"},
 }
