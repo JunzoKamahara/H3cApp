@@ -612,6 +612,16 @@ If any enabled LoRA asks for re-noise, the job uses it; the first audio
 shift in stack order wins. The used-settings summary and each project
 video's record show both.
 
+A pi-H3 adapter's audio shift defaults to 12, the video's, not to 3. Its
+publisher's pipeline (LakonLab) puts the audio on shift 3, but there the
+released adapters' audio predictions break at the low last audio sigmas
+(0.62 in 2 steps, 0.36 in 4) into a loud rumble under 100 Hz, with or
+without the pixel head and at 672x384 as at 1344x768. On the video's sigmas
+the noise floor came out 20-30 dB lower in four scenes, close to 20 steps,
+with the same composition and motion. Setting the entry's audio shift to 3
+gives the publisher's timing back. Details in
+[`plans/PI_H3_AUDIO.ja.md`](../plans/PI_H3_AUDIO.ja.md) (in Japanese).
+
 Compared on M5 at 448x256 and 672x384, 5 s, 4 steps, 3 prompts x 2 seeds
 (DMAD with re-noise and audio shift 2 against the lightx2v Turbo v1.2 LoRA
 with Euler): both take the same time. Turbo gives clearly more detail; it

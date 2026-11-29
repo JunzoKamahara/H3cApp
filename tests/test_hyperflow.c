@@ -65,6 +65,33 @@ static void test_grids(void) {
     CHECK(!h3_hyperflow_schedule_build(6, NULL));
 }
 
+/* pi-H3's grid (LakonLab's FlowEulerODEScheduler values), its audio on
+ * the video's sigmas by default and on shift 3 when asked. */
+static void test_pi_h3_grid(void) {
+    static const double video4[] = {0.9965, 0.9644, 0.8993, 0.6957};
+    static const double audio4[] = {0.9863, 0.8715, 0.6906, 0.3636};
+    static const double video2[] = {0.9938, 0.8653};
+    static const double audio2[] = {0.9755, 0.6163};
+    h3_sigma_schedule schedule;
+    CHECK(h3_pi_h3_schedule_build(4, 0.0, &schedule));
+    for (int step = 0; step < 4; step++) {
+        CHECK(fabs(schedule.video[step] - video4[step]) < 1e-4);
+        CHECK(schedule.audio[step] == schedule.video[step] ||
+              fabs(schedule.audio[step] - schedule.video[step]) < 1e-6);
+    }
+    CHECK(schedule.video[4] == 0.0f && schedule.audio[4] == 0.0f);
+    CHECK(h3_pi_h3_schedule_build(4, 3.0, &schedule));
+    for (int step = 0; step < 4; step++)
+        CHECK(fabs(schedule.audio[step] - audio4[step]) < 1e-4);
+    CHECK(h3_pi_h3_schedule_build(2, 3.0, &schedule));
+    for (int step = 0; step < 2; step++) {
+        CHECK(fabs(schedule.video[step] - video2[step]) < 1e-4);
+        CHECK(fabs(schedule.audio[step] - audio2[step]) < 1e-4);
+    }
+    CHECK(!h3_pi_h3_schedule_build(3, 0.0, &schedule));
+    CHECK(!h3_pi_h3_schedule_build(2, 0.0, NULL));
+}
+
 static void test_rows(void) {
     h3_sigma_schedule sigmas;
     CHECK(h3_hyperflow_schedule_build(6, &sigmas));
@@ -473,6 +500,7 @@ static void test_checkpoint(void) {
 
 int main(void) {
     test_grids();
+    test_pi_h3_grid();
     test_rows();
     test_kernels();
     test_checkpoint();

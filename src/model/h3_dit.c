@@ -1091,6 +1091,18 @@ int h3_dit_denoise_euler_preview(
             ok = h3_dit_forward(dit, step, video_latent, audio_latent,
                                 video_velocity, audio_velocity,
                                 error, error_size);
+            const char *audio_steps = h3_option("H3_DUMP_AUDIO_STEPS");
+            if (ok && audio_steps && *audio_steps) {
+                /* The step's audio latent, then its velocity, F32. */
+                char path[1024];
+                snprintf(path, sizeof(path), "%s_step%d.f32", audio_steps, step);
+                FILE *file = fopen(path, "wb");
+                if (file) {
+                    fwrite(audio_latent, sizeof(float), audio_count, file);
+                    fwrite(audio_velocity, sizeof(float), audio_count, file);
+                    fclose(file);
+                }
+            }
             if (ok && reuse_interval > 1) {
                 if (last_evaluated >= 0) {
                     memcpy(previous_video, last_video,

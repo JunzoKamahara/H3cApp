@@ -1571,14 +1571,23 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         if (pi_h3 == H3_PI_H3_PIXELS) pixel_adapter = params->loras[index].path;
     }
     if (pi_h3) {
-        if (!h3_pi_h3_schedule_build(params->steps, &sigmas)) {
+        /* An audio shift given with the request (or H3_PI_H3_AUDIO_SHIFT)
+         * replaces the default, the video's; 3 is LakonLab's own. */
+        const char *audio_shift = h3_option("H3_PI_H3_AUDIO_SHIFT");
+        double shift = params->audio_sigma_shift > 0.0f
+            ? (double)params->audio_sigma_shift
+            : audio_shift ? strtod(audio_shift, NULL) : 0.0;
+        if (!h3_pi_h3_schedule_build(params->steps, shift, &sigmas)) {
             h3_set_error(ctx, "a pi-H3 adapter samples in 2 or 4 steps, "
                          "not %d", params->steps);
             goto cleanup;
         }
         fprintf(stderr, "h3: pi-H3 %d-step schedule, video sigmas from "
-                "%.4f to %.4f\n", params->steps, (double)sigmas.video[0],
-                (double)sigmas.video[params->steps - 1]);
+                "%.4f to %.4f, audio from %.4f to %.4f\n", params->steps,
+                (double)sigmas.video[0],
+                (double)sigmas.video[params->steps - 1],
+                (double)sigmas.audio[0],
+                (double)sigmas.audio[params->steps - 1]);
     }
     /* Its few steps are each evaluated whole: with token reduction the
      * picture breaks (doubled subjects, seams), and the pixel head reads
@@ -1835,6 +1844,15 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         waveform.pcm = forced_pcm;
         forced_pcm = NULL;
     } else {
+        const char *audio_dump = h3_option("H3_DUMP_AUDIO_LATENT");
+        if (audio_dump && *audio_dump) {
+            /* [32, 2, audio_t] F32, as the audio VAE reads it. */
+            FILE *file = fopen(audio_dump, "wb");
+            size_t count = (size_t)32 * 2 * temporal.audio_t;
+            if (!file || fwrite(audio, sizeof(*audio), count, file) != count)
+                fprintf(stderr, "h3: could not write %s\n", audio_dump);
+            if (file) fclose(file);
+        }
         h3_progress_emit(&progress, "audio VAE", 0, 7);
         if (!h3_audio_vae_decode(audio_vae_path, "h3_shaders.metal", audio,
                                  temporal.audio_t,
