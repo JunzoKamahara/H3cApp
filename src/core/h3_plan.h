@@ -56,6 +56,10 @@ typedef struct {
      * own: its measured footprint (h3_plan_light_text_encoder_bytes), which
      * replaces the Qwen3-VL-32B estimate; 0 for H3's own. */
     uint64_t light_text_encoder_bytes;
+    /* With a light text encoder: 1 when it is Qwen3.5, whose footprint
+     * covers its own vision tower; a small Qwen3-VL's vision tower is
+     * counted as its own stage (by the 32B's tower, the larger). */
+    int light_text_encoder_qwen35;
 } h3_plan_input;
 
 /* What a light text encoder holds at its peak: a small Qwen3-VL by the size

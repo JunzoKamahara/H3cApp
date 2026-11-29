@@ -429,7 +429,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
             !params->use_slower_bf16_qkv &&
             !params->use_slower_bf16_attention_output,
         decoder_int8, decoded_pixel_frames, params->preview_denoise != 0,
-        pixel_head_tokens, 0};
+        pixel_head_tokens, 0, 0};
     {
         /* A light text encoder: its own footprint, not the 32B's. */
         h3_text_projection_choice choice;
@@ -450,6 +450,7 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                 memset(&weights, 0, sizeof(weights));
             input.light_text_encoder_bytes = h3_plan_light_text_encoder_bytes(
                 qwen35, weights.tensor_bytes, projection_bytes);
+            input.light_text_encoder_qwen35 = qwen35;
         }
     }
     h3_plan_compute(&input, plan);

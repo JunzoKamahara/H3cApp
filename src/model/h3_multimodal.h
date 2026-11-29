@@ -63,6 +63,22 @@ int h3_multimodal_encode_image_edit_bf16(
                         h3_text_embedding *output,
                         char *error, size_t error_size);
 
+/* The same through a light text encoder (h3_text_projection.h): a small
+ * Qwen3-VL in weight_directory, whose vision tower read the images, and
+ * the projection to H3's rows. */
+int h3_multimodal_encode_image_edit_projected_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        const char *picture_label,
+                        size_t prompt_limit, size_t *prompt_tokens,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size);
+
 /* The length of the sequence h3_multimodal_encode_image_edit_bf16 would
  * encode, without running anything: `images` need only their tokens and
  * grid set. */

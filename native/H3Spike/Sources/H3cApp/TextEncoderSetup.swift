@@ -105,9 +105,9 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
         case .standard:
             return String(localized: "H3に付属のテキストエンコーダです。参照画像、最初・最後の画像、続きの生成にも使えます。")
         case .qwen3vl4b:
-            return String(localized: "H3と同じトークナイザーです。漢字の台詞を正しく話しやすく、英語も保ちます。日本語の地の文は32Bと同じく弱いので、場面は英語で書くのがおすすめです。")
+            return String(localized: "H3と同じトークナイザーです。漢字の台詞を正しく話しやすく、英語も保ちます。日本語の地の文は32Bと同じく弱いので、場面は英語で書くのがおすすめです。最初・最後の画像と参照画像も読めます（画像の読み取りは9Bより32Bから離れます）。")
         case .qwen3vl4bFourLayer:
-            return String(localized: "4Bの4つの層を使う行列です。数字では1層より32Bに近いですが、動画と音での確認はまだです。")
+            return String(localized: "4Bの4つの層を使う行列です。数字では1層より32Bに近く、試した台詞の場面では32Bと同じ構図を保ちました。最初・最後の画像と参照画像も読めます。")
         case .qwen3vl2b:
             return String(localized: "いちばん小さい選択肢です。4Bより32Bから少し離れます。")
         case .qwen35_9b:
@@ -203,8 +203,10 @@ enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
 
     /// Whether it reads pictures (first and last frames, image references):
     /// Qwen3.5-9B with its own vision tower (plan Q2; the MLX conversion
-    /// keeps the tower in BF16). The Qwen3-VL keys read text only.
-    var takesPictures: Bool { self == .standard || self == .qwen35_9b || self == .qwen35_9bMLX4 }
+    /// keeps the tower in BF16), and the Qwen3-VL-4B keys with the 4B's
+    /// (plan Q4; the keys were fitted on text, so its picture rows are
+    /// further from the 32B's). The 2B, not tried with pictures, reads text.
+    var takesPictures: Bool { self != .qwen3vl2b }
 
     /// Why a request cannot use it, or nil. references lists the kinds of
     /// the request's references (empty for none).

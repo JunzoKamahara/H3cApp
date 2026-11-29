@@ -242,7 +242,7 @@ struct ModelDownloadWizardView: View {
                 Toggle("標準のテキストエンコーダ（Qwen3-VL-32B）を入れない", isOn: $withoutTextEncoder)
                     .font(.caption)
                     .disabled(isBusy)
-                Text("軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像を使えるのはQwen3.5-9Bだけで、参照の動画・音声と続きの生成は使えません")
+                Text("軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像を使えるのはQwen3-VL-4BとQwen3.5-9Bで、参照の動画・音声と続きの生成は使えません")
                     .font(.caption).foregroundStyle(palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

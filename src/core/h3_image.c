@@ -469,8 +469,6 @@ static int check_request(const h3_image_ctx *ctx,
         else if (params->text_projection_lora &&
                  *params->text_projection_lora && !qwen35)
             problem = "takes a LoRA only on a Qwen3.5 encoder";
-        else if (params->reference_count && !qwen35)
-            problem = "reads text only: reference images need Qwen3.5";
         if (problem) {
             fail(error, error_size, "the light text encoder %s", problem);
             return 0;
@@ -631,7 +629,8 @@ int h3_image_plan(const h3_image_ctx *ctx, const h3_image_params *params,
         .dit_generated_tokens = generated,
         .dit_reference_tokens = reference_rows,
         .visuals = visuals, .visual_count = (size_t)count,
-        .light_text_encoder_bytes = light_bytes
+        .light_text_encoder_bytes = light_bytes,
+        .light_text_encoder_qwen35 = qwen35
     };
     h3_plan_compute(&input, plan);
     return 1;
@@ -675,7 +674,10 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
     h3_vision_output vision[H3_IMAGE_MAX_REFERENCES];
     memset(vision, 0, sizeof(vision));
     /* A Qwen3.5 light encoder reads the references itself: their pixels
-     * are kept for it. */
+     * are kept for it. A small Qwen3-VL's own vision tower reads them as
+     * the 32B's would. */
+    int light_qwen35 = light(params) &&
+        h3_qwen35_is_model(params->text_projection_encoder);
     h3_qwen35_picture light_pictures[H3_IMAGE_MAX_REFERENCES];
     memset(light_pictures, 0, sizeof(light_pictures));
     h3_layout_ref layout_references[H3_IMAGE_MAX_REFERENCES];
@@ -751,7 +753,7 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                 fail(error, error_size, "reference %d: %s", index + 1, detail);
                 goto done;
             }
-            if (light(params)) {
+            if (light_qwen35) {
                 light_pictures[index] = (h3_qwen35_picture){
                     picture, vision_h[index], vision_w[index]};
                 continue;
@@ -759,7 +761,9 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
             state.index = index;
             void *pool = h3_autorelease_push();
             int encoded = h3_vision_encode_bf16(
-                ctx->text_encoder, ctx->shaders, picture, 1, vision_h[index],
+                light(params) ? params->text_projection_encoder :
+                                ctx->text_encoder,
+                ctx->shaders, picture, 1, vision_h[index],
                 vision_w[index], vision_progress, &state, &vision[index],
                 detail, sizeof(detail));
             h3_autorelease_pop(pool);
@@ -776,7 +780,7 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
         /* P-H3-Image: `<Picture n>: ` labels and "Edit <Picture 1>. " in
          * front of the instruction. */
         char *prompt = ctx->ph3 ? ph3_edit_prompt(params->prompt) : NULL;
-        int encoded = light(params) ? h3_qwen35_encode_pictures_bf16(
+        int encoded = light_qwen35 ? h3_qwen35_encode_pictures_bf16(
                 params->text_projection_encoder, params->text_projection,
                 params->text_projection_lora,
                 params->text_projection_lora_strength > 0.0f ?
@@ -785,6 +789,12 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                 (size_t)reference_count, H3_IMAGE_PICTURE_LABEL,
                 text_progress, &state, &text, NULL, &token_count,
                 error, error_size) :
+            light(params) ? h3_multimodal_encode_image_edit_projected_bf16(
+                tokenizer, params->text_projection_encoder,
+                params->text_projection, ctx->shaders, params->prompt,
+                vision, (size_t)reference_count, NULL,
+                H3_IMAGE_MAX_PROMPT_TOKENS, &token_count, text_progress,
+                &state, &text, error, error_size) :
             (!ctx->ph3 || prompt) &&
             h3_multimodal_encode_image_edit_bf16(
                 tokenizer, ctx->text_encoder, ctx->shaders,

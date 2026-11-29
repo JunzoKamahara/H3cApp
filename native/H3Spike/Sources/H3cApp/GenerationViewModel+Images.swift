@@ -190,7 +190,7 @@ extension GenerationViewModel {
             return String(localized: "テキストエンコーダ「\(choice.label)」はまだ準備されていません。画像モデルのメニューの「テキストエンコーダの準備…」から準備してください")
         }
         if (references ?? !imageEditReferences.isEmpty) && !choice.takesPictures {
-            return String(localized: "テキストエンコーダ「\(choice.label)」は文章だけを読みます。参照画像を使うときは、Qwen3.5-9B か「標準」を選んでください")
+            return String(localized: "テキストエンコーダ「\(choice.label)」は文章だけを読みます。参照画像を使うときは、Qwen3-VL-4B、Qwen3.5-9B か「標準」を選んでください")
         }
         return nil
     }

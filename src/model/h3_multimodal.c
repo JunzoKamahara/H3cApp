@@ -255,9 +255,10 @@ static int build_fl2va(const h3_tokenizer *tokenizer, const char *prompt,
     return tokenize_append(tokenizer, prompt, ids, error, error_size);
 }
 
-int h3_multimodal_encode_image_edit_bf16(
+static int image_edit_run(
                         const h3_tokenizer *tokenizer,
                         const char *weight_directory,
+                        const char *projection_path,
                         const char *shader_source_path,
                         const char *prompt,
                         const h3_vision_output *images, size_t image_count,
@@ -289,14 +290,56 @@ int h3_multimodal_encode_image_edit_bf16(
                           spans[image_count - 1].tokens + 1;
             *prompt_tokens = ids.count - last;
         }
-        ok = encode_presentation(weight_directory, NULL, shader_source_path,
-            &ids, spans, visions, image_count, progress, progress_opaque,
-            output, error, error_size);
+        ok = encode_presentation(weight_directory, projection_path,
+            shader_source_path, &ids, spans, visions, image_count, progress,
+            progress_opaque, output, error, error_size);
     }
     free(ids.values);
     free(spans);
     free(visions);
     return ok;
+}
+
+int h3_multimodal_encode_image_edit_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        const char *picture_label,
+                        size_t prompt_limit, size_t *prompt_tokens,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    return image_edit_run(tokenizer, weight_directory, NULL,
+                          shader_source_path, prompt, images, image_count,
+                          picture_label, prompt_limit, prompt_tokens,
+                          progress, progress_opaque, output, error,
+                          error_size);
+}
+
+int h3_multimodal_encode_image_edit_projected_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        const char *picture_label,
+                        size_t prompt_limit, size_t *prompt_tokens,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    if (!projection_path) {
+        if (error && error_size) snprintf(error, error_size,
+                                          "no light text encoder projection");
+        return 0;
+    }
+    return image_edit_run(tokenizer, weight_directory, projection_path,
+                          shader_source_path, prompt, images, image_count,
+                          picture_label, prompt_limit, prompt_tokens,
+                          progress, progress_opaque, output, error,
+                          error_size);
 }
 
 int h3_multimodal_image_edit_token_count(

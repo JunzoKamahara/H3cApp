@@ -1632,8 +1632,8 @@
 "Qwen3.5-9B＋投影＋LoRA" = "Qwen3.5-9B + projection + LoRA";
 "Qwen3.5-9B（4ビット）＋投影＋LoRA" = "Qwen3.5-9B (4-bit) + projection + LoRA";
 "H3に付属のテキストエンコーダです。参照画像、最初・最後の画像、続きの生成にも使えます。" = "H3's own text encoder. It also works with reference images, first and last frames and continuations.";
-"H3と同じトークナイザーです。漢字の台詞を正しく話しやすく、英語も保ちます。日本語の地の文は32Bと同じく弱いので、場面は英語で書くのがおすすめです。" = "The same tokenizer as H3. Japanese lines written in kanji are spoken more faithfully, and English holds. Japanese prose is weak, as with the 32B, so describe the scene in English.";
-"4Bの4つの層を使う行列です。数字では1層より32Bに近いですが、動画と音での確認はまだです。" = "A key that reads four layers of the 4B. Closer to the 32B by the numbers than the one-layer key, but not yet checked in videos and sound.";
+"H3と同じトークナイザーです。漢字の台詞を正しく話しやすく、英語も保ちます。日本語の地の文は32Bと同じく弱いので、場面は英語で書くのがおすすめです。最初・最後の画像と参照画像も読めます（画像の読み取りは9Bより32Bから離れます）。" = "The same tokenizer as H3. Japanese lines written in kanji are spoken more faithfully, and English holds. Japanese prose is weak, as with the 32B, so describe the scene in English. It also reads first and last frames and image references (its reading of pictures is further from the 32B than the 9B's).";
+"4Bの4つの層を使う行列です。数字では1層より32Bに近く、試した台詞の場面では32Bと同じ構図を保ちました。最初・最後の画像と参照画像も読めます。" = "A key that reads four layers of the 4B. Closer to the 32B by the numbers than the one-layer key; in the dialogue scenes tried it kept the 32B's composition. It also reads first and last frames and image references.";
 "いちばん小さい選択肢です。4Bより32Bから少し離れます。" = "The smallest choice. A little further from the 32B than the 4B.";
 "日本語の地の文に強く、32Bより文に近い絵になることがあります。漢字の台詞は崩れやすいので、台詞はかなで書くのがおすすめです。最初・最後の画像と参照画像も読めます。" = "Strong on Japanese prose; its pictures can follow the text more closely than the 32B. Lines written in kanji tend to come out garbled, so write spoken lines in kana. It also reads first and last frames and image references.";
 "Qwen3.5-9BのMLX 4ビット版です。ダウンロードは小さく、条件はBF16版から少し離れます（絵は保ちますが構図が変わります）。最初・最後の画像と参照画像も読めます。" = "The MLX 4-bit version of Qwen3.5-9B. A smaller download; its conditioning moves a little from the BF16 version's (the picture holds, the composition changes). It also reads first and last frames and image references.";
@@ -1657,20 +1657,20 @@
 "モデル本体を削除…" = "Delete the Model…";
 
 /* Models without the standard text encoder (ModelImport.swift, ModelDownloadWizardView.swift, ModelDetailView.swift) */
-"入れていません（詳細設定の「基本」で選ぶ軽量のテキストエンコーダで使います。画像を使えるのはQwen3.5-9Bだけです）" = "Not included (used with a light text encoder chosen under Basics in Advanced Settings; only Qwen3.5-9B takes images)";
-"軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像を使えるのはQwen3.5-9Bだけで、参照の動画・音声と続きの生成は使えません" = "Used with a light text encoder only (Basics in Advanced Settings), without downloading Qwen3-VL-32B (about 18 GB or more). Only Qwen3.5-9B takes images; reference videos and audio and continuations do not work";
+"入れていません（詳細設定の「基本」で選ぶ軽量のテキストエンコーダで使います。画像を使えるのはQwen3-VL-4BとQwen3.5-9Bです）" = "Not included (used with a light text encoder chosen under Basics in Advanced Settings; Qwen3-VL-4B and Qwen3.5-9B take images)";
+"軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像を使えるのはQwen3-VL-4BとQwen3.5-9Bで、参照の動画・音声と続きの生成は使えません" = "Used with a light text encoder only (Basics in Advanced Settings), without downloading Qwen3-VL-32B (about 18 GB or more). Qwen3-VL-4B and Qwen3.5-9B take images; reference videos and audio and continuations do not work";
 "標準のテキストエンコーダ（Qwen3-VL-32B）を入れない" = "Leave out the standard text encoder (Qwen3-VL-32B)";
 "入れません" = "Not included";
 "標準のテキストエンコーダ（Qwen3-VL-32B）を入れない設定なので使いません" = "Not used: the standard text encoder (Qwen3-VL-32B) is left out";
-"入れません。このモデルは、詳細設定の「基本」で選ぶ軽量のテキストエンコーダ（Qwen3-VL-4B・2B、Qwen3.5-9B）で使います。最初・最後の画像と参照画像はQwen3.5-9Bでだけ使え、参照の動画・音声と続きの生成は使えません。Qwen3-VL-32B（約18GB）を置かずに済みます。" = "Not included. This model is used with a light text encoder chosen under Basics in Advanced Settings (Qwen3-VL-4B or 2B, Qwen3.5-9B). First and last frames and image references work with Qwen3.5-9B only; reference videos and audio and continuations do not work. It saves keeping Qwen3-VL-32B (about 18 GB).";
-"入れません（Qwen3-VL-32Bを入れないので、画像を使う生成はできません）。" = "Not included (without Qwen3-VL-32B, generations that use images are not possible).";
-"Qwen3-VL-32B（約18GB）を置かずに取り込みます。生成は、詳細設定の「基本」で選ぶ軽量のテキストエンコーダで行います。画像を使えるのはQwen3.5-9Bだけで、参照の動画・音声と続きの生成は使えません。" = "Imports without Qwen3-VL-32B (about 18 GB). Generations then use a light text encoder chosen under Basics in Advanced Settings. Only Qwen3.5-9B takes images; reference videos and audio and continuations do not work.";
+"入れません。このモデルは、詳細設定の「基本」で選ぶ軽量のテキストエンコーダ（Qwen3-VL-4B・2B、Qwen3.5-9B）で使います。最初・最後の画像と参照画像はQwen3-VL-4BとQwen3.5-9Bで使え、参照の動画・音声と続きの生成は使えません。Qwen3-VL-32B（約18GB）を置かずに済みます。" = "Not included. This model is used with a light text encoder chosen under Basics in Advanced Settings (Qwen3-VL-4B or 2B, Qwen3.5-9B). First and last frames and image references work with Qwen3-VL-4B and Qwen3.5-9B; reference videos and audio and continuations do not work. It saves keeping Qwen3-VL-32B (about 18 GB).";
+"入れません（Qwen3-VL-32Bを入れないので。画像は、軽量のテキストエンコーダのQwen3-VL-4BとQwen3.5-9Bが自分で読みます）。" = "Not included (no Qwen3-VL-32B; the light text encoders Qwen3-VL-4B and Qwen3.5-9B read images themselves).";
+"Qwen3-VL-32B（約18GB）を置かずに取り込みます。生成は、詳細設定の「基本」で選ぶ軽量のテキストエンコーダで行います。画像を使えるのはQwen3-VL-4BとQwen3.5-9Bで、参照の動画・音声と続きの生成は使えません。" = "Imports without Qwen3-VL-32B (about 18 GB). Generations then use a light text encoder chosen under Basics in Advanced Settings. Qwen3-VL-4B and Qwen3.5-9B take images; reference videos and audio and continuations do not work.";
 "標準のテキストエンコーダ（Qwen3-VL-32B）を入れない（軽量のテキストエンコーダだけで使う）" = "Leave out the standard text encoder (Qwen3-VL-32B) and use a light one only";
 "選んだテキストエンコーダは、文章と画像（最初・最後の画像、参照画像）だけを読みます（参照の動画・音声、続きの生成、音声の指定は使えません。RefModは使えます）。テキストエンコーダを「標準」に戻すか、それらを外してください。" = "The chosen text encoder reads text and images only (first and last frames, image references): no reference videos or audio, no continuations and no given audio (RefMods work). Set the text encoder back to Standard, or remove them.";
 "実験的な機能です。文章と画像（最初・最後の画像、参照画像）に使えます（参照の動画・音声、続きの生成、つなげて生成、音声の指定は使えません）。同じシードでも、標準とは別の動画になります。" = "An experimental feature. It works with text and images (first and last frames, image references), not with reference videos or audio, continuations, joined clips or given audio. The same seed gives a different video than the standard encoder.";
 "画像モデル「%@」が読むテキストエンコーダ（Qwen3-VL-32B）がありません。軽量のテキストエンコーダを選んでください" = "Image model \"%@\" has no text encoder (Qwen3-VL-32B) to read. Choose a light text encoder.";
 "軽量のテキストエンコーダは MiniMax H3 Image で使えます。P-H3-Image では「標準」を選んでください" = "The light text encoders work with MiniMax H3 Image. With P-H3-Image, choose Standard.";
 "テキストエンコーダ「%@」はまだ準備されていません。画像モデルのメニューの「テキストエンコーダの準備…」から準備してください" = "The text encoder \"%@\" is not set up yet. Set it up with \"Set Up Text Encoder…\" in the image model menu.";
-"テキストエンコーダ「%@」は文章だけを読みます。参照画像を使うときは、Qwen3.5-9B か「標準」を選んでください" = "The text encoder \"%@\" reads text only. For reference images, choose Qwen3.5-9B or Standard.";
+"テキストエンコーダ「%@」は文章だけを読みます。参照画像を使うときは、Qwen3-VL-4B、Qwen3.5-9B か「標準」を選んでください" = "The text encoder \"%@\" reads text only. For reference images, choose Qwen3-VL-4B, Qwen3.5-9B or Standard.";
 "テキストエンコーダの管理…" = "Manage Text Encoder…";
 "テキストエンコーダの準備…" = "Set Up Text Encoder…";
