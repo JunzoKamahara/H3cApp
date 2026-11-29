@@ -1,0 +1,286 @@
+{
+ "note": "Q0 of plans/QWEN35_ENCODER_PLAN.ja.md. Every case is generated with H3's own text encoder (32b) and with rows from Qwen3.5-9B. inputs/ is ~/H3cApp-models/qwen35/q0/inputs. e1-e3 and j1 are the prompts and seeds of the 4B+ClipProj test (docs/perf/DIFFUSERS_CLIPPROJ.ja.md); d2, f1, f2 and j2 come from tools/prompt_phase0. The t* cases (2026-11-28) were written after the fitting, with words in neither corpus.py nor corpus2.py: the clean test of a fitted matrix.",
+ "defaults": {
+  "width": 672,
+  "height": 384,
+  "frames": 124,
+  "steps": 20
+ },
+ "cases": [
+  {
+   "id": "e1",
+   "group": "english",
+   "seed": 7,
+   "prompt": "A cat playing with a ball of yarn."
+  },
+  {
+   "id": "e2",
+   "group": "english",
+   "seed": 2024,
+   "prompt": "A wooden sailboat crosses a calm bay at sunset while seagulls circle overhead and waves lap against the hull."
+  },
+  {
+   "id": "e3",
+   "group": "english",
+   "seed": 47,
+   "prompt": "A medium shot inside a small pottery studio in the late afternoon. An elderly potter with grey hair and a clay-stained blue apron sits at a spinning wheel, shaping a tall vase with both hands. Warm sunlight comes through a window on the left and lights the dust in the air. On the wooden shelf behind him stand three finished bowls, glazed green, white and dark red, from left to right. A black cat sleeps on a stool in the right corner. The camera slowly pushes in toward his hands as the vase grows taller, and the wheel hums steadily."
+  },
+  {
+   "id": "j1",
+   "group": "japanese",
+   "seed": 31,
+   "prompt": "雨上がりの路地を、赤い傘をさした女性がゆっくり歩いていく。カメラは後ろから追いかける。"
+  },
+  {
+   "id": "j2",
+   "group": "japanese",
+   "seed": 20261121,
+   "prompt": "砂浜を走る柴犬を、低い位置から追いかける"
+  },
+  {
+   "id": "d1",
+   "group": "dialogue",
+   "seed": 11,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, a medium close-up frames a young woman barista with short dark hair and a green apron standing behind a wooden café counter in soft morning light. The camera holds a static shot as she slides a white paper cup across the counter toward the camera, looks up with a bright smile, and the young woman with a clear, friendly voice (S1) says: <d>[English] Good morning! Your coffee is ready.</d> She gives a small nod.\n\noverall_soundscape: An espresso machine hisses in the background over quiet café chatter, and the paper cup slides lightly across the wooden counter.\n\nnon_diegetic_music: N/A"
+  },
+  {
+   "id": "d2",
+   "group": "dialogue",
+   "seed": 20261121,
+   "frames": 141,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot frames an elderly Japanese grandmother in a warm, softly lit home kitchen, wearing a beige cardigan over a simple blouse with a faded floral apron, her gray hair tied back. She stands beside a small gas stove where an aluminum pot of miso soup gives off gentle steam, a wooden counter and a sunlit window behind her. Holding a wooden lacquer bowl in one hand, she dips a ladle into the pot and slowly pours the cloudy soup with tofu cubes and green onion into the bowl. The camera pushes in with small amplitude at slow speed toward her hands and face as steam curls up from the bowl. She lifts the bowl carefully, glances toward someone off-screen, and the elderly woman with a soft, warm, slightly husky voice and an unhurried pace (S1) says with a gentle smile: <d>[Japanese] 熱いから気をつけてね</d> She extends the steaming bowl forward with both hands.\n\noverall_soundscape: The low hiss of the gas flame and a faint simmer bubble beneath quiet kitchen ambience. The ladle clinks softly against the rim of the pot as soup splashes into the wooden bowl, followed by the light rustle of her apron as she turns.\n\nnon_diegetic_music: N/A"
+  },
+  {
+   "id": "d2k",
+   "group": "dialogue",
+   "seed": 20261121,
+   "frames": 141,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot frames an elderly Japanese grandmother in a warm, softly lit home kitchen, wearing a beige cardigan over a simple blouse with a faded floral apron, her gray hair tied back. She stands beside a small gas stove where an aluminum pot of miso soup gives off gentle steam, a wooden counter and a sunlit window behind her. Holding a wooden lacquer bowl in one hand, she dips a ladle into the pot and slowly pours the cloudy soup with tofu cubes and green onion into the bowl. The camera pushes in with small amplitude at slow speed toward her hands and face as steam curls up from the bowl. She lifts the bowl carefully, glances toward someone off-screen, and the elderly woman with a soft, warm, slightly husky voice and an unhurried pace (S1) says with a gentle smile: <d>[Japanese] あついからきをつけてね</d> She extends the steaming bowl forward with both hands.\n\noverall_soundscape: The low hiss of the gas flame and a faint simmer bubble beneath quiet kitchen ambience. The ladle clinks softly against the rim of the pot as soup splashes into the wooden bowl, followed by the light rustle of her apron as she turns.\n\nnon_diegetic_music: N/A"
+  },
+  {
+   "id": "f1",
+   "group": "frames",
+   "seed": 5,
+   "first": "shiba_first.png",
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, a low-angle tracking shot follows a Shiba Inu running across a sandy beach, the camera positioned close to the ground behind and beside the dog. The camera tracks along at the dog's pace as its paws kick up small sprays of sand with each stride, keeping the running Shiba Inu in frame throughout the shot.\n\noverall_soundscape: Waves roll steadily onto the shore while light wind blows across the beach. The dog's paws thump rhythmically on the sand, accompanied by its quick, light panting.\n\nnon_diegetic_music: N/A"
+  },
+  {
+   "id": "f2",
+   "group": "frames",
+   "seed": 6,
+   "first": "umbrella_first.png",
+   "last": "umbrella_last.png",
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot frames a rain-soaked city intersection at night, wet asphalt reflecting the glow of traffic lights, streetlamps and illuminated storefronts. A young woman in a dark knee-length coat stands near the edge of a crosswalk holding an open red umbrella over her shoulder, her back to the camera, as raindrops stream from the canopy's rim. The camera pushes in with small amplitude at slow speed as she pauses mid-step, then slowly turns her head and shoulders back toward the camera, the red umbrella tilting slightly with the motion and scattering a thin spray of droplets. A passing car's headlights sweep across her face as she completes the turn, and the shot holds on her looking back over her shoulder with the blurred intersection lights behind her.\n\noverall_soundscape: Steady rain patters on the pavement and drums softly on the taut umbrella canopy while water trickles into a nearby drain. Car tires hiss across the wet road as a vehicle passes, accompanied by a low distant city hum and the faint rustle of her coat as she turns.\n\nnon_diegetic_music: Sparse, slow piano notes over a soft sustained synth pad, swelling slightly in volume as she turns and then holding a single lingering chord."
+  },
+  {
+   "id": "r1",
+   "group": "references",
+   "seed": 42000,
+   "references": [
+    "fisher.png"
+   ],
+   "prompt": "The old fisherman from <Picture 1> stands on a wooden pier at sunrise, mending a fishing net with both hands. He looks up, smiles at the camera and nods. Gulls call overhead and small waves lap against the pier."
+  },
+  {
+   "id": "r2",
+   "group": "references",
+   "seed": 42001,
+   "references": [
+    "fisher.png",
+    "grandmother.png"
+   ],
+   "prompt": "The old fisherman from <Picture 1> and the elderly woman from <Picture 2> sit side by side on a wooden bench in a small harbor town. She hands him a steaming cup of tea, he takes it with both hands, and they share a quiet laugh. Soft harbor ambience, a distant boat engine."
+  },
+  {
+   "id": "r2g",
+   "group": "references",
+   "seed": 42001,
+   "references": [
+    "fisher.png",
+    "grandmother.png"
+   ],
+   "prompt": "The person from <Picture 1> and the person from <Picture 2> sit side by side on a wooden bench in a small harbor town. The person from <Picture 1> hands the person from <Picture 2> a steaming cup of tea, the person from <Picture 2> takes it with both hands, and they share a quiet laugh. Soft harbor ambience, a distant boat engine."
+  },
+  {
+   "id": "r2sw",
+   "group": "rows only",
+   "seed": 42001,
+   "references": [
+    "grandmother.png",
+    "fisher.png"
+   ],
+   "prompt": "The old fisherman from <Picture 1> and the elderly woman from <Picture 2> sit side by side on a wooden bench in a small harbor town. She hands him a steaming cup of tea, he takes it with both hands, and they share a quiet laugh. Soft harbor ambience, a distant boat engine."
+  },
+  {
+   "id": "r2un",
+   "group": "rows only",
+   "seed": 42001,
+   "references": [
+    "teapot.png",
+    "bike.png"
+   ],
+   "prompt": "The old fisherman from <Picture 1> and the elderly woman from <Picture 2> sit side by side on a wooden bench in a small harbor town. She hands him a steaming cup of tea, he takes it with both hands, and they share a quiet laugh. Soft harbor ambience, a distant boat engine."
+  },
+  {
+   "id": "r3",
+   "group": "references",
+   "seed": 42002,
+   "references": [
+    "fisher.png",
+    "grandmother.png",
+    "teapot.png"
+   ],
+   "prompt": "In a sunlit garden, the elderly woman from <Picture 2> lifts the yellow teapot from <Picture 3> and pours tea into a white cup held by the old fisherman from <Picture 1>. He watches the cup fill and smiles. Birds sing and the tea trickles into the cup."
+  },
+  {
+   "id": "r4",
+   "group": "references",
+   "seed": 42003,
+   "references": [
+    "fisher.png",
+    "grandmother.png",
+    "teapot.png",
+    "bike.png"
+   ],
+   "prompt": "On a quiet street beside a white brick wall, the old fisherman from <Picture 1> walks the red bicycle from <Picture 4> by its handlebars. Beside him the elderly woman from <Picture 2> carries the yellow teapot from <Picture 3> in both hands. They walk slowly toward the camera, talking. Footsteps and the ticking of the bicycle's wheel."
+  },
+  {
+   "id": "tstation",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops, turns back to him, and the young woman with a clear, slightly teasing voice (S1) says: <d>[Japanese] 荷物、重かったら半分持つよ</d> He laughs and takes one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tstationk",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops, turns back to him, and the young woman with a clear, slightly teasing voice (S1) says: <d>[Japanese] にもつ、おもかったらはんぶんもつよ</d> He laughs and takes one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tja1",
+   "group": "fresh japanese",
+   "seed": 28,
+   "prompt": "閉店後の花屋で、エプロン姿の青年がバケツの水を替えている。外は雨で、ガラス越しに街灯がにじむ。カメラは店の外から静かに寄っていく。"
+  },
+  {
+   "id": "tenl",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops, turns back to him, and the young woman with a clear, slightly teasing voice (S1) says: <d>[English] If it's too heavy, I'll take half.</d> He laughs and takes one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tgenkan",
+   "group": "fresh dialogue",
+   "seed": 20261129,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, a medium close-up in the narrow entrance hall of an old wooden house. A middle-aged mother in a moss-green sweater kneels to straighten her son's shoes on the step, then looks up toward the door as he laces his sneakers. The mother with a gentle, low voice (S1) says: <d>[Japanese] 傘、玄関に置いておいたからね</d> The boy nods without looking up. Soft gray light comes through the frosted glass of the sliding door.\n\noverall_soundscape: Light rain taps on the roof tiles. The sliding door rattles slightly in its track.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tgenkank",
+   "group": "fresh dialogue",
+   "seed": 20261129,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, a medium close-up in the narrow entrance hall of an old wooden house. A middle-aged mother in a moss-green sweater kneels to straighten her son's shoes on the step, then looks up toward the door as he laces his sneakers. The mother with a gentle, low voice (S1) says: <d>[Japanese] かさ、げんかんにおいておいたからね</d> The boy nods without looking up. Soft gray light comes through the frosted glass of the sliding door.\n\noverall_soundscape: Light rain taps on the roof tiles. The sliding door rattles slightly in its track.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tryokan",
+   "group": "fresh dialogue",
+   "seed": 20261130,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot in a quiet tatami room of a traditional inn at night. An inn hostess in a plum-colored kimono kneels beside a low table and lifts the lid from a small clay pot of simmering stew, releasing a cloud of steam toward the paper lantern above. The hostess with a calm, polite voice (S1) says: <d>[Japanese] 冷めないうちに召し上がってください</d> She bows slightly and slides back from the table.\n\noverall_soundscape: The pot bubbles softly over a small burner. Crickets chirp outside the paper screens.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tryokank",
+   "group": "fresh dialogue",
+   "seed": 20261130,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot in a quiet tatami room of a traditional inn at night. An inn hostess in a plum-colored kimono kneels beside a low table and lifts the lid from a small clay pot of simmering stew, releasing a cloud of steam toward the paper lantern above. The hostess with a calm, polite voice (S1) says: <d>[Japanese] さめないうちにめしあがってください</d> She bows slightly and slides back from the table.\n\noverall_soundscape: The pot bubbles softly over a small burner. Crickets chirp outside the paper screens.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tcourt",
+   "group": "fresh dialogue",
+   "seed": 20261131,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, handheld, a medium shot in an empty high school basketball court in the evening. A tall team captain in a sweat-soaked red jersey bounces the ball twice, then grips a younger teammate's shoulder. The captain with a hoarse, excited voice (S1) says: <d>[Japanese] 明後日の試合、絶対勝とうな</d> The teammate grins and raises a fist. The camera sways slightly as it moves in.\n\noverall_soundscape: The ball echoes off the hardwood floor. Sneakers squeak and a fan hums in the rafters.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tcourtk",
+   "group": "fresh dialogue",
+   "seed": 20261131,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, handheld, a medium shot in an empty high school basketball court in the evening. A tall team captain in a sweat-soaked red jersey bounces the ball twice, then grips a younger teammate's shoulder. The captain with a hoarse, excited voice (S1) says: <d>[Japanese] あさってのしあい、ぜったいかとうな</d> The teammate grins and raises a fist. The camera sways slightly as it moves in.\n\noverall_soundscape: The ball echoes off the hardwood floor. Sneakers squeak and a fan hums in the rafters.\n\nnon_diegetic_music: N/A",
+   "frames": 141
+  },
+  {
+   "id": "tja2",
+   "group": "fresh japanese",
+   "seed": 29,
+   "prompt": "放課後の音楽室で、眼鏡をかけた女子生徒がひとりでトランペットを練習している。窓から西日が差し込み、譜面台の影が長く伸びる。"
+  },
+  {
+   "id": "tja3",
+   "group": "fresh japanese",
+   "seed": 30,
+   "prompt": "港の朝市で、ねじり鉢巻きの漁師が大きな鯛を両手で持ち上げて客に見せる。周りの人たちが拍手する。手持ちカメラで近づく。"
+  },
+  {
+   "id": "tja4",
+   "group": "fresh japanese",
+   "seed": 32,
+   "prompt": "古い木造の駅舎のベンチで、おじいさんと孫の男の子が並んで蜜柑を食べている。遠くから汽笛が聞こえる。"
+  },
+  {
+   "id": "ten1",
+   "group": "fresh english",
+   "seed": 33,
+   "prompt": "A street juggler in a striped waistcoat keeps five glowing clubs spinning in the air on a crowded pier, children gasping as gulls wheel overhead. The camera circles slowly at waist height."
+  },
+  {
+   "id": "ten2",
+   "group": "fresh english",
+   "seed": 34,
+   "prompt": "Inside a dim observatory, an astronomer turns the brass focus wheel of a huge telescope, then leans back as pale starlight spills across her face. The dome motor hums low."
+  },
+  {
+   "id": "tstation2",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops and shifts the heavy box in her arms. Her younger brother catches up beside her, and the teenage boy with a clear, slightly eager voice (S1) says: <d>[Japanese] 荷物、重かったら半分持つよ</d> She laughs and lets him take one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141,
+   "note": "the same as tstation with the speaker fixed: the brother, who carries nothing, offers to take half"
+  },
+  {
+   "id": "tstationk2",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops and shifts the heavy box in her arms. Her younger brother catches up beside her, and the teenage boy with a clear, slightly eager voice (S1) says: <d>[Japanese] にもつ、おもかったらはんぶんもつよ</d> She laughs and lets him take one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141,
+   "note": "the same as tstationk with the speaker fixed: the brother, who carries nothing, offers to take half"
+  },
+  {
+   "id": "tenl2",
+   "group": "fresh dialogue",
+   "seed": 20261128,
+   "prompt": "integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium shot on a small rural train platform in late afternoon. A young woman in a navy duffel coat carries a large cardboard box toward the open train doors while her younger brother, a teenage boy in a gray school blazer, follows with a sports bag. She stops and shifts the heavy box in her arms. Her younger brother catches up beside her, and the teenage boy with a clear, slightly eager voice (S1) says: <d>[English] If it's too heavy, I'll take half.</d> She laughs and lets him take one end of the box. The camera holds steady at shoulder height as the departure bell rings.\n\noverall_soundscape: A station departure bell rings over the low idle of a diesel train. Footsteps on concrete and the rustle of the cardboard box.\n\nnon_diegetic_music: N/A",
+   "frames": 141,
+   "note": "the same as tenl with the speaker fixed: the brother, who carries nothing, offers to take half"
+  }
+ ],
+ "few_step": {
+  "note": "The same rows under few-step samplers: e3, d2 and r2 where the model takes references.",
+  "pi_h3_4": {
+   "lora": "~/H3cApp-models/pi-h3/weights/pi_h3_4step_dwd_adapter_int8_convrot.safetensors",
+   "steps": 4
+  },
+  "hyperflow_6": {
+   "model": "~/Library/Application Support/H3cApp/Imported/HyperFlow H3 Flash INT8 ConvRot",
+   "steps": 6
+  },
+  "pi_h3_2": {
+   "lora": "~/H3cApp-models/pi-h3/weights/pi_h3_2step_dwd_adapter_int8_convrot.safetensors",
+   "steps": 2
+  }
+ }
+}

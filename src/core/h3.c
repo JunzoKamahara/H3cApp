@@ -59,6 +59,16 @@ static int h3_inventory(h3_ctx *ctx, const char *relative,
     return ok;
 }
 
+/* 1 when the model folder has H3's own text encoder for this mode. */
+static int h3_text_encoder_present(const char *root, int ref2va) {
+    char *path = h3_path(root, ref2va ? "Ref2VA/text_encoder" :
+                                        "FL2VA/text_encoder");
+    struct stat info;
+    int present = path && stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+    free(path);
+    return present;
+}
+
 /* 1 when a component directory holds a file with this suffix. */
 static int h3_dir_has_suffix(const char *root, const char *component,
                              const char *suffix) {
@@ -101,9 +111,19 @@ h3_ctx *h3_load_dir(const char *model_dir) {
         free(ctx);
         return NULL;
     }
+    /* H3's own text encoder (Qwen3-VL-32B) may be absent: a model folder
+     * set up for a light text encoder only (h3_params.text_projection).
+     * A generation that needs it then says so. */
+    char *text_encoder_dir = h3_path(ctx->model_dir, "FL2VA/text_encoder");
+    struct stat text_encoder_stat;
+    int has_text_encoder = text_encoder_dir &&
+        stat(text_encoder_dir, &text_encoder_stat) == 0 &&
+        S_ISDIR(text_encoder_stat.st_mode);
+    free(text_encoder_dir);
     if (!h3_require_file(ctx, "FL2VA/transformer/config.json") ||
         !h3_require_file(ctx, "FL2VA/tokenizer/tokenizer.json") ||
-        !h3_inventory(ctx, "FL2VA/text_encoder", &ctx->model.text_encoder) ||
+        (has_text_encoder &&
+         !h3_inventory(ctx, "FL2VA/text_encoder", &ctx->model.text_encoder)) ||
         !h3_inventory(ctx, "FL2VA/transformer", &ctx->model.fl2va_transformer) ||
         !h3_inventory(ctx, "FL2VA/video_vae/source", &ctx->model.video_vae) ||
         !h3_inventory(ctx, "FL2VA/audio_vae", &ctx->model.audio_vae)) {
@@ -503,6 +523,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     h3_vision_output *vision_outputs = NULL;
     size_t vision_output_count = 0;
     h3_reference_presentation *presentations = NULL;
+    h3_qwen35_picture *qwen35_pictures = NULL;
+    size_t qwen35_picture_count = 0;
     double **presentation_timestamps = NULL;
     h3_layout_ref *layout_references = NULL;
     int keyframes[2 + 17] = {0};
@@ -585,34 +607,80 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             goto cleanup;
         }
     }
-    /* H3_TEXT_PROJECTION (diagnostic): the text rows from a small Qwen3-VL
-     * and a ClipProj projection instead of H3's own text encoder. Only
-     * where the prompt is all the text encoder reads, and never a prompt
-     * with H3's dialogue tags, which that Qwen3-VL never learned. */
-    const char *text_projection = h3_option("H3_TEXT_PROJECTION");
-    const char *text_projection_encoder =
-        h3_option("H3_TEXT_PROJECTION_ENCODER");
-    if (text_projection && !text_projection[0]) text_projection = NULL;
+    /* H3_TEXT_PROJECTION (diagnostic): the text rows from a small model
+     * and a projection instead of H3's own text encoder. Only where the
+     * prompt is all the text encoder reads. H3's dialogue tags are refused
+     * by the encoder unless the projection was fitted with them. */
+    h3_text_projection_choice text_choice;
+    char choice_error[256] = "";
+    if (!h3_text_projection_choose(params, &text_choice, choice_error,
+                                   sizeof(choice_error))) {
+        h3_set_error(ctx, "%s", choice_error);
+        goto cleanup;
+    }
+    const char *text_projection = text_choice.projection;
+    const char *text_projection_encoder = text_choice.encoder;
+    const char *text_projection_lora = text_choice.lora;
+    float text_projection_lora_strength = text_choice.strength;
+    int text_projection_qwen35 = 0;
     if (text_projection) {
         const char *problem = NULL;
-        if (!text_projection_encoder || !text_projection_encoder[0])
-            problem = "needs H3_TEXT_PROJECTION_ENCODER, the folder of the "
-                      "Qwen3-VL the projection was fitted on";
-        else if (ref2va || params->first_frame || params->last_frame ||
-                 params->first_frame_latent || params->last_frame_latent ||
-                 params->reference_count || params->forced_audio_path ||
-                 params->continue_latent_path || params->initial_latent_path)
-            problem = "supports text-to-video only: no first or last frame, "
-                      "no references, no given audio and no earlier clip or "
+        if (text_projection_encoder)
+            text_projection_qwen35 =
+                h3_qwen35_is_model(text_projection_encoder);
+        if (!text_projection_encoder)
+            problem = "needs the folder of the model its projection was "
+                      "fitted on (H3_TEXT_PROJECTION_ENCODER)";
+        else if (text_projection_lora && !text_projection_qwen35)
+            problem = "takes a LoRA only on a Qwen3.5 encoder";
+        else if (params->forced_audio_path || params->continue_latent_path ||
+                 params->initial_latent_path)
+            problem = "takes pictures (a first or last frame, image "
+                      "references) but no given audio and no earlier clip or "
                       "latent to start from";
-        else if (strstr(prompt, "<d>") || strstr(prompt, "</d>"))
-            problem = "does not carry H3's dialogue tags (<d>...</d>): "
-                      "remove the tags or use H3's own text encoder";
+        for (size_t index = 0; !problem && ref2va &&
+                               index < params->reference_count;
+             index++)
+            if (params->references[index].kind != H3_REFERENCE_IMAGE &&
+                params->references[index].kind != H3_REFERENCE_REFMOD)
+                problem = "takes image references and RefMods only: no "
+                          "reference video or audio";
         if (problem) {
-            h3_set_error(ctx, "H3_TEXT_PROJECTION %s", problem);
+            h3_set_error(ctx, "the light text encoder %s", problem);
+            goto cleanup;
+        }
+    } else if (!h3_text_encoder_present(ctx->model_dir, ref2va)) {
+        h3_set_error(ctx, "this model folder has no text encoder (%s): choose "
+                     "a light text encoder", ref2va ? "Ref2VA/text_encoder" :
+                     "FL2VA/text_encoder");
+        goto cleanup;
+    }
+    /* H3_TEXT_ROWS_FILE (diagnostic): the text rows as computed elsewhere,
+     * in place of the text encoder and of Qwen's vision tower.
+     * H3_TEXT_INPUT_DUMP (diagnostic): a folder that receives what the text
+     * encoder is given and the rows it gives (h3_text_rows.c). Neither
+     * describes a reference video's frames. */
+    const char *text_rows_file = h3_option("H3_TEXT_ROWS_FILE");
+    const char *text_input_dump = h3_option("H3_TEXT_INPUT_DUMP");
+    if (text_rows_file && !text_rows_file[0]) text_rows_file = NULL;
+    if (text_input_dump && !text_input_dump[0]) text_input_dump = NULL;
+    if (text_rows_file || text_input_dump) {
+        const char *problem = NULL;
+        if (text_rows_file && text_projection)
+            problem = "H3_TEXT_ROWS_FILE and H3_TEXT_PROJECTION both give "
+                      "the text rows: set one";
+        for (size_t index = 0; ref2va && index < params->reference_count;
+             index++)
+            if (params->references[index].kind == H3_REFERENCE_VIDEO ||
+                params->references[index].kind == H3_REFERENCE_VIDEO_AUDIO)
+                problem = "H3_TEXT_ROWS_FILE and H3_TEXT_INPUT_DUMP take "
+                          "image references only, not a reference video";
+        if (problem) {
+            h3_set_error(ctx, "%s", problem);
             goto cleanup;
         }
     }
+    size_t text_dumped_images = 0;
     char plan_error[512];
     if (!h3_continuation_plan(params, latent_h, latent_w, temporal,
                               &continuation, plan_error, sizeof(plan_error)) ||
@@ -1177,12 +1245,41 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             goto cleanup;
         }
         size_t vision_cursor = 0;
+        if (text_projection_qwen35 && visual_count) {
+            qwen35_pictures = calloc(visual_count, sizeof(*qwen35_pictures));
+            if (!qwen35_pictures) {
+                h3_set_error(ctx, "out of memory listing the pictures");
+                goto cleanup;
+            }
+        }
         for (size_t image = 0; image < visual_count; image++) {
             size_t reference_index = visual_reference_indices[image];
             if (!ref2va ||
                 params->references[reference_index].kind == H3_REFERENCE_IMAGE) {
-                if (!h3_pooled_vision_encode(
-                        text_path, condition_pixels[image],
+                if (text_input_dump && !h3_text_dump_image(
+                        text_input_dump, ++text_dumped_images,
+                        condition_pixels[image], condition_heights[image],
+                        condition_widths[image], detail, sizeof(detail))) {
+                    h3_set_error(ctx, "%s", detail);
+                    goto cleanup;
+                }
+                if (text_projection_qwen35) {
+                    /* Qwen3.5's own vision tower reads the picture with
+                     * the prompt, below. */
+                    qwen35_pictures[qwen35_picture_count++] =
+                        (h3_qwen35_picture){condition_pixels[image],
+                                            condition_heights[image],
+                                            condition_widths[image]};
+                    if (ref2va)
+                        presentations[reference_index].vision = NULL;
+                    vision_cursor++;
+                    continue;
+                }
+                /* A small Qwen3-VL behind a projection reads the picture
+                 * with its own vision tower. */
+                if (!text_rows_file && !h3_pooled_vision_encode(
+                        text_projection ? text_projection_encoder : text_path,
+                        condition_pixels[image],
                         1, condition_heights[image], condition_widths[image],
                         h3_vision_progress_bridge, &progress,
                         &vision_outputs[vision_cursor], detail, sizeof(detail))) {
@@ -1235,7 +1332,8 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "Qwen reference vision count mismatch");
             goto cleanup;
         }
-        for (size_t image = 0; image < vision_output_count; image++) {
+        for (size_t image = 0; !text_projection_qwen35 &&
+                               image < vision_output_count; image++) {
             size_t bytes = vision_outputs[image].tokens * H3_VISION_OUTPUT_WIDTH *
                            sizeof(uint16_t);
             h3_debug_hash("vision merged", vision_outputs[image].merged, bytes);
@@ -1243,7 +1341,36 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         }
         h3_progress_emit(&progress, "text encoder", 0, 50);
         void *text_pool = h3_autorelease_push();
-        int text_ok = ref2va ? h3_multimodal_encode_ref2va_bf16(
+        if (text_rows_file)
+            fprintf(stderr, "h3: text rows from the file %s\n",
+                    text_rows_file);
+        if (text_projection)
+            fprintf(stderr, "h3: text rows from the projection %s on %s%s%s, "
+                    "with %zu picture%s\n",
+                    text_projection, text_projection_encoder,
+                    text_projection_lora ? " with the LoRA " : "",
+                    text_projection_lora ? text_projection_lora : "",
+                    qwen35_picture_count, qwen35_picture_count == 1 ? "" : "s");
+        int text_ok = text_rows_file ? h3_text_rows_load(
+                text_rows_file, &text, detail, sizeof(detail)) :
+            text_projection_qwen35 ? h3_qwen35_encode_pictures_bf16(
+                text_projection_encoder, text_projection, text_projection_lora,
+                text_projection_lora_strength, "h3_shaders.metal", prompt,
+                qwen35_pictures, qwen35_picture_count, NULL,
+                h3_text_progress_bridge, &progress, &text, NULL, NULL,
+                detail, sizeof(detail)) :
+            text_projection && ref2va ?
+            h3_multimodal_encode_ref2va_projected_bf16(
+                tokenizer, text_projection_encoder, text_projection,
+                "h3_shaders.metal", prompt, presentations,
+                params->reference_count, h3_text_progress_bridge, &progress,
+                &text, detail, sizeof(detail)) :
+            text_projection ? h3_multimodal_encode_fl2va_projected_bf16(
+                tokenizer, text_projection_encoder, text_projection,
+                "h3_shaders.metal", prompt, vision_outputs, visual_count,
+                h3_text_progress_bridge, &progress, &text,
+                detail, sizeof(detail)) :
+            ref2va ? h3_multimodal_encode_ref2va_bf16(
                 tokenizer, text_path, "h3_shaders.metal", prompt,
                 presentations, params->reference_count,
                 h3_text_progress_bridge, &progress, &text,
@@ -1260,6 +1387,11 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         }
         for (size_t image = 0; image < vision_output_count; image++)
             h3_vision_output_free(&vision_outputs[image]);
+        for (size_t image = 0; text_projection_qwen35 && image < visual_count;
+             image++) {
+            free(condition_pixels[image]);
+            condition_pixels[image] = NULL;
+        }
     } else {
         if (!h3_tokenizer_encode(tokenizer, prompt, 1, &ids, &token_count,
                                  detail, sizeof(detail))) {
@@ -1269,9 +1401,22 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         h3_progress_emit(&progress, "text encoder", 0, 50);
         void *text_pool = h3_autorelease_push();
         if (text_projection)
-            fprintf(stderr, "h3: text rows from the projection %s on %s\n",
-                    text_projection, text_projection_encoder);
-        int text_ok = text_projection ? h3_text_encode_projected_bf16(
+            fprintf(stderr, "h3: text rows from the projection %s on %s%s%s\n",
+                    text_projection, text_projection_encoder,
+                    text_projection_lora ? " with the LoRA " : "",
+                    text_projection_lora ? text_projection_lora : "");
+        if (text_rows_file)
+            fprintf(stderr, "h3: text rows from the file %s\n",
+                    text_rows_file);
+        int text_ok = text_rows_file ? h3_text_rows_load(
+                text_rows_file, &text, detail, sizeof(detail)) :
+            text_projection && text_projection_qwen35 ?
+            h3_qwen35_encode_projected_bf16(
+                text_projection_encoder, text_projection, text_projection_lora,
+                text_projection_lora_strength, "h3_shaders.metal", prompt,
+                h3_text_progress_bridge, &progress, &text, NULL, NULL,
+                detail, sizeof(detail)) :
+            text_projection ? h3_text_encode_projected_bf16(
                 text_projection_encoder, text_projection, "h3_shaders.metal",
                 ids, token_count, h3_text_progress_bridge, &progress, &text,
                 detail, sizeof(detail)) :
@@ -1284,6 +1429,12 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "%s", detail);
             goto cleanup;
         }
+    }
+    if (text_input_dump && !h3_text_dump_rows(
+            text_input_dump, prompt, text_dumped_images, &text,
+            detail, sizeof(detail))) {
+        h3_set_error(ctx, "%s", detail);
+        goto cleanup;
     }
     if (continuation.active) {
         /* With Ref2VA references the pinned steps go before the reference
@@ -1905,6 +2056,7 @@ cleanup:
     free(reference_visual_indices);
     free(vision_outputs);
     free(presentations);
+    free(qwen35_pictures);
     free(presentation_timestamps);
     free(layout_references);
     free(condition_video_rows);

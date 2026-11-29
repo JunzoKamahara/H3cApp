@@ -273,6 +273,9 @@ final class GenerationViewModel: ObservableObject {
     // form's 注意の計算 (attentionMethod) sets one or neither.
     @Published var solAttention = false
     @Published var solStrength = SolStrength.moderate
+    /// 詳細設定's テキストエンコーダ: H3's own, or a light one (text to
+    /// video only; TextEncoderSetup.swift).
+    @Published var textEncoder = TextEncoderChoice.standard
     // The 詳細設定 dialog, opened from the composer's button.
     @Published var showingAdvancedSettings = false
     /// A sheet POST /api/window/show puts up over this window, or takes
@@ -283,7 +286,14 @@ final class GenerationViewModel: ObservableObject {
         case none
         case advancedSettings = "advanced_settings"
         case modelManager = "model_manager"
+        /// テキストエンコーダを準備 for the choice named by "section".
+        case textEncoderSetup = "text_encoder_setup"
+        /// モデルをダウンロード (the download wizard).
+        case modelDownload = "model_download"
     }
+    /// The テキストエンコーダを準備 sheet over the window (POST
+    /// /api/window/show; 詳細設定 opens its own).
+    @Published var textEncoderSetupShown: TextEncoderChoice?
     var showPanel: (WindowPanel, String?) -> Void = { _, _ in }
     // Settings presets live in PresetStore (shared by all windows); this
     // window's active one, and one waiting for a name in the save dialog.
@@ -482,7 +492,7 @@ final class GenerationViewModel: ObservableObject {
     /// 詳細設定's 基本 tab: size (shown there), steps, seed, clip length.
     var hasBasicSettingsChanges: Bool {
         sizeProfile != defaultSizeProfile || steps != defaultSteps || seedFixed
-            || chainClipLength != defaultChainClipLength
+            || chainClipLength != defaultChainClipLength || textEncoder != .standard
     }
 
     /// 詳細設定's 速さ tab.
@@ -756,6 +766,9 @@ final class GenerationViewModel: ObservableObject {
     @Published var imageSeedText: String = ""
     /// 枚数: images per press of generate.
     @Published var imageCount: Int = 1
+    /// The image side's text encoder (MiniMax H3 Image only): the shared
+    /// Qwen3-VL-32B, or a light one as the video side offers.
+    @Published var imageTextEncoder = TextEncoderChoice.standard
     @Published var projectImages: [ProjectImage] = []
     /// The project image in the preview (instead of a video).
     @Published var displayedImage: ProjectImage?
@@ -1107,6 +1120,7 @@ final class GenerationViewModel: ObservableObject {
         fastAttention = false
         solAttention = false
         solStrength = .moderate
+        textEncoder = .standard
         seedFixed = false
         chainClipLength = defaultChainClipLength
         library.setEnabledLoRAs([])
@@ -1165,6 +1179,7 @@ final class GenerationViewModel: ObservableObject {
             }
         }
         if let continuationValidationMessage { return continuationValidationMessage }
+        if let textEncoderValidationMessage { return textEncoderValidationMessage }
         if let plan = currentGenerationPlan, plan.verdict == .tooLarge {
             return plan.textTokens > plan.textTokenLimit
                 ? String(localized: "参照が多すぎて生成できません。参照動画を短くするか、参照の数を減らしてください")
@@ -1209,6 +1224,7 @@ final class GenerationViewModel: ObservableObject {
     var draftSummaryText: String {
         if generationKind == .image { return imageDraftSummaryText }
         var parts = [sizeProfile.label, durationLabel]
+        if textEncoder != .standard { parts.append(textEncoder.label) }
         if usesCustomClips {
             let total = String(format: "%.1f", customClipsTotalSeconds)
             parts.append(String(localized: "\(customClips.count)本をつなぐ（計\(total)秒）"))
@@ -1432,6 +1448,7 @@ final class GenerationViewModel: ObservableObject {
         params.forcedAudioOffset = max(0, forcedAudioOffset)
         params.continueLatentPath = continuation?.latentURL.path
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
+        textEncoder.apply(to: &params)
         params.latentPreviewEvery = denoisePreviewActive
             ? DenoisePreviewRenderer.interval(steps: Int(params.steps), reuse: effectiveDenoiseReuse) : 0
 
@@ -1461,6 +1478,7 @@ final class GenerationViewModel: ObservableObject {
         }
         draft.fastAttention = params.fastAttention
         draft.solTau = params.solTau
+        draft.textEncoder = textEncoder == .standard ? nil : textEncoder.rawValue
         if isHyperFlow {
             // What actually ran: the form keeps its own values for when a
             // plain H3 model is used again.
@@ -1721,7 +1739,8 @@ final class GenerationViewModel: ObservableObject {
             forcedAudioOffset: request.params.forcedAudioOffset,
             continuedFrom: request.draft.continueFrom.map { URL(fileURLWithPath: $0).lastPathComponent },
             continueFrames: request.draft.continueFrames ?? continuationFrames,
-            modelFamily: request.draft.modelFamily)
+            modelFamily: request.draft.modelFamily,
+            textEncoder: request.draft.textEncoder)
         loadActualDuration(for: url)
     }
 
@@ -1964,6 +1983,7 @@ final class GenerationViewModel: ObservableObject {
         fastAttention = result.fastAttention && fastAttentionAvailable
         solAttention = result.solTau != nil && fastAttentionAvailable
         if let tau = result.solTau { solStrength = SolStrength(tau: tau) }
+        textEncoder = result.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
         // The used seed stays in the field either way, so switching to
         // 固定する later reproduces that run.
         seedText = result.seedDecimalString

@@ -9,6 +9,8 @@
 #include "h3_multimodal.h"
 #include "h3_options.h"
 #include "h3_plan.h"
+#include "h3_qwen35_encoder.h"
+#include "h3_safetensors.h"
 #include "h3_text_encoder.h"
 #include "h3_tokenizer.h"
 #include "h3_video_encoder.h"
@@ -66,6 +68,9 @@ struct h3_image_ctx {
     char *transformer;
     char *vae;
     char *text_encoder;
+    /* 0 for a MiniMax H3 Image folder with no text encoder: a light text
+     * encoder only (h3_image_params.text_projection). */
+    int has_text_encoder;
     char *tokenizer;
     char *shaders;
     int steps;
@@ -194,6 +199,7 @@ void h3_image_get_info(const h3_image_ctx *ctx, h3_image_info *info) {
     info->can_edit = 1;
     info->max_references = ctx->ph3 ? H3_IMAGE_PH3_MAX_REFERENCES :
                                       H3_IMAGE_MAX_REFERENCES;
+    info->has_text_encoder = ctx->has_text_encoder;
 }
 
 h3_image_ctx *h3_image_load_dir(const char *model_directory,
@@ -228,10 +234,11 @@ h3_image_ctx *h3_image_load_parts(const char *model_directory,
         h3_image_free(ctx);
         return NULL;
     }
+    ctx->has_text_encoder = exists(ctx->text_encoder, 1);
     const char *missing =
         !exists(ctx->transformer, 1) ? "transformer" :
         !exists(ctx->vae, 1) ? "vae" :
-        !exists(ctx->text_encoder, 1) ? "text_encoder" :
+        !ctx->has_text_encoder && text_encoder_directory ? "text_encoder" :
         !exists(ctx->tokenizer, 0) ? "tokenizer/tokenizer.json" : NULL;
     if (missing && text_encoder_directory && !strcmp(missing, "text_encoder")) {
         fail(error, error_size, "the text encoder folder %s of the image model "
@@ -415,6 +422,14 @@ static int cancelled(const h3_image_params *params, char *error,
 }
 
 /* What is wrong with the request itself, before anything is read. */
+/* Whether the request names a light text encoder. */
+static int light(const h3_image_params *params) {
+    return params->text_projection && *params->text_projection;
+}
+
+/* The label of a reference in H3 Image's edit sequence (the 32B's). */
+#define H3_IMAGE_PICTURE_LABEL "Picture %zu: "
+
 static int check_request(const h3_image_ctx *ctx,
                          const h3_image_params *params, char *error,
                          size_t error_size) {
@@ -438,6 +453,29 @@ static int check_request(const h3_image_ctx *ctx,
         params->reference_count) {
         fail(error, error_size, "a picture to redraw cannot be combined with "
              "reference images");
+        return 0;
+    }
+    if (light(params)) {
+        const char *problem = NULL;
+        int qwen35 = params->text_projection_encoder &&
+                     h3_qwen35_is_model(params->text_projection_encoder);
+        if (ctx->ph3)
+            problem = "is for MiniMax H3 Image only: P-H3-Image has its own "
+                      "text encoder";
+        else if (!params->text_projection_encoder ||
+                 !*params->text_projection_encoder)
+            problem = "needs the folder of the model its projection was "
+                      "fitted on";
+        else if (params->text_projection_lora &&
+                 *params->text_projection_lora && !qwen35)
+            problem = "takes a LoRA only on a Qwen3.5 encoder";
+        if (problem) {
+            fail(error, error_size, "the light text encoder %s", problem);
+            return 0;
+        }
+    } else if (!ctx->has_text_encoder) {
+        fail(error, error_size, "this image model has no text encoder: "
+             "choose a light text encoder");
         return 0;
     }
     for (int index = 0; index < params->reference_count; index++)
@@ -502,7 +540,45 @@ int h3_image_plan(const h3_image_ctx *ctx, const h3_image_params *params,
                                                 sizeof(detail));
     size_t text_tokens = 0;
     int counted = 0;
-    if (tokenizer && count) {
+    /* A Qwen3.5 light encoder: its own tokenizer and its own way of
+     * presenting the pictures (h3_qwen35_row_count). */
+    h3_tokenizer *own = NULL;
+    uint64_t light_bytes = 0;
+    int qwen35 = 0;
+    if (light(params)) {
+        qwen35 = h3_qwen35_is_model(params->text_projection_encoder);
+        if (qwen35) {
+            char *own_path = join(params->text_projection_encoder,
+                                  "tokenizer.json");
+            own = own_path ? h3_tokenizer_load(own_path, detail,
+                                               sizeof(detail)) : NULL;
+            free(own_path);
+        }
+        h3_component_info weights;
+        char inventory_error[256];
+        memset(&weights, 0, sizeof(weights));
+        if (!h3_st_inventory_dir(params->text_projection_encoder, &weights,
+                                 inventory_error, sizeof(inventory_error)))
+            memset(&weights, 0, sizeof(weights));
+        struct stat projection_stat;
+        uint64_t projection_bytes =
+            stat(params->text_projection, &projection_stat) == 0 ?
+            (uint64_t)projection_stat.st_size : 0;
+        light_bytes = h3_plan_light_text_encoder_bytes(
+            qwen35, weights.tensor_bytes, projection_bytes);
+    }
+    if (own) {
+        h3_qwen35_picture pictures[H3_IMAGE_MAX_REFERENCES];
+        for (int index = 0; index < count; index++)
+            pictures[index] = (h3_qwen35_picture){
+                NULL, vision[index].grid_h * 16, vision[index].grid_w * 16};
+        counted = h3_qwen35_row_count(own, params->prompt, pictures,
+                                      (size_t)count, H3_IMAGE_PICTURE_LABEL,
+                                      &text_tokens, detail, sizeof(detail));
+        h3_tokenizer_free(own);
+    } else if (qwen35) {
+        counted = 0;    /* its tokenizer did not load: detail says why */
+    } else if (tokenizer && count) {
         char *prompt = ctx->ph3 ? ph3_edit_prompt(params->prompt) : NULL;
         counted = (!ctx->ph3 || prompt) &&
             h3_multimodal_image_edit_token_count(
@@ -552,7 +628,9 @@ int h3_image_plan(const h3_image_ctx *ctx, const h3_image_params *params,
                       (ctx->ph3 ? PH3_AUDIO_LATENTS * AUDIO_STEREO : 0),
         .dit_generated_tokens = generated,
         .dit_reference_tokens = reference_rows,
-        .visuals = visuals, .visual_count = (size_t)count
+        .visuals = visuals, .visual_count = (size_t)count,
+        .light_text_encoder_bytes = light_bytes,
+        .light_text_encoder_qwen35 = qwen35
     };
     h3_plan_compute(&input, plan);
     return 1;
@@ -595,6 +673,13 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                             reference_count};
     h3_vision_output vision[H3_IMAGE_MAX_REFERENCES];
     memset(vision, 0, sizeof(vision));
+    /* A Qwen3.5 light encoder reads the references itself: their pixels
+     * are kept for it. A small Qwen3-VL's own vision tower reads them as
+     * the 32B's would. */
+    int light_qwen35 = light(params) &&
+        h3_qwen35_is_model(params->text_projection_encoder);
+    h3_qwen35_picture light_pictures[H3_IMAGE_MAX_REFERENCES];
+    memset(light_pictures, 0, sizeof(light_pictures));
     h3_layout_ref layout_references[H3_IMAGE_MAX_REFERENCES];
     memset(layout_references, 0, sizeof(layout_references));
     int vision_w[H3_IMAGE_MAX_REFERENCES], vision_h[H3_IMAGE_MAX_REFERENCES];
@@ -668,10 +753,17 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                 fail(error, error_size, "reference %d: %s", index + 1, detail);
                 goto done;
             }
+            if (light_qwen35) {
+                light_pictures[index] = (h3_qwen35_picture){
+                    picture, vision_h[index], vision_w[index]};
+                continue;
+            }
             state.index = index;
             void *pool = h3_autorelease_push();
             int encoded = h3_vision_encode_bf16(
-                ctx->text_encoder, ctx->shaders, picture, 1, vision_h[index],
+                light(params) ? params->text_projection_encoder :
+                                ctx->text_encoder,
+                ctx->shaders, picture, 1, vision_h[index],
                 vision_w[index], vision_progress, &state, &vision[index],
                 detail, sizeof(detail));
             h3_autorelease_pop(pool);
@@ -688,7 +780,22 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
         /* P-H3-Image: `<Picture n>: ` labels and "Edit <Picture 1>. " in
          * front of the instruction. */
         char *prompt = ctx->ph3 ? ph3_edit_prompt(params->prompt) : NULL;
-        int encoded = (!ctx->ph3 || prompt) &&
+        int encoded = light_qwen35 ? h3_qwen35_encode_pictures_bf16(
+                params->text_projection_encoder, params->text_projection,
+                params->text_projection_lora,
+                params->text_projection_lora_strength > 0.0f ?
+                    params->text_projection_lora_strength : 1.0f,
+                ctx->shaders, params->prompt, light_pictures,
+                (size_t)reference_count, H3_IMAGE_PICTURE_LABEL,
+                text_progress, &state, &text, NULL, &token_count,
+                error, error_size) :
+            light(params) ? h3_multimodal_encode_image_edit_projected_bf16(
+                tokenizer, params->text_projection_encoder,
+                params->text_projection, ctx->shaders, params->prompt,
+                vision, (size_t)reference_count, NULL,
+                H3_IMAGE_MAX_PROMPT_TOKENS, &token_count, text_progress,
+                &state, &text, error, error_size) :
+            (!ctx->ph3 || prompt) &&
             h3_multimodal_encode_image_edit_bf16(
                 tokenizer, ctx->text_encoder, ctx->shaders,
                 prompt ? prompt : params->prompt, vision,
@@ -713,7 +820,21 @@ int h3_image_generate(h3_image_ctx *ctx, const h3_image_params *params,
         if (token_count > H3_IMAGE_MAX_PROMPT_TOKENS)
             token_count = H3_IMAGE_MAX_PROMPT_TOKENS;
         if (cancelled(params, error, error_size)) goto done;
-        if (!h3_text_encode_bf16(ctx->text_encoder, ctx->shaders, ids,
+        int qwen35 = light(params) &&
+                      h3_qwen35_is_model(params->text_projection_encoder);
+        if (qwen35 ? !h3_qwen35_encode_projected_bf16(
+                         params->text_projection_encoder,
+                         params->text_projection, params->text_projection_lora,
+                         params->text_projection_lora_strength > 0.0f ?
+                             params->text_projection_lora_strength : 1.0f,
+                         ctx->shaders, params->prompt, text_progress, &state,
+                         &text, NULL, &token_count, error, error_size) :
+            light(params) ? !h3_text_encode_projected_bf16(
+                         params->text_projection_encoder,
+                         params->text_projection, ctx->shaders, ids,
+                         token_count, text_progress, &state, &text,
+                         error, error_size) :
+            !h3_text_encode_bf16(ctx->text_encoder, ctx->shaders, ids,
                                  token_count, text_progress, &state, &text,
                                  error, error_size)) goto done;
     }
@@ -1025,8 +1146,10 @@ done:
     h3_image_pixels_free(&pixels);
     h3_layout_free(&layout);
     h3_text_embedding_free(&text);
-    for (int index = 0; index < reference_count; index++)
+    for (int index = 0; index < reference_count; index++) {
         h3_vision_output_free(&vision[index]);
+        free((float *)light_pictures[index].pixels);
+    }
     free(condition_rows);
     h3_tokenizer_ids_free(ids);
     h3_tokenizer_free(tokenizer);

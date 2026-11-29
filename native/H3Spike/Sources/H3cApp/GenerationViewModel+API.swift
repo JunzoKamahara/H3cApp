@@ -50,7 +50,11 @@ extension GenerationViewModel {
             // the sheets down.
             let json = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]) ?? [:]
             guard let name = json["panel"] as? String, let panel = WindowPanel(rawValue: name) else {
-                return .error(400, "\"panel\" must be \"advanced_settings\", \"model_manager\" or \"none\"")
+                return .error(400, "\"panel\" must be \"advanced_settings\", \"model_manager\", \"text_encoder_setup\", \"model_download\" or \"none\"")
+            }
+            if panel == .textEncoderSetup, let section = json["section"] as? String,
+               TextEncoderChoice(rawValue: section).map({ $0 == .standard }) ?? true {
+                return .error(400, "for \"text_encoder_setup\", \"section\" must be a light text encoder of GET /api/text-encoders")
             }
             if panel == .advancedSettings, let section = json["section"] as? String,
                AdvancedSettingsTab(rawValue: section) == nil {
@@ -312,6 +316,31 @@ extension GenerationViewModel {
                 item.merge(upscaler.method.apiFields) { _, new in new }
                 return item
             })
+        case ("GET", "/api/text-encoders"):
+            // The text encoders a video can be made with: H3's own
+            // ("standard") and the light ones (text to video only), with
+            // what each downloads and whether it is here and checked.
+            return .json(200, ["text_encoders": TextEncoderSetup.apiList(current: textEncoder),
+                               "selected": textEncoder.rawValue,
+                               "directory": TextEncoderComponent.root,
+                               "setup": TextEncoderSetup.shared.phase.apiText,
+                               "setup_id": TextEncoderSetup.shared.choice?.rawValue as Any,
+                               "license_accepted": TextEncoderSetup.licenseAcceptedAt != nil,
+                               "license_notice": "Every file is declared Apache-2.0 by its model card; the Qwen models are kept as published. Videos made with them remain under MiniMax H3's license."])
+        case ("POST", "/api/text-encoders/setup"):
+            // {"id": a light text encoder, "confirm_license": true}: lists
+            // its pinned revisions, downloads what is missing and checks
+            // the files' SHA-256 (the sheet's button).
+            let json = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]) ?? [:]
+            guard let id = json["id"] as? String, let choice = TextEncoderChoice(rawValue: id), choice != .standard else {
+                return .error(400, "\"id\" must be one of " + TextEncoderChoice.allCases.filter { $0 != .standard }.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))
+            }
+            guard (json["confirm_license"] as? Bool) == true else {
+                return .error(400, "confirm_license must be true: the license notice (GET /api/text-encoders) was read")
+            }
+            guard !TextEncoderSetup.shared.isBusy else { return .error(409, "a text encoder is being set up") }
+            TextEncoderSetup.shared.start(choice)
+            return .json(200, ["ok": true, "setup": TextEncoderSetup.shared.phase.apiText])
         case ("POST", "/api/upscalers/openH3/setup"):
             // Lists the pinned revision, downloads what is missing, checks
             // the files' SHA-256 against it, extracts the refiner (ranks
@@ -531,8 +560,12 @@ extension GenerationViewModel {
             .map { id in bases.first { $0.id == id } } ?? bases.first
         let ref2va = json["ref2va"] as? [String] ??
             picks.filter { $0.info?.role == .dit && $0.looksLikeRef2VA }.map(\.path)
+        // "without_text_encoder": true leaves Qwen3-VL-32B out: the model
+        // is then used with a light text encoder (text to video) only.
+        let withoutTextEncoder = json["without_text_encoder"] as? Bool ?? false
         let plan = ImportPlan(files: picks, ref2vaPaths: Set(ref2va), base: base,
-                              availableBytes: availableBytes(at: importedModelsDirectory))
+                              availableBytes: availableBytes(at: importedModelsDirectory),
+                              withoutTextEncoder: withoutTextEncoder)
         if json["dry_run"] as? Bool == true {
             // What the wizard's review page would show, nothing written.
             return .json(200, [
@@ -559,7 +592,7 @@ extension GenerationViewModel {
             let path = try await importer.importNow(.init(
                 name: json["name"] as? String ?? "MiniMax-H3 GGUF", dit: dit,
                 ref2vaDit: plan.ref2vaDit, textEncoder: plan.textEncoder,
-                vision: plan.vision, base: base))
+                vision: plan.vision, base: base, withoutTextEncoder: withoutTextEncoder))
             library.addModel(path: path)
             let entry = library.models.first { $0.path == path }
             return .json(200, ["id": entry?.id.uuidString ?? "", "path": path,
@@ -643,6 +676,8 @@ extension GenerationViewModel {
             "engine_state": engineStateText,
             "device": deviceLine,
             "is_generating": isGenerating,
+            // The text encoder the form uses (GET /api/text-encoders).
+            "text_encoder": textEncoder.rawValue,
             // 2倍に拡大 (project video or file): running, how far, and the
             // window's last word on it (also in GET /api/project).
             "upscaling_video": isUpscalingVideo,
@@ -670,6 +705,7 @@ extension GenerationViewModel {
                 "last_frame": lastFramePath as Any? ?? NSNull(),
                 "references": referenceImages.map(\.path),
                 "image": ["prompt": imagePrompt, "size": imageSizeProfile.rawValue,
+                          "text_encoder": imageTextEncoder.rawValue,
                           "width": Int(imageSizeProfile.dimensions.width),
                           "height": Int(imageSizeProfile.dimensions.height), "count": imageCount,
                           // The pictures of an edit, in the prompt's order,
@@ -788,7 +824,7 @@ extension GenerationViewModel {
     /// order. Without it the image is made from the prompt alone.
     private func handleImageGenerateRequest(_ json: [String: Any]) -> HTTPResponse {
         let known: Set<String> = ["kind", "prompt", "image_size", "seed", "count", "references",
-                                  "reference_short_edge", "reference_latents"]
+                                  "reference_short_edge", "reference_latents", "text_encoder"]
         let extra = Set(json.keys).subtracting(known)
         guard extra.isEmpty else {
             return .error(400, "an image request takes \(known.sorted().joined(separator: ", ")); not \(extra.sorted().joined(separator: ", "))")
@@ -851,6 +887,13 @@ extension GenerationViewModel {
             }
             shortEdge = parsed
         }
+        var textEncoderChoice = TextEncoderChoice.standard
+        if let value = json["text_encoder"] {
+            guard let text = value as? String, let choice = TextEncoderChoice(rawValue: text) else {
+                return .error(400, "\"text_encoder\" must be one of \(TextEncoderChoice.allCases.map(\.rawValue).joined(separator: ", "))")
+            }
+            textEncoderChoice = choice
+        }
         var referenceLatents: Bool?
         if let value = json["reference_latents"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
@@ -872,6 +915,7 @@ extension GenerationViewModel {
         imageSeedFixed = seed != nil
         if let seed { imageSeedText = String(seed) }
         imageCount = count
+        imageTextEncoder = textEncoderChoice
         guard canGenerateImage else {
             return .error(409, imageValidationMessage ?? "a generation is already running")
         }
@@ -1574,6 +1618,16 @@ extension GenerationViewModel {
         }
         // Sol-Attn (experimental): "sol_attention": true, with "sol_tau"
         // 0.5 (default) or 1.0 - the two values 詳細設定 offers.
+        // "text_encoder": "standard" (H3's own, the default) or a light one
+        // (GET /api/text-encoders), text to video only.
+        if let value = json["text_encoder"] {
+            guard let id = value as? String, let choice = TextEncoderChoice(rawValue: id) else {
+                return .error(400, "\"text_encoder\" must be one of " + TextEncoderChoice.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))
+            }
+            textEncoder = choice
+        } else {
+            textEncoder = .standard
+        }
         if let sol = json["sol_attention"] {
             guard let sol = sol as? Bool else {
                 return .error(400, "\"sol_attention\" must be true or false")

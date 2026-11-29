@@ -35,6 +35,10 @@ struct ModelDownloadWizardView: View {
     @State private var ggufParent = importedModelsDirectory
     @State private var ggufName = (ModelImporter.suggestedFolder(name: "MiniMax-H3 GGUF") as NSString).lastPathComponent
     @State private var includeRef2VA = false
+    /// テキストエンコーダを入れない: neither Qwen3-VL-32B nor its vision
+    /// tower is downloaded; the model is used with a light text encoder
+    /// (text to video) only.
+    @State private var withoutTextEncoder = false
     @State private var source: Source
     @State private var showingImport = false
 
@@ -208,17 +212,17 @@ struct ModelDownloadWizardView: View {
 
     /// Every part the download needs has a usable file.
     private var ggufReady: Bool {
-        var kinds: [ImportDownloadKind] = [.dit, .textEncoder, .shared]
+        var kinds: [ImportDownloadKind] = withoutTextEncoder ? [.dit, .shared] : [.dit, .textEncoder, .shared]
         if needsVision { kinds.append(.vision) }
         if includeRef2VA { kinds.append(.ref2va) }
         return kinds.allSatisfy { choice($0) != nil } && listing.isEmpty
     }
 
     /// The text encoder lacks the vision tower: the mmproj file is added.
-    private var needsVision: Bool { choice(.textEncoder)?.includesVision == false }
+    private var needsVision: Bool { !withoutTextEncoder && choice(.textEncoder)?.includesVision == false }
 
     private var ggufDownloads: [(ImportDownloadKind, ImportDownloadChoice)] {
-        var kinds: [ImportDownloadKind] = [.dit, .textEncoder, .shared]
+        var kinds: [ImportDownloadKind] = withoutTextEncoder ? [.dit, .shared] : [.dit, .textEncoder, .shared]
         if needsVision { kinds.append(.vision) }
         if includeRef2VA { kinds.append(.ref2va) }
         return kinds.compactMap { kind in choice(kind).map { (kind, $0) } }
@@ -234,6 +238,24 @@ struct ModelDownloadWizardView: View {
             .fixedSize(horizontal: false, vertical: true)
         Grid(alignment: .leading, horizontalSpacing: H3Spacing.md, verticalSpacing: 6) {
             partRows(.dit, String(localized: "DiT（FL2VA）"))
+            GridRow {
+                Toggle("標準のテキストエンコーダ（Qwen3-VL-32B）を入れない", isOn: $withoutTextEncoder)
+                    .font(.caption)
+                    .disabled(isBusy)
+                Text("軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像は使えますが、参照の動画・音声と続きの生成は使えません")
+                    .font(.caption).foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if withoutTextEncoder {
+                GridRow {
+                    Text("文章の部分").font(.caption)
+                    Text("入れません").font(.caption).foregroundStyle(palette.textSecondary)
+                }
+                GridRow {
+                    Text("画像の部分").font(.caption)
+                    Text("入れません").font(.caption).foregroundStyle(palette.textSecondary)
+                }
+            } else {
             partRows(.textEncoder, String(localized: "文章の部分"))
             if needsVision {
                 partRows(.vision, String(localized: "画像の部分（mmproj）"))
@@ -243,6 +265,7 @@ struct ModelDownloadWizardView: View {
                     Text(choice(.textEncoder) == nil ? "" : String(localized: "文章の部分のファイルに含まれています"))
                         .font(.caption).foregroundStyle(palette.textSecondary)
                 }
+            }
             }
             partRows(.shared, String(localized: "VAE（共通部品と一緒に）"))
             GridRow {
@@ -427,7 +450,7 @@ struct ModelDownloadWizardView: View {
         func file(_ kind: ImportDownloadKind) -> String? {
             choice(kind)?.entries.first.map { downloads + "/" + $0.local }
         }
-        var paths = [file(.dit), file(.textEncoder)].compactMap { $0 }
+        var paths = [file(.dit), withoutTextEncoder ? nil : file(.textEncoder)].compactMap { $0 }
         if needsVision, let vision = file(.vision) { paths.append(vision) }
         var ref2va: Set<String> = []
         if includeRef2VA, let ref = file(.ref2va) {
@@ -435,7 +458,8 @@ struct ModelDownloadWizardView: View {
             ref2va.insert(ref)
         }
         let plan = ImportPlan(files: paths.map(ImportPick.init(path:)), ref2vaPaths: ref2va, base: base,
-                              availableBytes: ModelDownloader.freeDiskSpace(near: root))
+                              availableBytes: ModelDownloader.freeDiskSpace(near: root),
+                              withoutTextEncoder: withoutTextEncoder)
         guard let dit = plan.dit, plan.canImport else {
             importError = (plan.problems + plan.items.filter { $0.status == .missing }.map(\.title))
                 .joined(separator: "\n")
@@ -445,6 +469,7 @@ struct ModelDownloadWizardView: View {
         let trash = trashDownloads
         importer.start(.init(name: ggufName, dit: dit, ref2vaDit: plan.ref2vaDit,
                              textEncoder: plan.textEncoder, vision: plan.vision, base: base,
+                             withoutTextEncoder: plan.withoutTextEncoder,
                              outputPath: root)) { path in
             if trash {
                 try? FileManager.default.trashItem(at: URL(fileURLWithPath: downloads), resultingItemURL: nil)

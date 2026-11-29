@@ -20,6 +20,7 @@
 #include "h3_refmod.h"
 #include "h3_safetensors.h"
 #include "h3_text_encoder.h"
+#include "h3_qwen35_encoder.h"
 #include "h3_tokenizer.h"
 #include "h3_video_encoder.h"
 #include "h3_video_vae.h"
@@ -119,6 +120,15 @@ int h3_forced_audio_clean(const h3_params *params);
 char *h3_prepared_key(const char *conditioning,
                              const h3_params *params,
                              int render_width, int render_height);
+/* h3_text_rows.c: the diagnostics H3_TEXT_ROWS_FILE and H3_TEXT_INPUT_DUMP. */
+int h3_text_rows_load(const char *path, h3_text_embedding *output,
+                      char *error, size_t error_size);
+int h3_text_dump_image(const char *directory, size_t ordinal,
+                       const float *pixels, int height, int width,
+                       char *error, size_t error_size);
+int h3_text_dump_rows(const char *directory, const char *prompt,
+                      size_t image_count, const h3_text_embedding *text,
+                      char *error, size_t error_size);
 int h3_conditioning_cache_store(
         h3_ctx *ctx, const char *key, const h3_text_embedding *text,
         const float *video, size_t video_elements,
@@ -140,6 +150,21 @@ int h3_augment_conditions(const h3_params *params, int ref2va,
                                  float *audio, size_t audio_elements);
 void h3_core_fail(char *error, size_t error_size, const char *format, ...);
 char *h3_path(const char *root, const char *relative);
+/* The light text encoder a generation uses: from h3_params when it names
+ * one, else from the H3_TEXT_PROJECTION* environment settings. projection
+ * NULL: H3's own text encoder. strength_text is what the key of the
+ * conditioning cache records ("1" when none was given). */
+typedef struct {
+    const char *projection;
+    const char *encoder;
+    const char *lora;
+    float strength;
+    char strength_text[32];
+} h3_text_projection_choice;
+int h3_text_projection_choose(const h3_params *params,
+                              h3_text_projection_choice *choice,
+                              char *error, size_t error_size);
+
 int h3_dir_has_gguf(const char *root, const char *component);
 int h3_valid_params(h3_ctx *ctx, const h3_params *params);
 void h3_debug_hash_frames(h3_debug_video_hash *state,

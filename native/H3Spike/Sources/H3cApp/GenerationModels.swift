@@ -477,6 +477,8 @@ struct ResolvedResult {
     var customClips: [ChainClipSpec]? = nil
     /// "hyperflow" when HyperFlow H3 Flash made it (ProjectDraft.modelFamily).
     var modelFamily: String? = nil
+    /// The light text encoder it was made with (ProjectDraft.textEncoder).
+    var textEncoder: String? = nil
 
     var seedDecimalString: String { String(seed) }
 
@@ -533,6 +535,9 @@ struct ResolvedResult {
                                        String(localized: "速度: \(speedMode.label)")]
             lines.removeAll { hidden.contains($0) }
             lines.insert(String(localized: "モデル: HyperFlow H3 Flash（4・6・8ステップ用）"), at: min(4, lines.count))
+        }
+        if let encoder = textEncoder.flatMap(TextEncoderChoice.init(rawValue:)), encoder != .standard {
+            lines.insert(String(localized: "テキストエンコーダ: \(encoder.label)"), at: min(4, lines.count))
         }
         if let upscaledFrom {
             lines.insert(String(localized: "あとから拡大: \(upscaledFrom)を\((upscaleFactor ?? .two).label)に拡大（\((upscaler ?? .standard).label)）。下の設定は元の動画のものです"), at: 0)

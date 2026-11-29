@@ -297,10 +297,11 @@ struct H3ImageModel: Identifiable, Hashable {
     }
 
     /// Everything the engine needs: the folder is an image model (with a
-    /// video model's text encoder to read, when it keeps none).
+    /// video model's text encoder to read, when it keeps none - or, for
+    /// MiniMax H3 Image, none at all: it then reads a light text encoder).
     var complete: Bool {
         weightsPresent && smallFiles.allSatisfy { fileSize($0.localPath) != nil }
-            && (hasTextEncoder || textEncoderSource() != nil)
+            && (hasTextEncoder || textEncoderSource() != nil || sharesTextEncoder)
             && (!usesVideoTransformer || hasTransformer)
     }
 
@@ -331,7 +332,6 @@ struct H3ImageModel: Identifiable, Hashable {
         case listing(file: String)
         case mismatch(file: String)
         case smallFile(String, String)
-        case noTextEncoder
         case textEncoderChoice
         case noVideoTransformer
         case copy(String)
@@ -347,8 +347,6 @@ struct H3ImageModel: Identifiable, Hashable {
                 return String(localized: "「\(file)」のSHA-256が、記録してある版のものと一致しません。このファイルは削除しました。もう一度ダウンロードしてください。")
             case .smallFile(let file, let detail):
                 return String(localized: "「\(file)」を取得できませんでした（詳細: \(detail)）")
-            case .noTextEncoder:
-                return String(localized: "画像モデルは、動画モデルと同じテキストエンコーダを使います。先に動画モデル（MiniMax-H3）を導入してから、もう一度お試しください。")
             case .textEncoderChoice:
                 return String(localized: "選んであった動画モデルのテキストエンコーダが見つかりません。ほかの動画モデルのものは中身が違うので、自動では切り替えません。「テキストエンコーダ」の行で、使うものを選んでください。")
             case .noVideoTransformer:
@@ -747,9 +745,10 @@ final class H3ImageModelSetup: ObservableObject {
             let hasTextEncoder = model.hasTextEncoder
             let reading = model.textEncoderReading(in: videoModelPaths)
             let source = model.textEncoderSource(in: videoModelPaths)
-            guard !model.sharesTextEncoder || hasTextEncoder || source != nil else {
-                throw reading == .needsChoice ? H3ImageModel.SetupError.textEncoderChoice
-                                              : H3ImageModel.SetupError.noTextEncoder
+            // With no video model's to read, MiniMax H3 Image is set up
+            // anyway: it then makes images with a light text encoder.
+            guard !model.sharesTextEncoder || hasTextEncoder || source != nil || reading != .needsChoice else {
+                throw H3ImageModel.SetupError.textEncoderChoice
             }
             // What the record will say of the text encoder: nothing new for
             // one that was here already.

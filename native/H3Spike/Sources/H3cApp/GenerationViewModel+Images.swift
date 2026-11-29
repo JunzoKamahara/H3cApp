@@ -27,6 +27,7 @@ extension GenerationViewModel {
                 folder.map { ProjectFiles.stored(path, in: $0) } ?? path
             }
         }
+        if imageTextEncoder != .standard { draft.textEncoder = imageTextEncoder.rawValue }
         return draft == .blank && lastSavedProjectFile?.imageDraft == nil ? nil : draft
     }
 
@@ -38,6 +39,7 @@ extension GenerationViewModel {
         imageSeedFixed = draft.seedFixed
         imageSeedText = draft.seed
         imageCount = draft.count.clamped(to: imageCountRange)
+        imageTextEncoder = draft.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
         let folder = projectURL ?? project?.url
         imageEditReferences = (draft.references ?? []).map { stored in
             folder.map { ProjectFiles.resolved(stored, in: $0) } ?? stored
@@ -166,6 +168,29 @@ extension GenerationViewModel {
         }
     }
 
+    /// The same for the image side's text encoder choice: a light one needs
+    /// no 32B, but must be ready and is for MiniMax H3 Image only.
+    func imageTextEncoderProblem(model: H3ModelEntry) -> String? {
+        let choice = imageTextEncoder
+        if choice == .standard {
+            if let problem = Self.imageTextEncoderProblem(model: model.path, name: model.name,
+                                                          videoModelPaths: videoModelPaths) {
+                return problem
+            }
+            if activeImageEngine()?.hasTextEncoder == false {
+                return String(localized: "画像モデル「\(model.name)」が読むテキストエンコーダ（Qwen3-VL-32B）がありません。軽量のテキストエンコーダを選んでください")
+            }
+            return nil
+        }
+        if imageModelIsPH3 {
+            return String(localized: "軽量のテキストエンコーダは MiniMax H3 Image で使えます。P-H3-Image では「標準」を選んでください")
+        }
+        if !choice.isReady {
+            return String(localized: "テキストエンコーダ「\(choice.label)」はまだ準備されていません。画像モデルのメニューの「テキストエンコーダの準備…」から準備してください")
+        }
+        return nil
+    }
+
     /// Why an image cannot be generated now (shown under the prompt).
     var imageValidationMessage: String? {
         if isImportingImages { return String(localized: "画像を取り込んでいます…") }
@@ -175,7 +200,7 @@ extension GenerationViewModel {
         if !FileManager.default.fileExists(atPath: model.path) {
             return String(localized: "画像モデル「\(model.name)」のフォルダが見つかりません")
         }
-        if let problem = Self.imageTextEncoderProblem(model: model.path, name: model.name, videoModelPaths: videoModelPaths) {
+        if let problem = imageTextEncoderProblem(model: model) {
             return problem
         }
         if isUpscalingVideo {
@@ -238,10 +263,12 @@ extension GenerationViewModel {
     /// The request the form would generate, without its seed.
     private func imagePlanParams() -> H3ImageParams {
         let size = imageSizeProfile.dimensions
-        return H3ImageParams(prompt: imagePrompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                             width: size.width, height: size.height, seed: 0,
-                             references: imageEditReferences.map { H3ImageReference(path: $0) },
-                             referenceMaxShortEdge: Int32(preferences.imageReferenceShortEdge))
+        var params = H3ImageParams(prompt: imagePrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   width: size.width, height: size.height, seed: 0,
+                                   references: imageEditReferences.map { H3ImageReference(path: $0) },
+                                   referenceMaxShortEdge: Int32(preferences.imageReferenceShortEdge))
+        imageTextEncoder.apply(to: &params)
+        return params
     }
 
     /// Everything the plan depends on, as CreationFormView's .task(id:);
@@ -252,8 +279,8 @@ extension GenerationViewModel {
         guard generationKind == .image, !imageEditReferences.isEmpty,
               let model = library.activeImageModel else { return nil }
         let params = imagePlanParams()
-        return ([model.path, params.prompt, "\(params.width)x\(params.height)", "\(params.referenceMaxShortEdge)"]
-                + imageEditReferences).joined(separator: "\n")
+        return ([model.path, params.prompt, "\(params.width)x\(params.height)", "\(params.referenceMaxShortEdge)",
+                 imageTextEncoder.rawValue] + imageEditReferences).joined(separator: "\n")
     }
 
     /// The plan while it still describes the form, else nil.
@@ -363,6 +390,7 @@ extension GenerationViewModel {
         let size = imageSizeProfile.dimensions
         let fixedSeed = imageSeedFixed ? UInt64(imageSeedText) : nil
         let prompt = imagePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textEncoder = imageTextEncoder
         let projectURL = project.url
         let installed = H3ImageModel.installed(at: model.path)
         let shortEdge = imageReferenceShortEdgeOverride ?? preferences.imageReferenceShortEdge
@@ -391,9 +419,10 @@ extension GenerationViewModel {
                 if index > 1 { self.imageGenerationBegan(index: index, total: total) }
                 var finished: H3ImageResult?
                 do {
-                    let params = H3ImageParams(prompt: prompt, width: size.width, height: size.height, seed: seed,
+                    var params = H3ImageParams(prompt: prompt, width: size.width, height: size.height, seed: seed,
                                                references: references, referenceMaxShortEdge: Int32(shortEdge),
                                                latentPreview: self.preferences.showImageDenoisePreview)
+                    textEncoder.apply(to: &params)
                     for try await event in engine.generate(params) {
                         switch event {
                         case .progress(let phase, let completed, let total):
@@ -442,6 +471,7 @@ extension GenerationViewModel {
         if imageSizeProfile.isVideoCanvas { parts.append(String(localized: "動画の開始画像用")) }
         if imageSeedFixed { parts.append(String(localized: "シード固定")) }
         if let model = library.activeImageModel { parts.append(model.name) }
+        if imageTextEncoder != .standard { parts.append(imageTextEncoder.label) }
         return parts.joined(separator: summarySeparator)
     }
 

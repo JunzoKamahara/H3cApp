@@ -151,6 +151,9 @@ final class ModelImporter: ObservableObject {
         var textEncoder: ImportPick?
         var vision: ImportVisionSource
         var base: H3ModelEntry
+        /// No text encoder (Qwen3-VL-32B) and no vision tower in the model:
+        /// it is used with a light text encoder (text to video) only.
+        var withoutTextEncoder = false
         /// The model folder to fill; default a new one under Imported. It
         /// may exist already holding only the downloads (see
         /// importDownloadFolderName), which are left in place.
@@ -250,9 +253,12 @@ final class ModelImporter: ObservableObject {
                            bytes: request.dit.info?.fileBytes ?? 0))
         try checkCancelled()
 
-        // Text encoder: the GGUF trimmed to 50 layers, or the base model's.
+        // Text encoder: the GGUF trimmed to 50 layers, or the base model's;
+        // none for a model used with a light text encoder only.
         let textEncoder = fl2va + "/text_encoder"
-        if let te = request.textEncoder, let info = te.info {
+        if request.withoutTextEncoder {
+            // Nothing: the folder's absence is what says so.
+        } else if let te = request.textEncoder, let info = te.info {
             try fm.createDirectory(atPath: textEncoder, withIntermediateDirectories: true)
             if info.textLayers > 50 {
                 step = String(localized: "文章の部分を50層に切り詰めています")
@@ -325,7 +331,9 @@ final class ModelImporter: ObservableObject {
             // (a clone on the same disk).
             let refFile = ref.transformerFileName
             try fm.copyItem(atPath: ref.path, toPath: ref2va + "/transformer/" + refFile)
-            try fm.copyItem(atPath: textEncoder, toPath: ref2va + "/text_encoder")
+            if !request.withoutTextEncoder {
+                try fm.copyItem(atPath: textEncoder, toPath: ref2va + "/text_encoder")
+            }
             parts.append(.init(role: "ref2va", file: "Ref2VA/transformer/" + refFile,
                                source: ref.fileName, type: ref.info?.mainType ?? "",
                                bytes: ref.info?.fileBytes ?? 0))
@@ -376,7 +384,9 @@ func baseTextEncoderBytes(_ model: H3ModelEntry) -> Int64 {
 func isUsableImportBase(_ model: H3ModelEntry) -> Bool {
     let fm = FileManager.default
     let fl2va = model.path + "/FL2VA/"
-    return ["tokenizer", "video_vae", "audio_vae", "transformer/config.json", "text_encoder"]
+    // Not its text encoder: an import may leave it out (a light text
+    // encoder) or bring its own GGUF; the plan says when it is needed.
+    return ["tokenizer", "video_vae", "audio_vae", "transformer/config.json"]
         .allSatisfy { fm.fileExists(atPath: fl2va + $0) }
 }
 
@@ -557,8 +567,14 @@ struct ImportPlan {
         return labels
     }
 
+    /// Left out on request (withoutTextEncoder): the model is then used
+    /// with a light text encoder only.
+    var withoutTextEncoder = false
+
     init(files: [ImportPick], ref2vaPaths: Set<String>, base: H3ModelEntry?,
-         chosen: [Part: String] = [:], availableBytes: Int64? = nil) {
+         chosen: [Part: String] = [:], availableBytes: Int64? = nil,
+         withoutTextEncoder: Bool = false) {
+        self.withoutTextEncoder = withoutTextEncoder
         defer {
             // Clones cost nothing; what the import writes must fit, with
             // room to spare for the system.
@@ -608,8 +624,15 @@ struct ImportPlan {
             ref2vaDit = dit
             sharedRef2VA = true
         }
-        textEncoder = pick(.textEncoder)
-        let chosenVision = pick(.vision)
+        textEncoder = withoutTextEncoder ? nil : pick(.textEncoder)
+        let chosenVision = withoutTextEncoder ? nil : pick(.vision)
+        if withoutTextEncoder {
+            for file in (candidates[.textEncoder] ?? []) + (candidates[.vision] ?? []) {
+                unused[file.path] = String(localized: "標準のテキストエンコーダ（Qwen3-VL-32B）を入れない設定なので使いません")
+            }
+            candidates[.textEncoder] = nil
+            candidates[.vision] = nil
+        }
         // The files that lost to another for the same part.
         for part in Part.allCases {
             guard let used = pick(part) else { continue }
@@ -696,7 +719,10 @@ struct ImportPlan {
         }
 
         // Text encoder
-        if let te = textEncoder, let info = te.info {
+        if withoutTextEncoder {
+            items.append(item("text", String(localized: "文章の部分（テキストエンコーダー）"), .info,
+                              String(localized: "入れません。このモデルは、詳細設定の「基本」で選ぶ軽量のテキストエンコーダ（Qwen3-VL-4B・2B、Qwen3.5-9B）で使います。最初・最後の画像と参照画像は使えますが、参照の動画・音声と続きの生成は使えません。Qwen3-VL-32B（約18GB）を置かずに済みます。")))
+        } else if let te = textEncoder, let info = te.info {
             let trimmed = info.textLayers > 50
             let written = trimmed ? info.fileBytes / UInt64(info.textLayers) * 50 : 0
             bytesWritten += written
@@ -726,7 +752,11 @@ struct ImportPlan {
 
         // Vision
         let visionTitle = String(localized: "画像の部分")
-        if let te = textEncoder, let info = te.info {
+        if withoutTextEncoder {
+            vision = .none
+            items.append(item("vision", visionTitle, .info,
+                              String(localized: "入れません（Qwen3-VL-32Bを入れないので。画像は、軽量のテキストエンコーダが自分で読みます）。")))
+        } else if let te = textEncoder, let info = te.info {
             if info.hasVision {
                 vision = .inTextEncoder
                 if let file = chosenVision {
@@ -826,6 +856,9 @@ struct ModelImportView: View {
     @State private var baseID: UUID?
     @State private var importedPath: String?
     @State private var useImported = true
+    /// テキストエンコーダを入れない: the model is used with a light text
+    /// encoder only (TextEncoderSetup.swift).
+    @State private var withoutTextEncoder = false
     /// Base folders picked with Register Folder that are not models of
     /// their own (no DiT weights), so were not registered.
     @State private var extraBases: [H3ModelEntry] = []
@@ -846,7 +879,8 @@ struct ModelImportView: View {
     private var base: H3ModelEntry? { bases.first { $0.id == baseID } ?? bases.first }
     private var plan: ImportPlan {
         ImportPlan(files: files, ref2vaPaths: ref2vaPaths, base: base, chosen: chosen,
-                   availableBytes: availableBytes(at: importedModelsDirectory))
+                   availableBytes: availableBytes(at: importedModelsDirectory),
+                   withoutTextEncoder: withoutTextEncoder)
     }
 
     var body: some View {
@@ -1158,6 +1192,11 @@ struct ModelImportView: View {
                 }
                 Divider()
                 Text("部品").font(.callout.weight(.semibold))
+                Toggle(isOn: $withoutTextEncoder) {
+                    Text("標準のテキストエンコーダ（Qwen3-VL-32B）を入れない（軽量のテキストエンコーダだけで使う）").font(.caption)
+                }
+                .toggleStyle(.checkbox)
+                .help("Qwen3-VL-32B（約18GB）を置かずに取り込みます。生成は、詳細設定の「基本」で選ぶ軽量のテキストエンコーダで行います。画像は使えますが、参照の動画・音声と続きの生成は使えません。")
                 ForEach(plan.items) { item in reviewRow(item) }
                 ForEach(plan.problems, id: \.self) { problem in
                     Label(problem, systemImage: "xmark.octagon.fill")
@@ -1324,7 +1363,8 @@ struct ModelImportView: View {
         guard let dit = plan.dit, let base else { return }
         page = 2
         importer.start(.init(name: name, dit: dit, ref2vaDit: plan.ref2vaDit,
-                             textEncoder: plan.textEncoder, vision: plan.vision, base: base)) { path in
+                             textEncoder: plan.textEncoder, vision: plan.vision, base: base,
+                             withoutTextEncoder: plan.withoutTextEncoder)) { path in
             importedPath = path
             downloadedSources = [plan.dit, plan.ref2vaDit, plan.textEncoder, {
                 if case .file(let file) = plan.vision { return file } else { return nil }

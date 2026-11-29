@@ -219,7 +219,14 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
     }
     plan->video_encoder_bytes = input->visual_count ?
         (uint64_t)(pixels_held + largest_encode + video_encoder_margin) : 0;
-    plan->vision_encoder_bytes = input->visual_count ? (uint64_t)(
+    /* A light text encoder reads the pictures with its own vision tower.
+     * Qwen3.5's is inside its footprint (at most 5.3 GB for the whole
+     * process with four pictures, measured). A small Qwen3-VL's (4B: 24
+     * blocks of 1024, 0.1 GiB GPU peak at 672x384) is counted as the
+     * 32B's, whose tower is the larger. */
+    plan->vision_encoder_bytes =
+        input->visual_count && !(input->light_text_encoder_bytes &&
+                                 input->light_text_encoder_qwen35) ? (uint64_t)(
         pixels_held + vision_fixed + largest_patches * vision_per_patch +
         (double)input->vision_tokens * vision_output_per_token +
         (input->full_sdpa ? 0.0 : chunked_sdpa_scores)) : 0;
@@ -235,7 +242,9 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
         fmin(text_score_rows_cap,
              text_score_rows_heads * text_tokens * text_tokens * 4.0);
     int depth = input->text_prefetch_depth > 1 ? input->text_prefetch_depth : 1;
-    plan->text_encoder_bytes = (uint64_t)(text_fixed +
+    plan->text_encoder_bytes = input->light_text_encoder_bytes ?
+        input->light_text_encoder_bytes :
+        (uint64_t)(text_fixed +
         (depth - 1) * text_per_prefetch + text_tokens * text_per_token +
         (input->visual_count ? text_after_visuals : 0.0) + fallback +
         score_rows);
@@ -318,4 +327,16 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
                  "its fast attention takes; a slower fallback runs instead.",
                  input->text_tokens, H3_PLAN_TEXT_FAST_LIMIT);
     }
+}
+
+uint64_t h3_plan_light_text_encoder_bytes(int qwen35, uint64_t weight_bytes,
+                                          uint64_t projection_bytes) {
+    /* A Qwen3.5 holds one layer on the GPU and its weights in F32 on the
+     * host while its LoRA is added; the high-water mark varies with how
+     * the allocations fall, up to 7.1 GB measured. A small Qwen3-VL:
+     * 0.75 GiB and a seventh of its weights (4B 1.9, 2B 1.2 GB). The
+     * projection is read in F32 beside it. */
+    double bytes = qwen35 ? 7.5 * GIB :
+        0.75 * GIB + (double)weight_bytes / 7.0;
+    return (uint64_t)(bytes + 1.5 * (double)projection_bytes);
 }

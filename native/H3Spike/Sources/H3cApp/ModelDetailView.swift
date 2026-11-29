@@ -203,6 +203,12 @@ struct ModelDetail: Sendable {
             if st.names.contains(where: { $0.hasPrefix("model.visual.") }) {
                 visionLine = String(localized: "文章の部分のファイルに含まれています")
             }
+        } else if !fm.fileExists(atPath: encoder) {
+            // Left out on purpose (取り込み's テキストエンコーダを入れない):
+            // the model runs with a light text encoder.
+            text = true
+            part.rows.append(Row(title: String(localized: "文章の部分"), status: .info,
+                                 lines: [String(localized: "入れていません（詳細設定の「基本」で選ぶ軽量のテキストエンコーダで使います。画像も使えます）")]))
         } else {
             part.rows.append(Row(title: String(localized: "文章の部分"), status: .missing,
                                  lines: [String(localized: "ありません")]))

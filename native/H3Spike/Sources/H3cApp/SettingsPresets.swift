@@ -31,6 +31,9 @@ struct SettingsPreset: Codable, Identifiable, Equatable {
     /// 注意の計算 = Sol-Attn and its threshold; nil otherwise, so presets
     /// saved before Sol-Attn still match a form that does not use it.
     var solTau: Double? = nil
+    /// The text encoder (TextEncoderChoice.rawValue) when not H3's own; nil
+    /// otherwise, so presets saved before still match.
+    var textEncoder: String? = nil
 }
 
 /// Presets are shared by every window: saving in one shows up in the
@@ -141,7 +144,8 @@ extension GenerationViewModel {
             loras: effectiveLoRAs.map { .init(path: $0.path, strength: $0.strength) },
             chained: isChained ? true : nil,
             chainClipFrames: chainClipLength == defaultChainClipLength ? nil : chainClipLength.frames,
-            solTau: solAttention ? solStrength.tau : nil)
+            solTau: solAttention ? solStrength.tau : nil,
+            textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue)
     }
 
     /// The settings a finished generation actually used.
@@ -155,7 +159,8 @@ extension GenerationViewModel {
             loras: result.loras.map { .init(path: $0.path, strength: $0.strength) },
             chained: result.chained ? true : nil,
             chainClipFrames: result.chainClipFrames.flatMap { $0 == defaultChainClipLength.frames ? nil : $0 },
-            solTau: result.solTau)
+            solTau: result.solTau,
+            textEncoder: result.textEncoder)
     }
 
     /// Saves under the given name, replacing a preset of the same name;
@@ -245,6 +250,7 @@ extension GenerationViewModel {
         fastAttention = preset.fastAttention && fastAttentionAvailable
         solAttention = preset.solTau != nil && fastAttentionAvailable
         if let tau = preset.solTau { solStrength = SolStrength(tau: tau) }
+        textEncoder = preset.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
         seedText = preset.seed
         seedFixed = preset.seedFixed
         applyLoRAs(preset.loras.map { ($0.path, $0.strength) })

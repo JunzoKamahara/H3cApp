@@ -153,6 +153,7 @@ static int append_vision(h3_ids *ids, h3_text_vision_span *span,
 }
 
 static int encode_presentation(const char *weight_directory,
+                               const char *projection_path,
                                const char *shader_source_path,
                                h3_ids *ids, h3_text_vision_span *spans,
                                const h3_vision_output *const *visions,
@@ -190,10 +191,15 @@ static int encode_presentation(const char *weight_directory,
         free(positions); free(tags);
         return 0;
     }
-    int ok = h3_text_encode_multimodal_bf16(
-        weight_directory, shader_source_path, ids->values, ids->count,
-        spans, span_count, positions, tags, progress, progress_opaque,
-        output, error, error_size);
+    int ok = projection_path ?
+        h3_text_encode_multimodal_projected_bf16(
+            weight_directory, projection_path, shader_source_path,
+            ids->values, ids->count, spans, span_count, positions, tags,
+            progress, progress_opaque, output, error, error_size) :
+        h3_text_encode_multimodal_bf16(
+            weight_directory, shader_source_path, ids->values, ids->count,
+            spans, span_count, positions, tags, progress, progress_opaque,
+            output, error, error_size);
     free(positions); free(tags);
     return ok;
 }
@@ -249,9 +255,10 @@ static int build_fl2va(const h3_tokenizer *tokenizer, const char *prompt,
     return tokenize_append(tokenizer, prompt, ids, error, error_size);
 }
 
-int h3_multimodal_encode_image_edit_bf16(
+static int image_edit_run(
                         const h3_tokenizer *tokenizer,
                         const char *weight_directory,
+                        const char *projection_path,
                         const char *shader_source_path,
                         const char *prompt,
                         const h3_vision_output *images, size_t image_count,
@@ -283,14 +290,56 @@ int h3_multimodal_encode_image_edit_bf16(
                           spans[image_count - 1].tokens + 1;
             *prompt_tokens = ids.count - last;
         }
-        ok = encode_presentation(weight_directory, shader_source_path,
-            &ids, spans, visions, image_count, progress, progress_opaque,
-            output, error, error_size);
+        ok = encode_presentation(weight_directory, projection_path,
+            shader_source_path, &ids, spans, visions, image_count, progress,
+            progress_opaque, output, error, error_size);
     }
     free(ids.values);
     free(spans);
     free(visions);
     return ok;
+}
+
+int h3_multimodal_encode_image_edit_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        const char *picture_label,
+                        size_t prompt_limit, size_t *prompt_tokens,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    return image_edit_run(tokenizer, weight_directory, NULL,
+                          shader_source_path, prompt, images, image_count,
+                          picture_label, prompt_limit, prompt_tokens,
+                          progress, progress_opaque, output, error,
+                          error_size);
+}
+
+int h3_multimodal_encode_image_edit_projected_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        const char *picture_label,
+                        size_t prompt_limit, size_t *prompt_tokens,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    if (!projection_path) {
+        if (error && error_size) snprintf(error, error_size,
+                                          "no light text encoder projection");
+        return 0;
+    }
+    return image_edit_run(tokenizer, weight_directory, projection_path,
+                          shader_source_path, prompt, images, image_count,
+                          picture_label, prompt_limit, prompt_tokens,
+                          progress, progress_opaque, output, error,
+                          error_size);
 }
 
 int h3_multimodal_image_edit_token_count(
@@ -321,15 +370,15 @@ int h3_multimodal_image_edit_token_count(
     return ok;
 }
 
-int h3_multimodal_encode_fl2va_bf16(
-                        const h3_tokenizer *tokenizer,
-                        const char *weight_directory,
-                        const char *shader_source_path,
-                        const char *prompt,
-                        const h3_vision_output *images, size_t image_count,
-                        h3_text_progress progress, void *progress_opaque,
-                        h3_text_embedding *output,
-                        char *error, size_t error_size) {
+static int fl2va_run(const h3_tokenizer *tokenizer,
+                     const char *weight_directory,
+                     const char *projection_path,
+                     const char *shader_source_path,
+                     const char *prompt,
+                     const h3_vision_output *images, size_t image_count,
+                     h3_text_progress progress, void *progress_opaque,
+                     h3_text_embedding *output,
+                     char *error, size_t error_size) {
     if (error && error_size) error[0] = '\0';
     if (output) memset(output, 0, sizeof(*output));
     if (!tokenizer || !weight_directory || !shader_source_path || !prompt ||
@@ -345,7 +394,7 @@ int h3_multimodal_encode_fl2va_bf16(
         fail(error, error_size, "out of memory constructing FL2VA presentation");
     } else if (build_fl2va(tokenizer, prompt, images, image_count, 0, &ids,
                            spans, visions, error, error_size)) {
-        ok = encode_presentation(weight_directory, shader_source_path,
+        ok = encode_presentation(weight_directory, projection_path, shader_source_path,
             &ids, spans, visions, image_count, progress, progress_opaque,
             output, error, error_size);
     }
@@ -353,6 +402,40 @@ int h3_multimodal_encode_fl2va_bf16(
     free(spans);
     free(visions);
     return ok;
+}
+
+int h3_multimodal_encode_fl2va_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    return fl2va_run(tokenizer, weight_directory, NULL, shader_source_path,
+                     prompt, images, image_count, progress, progress_opaque,
+                     output, error, error_size);
+}
+
+int h3_multimodal_encode_fl2va_projected_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    if (!projection_path) {
+        if (output) memset(output, 0, sizeof(*output));
+        fail(error, error_size, "invalid FL2VA multimodal presentation arguments");
+        return 0;
+    }
+    return fl2va_run(tokenizer, weight_directory, projection_path,
+                     shader_source_path, prompt, images, image_count,
+                     progress, progress_opaque, output, error, error_size);
 }
 
 int h3_multimodal_fl2va_token_count(const h3_tokenizer *tokenizer,
@@ -494,6 +577,7 @@ static int build_ref2va(const h3_tokenizer *tokenizer, const char *prompt,
 
 static int ref2va_run(const h3_tokenizer *tokenizer,
                       const char *weight_directory,
+                      const char *projection_path,
                       const char *shader_source_path, const char *prompt,
                       const h3_reference_presentation *references,
                       size_t reference_count, int count_only,
@@ -520,14 +604,19 @@ static int ref2va_run(const h3_tokenizer *tokenizer,
              * through the same text-only path T2V uses, on the Ref2VA
              * weights. */
             ok = ids.count && ids.count <= INT_MAX &&
-                 h3_text_encode_bf16(weight_directory, shader_source_path,
-                                     ids.values, ids.count, progress,
-                                     progress_opaque, output, error,
-                                     error_size);
+                 (projection_path ?
+                  h3_text_encode_projected_bf16(
+                      weight_directory, projection_path, shader_source_path,
+                      ids.values, ids.count, progress, progress_opaque,
+                      output, error, error_size) :
+                  h3_text_encode_bf16(weight_directory, shader_source_path,
+                                      ids.values, ids.count, progress,
+                                      progress_opaque, output, error,
+                                      error_size));
             if (!ok && (!error || !*error))
                 fail(error, error_size, "Ref2VA prompt is empty");
         } else {
-            ok = encode_presentation(weight_directory, shader_source_path,
+            ok = encode_presentation(weight_directory, projection_path, shader_source_path,
                 &ids, spans, visions, span_count, progress, progress_opaque,
                 output, error, error_size);
         }
@@ -555,9 +644,34 @@ int h3_multimodal_encode_ref2va_bf16(
         fail(error, error_size, "invalid Ref2VA presentation arguments");
         return 0;
     }
-    return ref2va_run(tokenizer, weight_directory, shader_source_path, prompt,
+    return ref2va_run(tokenizer, weight_directory, NULL, shader_source_path, prompt,
                       references, reference_count, 0, progress,
                       progress_opaque, output, NULL, error, error_size);
+}
+
+int h3_multimodal_encode_ref2va_projected_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_reference_presentation *references,
+                        size_t reference_count,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    if (error && error_size) error[0] = '\0';
+    if (output) memset(output, 0, sizeof(*output));
+    if (!tokenizer || !weight_directory || !projection_path ||
+        !shader_source_path || !prompt || !*prompt || !references ||
+        !reference_count || !output) {
+        fail(error, error_size, "invalid Ref2VA presentation arguments");
+        return 0;
+    }
+    return ref2va_run(tokenizer, weight_directory, projection_path,
+                      shader_source_path, prompt, references, reference_count,
+                      0, progress, progress_opaque, output, NULL, error,
+                      error_size);
 }
 
 int h3_multimodal_ref2va_token_count(
@@ -572,7 +686,7 @@ int h3_multimodal_ref2va_token_count(
         fail(error, error_size, "invalid Ref2VA token count arguments");
         return 0;
     }
-    return ref2va_run(tokenizer, NULL, NULL, prompt, references,
+    return ref2va_run(tokenizer, NULL, NULL, NULL, prompt, references,
                       reference_count, 1, NULL, NULL, NULL, tokens,
                       error, error_size);
 }

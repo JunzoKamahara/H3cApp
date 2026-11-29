@@ -23,7 +23,7 @@ extension GenerationViewModel {
             }
             // As for generating: not while the text encoder is compared or
             // chosen, and not without one to read.
-            return Self.imageTextEncoderProblem(model: model.path, name: model.name, videoModelPaths: videoModelPaths)
+            return imageTextEncoderProblem(model: model)
         case .frame(let upscaler):
             if !upscaler.method.isAvailable { return upscaler.method.missingReason }
             return upscaleBlockedReason(upscaler)
@@ -98,9 +98,10 @@ extension GenerationViewModel {
             recordsPrompt: GenerationMetadata.exportsSettings)
         request.upscale = .init(from: source.url.lastPathComponent, method: ImageUpscaleMethod.redraw.id,
                                 factor: factor.rawValue, strength: Double(strength.sigma))
-        let params = H3ImageParams(prompt: prompt, width: Int32(width), height: Int32(height), seed: seed,
+        var params = H3ImageParams(prompt: prompt, width: Int32(width), height: Int32(height), seed: seed,
                                    latentPreview: preferences.showImageDenoisePreview,
                                    initImagePath: source.url.path, initStrength: strength.sigma)
+        imageTextEncoder.apply(to: &params)
         imageBatchStopped = false
         displayedImage = nil
         imageGenerationBegan(index: 1, total: 1, reading: engine)

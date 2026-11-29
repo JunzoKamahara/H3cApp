@@ -622,6 +622,11 @@ int h3_gpu_rms_norm_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                          const h3_gpu_tensor *input,
                          const h3_gpu_tensor *weight, uint32_t rows,
                          uint32_t width, float epsilon);
+/* RMSNorm with an F32 weight (Qwen3.5's 1 + w), BF16 in and out. */
+int h3_gpu_rms_norm_f32w_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
+                              const h3_gpu_tensor *input,
+                              const h3_gpu_tensor *weight, uint32_t rows,
+                              uint32_t width, float epsilon);
 int h3_gpu_layer_norm_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                            const h3_gpu_tensor *input,
                            const h3_gpu_tensor *weight,

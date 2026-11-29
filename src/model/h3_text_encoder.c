@@ -4,6 +4,7 @@
 #include "h3_text_encoder.h"
 #include "h3_quant.h"
 #include "h3_text_projection.h"
+#include "h3_tokenizer.h"
 
 #include "h3_weights.h"
 
@@ -24,6 +25,9 @@ enum {
      * (<d>, </d>, ...) from here on: rows of the embedding a stock Qwen3-VL
      * never trained. */
     TEXT_STOCK_VOCAB = 151669,
+    /* H3's <d> and </d>: what a projection fitted with the tags reads. */
+    TEXT_DIALOGUE_OPEN = 151669,
+    TEXT_DIALOGUE_CLOSE = 151670,
     TEXT_HEAD_DIM = 128,
     TEXT_ROPE_HALF = TEXT_HEAD_DIM / 2,
     TEXT_DEFERRED_WEIGHTS = 1 + TEXT_MAX_LAYERS * 11,
@@ -649,15 +653,33 @@ static int read_text_shape(const h3_weight_store *store,
                  projection->input_width, (unsigned long long)hidden);
             return 0;
         }
-        /* hidden_states[layers] is after the final norm: not a layer's
-         * input, and no projection reads it. */
-        if (projection->tap >= layers) {
-            fail(error, error_size, "the text projection reads hidden state "
-                 "%d, this text encoder has %d layers", projection->tap,
-                 layers);
+        /* hidden_states[layers] is after the final norm: read only for a
+         * projection that names this model's depth. */
+        int last = h3_text_projection_last_tap(projection);
+        if (last < 1) {
+            fail(error, error_size, "the text projection reads the token "
+                 "embedding only, which is not supported");
             return 0;
         }
-        shape->layers = (uint32_t)projection->tap;
+        if (last > layers || (last == layers && projection->depth != layers)) {
+            fail(error, error_size, "the text projection reads hidden state "
+                 "%d%s, this text encoder has %d layers", last,
+                 projection->depth ? "" : " of a layer's input", layers);
+            return 0;
+        }
+        if (projection->depth && projection->depth != layers) {
+            fail(error, error_size, "the text projection was fitted on a "
+                 "model of %d layers, this text encoder has %d",
+                 projection->depth, layers);
+            return 0;
+        }
+        if (last == layers &&
+            !h3_weight_find(store, "model.language_model.norm.weight", NULL)) {
+            fail(error, error_size, "the text projection reads the output "
+                 "after the final norm, which this text encoder lacks");
+            return 0;
+        }
+        shape->layers = (uint32_t)last;
         return 1;
     }
     if (layers != CONNECTOR_LAYERS ||
@@ -773,6 +795,22 @@ static int apply_connector(const h3_weight_store *store, const text_shape *S,
     return ok;
 }
 
+/* One tap of a projection: the hidden state on the GPU, added to the sum. */
+static int accumulate_tap(const h3_text_projection *projection, int tap,
+                          const h3_gpu_tensor *hidden, size_t tokens,
+                          size_t width, float *sum, char *error,
+                          size_t error_size) {
+    uint16_t *values = malloc(tokens * width * sizeof(*values));
+    int ok = values && h3_gpu_tensor_read_bf16(hidden, values, tokens * width);
+    if (!ok)
+        fail(error, error_size, "cannot read Qwen hidden state %d",
+             projection->taps[tap]);
+    ok = ok && h3_text_projection_accumulate(projection, tap, values, tokens,
+                                             sum, error, error_size);
+    free(values);
+    return ok;
+}
+
 static int text_encode_bf16_impl(
                         const char *weight_directory,
                         const char *shader_source_path,
@@ -786,8 +824,7 @@ static int text_encode_bf16_impl(
                         char *error, size_t error_size) {
     if (output) memset(output, 0, sizeof(*output));
     if (!weight_directory || !shader_source_path || !token_ids || !token_count ||
-        !output || token_count > UINT32_MAX || layer_count < 1 ||
-        (projection && span_count)) {
+        !output || token_count > UINT32_MAX || layer_count < 1) {
         fail(error, error_size, "invalid Qwen text encoder arguments");
         return 0;
     }
@@ -797,10 +834,13 @@ static int text_encode_bf16_impl(
                  token_ids[index]);
             return 0;
         }
-        if (projection && token_ids[index] >= TEXT_STOCK_VOCAB) {
+        if (projection && token_ids[index] >= TEXT_STOCK_VOCAB &&
+            (projection->tags == H3_TEXT_TAGS_REFUSE ||
+             token_ids[index] > TEXT_DIALOGUE_CLOSE)) {
             fail(error, error_size, "token ID %u is one of H3's own tags "
-                 "(such as <d>), which the Qwen3-VL behind a text projection "
-                 "never learned; this prompt needs H3's own text encoder",
+                 "(such as <d>), which the Qwen3-VL behind this text "
+                 "projection never learned; this prompt needs H3's own text "
+                 "encoder or a projection fitted with the tags",
                  token_ids[index]);
             return 0;
         }
@@ -858,6 +898,7 @@ static int text_encode_bf16_impl(
     h3_gpu_profile_set_label(gpu, "Qwen text encoder");
     load_context load = {store, gpu, {NULL}, 0, error, error_size, &shape};
     uint16_t *taps[CONNECTOR_TAPS] = {NULL};
+    float *projected_sum = NULL;
     uint32_t tokens = (uint32_t)token_count;
     size_t hidden_count = token_count * S->hidden;
     size_t query_count = token_count * S->query_dim;
@@ -979,6 +1020,16 @@ static int text_encode_bf16_impl(
         }
     }
 
+    /* A projection's taps below the last layer run are that layer's input,
+     * added up as they pass. */
+    if (projection) {
+        projected_sum = calloc(token_count * projection->output_width,
+                               sizeof(*projected_sum));
+        if (!projected_sum) {
+            fail(error, error_size, "out of memory for the text projection");
+            goto cleanup;
+        }
+    }
     int prefetch_threads = text_prefetch_threads();
     int prefetch_layers = prefetch_threads > 0 && layer_count > 1;
     int prefetch_depth = prefetch_layers ? text_prefetch_depth(gpu) : 0;
@@ -999,6 +1050,15 @@ static int text_encode_bf16_impl(
         }
     }
     for (int layer = 0; layer < layer_count; layer++) {
+        for (int tap = 0; projection && tap < projection->tap_count; tap++) {
+            if (projection->taps[tap] != layer) continue;
+            if (!accumulate_tap(projection, tap, hidden, token_count,
+                                S->hidden, projected_sum, error,
+                                error_size)) {
+                prefetch_slots_retire(slots, prefetch_depth);
+                goto cleanup;
+            }
+        }
         /* A connector tap below the last layer is that layer's input. */
         for (int tap = 0; connector && tap < CONNECTOR_TAPS - 1; tap++) {
             if (connector_taps[tap] != layer) continue;
@@ -1069,20 +1129,42 @@ static int text_encode_bf16_impl(
     }
 
     if (projection) {
-        uint16_t *last = malloc(hidden_count * sizeof(*last));
+        /* The taps at the end: the last layer's output, after the final
+         * norm when the projection reads the model's whole depth. */
+        int after_norm = projection->depth &&
+                         layer_count == projection->depth;
+        h3_gpu_tensor *final_norm = NULL;
+        for (int tap = 0; tap < projection->tap_count; tap++) {
+            if (projection->taps[tap] != layer_count) continue;
+            if (after_norm && !final_norm) {
+                final_norm = load_1d(&load, "model.language_model.norm.weight",
+                                     S->hidden);
+                if (!final_norm ||
+                    !gpu_operation(gpu, h3_gpu_begin(gpu), error, error_size,
+                                   "final norm begin", -1) ||
+                    !gpu_operation(gpu, h3_gpu_rms_norm_bf16(
+                                       gpu, norm, hidden, final_norm, tokens,
+                                       S->hidden, TEXT_RMS_EPSILON),
+                                   error, error_size, "final RMSNorm", -1) ||
+                    !gpu_operation(gpu, h3_gpu_submit(gpu), error, error_size,
+                                   "final norm submit", -1))
+                    goto cleanup;
+            }
+            if (!accumulate_tap(projection, tap, after_norm ? norm : hidden,
+                                token_count, S->hidden, projected_sum, error,
+                                error_size))
+                goto cleanup;
+        }
+        retire_deferred(&load);
         output->values = malloc(token_count * projection->output_width *
                                 sizeof(*output->values));
-        if (!last || !output->values ||
-            !h3_gpu_tensor_read_bf16(hidden, last, hidden_count)) {
-            free(last);
-            h3_text_embedding_free(output);
-            fail(error, error_size, "cannot read Qwen hidden state %d",
-                 layer_count);
+        if (!output->values) {
+            fail(error, error_size, "out of memory for the text projection");
             goto cleanup;
         }
-        int projected = h3_text_projection_apply(
-            projection, last, token_count, output->values, error, error_size);
-        free(last);
+        int projected = h3_text_projection_finish(
+            projection, projected_sum, token_count, output->values, error,
+            error_size);
         if (!projected || !h3_gpu_get_stats(gpu, &output->gpu_stats)) {
             h3_text_embedding_free(output);
             if (error && error_size && !error[0])
@@ -1157,6 +1239,7 @@ static int text_encode_bf16_impl(
 cleanup:
     ok = 0;
 finished:
+    free(projected_sum);
     retire_deferred(&load);
     for (int tap = 0; tap < CONNECTOR_TAPS; tap++) free(taps[tap]);
     for (size_t index = 0; index < sizeof(activations) / sizeof(*activations);
@@ -1203,6 +1286,69 @@ int h3_text_encode_bf16(const char *weight_directory,
         output, error, error_size);
 }
 
+/* The projected rows, with or without pictures (spans, positions and
+ * tags as h3_text_encode_multimodal_bf16 takes them, or NULL and 0). */
+static int projected_impl(const char *weight_directory,
+                          const char *projection_path,
+                          const char *shader_source_path,
+                          const uint32_t *token_ids, size_t token_count,
+                          const h3_text_vision_span *spans, size_t span_count,
+                          const uint32_t *position_ids, const uint8_t *tags,
+                          h3_text_progress progress, void *progress_opaque,
+                          h3_text_embedding *output,
+                          char *error, size_t error_size) {
+    h3_text_projection projection;
+    if (output) memset(output, 0, sizeof(*output));
+    if (!h3_text_projection_load(projection_path, &projection, error,
+                                 error_size))
+        return 0;
+    /* A projection fitted with quotation marks where H3 has <d> and </d>
+     * reads the small model's own marks there (tools/qwen35_phase0/
+     * collect.py --tags quotes): one token each, so the rows still pair
+     * with the prompt's. */
+    uint32_t *fed = NULL;
+    if (projection.tags == H3_TEXT_TAGS_QUOTES) {
+        fed = malloc(token_count * sizeof(*fed));
+        char *tokenizer_path = NULL;
+        h3_tokenizer *tokenizer = NULL;
+        uint32_t marks[2] = {0, 0};
+        const char *texts[2] = {"\u201c", "\u201d"};
+        int found = fed && asprintf(&tokenizer_path, "%s/tokenizer.json",
+                                    weight_directory) > 0 &&
+            (tokenizer = h3_tokenizer_load(tokenizer_path, error,
+                                           error_size)) != NULL;
+        for (int mark = 0; found && mark < 2; mark++) {
+            uint32_t *ids = NULL;
+            size_t count = 0;
+            found = h3_tokenizer_encode(tokenizer, texts[mark], 0, &ids,
+                                        &count, error, error_size) &&
+                    count == 1;
+            if (found) marks[mark] = ids[0];
+            h3_tokenizer_ids_free(ids);
+        }
+        h3_tokenizer_free(tokenizer);
+        free(tokenizer_path);
+        if (!found) {
+            free(fed);
+            h3_text_projection_free(&projection);
+            fail(error, error_size, "cannot find the quotation marks a "
+                 "projection fitted with them reads in place of <d> and </d>");
+            return 0;
+        }
+        for (size_t index = 0; index < token_count; index++)
+            fed[index] = token_ids[index] == TEXT_DIALOGUE_OPEN ? marks[0] :
+                         token_ids[index] == TEXT_DIALOGUE_CLOSE ? marks[1] :
+                         token_ids[index];
+    }
+    int ok = text_encode_bf16_impl(
+        weight_directory, shader_source_path, fed ? fed : token_ids,
+        token_count, spans, span_count, position_ids, tags, TEXT_MAX_LAYERS,
+        &projection, progress, progress_opaque, output, error, error_size);
+    free(fed);
+    h3_text_projection_free(&projection);
+    return ok;
+}
+
 int h3_text_encode_projected_bf16(const char *weight_directory,
                                   const char *projection_path,
                                   const char *shader_source_path,
@@ -1211,17 +1357,31 @@ int h3_text_encode_projected_bf16(const char *weight_directory,
                                   void *progress_opaque,
                                   h3_text_embedding *output,
                                   char *error, size_t error_size) {
-    h3_text_projection projection;
-    if (output) memset(output, 0, sizeof(*output));
-    if (!h3_text_projection_load(projection_path, &projection, error,
-                                 error_size))
+    return projected_impl(weight_directory, projection_path,
+                          shader_source_path, token_ids, token_count, NULL, 0,
+                          NULL, NULL, progress, progress_opaque, output,
+                          error, error_size);
+}
+
+int h3_text_encode_multimodal_projected_bf16(
+                        const char *weight_directory,
+                        const char *projection_path,
+                        const char *shader_source_path,
+                        const uint32_t *token_ids, size_t token_count,
+                        const h3_text_vision_span *spans, size_t span_count,
+                        const uint32_t *position_ids, const uint8_t *tags,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    if (!spans || !span_count || !position_ids || !tags) {
+        if (output) memset(output, 0, sizeof(*output));
+        fail(error, error_size, "multimodal Qwen presentation is incomplete");
         return 0;
-    int ok = text_encode_bf16_impl(
-        weight_directory, shader_source_path, token_ids, token_count,
-        NULL, 0, NULL, NULL, TEXT_MAX_LAYERS, &projection, progress,
-        progress_opaque, output, error, error_size);
-    h3_text_projection_free(&projection);
-    return ok;
+    }
+    return projected_impl(weight_directory, projection_path,
+                          shader_source_path, token_ids, token_count, spans,
+                          span_count, position_ids, tags, progress,
+                          progress_opaque, output, error, error_size);
 }
 
 int h3_text_encode_multimodal_bf16(
