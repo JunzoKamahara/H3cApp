@@ -1579,6 +1579,21 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         fprintf(stderr, "h3: pi-H3 %d-step schedule, video sigmas from "
                 "%.4f to %.4f\n", params->steps, (double)sigmas.video[0],
                 (double)sigmas.video[params->steps - 1]);
+        const char *audio_shift = h3_option("H3_PI_H3_AUDIO_SHIFT");
+        double shift = audio_shift ? strtod(audio_shift, NULL) : 0.0;
+        if (shift > 0.0) {
+            /* Diagnostic: the same raw times under another audio shift. */
+            const double video_shift = (double)H3_VIDEO_SIGMA_SHIFT;
+            for (int index = 0; index < params->steps; index++) {
+                double v = (double)sigmas.video[index];
+                double raw = v / (video_shift - (video_shift - 1.0) * v);
+                sigmas.audio[index] = (float)(shift * raw /
+                                              (1.0 + (shift - 1.0) * raw));
+            }
+            fprintf(stderr, "h3: pi-H3 audio shift %.2f, audio sigmas from "
+                    "%.4f to %.4f\n", shift, (double)sigmas.audio[0],
+                    (double)sigmas.audio[params->steps - 1]);
+        }
     }
     /* Its few steps are each evaluated whole: with token reduction the
      * picture breaks (doubled subjects, seams), and the pixel head reads
@@ -1835,6 +1850,15 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         waveform.pcm = forced_pcm;
         forced_pcm = NULL;
     } else {
+        const char *audio_dump = h3_option("H3_DUMP_AUDIO_LATENT");
+        if (audio_dump && *audio_dump) {
+            /* [32, 2, audio_t] F32, as the audio VAE reads it. */
+            FILE *file = fopen(audio_dump, "wb");
+            size_t count = (size_t)32 * 2 * temporal.audio_t;
+            if (!file || fwrite(audio, sizeof(*audio), count, file) != count)
+                fprintf(stderr, "h3: could not write %s\n", audio_dump);
+            if (file) fclose(file);
+        }
         h3_progress_emit(&progress, "audio VAE", 0, 7);
         if (!h3_audio_vae_decode(audio_vae_path, "h3_shaders.metal", audio,
                                  temporal.audio_t,
