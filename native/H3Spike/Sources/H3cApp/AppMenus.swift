@@ -122,6 +122,7 @@ struct HelpCommands: Commands {
             Button("H3cAppの使い方") { NSWorkspace.shared.open(AppLinks.site("guide.html")) }
                 .keyboardShortcut("?", modifiers: .command)
             Button("はじめ方") { NSWorkspace.shared.open(AppLinks.site("getting-started.html")) }
+            Button("モデルの選び方") { NSWorkspace.shared.open(AppLinks.site("choose-model.html")) }
             Button("静止画の使い方") { NSWorkspace.shared.open(AppLinks.site("image.html")) }
             Button("詳細設定の説明") { NSWorkspace.shared.open(AppLinks.site("settings.html")) }
             Button("量子化モデル（GGUF）の使い方") { NSWorkspace.shared.open(AppLinks.site("gguf.html")) }

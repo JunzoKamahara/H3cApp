@@ -87,8 +87,13 @@ struct ModelDownloadWizardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: H3Spacing.md) {
-            Text("MiniMax-H3 モデルの用意")
-                .font(.system(size: 18, weight: .semibold))
+            HStack(alignment: .firstTextBaseline) {
+                Text("MiniMax-H3 モデルの用意")
+                    .font(.system(size: 18, weight: .semibold))
+                Spacer()
+                Link("どれを選ぶか迷ったら（モデルの選び方）", destination: AppLinks.site("choose-model.html"))
+                    .font(.caption)
+            }
 
             existingFolderRow
 
