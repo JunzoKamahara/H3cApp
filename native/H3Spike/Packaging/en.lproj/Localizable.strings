@@ -284,6 +284,7 @@
 "使用した設定…" = "Settings Used…";
 "Finderで表示" = "Show in Finder";
 "保存しました: %@" = "Saved: %@";
+"書き出したファイルをFinderで表示" = "Show Exported File in Finder";
 "選んだ場所に保存できませんでした（詳細: %@）" = "Couldn't save to the chosen location (details: %@)";
 "使用した設定" = "Settings used";
 "フォームに戻す" = "Back to the Form";

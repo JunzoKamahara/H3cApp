@@ -389,18 +389,17 @@ private struct ResultActionsView: View {
                         Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
                 }
-
-                Spacer()
-
-                if let lastExportedURL {
-                    Button("Finderで表示") {
-                        NSWorkspace.shared.activateFileViewerSelecting([lastExportedURL])
-                    }
-                    .font(.caption)
-                }
             }
             if let exportConfirmation {
-                Text(exportConfirmation).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: H3Spacing.sm) {
+                    Text(exportConfirmation).font(.caption).foregroundStyle(.secondary)
+                    if let lastExportedURL {
+                        Button("書き出したファイルをFinderで表示") {
+                            NSWorkspace.shared.activateFileViewerSelecting([lastExportedURL])
+                        }
+                        .font(.caption)
+                    }
+                }
             }
         }
     }

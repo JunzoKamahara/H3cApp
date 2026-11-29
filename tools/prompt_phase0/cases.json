@@ -1,0 +1,27 @@
+{
+  "note": "Phase 0 of plans/PROMPT_PLAN.ja.md. 20 short requests as a user would type them. dialogue: lines that must come out word for word inside <d>...</d>. screen_text: text that must come out word for word inside English double quotes.",
+  "cases": [
+    {"id": "t01", "mode": "t2va", "seconds": 5, "prompt": "森の中で豹頭の戦士が立ち上がる"},
+    {"id": "t02", "mode": "t2va", "seconds": 5, "prompt": "雨の夜の交差点で、赤い傘をさした女性が振り返る"},
+    {"id": "t03", "mode": "t2va", "seconds": 6, "prompt": "台所で祖母が味噌汁をよそいながら「熱いから気をつけてね」と言う", "dialogue": ["熱いから気をつけてね"]},
+    {"id": "t04", "mode": "t2va", "seconds": 6, "prompt": "古い喫茶店の看板に「珈琲 月光」と書かれている。ドアが開いて店主が出てくる", "screen_text": ["珈琲 月光"]},
+    {"id": "t05", "mode": "t2va", "seconds": 5, "prompt": "砂浜を走る柴犬を、低い位置から追いかける"},
+    {"id": "t06", "mode": "t2va", "seconds": 8, "prompt": "二人の高校生が屋上で話す。男子「明日、転校するんだ」女子「…知ってた」", "dialogue": ["明日、転校するんだ", "…知ってた"]},
+    {"id": "t07", "mode": "t2va", "seconds": 7, "prompt": "宇宙ステーションの窓から地球を見下ろす宇宙飛行士。カメラはゆっくり引く"},
+    {"id": "t08", "mode": "t2va", "seconds": 5, "prompt": "アニメ調。桜並木を自転車で走る少女、花びらが舞う"},
+    {"id": "t09", "mode": "t2va", "seconds": 5, "prompt": "3つの青い風船と1つの黄色い風船が、灰色の空に上っていく"},
+    {"id": "t10", "mode": "t2va", "seconds": 10, "prompt": "料理番組風。シェフがフライパンで炒飯をあおり、最後にカメラに向かって「Bon appétit!」と言う", "dialogue": ["Bon appétit!"]},
+
+    {"id": "i01", "mode": "i2va", "seconds": 5, "prompt": "この人物がゆっくり微笑んで、こちらに手を振る"},
+    {"id": "i02", "mode": "i2va", "seconds": 5, "prompt": "猫が目を覚まして伸びをする"},
+    {"id": "i03", "mode": "i2va", "seconds": 6, "prompt": "風景にゆっくり霧が流れ込み、カメラが前に進む"},
+    {"id": "i04", "mode": "i2va", "seconds": 5, "prompt": "写真の女性が「おはよう、今日もよろしくね」と話す", "dialogue": ["おはよう、今日もよろしくね"]},
+    {"id": "i05", "mode": "i2va", "seconds": 5, "prompt": "車が発進して画面の右へ走り去る"},
+    {"id": "i06", "mode": "i2va", "seconds": 8, "prompt": "ロボットが箱を持ち上げ、棚に置く。途中で箱を落としそうになる"},
+
+    {"id": "f01", "mode": "fl2va", "seconds": 6, "prompt": "朝の街から夜の街へ、同じ構図のまま時間が流れる"},
+    {"id": "f02", "mode": "fl2va", "seconds": 5, "prompt": "蕾が開いて満開の花になる"},
+    {"id": "f03", "mode": "fl2va", "seconds": 6, "prompt": "人物が椅子から立ち上がり、窓際まで歩く"},
+    {"id": "f04", "mode": "fl2va", "seconds": 8, "prompt": "カメラが建物の外から窓を抜けて室内に入る"}
+  ]
+}
