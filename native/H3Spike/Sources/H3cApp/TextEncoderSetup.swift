@@ -418,6 +418,35 @@ final class TextEncoderSetup: ObservableObject {
 
 /// テキストエンコーダを準備: what a light text encoder is, its licenses,
 /// the download and the check, and what is here.
+/// The licence of a light text encoder's files, with a link to each
+/// repository: in its setup sheet and in the model download wizard.
+struct TextEncoderLicenseNotice: View {
+    let choice: TextEncoderChoice
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: H3Palette { H3Palette(colorScheme) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: H3Spacing.sm) {
+            Image(systemName: "doc.text.magnifyingglass").foregroundStyle(palette.accent)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("どのファイルも、配布元のモデルカードがApache License 2.0と宣言しています。Qwenのモデル（Qwen3-VL、Qwen3.5）は配布元の形のまま置き、手を加えません。H3の条件へ写すファイルは、Qwen3-VL用がkamahara/Qwen3-VL-PK-MiniMax-H3、Qwen3.5用がAlissonerdx/Qwen3.5-9B-Minimax-H3のものです。生成した動画には、これまでどおりMiniMax H3のライセンスが当てはまります。あなたの利用にどの条件が当てはまるかは、利用者自身（必要なら専門家）が判断してください。")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: H3Spacing.md) {
+                    ForEach(choice.components) { component in
+                        Link(component.repo, destination: component.repoURL)
+                    }
+                }
+                .font(.caption)
+            }
+        }
+        .padding(H3Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
 struct TextEncoderSetupView: View {
     let choice: TextEncoderChoice
     var close: () -> Void
@@ -448,7 +477,7 @@ struct TextEncoderSetupView: View {
             Text("H3に付属のテキストエンコーダ（Qwen3-VL-32B）の代わりに、小さいモデルと、その出力をH3の条件へ写すファイルを使います。下のファイルを配布元の固定した版からダウンロードし、SHA-256を照合します。保存先は「\(TextEncoderComponent.root)」です。")
                 .font(.caption).foregroundStyle(palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            licenseNotice
+            TextEncoderLicenseNotice(choice: choice)
             Toggle(isOn: $agreed) {
                 Text("上の説明を読み、各ライセンスの条件に従って使います").font(.caption)
             }
@@ -471,26 +500,6 @@ struct TextEncoderSetupView: View {
         } message: {
             Text(removalMessage)
         }
-    }
-
-    private var licenseNotice: some View {
-        HStack(alignment: .top, spacing: H3Spacing.sm) {
-            Image(systemName: "doc.text.magnifyingglass").foregroundStyle(palette.accent)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("どのファイルも、配布元のモデルカードがApache License 2.0と宣言しています。Qwenのモデル（Qwen3-VL、Qwen3.5）は配布元の形のまま置き、手を加えません。H3の条件へ写すファイルは、Qwen3-VL用がkamahara/Qwen3-VL-PK-MiniMax-H3、Qwen3.5用がAlissonerdx/Qwen3.5-9B-Minimax-H3のものです。生成した動画には、これまでどおりMiniMax H3のライセンスが当てはまります。あなたの利用にどの条件が当てはまるかは、利用者自身（必要なら専門家）が判断してください。")
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: H3Spacing.md) {
-                    ForEach(choice.components) { component in
-                        Link(component.repo, destination: component.repoURL)
-                    }
-                }
-                .font(.caption)
-            }
-        }
-        .padding(H3Spacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func status(_ component: TextEncoderComponent) -> String {

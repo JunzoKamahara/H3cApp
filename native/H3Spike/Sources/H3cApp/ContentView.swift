@@ -273,7 +273,8 @@ struct ContentView: View {
                         viewModel.switchModel(to: entry.id)
                     }
                     showingDownloadWizard = false
-                }
+                },
+                onTextEncoderChosen: { viewModel.textEncoder = $0 }
             )
         }
         .focusedSceneObject(viewModel)

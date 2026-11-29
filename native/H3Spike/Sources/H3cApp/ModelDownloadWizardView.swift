@@ -24,6 +24,10 @@ struct ModelDownloadWizardView: View {
     /// caller does, through onImported).
     var library: ModelLibrary? = nil
     var onImported: ((_ path: String, _ use: Bool) -> Void)? = nil
+    /// The light text encoder chosen for a model imported without the 32B,
+    /// when 完了 is pressed (the window selects it); nil where no window
+    /// takes it.
+    var onTextEncoderChosen: ((TextEncoderChoice) -> Void)? = nil
 
     @StateObject private var downloader = ModelDownloader()
     @StateObject private var importer = ModelImporter()
@@ -39,6 +43,10 @@ struct ModelDownloadWizardView: View {
     /// tower is downloaded; the model is used with a light text encoder
     /// (text to video) only.
     @State private var withoutTextEncoder = false
+    /// The light text encoder set up alongside a model without the 32B.
+    @State private var lightEncoder = TextEncoderChoice.qwen3vl4b
+    @State private var lightLicenseAgreed = TextEncoderSetup.licenseAcceptedAt != nil
+    @ObservedObject private var encoderSetup = TextEncoderSetup.shared
     @State private var source: Source
     @State private var showingImport = false
 
@@ -57,12 +65,14 @@ struct ModelDownloadWizardView: View {
 
     init(suggestedDestination: String, onCompleted: @escaping (_ path: String, _ chosenByUser: Bool) -> Void,
          onCancelled: @escaping () -> Void,
-         library: ModelLibrary? = nil, onImported: ((_ path: String, _ use: Bool) -> Void)? = nil) {
+         library: ModelLibrary? = nil, onImported: ((_ path: String, _ use: Bool) -> Void)? = nil,
+         onTextEncoderChosen: ((TextEncoderChoice) -> Void)? = nil) {
         self.onCompleted = onCompleted
         self.suggestedDestination = suggestedDestination
         self.onCancelled = onCancelled
         self.library = library
         self.onImported = onImported
+        self.onTextEncoderChosen = onTextEncoderChosen
         _officialParent = State(initialValue: (suggestedDestination as NSString).deletingLastPathComponent)
         _officialName = State(initialValue: (suggestedDestination as NSString).lastPathComponent)
         _source = State(initialValue: library != nil ? .gguf : .official)
@@ -242,18 +252,30 @@ struct ModelDownloadWizardView: View {
                 Toggle("標準のテキストエンコーダ（Qwen3-VL-32B）を入れない", isOn: $withoutTextEncoder)
                     .font(.caption)
                     .disabled(isBusy)
-                Text("軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像は使えますが、参照の動画・音声と続きの生成は使えません")
+                Text("軽量のテキストエンコーダだけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像は使えますが、参照の動画・音声と続きの生成は使えません")
                     .font(.caption).foregroundStyle(palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if withoutTextEncoder {
                 GridRow {
                     Text("文章の部分").font(.caption)
-                    Text("入れません").font(.caption).foregroundStyle(palette.textSecondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Picker("軽量のテキストエンコーダ", selection: $lightEncoder) {
+                            ForEach(TextEncoderChoice.allCases.filter { $0 != .standard }) { choice in
+                                Text(lightEncoderLabel(choice)).tag(choice)
+                            }
+                        }
+                        .labelsHidden()
+                        .font(.caption)
+                        .disabled(isBusy || encoderSetup.isBusy)
+                        Text(lightEncoder.summary)
+                            .font(.caption).foregroundStyle(palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 GridRow {
                     Text("画像の部分").font(.caption)
-                    Text("入れません").font(.caption).foregroundStyle(palette.textSecondary)
+                    Text("軽量のテキストエンコーダが読みます").font(.caption).foregroundStyle(palette.textSecondary)
                 }
             } else {
             partRows(.textEncoder, String(localized: "文章の部分"))
@@ -282,6 +304,14 @@ struct ModelDownloadWizardView: View {
         Text(ggufNote).font(.caption2).foregroundStyle(palette.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
         ModelLicenseNotice(includesQwen: true)
+        if withoutTextEncoder {
+            TextEncoderLicenseNotice(choice: lightEncoder)
+            Toggle(isOn: $lightLicenseAgreed) {
+                Text("上の説明を読み、各ライセンスの条件に従って使います").font(.caption)
+            }
+            .disabled(isBusy || encoderSetup.isBusy)
+            lightEncoderProgress
+        }
         Text("保存先（取り込んだモデルのフォルダ。ダウンロードしたファイルもこの中に置きます）")
             .font(.caption).foregroundStyle(palette.textSecondary)
         DownloadDestinationFields(parent: $ggufParent, name: $ggufName, disabled: isBusy)
@@ -402,6 +432,9 @@ struct ModelDownloadWizardView: View {
 
     private var spaceLine: String {
         var text = String(localized: "ダウンロード：約\(size(ggufBytes))")
+        if withoutTextEncoder && lightBytes > 0 {
+            text += String(localized: "・軽量のテキストエンコーダ：約\(size(lightBytes))（アプリのフォルダに置きます）")
+        }
         if ggufWrites > 0 {
             text += String(localized: "・取り込みで書き出す量：約\(size(ggufWrites))")
         }
@@ -411,6 +444,49 @@ struct ModelDownloadWizardView: View {
 
     private func size(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    // MARK: Light text encoder
+
+    /// The button's total: the model and, without the 32B, the light text encoder.
+    private var ggufTotalBytes: Int64 { ggufBytes + (withoutTextEncoder ? lightBytes : 0) }
+
+    /// What is still to download for the chosen light text encoder.
+    private var lightBytes: Int64 { lightEncoder.isReady ? 0 : lightEncoder.missingBytes }
+
+    private func lightEncoderLabel(_ choice: TextEncoderChoice) -> String {
+        choice.isReady ? String(localized: "\(choice.label)（準備済み）")
+                       : "\(choice.label)（\(size(choice.missingBytes))）"
+    }
+
+    /// Sets the chosen light text encoder up beside the model's download:
+    /// the app's one setup, which goes on when the wizard closes.
+    private func startLightEncoder() {
+        guard withoutTextEncoder, lightLicenseAgreed, !lightEncoder.isReady,
+              !encoderSetup.isBusy else { return }
+        encoderSetup.start(lightEncoder)
+    }
+
+    @ViewBuilder private var lightEncoderProgress: some View {
+        if encoderSetup.choice == lightEncoder {
+            switch encoderSetup.phase {
+            case .listing, .downloading, .verifying:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("軽量のテキストエンコーダを準備しています（この画面を閉じても続きます）…")
+                        .font(.caption).foregroundStyle(palette.textSecondary)
+                }
+            case .failed(let message):
+                Text(message).font(.caption).foregroundStyle(palette.errorColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .done:
+                Text("軽量のテキストエンコーダは使えるようになりました。").font(.caption).foregroundStyle(palette.textSecondary)
+            case .idle:
+                EmptyView()
+            }
+        } else if lightEncoder.isReady {
+            Text("このテキストエンコーダは準備済みです。").font(.caption).foregroundStyle(palette.textSecondary)
+        }
     }
 
     // MARK: Flow
@@ -434,6 +510,7 @@ struct ModelDownloadWizardView: View {
     private func startGGUFDownload() {
         guard case .success(let path) = ggufDestination, !ggufFolderTaken else { return }
         importError = nil
+        startLightEncoder()
         downloader.use(ggufEntries)
         downloader.startDownload(destination: path)
     }
@@ -594,7 +671,10 @@ struct ModelDownloadWizardView: View {
 
     @ViewBuilder private var ggufButton: some View {
         if let importedPath {
-            Button("完了") { onImported?(importedPath, true) }
+            Button("完了") {
+                if withoutTextEncoder { onTextEncoderChosen?(lightEncoder) }
+                onImported?(importedPath, true)
+            }
                 .buttonStyle(.borderedProminent)
         } else if downloader.state == .completed {
             Button("取り込みをやり直す") { importDownloaded() }
@@ -602,11 +682,12 @@ struct ModelDownloadWizardView: View {
         } else {
             Button(isFailed
                    ? String(localized: "続きからダウンロード")
-                   : String(localized: "ダウンロードして取り込む（\(size(ggufBytes))）")) {
+                   : String(localized: "ダウンロードして取り込む（\(size(ggufTotalBytes))）")) {
                 startGGUFDownload()
             }
             .buttonStyle(.borderedProminent)
-            .disabled(!ggufReady || !hasRoom || ggufFolderTaken)
+            .disabled(!ggufReady || !hasRoom || ggufFolderTaken ||
+                      (withoutTextEncoder && !lightLicenseAgreed))
         }
     }
 

@@ -1657,9 +1657,7 @@
 
 /* Models without the standard text encoder (ModelImport.swift, ModelDownloadWizardView.swift, ModelDetailView.swift) */
 "入れていません（詳細設定の「基本」で選ぶ軽量のテキストエンコーダで使います。画像も使えます）" = "Not included (used with a light text encoder chosen under Basics in Advanced Settings; images work too)";
-"軽量のテキストエンコーダ（詳細設定の「基本」）だけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像は使えますが、参照の動画・音声と続きの生成は使えません" = "Used with a light text encoder only (Basics in Advanced Settings), without downloading Qwen3-VL-32B (about 18 GB or more). Images work; reference videos and audio and continuations do not";
 "標準のテキストエンコーダ（Qwen3-VL-32B）を入れない" = "Leave out the standard text encoder (Qwen3-VL-32B)";
-"入れません" = "Not included";
 "標準のテキストエンコーダ（Qwen3-VL-32B）を入れない設定なので使いません" = "Not used: the standard text encoder (Qwen3-VL-32B) is left out";
 "入れません。このモデルは、詳細設定の「基本」で選ぶ軽量のテキストエンコーダ（Qwen3-VL-4B・2B、Qwen3.5-9B）で使います。最初・最後の画像と参照画像は使えますが、参照の動画・音声と続きの生成は使えません。Qwen3-VL-32B（約18GB）を置かずに済みます。" = "Not included. This model is used with a light text encoder chosen under Basics in Advanced Settings (Qwen3-VL-4B or 2B, Qwen3.5-9B). First and last frames and image references work; reference videos and audio and continuations do not. It saves keeping Qwen3-VL-32B (about 18 GB).";
 "入れません（Qwen3-VL-32Bを入れないので。画像は、軽量のテキストエンコーダが自分で読みます）。" = "Not included (no Qwen3-VL-32B; the light text encoders read images themselves).";
@@ -1672,3 +1670,11 @@
 "テキストエンコーダ「%@」はまだ準備されていません。画像モデルのメニューの「テキストエンコーダの準備…」から準備してください" = "The text encoder \"%@\" is not set up yet. Set it up with \"Set Up Text Encoder…\" in the image model menu.";
 "テキストエンコーダの管理…" = "Manage Text Encoder…";
 "テキストエンコーダの準備…" = "Set Up Text Encoder…";
+"軽量のテキストエンコーダだけで使います。Qwen3-VL-32B（約18GB〜）をダウンロードしません。画像は使えますが、参照の動画・音声と続きの生成は使えません" = "Used with a light text encoder only, without downloading Qwen3-VL-32B (about 18 GB or more). Images work; reference videos and audio and continuations do not";
+"軽量のテキストエンコーダ" = "Light text encoder";
+"軽量のテキストエンコーダが読みます" = "Read by the light text encoder";
+"・軽量のテキストエンコーダ：約%@（アプリのフォルダに置きます）" = " · Light text encoder: about %@ (kept in the app's folder)";
+"%@（準備済み）" = "%@ (set up)";
+"軽量のテキストエンコーダを準備しています（この画面を閉じても続きます）…" = "Setting up the light text encoder (it goes on when this window closes)…";
+"軽量のテキストエンコーダは使えるようになりました。" = "The light text encoder is ready.";
+"このテキストエンコーダは準備済みです。" = "This text encoder is already set up.";
