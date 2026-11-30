@@ -34,7 +34,7 @@ struct h3_llm {
     /* activations for up to info.batch rows */
     h3_gpu_tensor *hidden, *norm, *query, *key, *value, *heads, *attention,
                   *gate, *up, *mlp, *rope_cos, *rope_sin, *last, *last_norm,
-                  *logits;
+                  *logits, *decode_scratch;
     float *cos_host, *sin_host;
     uint16_t *logits_host;
     float inverse_frequency[LLM_ROPE_HALF];
@@ -133,7 +133,7 @@ h3_llm *h3_llm_open(const char *model_directory, const char *shader_source_path,
     llm->store = h3_weight_store_open(model_directory, error, error_size);
     if (!llm->store || !read_shape(llm, error, error_size)) goto failed;
     h3_llm_info *S = &llm->info;
-    S->batch = batch ? batch : 512;
+    S->batch = batch ? batch : capacity;
     if (S->batch > capacity) S->batch = capacity;
     llm->gpu = h3_gpu_create(shader_source_path, error, error_size);
     if (!llm->gpu) goto failed;
@@ -202,13 +202,15 @@ h3_llm *h3_llm_open(const char *model_directory, const char *shader_source_path,
     llm->last = h3_gpu_tensor_new_bf16(gpu, S->hidden);
     llm->last_norm = h3_gpu_tensor_new_bf16(gpu, S->hidden);
     llm->logits = h3_gpu_tensor_new_bf16(gpu, S->vocab);
+    llm->decode_scratch = h3_gpu_tensor_new_f32(gpu, (size_t)S->query_heads *
+        ((capacity + H3_LLM_DECODE_BLOCK - 1) / H3_LLM_DECODE_BLOCK) * 130);
     llm->cos_host = malloc(rows * LLM_ROPE_HALF * sizeof(float));
     llm->sin_host = malloc(rows * LLM_ROPE_HALF * sizeof(float));
     llm->logits_host = malloc((size_t)S->vocab * sizeof(uint16_t));
     if (!llm->hidden || !llm->norm || !llm->query || !llm->key || !llm->value ||
         !llm->heads || !llm->attention || !llm->gate || !llm->up || !llm->mlp ||
         !llm->rope_cos || !llm->rope_sin || !llm->last || !llm->last_norm ||
-        !llm->logits || !llm->cos_host || !llm->sin_host || !llm->logits_host) {
+        !llm->logits || !llm->decode_scratch || !llm->cos_host || !llm->sin_host || !llm->logits_host) {
         fail(error, error_size, "cannot allocate the LLM activations: %s",
              h3_gpu_error(gpu));
         goto failed;
@@ -231,7 +233,7 @@ void h3_llm_free(h3_llm *llm) {
     h3_gpu_tensor *tensors[] = {
         llm->hidden, llm->norm, llm->query, llm->key, llm->value, llm->heads,
         llm->attention, llm->gate, llm->up, llm->mlp, llm->rope_cos,
-        llm->rope_sin, llm->last, llm->last_norm, llm->logits,
+        llm->rope_sin, llm->last, llm->last_norm, llm->logits, llm->decode_scratch,
         llm->final_norm, llm->head == llm->embedding ? NULL : llm->head,
         llm->embedding};
     for (size_t index = 0; index < sizeof(tensors) / sizeof(*tensors); index++)
@@ -253,6 +255,10 @@ void h3_llm_free(h3_llm *llm) {
     free(llm);
 }
 
+int h3_llm_gpu_stats(const h3_llm *llm, h3_gpu_stats *stats) {
+    return llm && h3_gpu_get_stats(llm->gpu, stats);
+}
+
 const h3_llm_info *h3_llm_info_of(const h3_llm *llm) {
     return llm ? &llm->info : NULL;
 }
@@ -263,6 +269,18 @@ int h3_llm_rewind(h3_llm *llm, uint32_t position) {
     if (!llm || position > llm->position) return 0;
     llm->position = position;
     return 1;
+}
+
+/* A linear for this pass: the few-row kernel for a decode step, the
+ * engine's general one for a prompt. */
+static int llm_linear(h3_llm *llm, h3_gpu_tensor *output,
+                      const h3_gpu_tensor *input, const h3_gpu_tensor *weight,
+                      uint32_t rows, uint32_t input_dim, uint32_t output_dim) {
+    if (rows <= H3_LLM_ROWS_MAX)
+        return h3_llm_linear_rows_bf16(llm->kernels, llm->gpu, output, input,
+                                       weight, rows, input_dim, output_dim);
+    return h3_gpu_linear_bf16(llm->gpu, output, input, weight, NULL, rows,
+                              input_dim, output_dim);
 }
 
 /* One piece of at most info.batch rows, at llm->position. */
@@ -299,11 +317,11 @@ static int append_piece(h3_llm *llm, const uint32_t *ids, uint32_t rows,
         llm_layer *L = &llm->layers[index];
         OP(h3_gpu_rms_norm_bf16(gpu, llm->norm, llm->hidden, L->input_norm, rows,
                                 S->hidden, LLM_RMS_EPSILON), "input RMSNorm");
-        OP(h3_gpu_linear_bf16(gpu, llm->query, llm->norm, L->query, NULL, rows,
+        OP(llm_linear(llm, llm->query, llm->norm, L->query, rows,
                               S->hidden, qd), "query projection");
-        OP(h3_gpu_linear_bf16(gpu, llm->key, llm->norm, L->key, NULL, rows,
+        OP(llm_linear(llm, llm->key, llm->norm, L->key, rows,
                               S->hidden, kd), "key projection");
-        OP(h3_gpu_linear_bf16(gpu, llm->value, llm->norm, L->value, NULL, rows,
+        OP(llm_linear(llm, llm->value, llm->norm, L->value, rows,
                               S->hidden, kd), "value projection");
         OP(h3_gpu_head_rms_norm_bf16(gpu, llm->query, L->query_norm, rows,
                                      S->query_heads, LLM_HEAD_DIM, LLM_RMS_EPSILON),
@@ -318,23 +336,42 @@ static int append_piece(h3_llm *llm, const uint32_t *ids, uint32_t rows,
                             (size_t)rows * kd), "key cache");
         OP(h3_gpu_copy_bf16(gpu, L->value_cache, (size_t)past * kd, llm->value, 0,
                             (size_t)rows * kd), "value cache");
-        OP(h3_llm_gqa_cached_bf16(llm->kernels, gpu, llm->heads, llm->query,
-                                  L->key_cache, L->value_cache, rows, past,
-                                  S->query_heads, S->kv_heads, LLM_HEAD_DIM,
-                                  1.0f / sqrtf((float)LLM_HEAD_DIM)), "attention");
-        OP(h3_gpu_linear_bf16(gpu, llm->attention, llm->heads, L->attention_output,
-                              NULL, rows, qd, S->hidden), "attention output");
+        /* With no past the keys are this piece's own: a prompt goes
+         * through MPSGraph's attention (the engine's graph route), several
+         * times faster than a kernel that gives each query row its own
+         * threadgroup (4B, 4,377 tokens: 3.7 s against 23 s). MPSGraph
+         * keeps a graph and causal mask per length for the GPU's life
+         * (about 38 MB at 4,400 tokens), so a worker that has seen many
+         * lengths should be restarted. After that the cache kernel. */
+        if (past == 0)
+            OP(h3_gpu_gqa_causal_graph_bf16(gpu, llm->heads, llm->query, llm->key,
+                                      llm->value, rows, S->query_heads,
+                                      S->kv_heads, LLM_HEAD_DIM,
+                                      1.0f / sqrtf((float)LLM_HEAD_DIM)), "attention");
+        else if (rows == 1)
+            OP(h3_llm_decode_attention_bf16(llm->kernels, gpu, llm->heads, llm->query,
+                                            L->key_cache, L->value_cache,
+                                            llm->decode_scratch, past + 1,
+                                            S->query_heads, S->kv_heads,
+                                            1.0f / sqrtf((float)LLM_HEAD_DIM)), "attention");
+        else
+            OP(h3_llm_gqa_cached_bf16(llm->kernels, gpu, llm->heads, llm->query,
+                                      L->key_cache, L->value_cache, rows, past,
+                                      S->query_heads, S->kv_heads, LLM_HEAD_DIM,
+                                      1.0f / sqrtf((float)LLM_HEAD_DIM)), "attention");
+        OP(llm_linear(llm, llm->attention, llm->heads, L->attention_output,
+                      rows, qd, S->hidden), "attention output");
         OP(h3_gpu_add_bf16(gpu, llm->hidden, llm->hidden, llm->attention,
                            rows * S->hidden), "attention residual");
         OP(h3_gpu_rms_norm_bf16(gpu, llm->norm, llm->hidden, L->post_norm, rows,
                                 S->hidden, LLM_RMS_EPSILON), "post-attention RMSNorm");
-        OP(h3_gpu_linear_bf16(gpu, llm->gate, llm->norm, L->gate, NULL, rows,
+        OP(llm_linear(llm, llm->gate, llm->norm, L->gate, rows,
                               S->hidden, S->intermediate), "MLP gate");
-        OP(h3_gpu_linear_bf16(gpu, llm->up, llm->norm, L->up, NULL, rows,
+        OP(llm_linear(llm, llm->up, llm->norm, L->up, rows,
                               S->hidden, S->intermediate), "MLP up");
         OP(h3_gpu_silu_mul_bf16(gpu, llm->gate, llm->gate, llm->up,
                                 rows * S->intermediate), "SwiGLU");
-        OP(h3_gpu_linear_bf16(gpu, llm->mlp, llm->gate, L->down, NULL, rows,
+        OP(llm_linear(llm, llm->mlp, llm->gate, L->down, rows,
                               S->intermediate, S->hidden), "MLP down");
         OP(h3_gpu_add_bf16(gpu, llm->hidden, llm->hidden, llm->mlp,
                            rows * S->hidden), "MLP residual");
@@ -344,7 +381,7 @@ static int append_piece(h3_llm *llm, const uint32_t *ids, uint32_t rows,
                             (size_t)(rows - 1) * S->hidden, S->hidden), "last row");
         OP(h3_gpu_rms_norm_bf16(gpu, llm->last_norm, llm->last, llm->final_norm, 1,
                                 S->hidden, LLM_RMS_EPSILON), "final RMSNorm");
-        OP(h3_gpu_linear_bf16(gpu, llm->logits, llm->last_norm, llm->head, NULL, 1,
+        OP(llm_linear(llm, llm->logits, llm->last_norm, llm->head, 1,
                               S->hidden, S->vocab), "vocabulary projection");
     }
 #undef OP

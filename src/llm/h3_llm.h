@@ -11,6 +11,8 @@
  * with writing text. Text only for now (no picture input).
  * plans/PROMPT_PLAN.ja.md 9.6 and L1. */
 
+#include "h3_gpu.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,12 +30,16 @@ typedef struct {
 } h3_llm_info;
 
 /* capacity: the context to allocate the cache for (prompt and answer).
- * batch: 0 for the default (512). */
+ * batch: the most rows one pass takes (a longer input goes in pieces); 0
+ * for the whole capacity, so a prompt goes in one pass. */
 h3_llm *h3_llm_open(const char *model_directory, const char *shader_source_path,
                     uint32_t capacity, uint32_t batch,
                     char *error, size_t error_size);
 void h3_llm_free(h3_llm *llm);
 const h3_llm_info *h3_llm_info_of(const h3_llm *llm);
+
+/* The GPU's counters (time encoding, waiting, on the GPU) so far. */
+int h3_llm_gpu_stats(const h3_llm *llm, h3_gpu_stats *stats);
 
 /* Tokens in the cache. Rewinding to an earlier position forgets the rest. */
 uint32_t h3_llm_position(const h3_llm *llm);

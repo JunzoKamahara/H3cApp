@@ -228,8 +228,10 @@ $(BIN)/h3_seedvr2_cli: $(OBJ)/seedvr2_cli.o $(LIB_OBJ)
 
 # Text generation with a stock Qwen3-VL (plans/PROMPT_PLAN.ja.md L1): its own
 # objects (src/llm), not part of libh3.a, so the app does not link them.
-LLM_OBJ := $(OBJ)/h3_llm.o $(OBJ)/h3_llm_gpu.o
+LLM_OBJ := $(OBJ)/h3_llm.o $(OBJ)/h3_llm_gpu.o $(OBJ)/h3_llm_text.o
 $(BIN)/h3_llm: $(OBJ)/h3_llm_cli.o $(LLM_OBJ) $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+$(BIN)/h3_llm_worker: $(OBJ)/h3_llm_worker.o $(LLM_OBJ) $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
 $(BIN)/h3_tokenizer_tests: $(OBJ)/test_tokenizer.o $(LIB_OBJ)
@@ -532,7 +534,7 @@ $(OBJ)/h3_gpu_ccv_attention.o: h3_gpu_ccv_attention.mm | $(OBJ)
 		-D USE_DISPATCH -D HAVE_MPS -c $< -o $@
 
 # Every program can be asked for by its bare name (make h3_tests).
-PROGRAMS := h3_llm h3_options h3_model_family_tests build_attention_cache build_vsr_cache h3_latent_upscale build_adaln_curve \
+PROGRAMS := h3_llm h3_llm_worker h3_options h3_model_family_tests build_attention_cache build_vsr_cache h3_latent_upscale build_adaln_curve \
 	h3_adaln_curve_check h3_weight_compare h3_gguf_tool h3_generate_cli \
 	h3_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests \
 	h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_bench_tapconv \

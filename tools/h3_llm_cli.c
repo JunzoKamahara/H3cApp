@@ -20,6 +20,7 @@
  * Greedy unless --temperature is above 0. One JSON object on stdout.
  * The model folder is only read. */
 #include "h3_llm.h"
+#include "h3_llm_text.h"
 #include "h3_tokenizer.h"
 
 #include <math.h>
@@ -27,8 +28,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-enum { IM_START = 151644, IM_END = 151645, END_OF_TEXT = 151643 };
 
 static double now(void) {
     struct timespec t;
@@ -78,118 +77,6 @@ static uint32_t *read_ids(const char *path, size_t *count) {
     return ids;
 }
 
-/* ids += piece, growing the array. */
-static int push(uint32_t **ids, size_t *count, size_t *capacity,
-                const uint32_t *piece, size_t length) {
-    if (*count + length > *capacity) {
-        size_t wanted = (*count + length) * 2;
-        uint32_t *grown = realloc(*ids, wanted * sizeof(**ids));
-        if (!grown) return 0;
-        *ids = grown;
-        *capacity = wanted;
-    }
-    memcpy(*ids + *count, piece, length * sizeof(*piece));
-    *count += length;
-    return 1;
-}
-
-static int push_text(const h3_tokenizer *tokenizer, uint32_t **ids, size_t *count,
-                     size_t *capacity, const char *text) {
-    uint32_t *piece = NULL;
-    size_t length = 0;
-    char error[256] = {0};
-    if (!*text) return 1;
-    if (!h3_tokenizer_encode(tokenizer, text, 0, &piece, &length, error, sizeof(error))) {
-        fprintf(stderr, "h3_llm: %s\n", error);
-        return 0;
-    }
-    int ok = push(ids, count, capacity, piece, length);
-    h3_tokenizer_ids_free(piece);
-    return ok;
-}
-
-/* Qwen's chat form: <|im_start|>role\n...<|im_end|>\n per message, then
- * <|im_start|>assistant\n. Special tokens split the text the way
- * transformers' tokenizer splits it. */
-static uint32_t *chat_ids(const h3_tokenizer *tokenizer, const char *system,
-                          const char *user, size_t *count) {
-    size_t capacity = 4096;
-    uint32_t *ids = malloc(capacity * sizeof(*ids));
-    *count = 0;
-    const uint32_t start = IM_START, end = IM_END;
-    const char *roles[2] = {"system\n", "user\n"};
-    const char *bodies[2] = {system, user};
-    for (int message = 0; ids && message < 2; message++) {
-        if (!bodies[message]) continue;
-        size_t length = strlen(roles[message]) + strlen(bodies[message]) + 1;
-        char *text = malloc(length);
-        if (!text) { free(ids); return NULL; }
-        snprintf(text, length, "%s%s", roles[message], bodies[message]);
-        int ok = push(&ids, count, &capacity, &start, 1) &&
-                 push_text(tokenizer, &ids, count, &capacity, text) &&
-                 push(&ids, count, &capacity, &end, 1) &&
-                 push_text(tokenizer, &ids, count, &capacity, "\n");
-        free(text);
-        if (!ok) { free(ids); return NULL; }
-    }
-    if (ids && !(push(&ids, count, &capacity, &start, 1) &&
-                 push_text(tokenizer, &ids, count, &capacity, "assistant\n"))) {
-        free(ids);
-        return NULL;
-    }
-    return ids;
-}
-
-static uint32_t argmax(const float *logits, uint32_t vocab) {
-    uint32_t best = 0;
-    for (uint32_t index = 1; index < vocab; index++)
-        if (logits[index] > logits[best]) best = index;
-    return best;
-}
-
-static uint64_t random_state;
-static double uniform(void) {
-    random_state ^= random_state << 13;
-    random_state ^= random_state >> 7;
-    random_state ^= random_state << 17;
-    return (double)(random_state >> 11) / 9007199254740992.0;
-}
-
-typedef struct { uint32_t id; float logit; } candidate;
-static int by_logit(const void *a, const void *b) {
-    float x = ((const candidate *)a)->logit, y = ((const candidate *)b)->logit;
-    return x < y ? 1 : x > y ? -1 : 0;
-}
-
-/* Temperature, then top-k, then top-p, as transformers' warpers. */
-static uint32_t sample(const float *logits, uint32_t vocab, double temperature,
-                       uint32_t top_k, double top_p, candidate *scratch) {
-    for (uint32_t index = 0; index < vocab; index++) {
-        scratch[index].id = index;
-        scratch[index].logit = (float)(logits[index] / temperature);
-    }
-    qsort(scratch, vocab, sizeof(*scratch), by_logit);
-    uint32_t kept = top_k && top_k < vocab ? top_k : vocab;
-    double maximum = scratch[0].logit, total = 0.0;
-    for (uint32_t index = 0; index < kept; index++)
-        total += exp(scratch[index].logit - maximum);
-    double running = 0.0;
-    uint32_t cut = kept;
-    for (uint32_t index = 0; index < kept; index++) {
-        running += exp(scratch[index].logit - maximum) / total;
-        if (running >= top_p) { cut = index + 1; break; }
-    }
-    double mass = 0.0;
-    for (uint32_t index = 0; index < cut; index++)
-        mass += exp(scratch[index].logit - maximum);
-    double pick = uniform() * mass;
-    for (uint32_t index = 0; index < cut; index++) {
-        pick -= exp(scratch[index].logit - maximum);
-        if (pick <= 0.0) return scratch[index].id;
-    }
-    return scratch[cut - 1].id;
-}
-
 static void print_top(FILE *out, const float *logits, uint32_t vocab) {
     uint32_t top[5] = {0};
     for (int rank = 0; rank < 5; rank++) {
@@ -202,18 +89,6 @@ static void print_top(FILE *out, const float *logits, uint32_t vocab) {
         top[rank] = best;
         fprintf(out, "%s[%u, %.4f]", rank ? ", " : "", best, logits[best]);
     }
-}
-
-static void print_json_string(FILE *out, const char *text) {
-    fputc('"', out);
-    for (const unsigned char *c = (const unsigned char *)text; c && *c; c++) {
-        if (*c == '"' || *c == '\\') fprintf(out, "\\%c", *c);
-        else if (*c == '\n') fputs("\\n", out);
-        else if (*c == '\t') fputs("\\t", out);
-        else if (*c < 0x20) fprintf(out, "\\u%04x", *c);
-        else fputc(*c, out);
-    }
-    fputc('"', out);
 }
 
 int main(int argc, char **argv) {
@@ -267,7 +142,7 @@ int main(int argc, char **argv) {
         char *system = system_path ? read_file(system_path) : NULL;
         char *user = read_file(user_path);
         if (user && (!system_path || system))
-            prompt = chat_ids(tokenizer, system, user, &prompt_count);
+            prompt = h3_llm_chat_ids(tokenizer, system, user, &prompt_count, error, sizeof(error));
         free(system);
         free(user);
     }
@@ -287,18 +162,18 @@ int main(int argc, char **argv) {
     const h3_llm_info *info = h3_llm_info_of(llm);
     float *logits = malloc((size_t)info->vocab * sizeof(*logits));
     float *other = malloc((size_t)info->vocab * sizeof(*other));
-    candidate *scratch = malloc((size_t)info->vocab * sizeof(*scratch));
+    h3_llm_sampler *sampler = h3_llm_sampler_new(info->vocab);
     FILE *logits_file = logits_path ? fopen(logits_path, "wb") : NULL;
-    if (!logits || !other || !scratch || (logits_path && !logits_file)) {
+    if (!logits || !other || !sampler || (logits_path && !logits_file)) {
         fprintf(stderr, "h3_llm: out of memory or cannot write %s\n",
                 logits_path ? logits_path : "");
         return 1;
     }
-    random_state = seed ? seed : 1;
+    h3_llm_sampler_seed(sampler, seed);
 
     FILE *out = stdout;
     fprintf(out, "{\"model\": ");
-    print_json_string(out, model);
+    h3_llm_print_json_string(out, model);
     fprintf(out, ", \"layers\": %u, \"hidden\": %u, \"tied\": %s, \"load_seconds\": %.2f, "
             "\"weight_bytes\": %zu, \"cache_bytes\": %zu, \"prompt_ids\": [",
             info->layers, info->hidden, info->tied ? "true" : "false",
@@ -322,7 +197,7 @@ int main(int argc, char **argv) {
         }
         fprintf(out, ", \"incremental\": {\"max_abs_logit_gap\": %.6f, "
                 "\"same_argmax\": %s}", largest,
-                argmax(logits, info->vocab) == argmax(other, info->vocab) ? "true" : "false");
+                h3_llm_argmax(logits, info->vocab) == h3_llm_argmax(other, info->vocab) ? "true" : "false");
         h3_llm_rewind(llm, 0);
     }
 
@@ -332,6 +207,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     double prefill = now() - began;
+    h3_gpu_stats before;
+    h3_llm_gpu_stats(llm, &before);
     size_t steps = teacher ? teacher_count : max_new;
     uint32_t *generated = malloc((steps + 1) * sizeof(*generated));
     size_t made = 0;
@@ -340,14 +217,14 @@ int main(int argc, char **argv) {
     began = now();
     for (size_t step = 0; step < steps; step++) {
         if (logits_file) fwrite(logits, sizeof(*logits), info->vocab, logits_file);
-        uint32_t best = argmax(logits, info->vocab);
+        uint32_t best = h3_llm_argmax(logits, info->vocab);
         uint32_t next = teacher ? teacher[step] :
-            temperature > 0.0 ? sample(logits, info->vocab, temperature, top_k, top_p, scratch) : best;
+            temperature > 0.0 ? h3_llm_sample(sampler, logits, temperature, top_k, top_p) : best;
         fprintf(out, "%s{\"argmax\": %u, \"top\": [", step ? ", " : "", best);
         print_top(out, logits, info->vocab);
         fprintf(out, "]}");
         generated[made++] = next;
-        if (!teacher && (next == IM_END || next == END_OF_TEXT)) { finished = 1; break; }
+        if (!teacher && (next == H3_LLM_IM_END || next == H3_LLM_END_OF_TEXT)) { finished = 1; break; }
         if (step + 1 == steps) break;
         if (!h3_llm_append(llm, &next, 1, logits, error, sizeof(error))) {
             fprintf(stderr, "h3_llm: %s\n", error);
@@ -355,23 +232,32 @@ int main(int argc, char **argv) {
         }
     }
     double decode = now() - began;
+    h3_gpu_stats after;
+    h3_llm_gpu_stats(llm, &after);
     fprintf(out, "], \"generated\": [");
     for (size_t index = 0; index < made; index++)
         fprintf(out, "%s%u", index ? ", " : "", generated[index]);
     size_t text_count = made && finished ? made - 1 : made;
     char *text = h3_tokenizer_decode(tokenizer, generated, text_count, error, sizeof(error));
     fprintf(out, "], \"finished\": %s, \"text\": ", finished ? "true" : "false");
-    print_json_string(out, text ? text : "");
+    h3_llm_print_json_string(out, text ? text : "");
     fprintf(out, ", \"prompt_tokens\": %zu, \"prefill_seconds\": %.3f, "
-            "\"decode_tokens\": %zu, \"decode_seconds\": %.3f, \"decode_tokens_per_second\": %.2f}\n",
+            "\"decode_tokens\": %zu, \"decode_seconds\": %.3f, \"decode_tokens_per_second\": %.2f, "
+            "\"decode_encode_seconds\": %.3f, \"decode_wait_seconds\": %.3f, \"decode_gpu_seconds\": %.3f, "
+            "\"decode_dispatches\": %llu}\n",
             prompt_count, prefill, made, decode,
-            made > 1 && decode > 0 ? (double)(made - 1) / decode : 0.0);
+            made > 1 && decode > 0 ? (double)(made - 1) / decode : 0.0,
+            after.command_encode_seconds - before.command_encode_seconds,
+            after.command_wait_seconds - before.command_wait_seconds,
+            after.gpu_seconds - before.gpu_seconds,
+            (unsigned long long)(after.direct_dispatches + after.mps_linear_dispatches + after.blit_copies -
+                                 before.direct_dispatches - before.mps_linear_dispatches - before.blit_copies));
     free(text);
     if (logits_file) fclose(logits_file);
     free(generated);
     free(logits);
     free(other);
-    free(scratch);
+    h3_llm_sampler_free(sampler);
     free(prompt);
     free(teacher);
     h3_llm_free(llm);
