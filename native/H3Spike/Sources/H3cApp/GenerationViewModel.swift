@@ -137,6 +137,7 @@ final class GenerationViewModel: ObservableObject {
     // 標準 uses it again.
     @Published var denoiseReuse: Int = defaultReuse
     @Published var ditLayers: Int = defaultDitLayers
+    @Published var ditLayerOrder: DitLayerOrder = .hyperflow
     // See ComputeMode: cache, resident and SSD streaming are mutually
     // exclusive; LoRA works with all three.
     @Published var computeMode: ComputeMode = .attentionCache
@@ -303,6 +304,7 @@ final class GenerationViewModel: ObservableObject {
 
     struct SpeedSettings {
         var ditLayers: Int32 = 50
+        var ditLayerOrder: Int32 = 0
         var coreReuse: Int32 = 1
         var tokenReduction = false
     }
@@ -327,6 +329,7 @@ final class GenerationViewModel: ObservableObject {
         guard modelFamily.can(.stepReuse) else { return settings } // all blocks, every step
         // The layer count is its own advanced setting, not part of a preset.
         settings.ditLayers = Int32(ditLayers.clamped(to: ditLayersRange))
+        settings.ditLayerOrder = ditLayerOrder.engineValue
         guard speedMode != .quality, !usesPiH3 else { return settings }
         settings.coreReuse = Int32(max(1, min(4, steps.clamped(to: stepsRange) / 5)))
         settings.tokenReduction = speedMode == .fastest
@@ -497,7 +500,7 @@ final class GenerationViewModel: ObservableObject {
 
     /// 詳細設定's 速さ tab.
     var hasSpeedSettingsChanges: Bool {
-        denoiseReuse != defaultReuse || ditLayers != defaultDitLayers
+        denoiseReuse != defaultReuse || ditLayers != defaultDitLayers || ditLayerOrder != .hyperflow
             || computeMode != defaultComputeMode || speedMode != .quality || fastAttention
             || solAttention
     }
@@ -1115,6 +1118,7 @@ final class GenerationViewModel: ObservableObject {
         steps = defaultSteps
         denoiseReuse = defaultReuse
         ditLayers = defaultDitLayers
+        ditLayerOrder = .hyperflow
         computeMode = defaultComputeMode
         speedMode = .quality
         fastAttention = false
@@ -1254,7 +1258,10 @@ final class GenerationViewModel: ObservableObject {
             } else if speedMode == .quality && denoiseReuse != defaultReuse {
                 parts.append("reuse \(denoiseReuse)")
             }
-            if ditLayers != defaultDitLayers { parts.append(String(localized: "層 \(ditLayers)")) }
+            if ditLayers != defaultDitLayers {
+                parts.append(ditLayerOrder == .hyperflow ? String(localized: "層 \(ditLayers)")
+                                                         : String(localized: "層 \(ditLayers)（\(ditLayerOrder.label)）"))
+            }
             if computeMode != defaultComputeMode { parts.append(computeMode.summaryLabel) }
             if speedMode != .quality && !usesPiH3 { parts.append(speedMode.summaryLabel) }
             if fastAttention && !solAttention { parts.append(AttentionMethod.fast.label) }
@@ -1290,6 +1297,7 @@ final class GenerationViewModel: ObservableObject {
         var denoiseReuse: Int
         var effectiveDenoiseReuse: Int
         var ditLayers: Int
+        var ditLayerOrder: DitLayerOrder
         var computeMode: ComputeMode
         var speedMode: SpeedMode
         var loras: [ResolvedLoRA]
@@ -1433,6 +1441,7 @@ final class GenerationViewModel: ObservableObject {
         params.loras = loras.map { H3LoRAInput(path: $0.path, strength: $0.strength) }
         let speed = speedSettings
         params.ditLayers = speed.ditLayers
+        params.ditLayerOrder = speed.ditLayerOrder
         params.coreReuse = speed.coreReuse
         params.tokenReduction = speed.tokenReduction
         // Decided here, once, for this generation: the value is copied into
@@ -1487,6 +1496,7 @@ final class GenerationViewModel: ObservableObject {
             draft.denoiseReuse = 1
             draft.speedMode = SpeedMode.quality.rawValue
             draft.ditLayers = defaultDitLayers
+            draft.ditLayerOrder = nil
             draft.computeMode = computeMode.rawValue
             draft.loras = []
         }
@@ -1524,6 +1534,7 @@ final class GenerationViewModel: ObservableObject {
             denoiseReuse: stepReuseApplies ? denoiseReuse.clamped(to: reuseRange) : 1,
             effectiveDenoiseReuse: effectiveDenoiseReuse,
             ditLayers: modelFamily.can(.layerSkip) ? ditLayers.clamped(to: ditLayersRange) : defaultDitLayers,
+            ditLayerOrder: modelFamily.can(.layerSkip) ? ditLayerOrder : .hyperflow,
             computeMode: computeMode,
             speedMode: stepReuseApplies ? speedMode : .quality,
             loras: loras,
@@ -1721,6 +1732,7 @@ final class GenerationViewModel: ObservableObject {
             denoiseReuse: request.denoiseReuse,
             effectiveDenoiseReuse: request.effectiveDenoiseReuse,
             ditLayers: request.ditLayers,
+            ditLayerOrder: request.ditLayerOrder,
             computeMode: request.computeMode,
             speedMode: request.speedMode,
             fastAttention: request.params.fastAttention,
@@ -1979,6 +1991,7 @@ final class GenerationViewModel: ObservableObject {
         speedMode = result.speedMode
         denoiseReuse = result.denoiseReuse
         ditLayers = result.ditLayers
+        ditLayerOrder = result.ditLayerOrder
         computeMode = result.computeMode
         fastAttention = result.fastAttention && fastAttentionAvailable
         solAttention = result.solTau != nil && fastAttentionAvailable

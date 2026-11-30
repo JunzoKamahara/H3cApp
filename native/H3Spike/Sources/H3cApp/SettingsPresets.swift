@@ -34,6 +34,9 @@ struct SettingsPreset: Codable, Identifiable, Equatable {
     /// The text encoder (TextEncoderChoice.rawValue) when not H3's own; nil
     /// otherwise, so presets saved before still match.
     var textEncoder: String? = nil
+    /// DitLayerOrder.storedValue: nil for HyperFlow's order, so presets
+    /// saved before the choice still match.
+    var ditLayerOrder: String? = nil
 }
 
 /// Presets are shared by every window: saving in one shows up in the
@@ -145,7 +148,8 @@ extension GenerationViewModel {
             chained: isChained ? true : nil,
             chainClipFrames: chainClipLength == defaultChainClipLength ? nil : chainClipLength.frames,
             solTau: solAttention ? solStrength.tau : nil,
-            textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue)
+            textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue,
+            ditLayerOrder: ditLayerOrder.storedValue)
     }
 
     /// The settings a finished generation actually used.
@@ -160,7 +164,8 @@ extension GenerationViewModel {
             chained: result.chained ? true : nil,
             chainClipFrames: result.chainClipFrames.flatMap { $0 == defaultChainClipLength.frames ? nil : $0 },
             solTau: result.solTau,
-            textEncoder: result.textEncoder)
+            textEncoder: result.textEncoder,
+            ditLayerOrder: result.ditLayerOrder.storedValue)
     }
 
     /// Saves under the given name, replacing a preset of the same name;
@@ -243,6 +248,7 @@ extension GenerationViewModel {
         if let speed = SpeedMode(rawValue: preset.speedMode) { speedMode = speed }
         denoiseReuse = preset.denoiseReuse.clamped(to: reuseRange)
         ditLayers = preset.ditLayers.clamped(to: ditLayersRange)
+        ditLayerOrder = DitLayerOrder(stored: preset.ditLayerOrder)
         if let mode = ComputeMode(rawValue: preset.computeMode),
            mode != .attentionCache || supportsInt8Cache {
             computeMode = mode

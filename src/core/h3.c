@@ -1632,7 +1632,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     } else if (conditioned) {
         dit = h3_dit_load_conditioned(
             dit_path, "h3_shaders.metal", &text, &layout, &sigmas,
-            (unsigned)params->dit_layers, (unsigned)core_reuse,
+            h3_dit_active_blocks_arg(params), (unsigned)core_reuse,
             token_reduction,
             params->ssd_streaming,
             spatial_rope_scale,
@@ -1654,7 +1654,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     } else {
         dit = h3_dit_load_t2va(
             dit_path, "h3_shaders.metal", &text, &layout, &sigmas,
-            (unsigned)params->dit_layers, (unsigned)core_reuse,
+            h3_dit_active_blocks_arg(params), (unsigned)core_reuse,
             token_reduction,
             params->ssd_streaming,
             spatial_rope_scale,

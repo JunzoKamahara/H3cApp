@@ -1609,6 +1609,15 @@ extension GenerationViewModel {
             ditLayers = defaultDitLayers
         }
 
+        if let order = json["dit_layer_order"] {
+            guard let name = order as? String, let order = DitLayerOrder(rawValue: name) else {
+                return .error(400, "\"dit_layer_order\" must be \"hyperflow\" or \"h3tiny\"")
+            }
+            ditLayerOrder = order
+        } else {
+            ditLayerOrder = .hyperflow
+        }
+
         if let fast = json["fast_attention"] {
             guard let fast = fast as? Bool else {
                 return .error(400, "\"fast_attention\" must be true or false")
@@ -1863,6 +1872,9 @@ extension GenerationViewModel {
         if let reuse = number("reuse"), reuse != 1 { return "\"reuse\" must be 1" }
         if let layers = number("dit_layers"), Int(layers) != defaultDitLayers {
             return "\"dit_layers\" must be omitted or \(defaultDitLayers)"
+        }
+        if let order = json["dit_layer_order"] as? String, order != DitLayerOrder.hyperflow.rawValue {
+            return "\"dit_layer_order\" must be omitted or hyperflow"
         }
         if let list = json["loras"] as? [Any], !list.isEmpty { return "LoRAs do not apply to it" }
         if let name = json["lora_name"] as? String, !name.isEmpty { return "LoRAs do not apply to it" }

@@ -16,6 +16,9 @@ extern "C" {
 #define H3_DEFAULT_STEPS 20
 #define H3_DEFAULT_DIT_LAYERS 50
 #define H3_MIN_DIT_LAYERS 35
+/* Which blocks a layer count below 50 leaves out (h3_params.dit_layer_order). */
+#define H3_DIT_LAYER_ORDER_HYPERFLOW 0
+#define H3_DIT_LAYER_ORDER_H3TINY 1
 
 typedef struct h3_ctx h3_ctx;
 typedef struct h3_result h3_result;
@@ -186,9 +189,14 @@ typedef struct {
     /* Evaluate one of every N denoiser steps. 1 is the close-reference path,
      * 2 is the validated fast path, and 3 is the aggressive fast path. */
     int denoise_reuse;
-    /* Number of gate-ranked DiT residual blocks to retain. 50 is exact,
-     * 45 is the validated fast setting, and 40 is more aggressive. */
+    /* Number of DiT residual blocks to retain. 50 is exact. */
     int dit_layers;
+    /* With dit_layers below 50, which blocks go first:
+     * H3_DIT_LAYER_ORDER_HYPERFLOW (0, the default) drops HyperFlow H3
+     * Flash's removed and most shrunk blocks; H3_DIT_LAYER_ORDER_H3TINY (1)
+     * drops the blocks H3-Tiny measured as least influential, keeping the
+     * ones the audio depends on (plans/H3_TINY_PLAN.ja.md). */
+    int dit_layer_order;
     /* Recompute the transformer core every N denoiser steps while refreshing
      * the timestep head each step. 1 is exact, 4 fast, and 6 aggressive. */
     int core_reuse;

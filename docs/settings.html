@@ -104,7 +104,7 @@
             <tr><th scope="row"><a href="#speed">速度</a></th><td>速さ</td><td>標準（高品質）</td><td>標準（高品質）／高速／最速</td><td>速くなるが仕上がりが変わる</td></tr>
             <tr><th scope="row"><a href="#attention">注意の計算（試験的）</a></th><td>速さ</td><td>標準</td><td>標準／高速（int8）／Sol-Attn（疎）（対応環境のみ表示）</td><td>速くなるが、同じシードでも仕上がりが変わる</td></tr>
             <tr><th scope="row"><a href="#reuse">ノイズ除去の再利用</a></th><td>速さ</td><td class="num">2</td><td class="num">1〜3</td><td>大きいほど速く、品質は下がることがある</td></tr>
-            <tr><th scope="row"><a href="#layers">使用する層数</a></th><td>速さ</td><td class="num">50（全層）</td><td class="num">35〜50</td><td>減らすと速いが、音声が壊れることがある</td></tr>
+            <tr><th scope="row"><a href="#layers">使用する層数</a></th><td>速さ</td><td class="num">50（全層）</td><td class="num">35〜50</td><td>減らすと速いが、音声が壊れることがある。省く順も選べる</td></tr>
             <tr><th scope="row"><a href="#lora">追加モデル（LoRA）</a></th><td>追加モデル</td><td>なし</td><td>最大8個</td><td>見た目や必要なステップ数が変わる</td></tr>
           </tbody>
         </table>
@@ -261,8 +261,14 @@
     <section class="section section-narrow" id="layers" aria-labelledby="layers-title">
       <h2 id="layers-title">使用する層数（DiTブロック）</h2>
       <p>モデルの50層（DiTブロック）のうち、何層を使うかです。既定は50（全層）で、35〜50から選べます。50未満にすると、影響の小さい層から省いて速くします。速度の設定とは別に効きます。</p>
+      <p>v0.13.1から、その下の「<span class="ui">省く順</span>」で、どのブロックから省くかを選べます。</p>
+      <ul>
+        <li><strong>HyperFlow方式（標準）</strong>：これまでの順です。H3を蒸留したHyperFlow H3 Flashが削ったブロックと、特に小さくしたブロックから省きます。</li>
+        <li><strong>H3-Tiny方式</strong>：H3を17Bに小さくしたH3-Tinyが、各ブロックの影響を測った結果を使います。影響の小さいブロックから省き、音声が特に頼るブロックは残します。</li>
+      </ul>
+      <p>試した場面（猫、環境音、会話、バイオリン、参照画像。pi-H3と通常のH3）では、HyperFlow方式の42・43層は背景の音を壊しましたが、H3-Tiny方式は43層まで音声と参照画像を保ちました。DiTの計算は約15%短くなります。42層では、参照画像を2枚使うと、2枚目の画像がそのまま映ることがありました。</p>
       <div class="warn">
-        <p><strong>層を減らすと音声が壊れることがあります。</strong>45層で音声が強い雑音に変わることを確認しています。映像も変わります。慣れるまでは50のままにしてください。</p>
+        <p><strong>層を減らすと音声が壊れることがあります。</strong>HyperFlow方式では、45層で音声が強い雑音に変わることを確認しています。H3-Tiny方式でも、40層では音声が壊れました。映像も変わります。慣れるまでは50のままにしてください。</p>
       </div>
     </section>
 

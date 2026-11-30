@@ -103,7 +103,7 @@
             <tr><th scope="row"><a href="#speed">Speed</a></th><td>Performance</td><td>Standard (best quality)</td><td>Standard (best quality) / Fast / Fastest</td><td>Faster, but the result changes</td></tr>
             <tr><th scope="row"><a href="#attention">Attention (experimental)</a></th><td>Performance</td><td>Standard</td><td>Standard / Fast (int8) / Sol-Attn (sparse) (shown only where supported)</td><td>Faster, but the result changes even with the same seed</td></tr>
             <tr><th scope="row"><a href="#reuse">Denoiser reuse</a></th><td>Performance</td><td class="num">2</td><td class="num">1–3</td><td>Higher is faster; quality may drop</td></tr>
-            <tr><th scope="row"><a href="#layers">Layer count</a></th><td>Performance</td><td class="num">50 (all)</td><td class="num">35–50</td><td>Fewer is faster, but can break the audio</td></tr>
+            <tr><th scope="row"><a href="#layers">Layer count</a></th><td>Performance</td><td class="num">50 (all)</td><td class="num">35–50</td><td>Fewer is faster, but can break the audio; the order to leave out can be chosen</td></tr>
             <tr><th scope="row"><a href="#lora">Add-on models (LoRA)</a></th><td>Add-on Models</td><td>None</td><td>Up to 8</td><td>Changes the look or the steps needed</td></tr>
           </tbody>
         </table>
@@ -260,8 +260,14 @@
     <section class="section section-narrow" id="layers" aria-labelledby="layers-title">
       <h2 id="layers-title">Layer count (DiT blocks)</h2>
       <p>How many of the model's 50 layers (DiT blocks) to use. The default is 50 (all layers); you can pick 35–50. Below 50, the least influential layers are skipped to go faster. This works independently of the speed setting.</p>
+      <p>From v0.13.1, “<span class="ui">Order to leave out</span>” below it chooses which blocks go first.</p>
+      <ul>
+        <li><strong>HyperFlow's order (default)</strong>: the order used so far. It leaves out first the blocks that HyperFlow H3 Flash, a distilled H3, removed or shrank the most.</li>
+        <li><strong>H3-Tiny's order</strong>: uses H3-Tiny's measurements of each block's influence (H3-Tiny is H3 pruned to 17B). It leaves out the least influential blocks first and keeps the blocks the audio depends on most.</li>
+      </ul>
+      <p>In the scenes tried (a cat, ambient sound, talking, a violin, reference pictures; pi-H3 and the regular H3), HyperFlow's order at 42–43 layers broke the background sound, while H3-Tiny's kept the audio and the reference pictures down to 43 layers. The DiT part takes about 15% less time. At 42 layers, with two reference pictures, the second picture sometimes appeared as it is.</p>
       <div class="warn">
-        <p><strong>Fewer layers can break the audio.</strong> At 45 layers the audio was confirmed to turn into heavy noise, and the video changes too. Leave it at 50 until you're comfortable.</p>
+        <p><strong>Fewer layers can break the audio.</strong> With HyperFlow's order, at 45 layers the audio was confirmed to turn into heavy noise; with H3-Tiny's order, the audio broke at 40 layers. The video changes too. Leave it at 50 until you're comfortable.</p>
       </div>
     </section>
 

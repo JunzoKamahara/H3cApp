@@ -202,6 +202,13 @@
 "このGPUではint8キャッシュを使えません。詳細設定の「計算方式」でSSDストリーミングを選んでください" = "This GPU can't use the int8 cache. Choose SSD streaming under “Compute mode” in the advanced settings";
 "int8キャッシュが見つかりません。詳細設定の「計算方式」から作成するか、SSDストリーミングに切り替えてください" = "The int8 cache wasn't found. Build it under “Compute mode” in the advanced settings, or switch to SSD streaming";
 "層 %lld" = "Layers %lld";
+"省く順" = "Order to leave out";
+"HyperFlow方式は、HyperFlow H3 Flashが削った・小さくしたブロックから省きます。H3-Tiny方式は、H3-Tinyが測った影響の小さいブロックから省き、音声が頼るブロックを残します。" = "HyperFlow's order leaves out first the blocks HyperFlow H3 Flash removed or shrank. H3-Tiny's order leaves out first the blocks H3-Tiny measured as least influential, and keeps the blocks the audio depends on.";
+"試した範囲では、43層まで音声と参照画像が保たれました。42層では、参照画像を2枚使うと2枚目の画像がそのまま映ることがありました。41層以下では音声が壊れることがあります。映像も変わります。" = "In our tests, the audio and the reference pictures held down to 43 layers. At 42 layers, with two reference pictures, the second picture sometimes appeared as it is. At 41 layers or fewer the audio can break. The video changes too.";
+"HyperFlow方式" = "HyperFlow's order";
+"H3-Tiny方式" = "H3-Tiny's order";
+"（%@）" = " (%@)";
+"層 %lld（%@）" = "Layers %lld (%@)";
 "シード固定" = "Fixed seed";
 "追加モデル: %@" = "Add-on models: %@";
 "追加モデル（LoRA）はHyperFlowでは使いません" = "No add-on models (LoRA) with HyperFlow";
