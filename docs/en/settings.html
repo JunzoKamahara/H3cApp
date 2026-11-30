@@ -262,7 +262,7 @@
       <p>How many of the model's 50 layers (DiT blocks) to use. The default is 50 (all layers); you can pick 35–50. Below 50, the least influential layers are skipped to go faster. This works independently of the speed setting.</p>
       <p>From v0.13.1, “<span class="ui">Order to leave out</span>” below it chooses which blocks go first.</p>
       <ul>
-        <li><strong>HyperFlow's order (default)</strong>: the order used so far. It leaves out first the blocks that HyperFlow H3 Flash, a distilled H3, removed or shrank the most.</li>
+        <li><strong>HyperFlow's order (standard)</strong>: the order used so far. It leaves out first the blocks that HyperFlow H3 Flash, a distilled H3, removed or shrank the most.</li>
         <li><strong>H3-Tiny's order</strong>: uses H3-Tiny's measurements of each block's influence (H3-Tiny is H3 pruned to 17B). It leaves out the least influential blocks first and keeps the blocks the audio depends on most.</li>
       </ul>
       <p>In the scenes tried (a cat, ambient sound, talking, a violin, reference pictures; pi-H3 and the regular H3), HyperFlow's order at 42–43 layers broke the background sound, while H3-Tiny's kept the audio and the reference pictures down to 43 layers. The DiT part takes about 15% less time. At 42 layers, with two reference pictures, the second picture sometimes appeared as it is.</p>
