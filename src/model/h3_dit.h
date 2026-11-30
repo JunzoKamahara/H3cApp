@@ -11,6 +11,17 @@
 
 typedef struct h3_dit h3_dit;
 
+/* Or'd into a loader's active_blocks: with fewer than 50 blocks, leave
+ * out blocks in H3-Tiny's order instead of HyperFlow's
+ * (H3_DIT_LAYER_ORDER_H3TINY). Kept in the block count so the loaders'
+ * argument lists stay as they are. */
+#define H3_DIT_ACTIVE_BLOCKS_H3TINY_ORDER 0x100u
+static inline unsigned h3_dit_active_blocks_arg(const h3_params *params) {
+    return (unsigned)params->dit_layers |
+           (params->dit_layer_order == H3_DIT_LAYER_ORDER_H3TINY
+                ? H3_DIT_ACTIVE_BLOCKS_H3TINY_ORDER : 0u);
+}
+
 typedef void (*h3_dit_progress)(const char *phase, int completed, int total,
                                 void *opaque);
 

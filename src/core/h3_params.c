@@ -62,6 +62,11 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
         h3_set_error(ctx, "DiT layers must be in [35, 50]");
         return 0;
     }
+    if (params->dit_layer_order != H3_DIT_LAYER_ORDER_HYPERFLOW &&
+        params->dit_layer_order != H3_DIT_LAYER_ORDER_H3TINY) {
+        h3_set_error(ctx, "DiT layer order must be 0 (HyperFlow) or 1 (H3-Tiny)");
+        return 0;
+    }
     if (params->core_reuse < 1 || params->core_reuse > 6) {
         h3_set_error(ctx, "core reuse must be in [1, 6]");
         return 0;

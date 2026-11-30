@@ -113,6 +113,9 @@ struct ProjectDraft: Codable, Equatable {
     /// The text encoder (TextEncoderChoice.rawValue) when not H3's own.
     /// Absent otherwise and in drafts from before the light encoders.
     var textEncoder: String? = nil
+    /// DitLayerOrder.storedValue: nil for HyperFlow's order (and in drafts
+    /// from before the choice).
+    var ditLayerOrder: String? = nil
 
     /// The draft with every path in customClips passed through `map`.
     func mappingClipPaths(_ map: (String) -> String) -> ProjectDraft {
@@ -759,7 +762,8 @@ extension GenerationViewModel {
             chainCustom: chainCustom ? true : nil,
             customClips: customClips.isEmpty ? nil : customClips,
             solTau: solAttention ? solStrength.tau : nil,
-            textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue)
+            textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue,
+            ditLayerOrder: ditLayerOrder.storedValue)
     }
 
     /// Puts a draft into the form. Relative paths resolve against
@@ -799,6 +803,7 @@ extension GenerationViewModel {
         if let speed = SpeedMode(rawValue: draft.speedMode) { speedMode = speed }
         denoiseReuse = draft.denoiseReuse.clamped(to: reuseRange)
         ditLayers = draft.ditLayers.clamped(to: ditLayersRange)
+        ditLayerOrder = DitLayerOrder(stored: draft.ditLayerOrder)
         if let mode = ComputeMode(rawValue: draft.computeMode), mode != .attentionCache || supportsInt8Cache {
             computeMode = mode
         }
@@ -1541,6 +1546,7 @@ extension ResolvedResult {
             denoiseReuse: draft.denoiseReuse,
             effectiveDenoiseReuse: record.effectiveDenoiseReuse,
             ditLayers: draft.ditLayers,
+            ditLayerOrder: DitLayerOrder(stored: draft.ditLayerOrder),
             computeMode: ComputeMode(rawValue: draft.computeMode) ?? .attentionCache,
             speedMode: SpeedMode(rawValue: draft.speedMode) ?? .quality,
             fastAttention: draft.fastAttention,

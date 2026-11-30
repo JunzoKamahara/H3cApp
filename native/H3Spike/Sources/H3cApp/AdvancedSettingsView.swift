@@ -395,10 +395,30 @@ struct AdvancedSettingsView: View {
             Text("50未満にすると、影響の小さいブロックから省いて高速化します。速度設定とは別に効きます。")
                 .font(.caption)
                 .foregroundStyle(palette.textSecondary)
+            Text("省く順").font(.caption).foregroundStyle(palette.textSecondary)
+                .padding(.top, 4)
+            Picker("省く順", selection: $viewModel.ditLayerOrder) {
+                ForEach(DitLayerOrder.allCases) { order in
+                    Text(order == .hyperflow ? String(localized: "\(order.label)（標準）") : order.label).tag(order)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 280)
+            Text("HyperFlow方式は、HyperFlow H3 Flashが削った・小さくしたブロックから省きます。H3-Tiny方式は、H3-Tinyが測った影響の小さいブロックから省き、音声が頼るブロックを残します。")
+                .font(.caption)
+                .foregroundStyle(palette.textSecondary)
             if viewModel.ditLayers < defaultDitLayers {
-                Text("層を減らすと音声が壊れることがあります（試した範囲では47層までは保たれ、45層で雑音に変わりました）。映像も変わります。")
-                    .font(.caption)
-                    .foregroundStyle(palette.errorColor)
+                switch viewModel.ditLayerOrder {
+                case .hyperflow:
+                    Text("層を減らすと音声が壊れることがあります（試した範囲では47層までは保たれ、45層で雑音に変わりました）。映像も変わります。")
+                        .font(.caption)
+                        .foregroundStyle(palette.errorColor)
+                case .h3tiny:
+                    Text("試した範囲では、43層まで音声と参照画像が保たれました。42層では、参照画像を2枚使うと2枚目の画像がそのまま映ることがありました。41層以下では音声が壊れることがあります。映像も変わります。")
+                        .font(.caption)
+                        .foregroundStyle(palette.errorColor)
+                }
             }
         }
     }

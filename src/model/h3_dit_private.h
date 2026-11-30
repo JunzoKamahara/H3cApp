@@ -270,6 +270,7 @@ struct h3_dit {
     unsigned core_forward_count;
     int core_residual_ready;
     unsigned active_block_count;
+    int h3tiny_order; /* H3_DIT_ACTIVE_BLOCKS_H3TINY_ORDER was given */
     uint8_t block_active[H3_DIT_BLOCKS];
     h3_layout layout;
     h3_sigma_schedule sigmas;

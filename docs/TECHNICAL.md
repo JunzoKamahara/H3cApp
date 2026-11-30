@@ -479,6 +479,21 @@ already made it noisy; at 45 both broke it, gate rank far worse
 (`H3_DIT_LAYER_POLICY=gate` restores the old order; plans/PI_H3_PLAN.ja.md
 8.14).
 
+The order to leave them out in can also be H3-Tiny's (the advanced
+settings' order to leave out, the API's `dit_layer_order`: `h3tiny`).
+H3-Tiny, a 17B pruning of H3, measured how much each block changes the
+video and audio tokens; this order leaves out its least influential blocks
+first and keeps the twelve the audio depends on most: 10, 7, 9, 11, 8, 13,
+15, then 6 at 42 layers (the eight H3-Tiny 17B removes), then 16, 14, 12,
+21, 19, 20, 24. In the scenes tried (a cat, ambient sound, two people
+talking, a violin, reference pictures; pi-H3 4 and 2 steps and the
+regular model), HyperFlow's order at 42-43 layers broke the background
+sound, while H3-Tiny's kept the audio down to 42 layers. At 42 both orders
+showed the second of two reference pictures as it is in pi-H3 2-step and
+the regular model; 43 layers (6 still in) kept them. 40 layers broke the
+audio with either order. The denoising was about 15% shorter at 42-43
+layers (plans/H3_TINY_PLAN.ja.md 2-3).
+
 ### Fast mode (experimental)
 
 Fast (int8) under Attention (experimental) in the advanced settings (the

@@ -494,24 +494,42 @@ static const unsigned hyperflow_drop_order[] = {
     6, 21, 22, 8, 12, 23, 9, 11, 4, 7, 18, 17, 13, 10, 14, 15, 16, 20, 2,
 };
 
+/* H3-Tiny's order (H3_DIT_LAYER_ORDER_H3TINY): the blocks its 1 - cos
+ * (input, output) influence, video plus audio (the BI table of its
+ * docs/index.html), ranks lowest, leaving out the twelve it protects for
+ * the audio and block 1. The first eight are the blocks H3-Tiny 17B
+ * removes (6-11, 13, 15); 6 comes last of them, because 43 layers without
+ * it kept two reference pictures that 42 layers with it lost in pi-H3
+ * 2-step and plain H3 (plans/H3_TINY_PLAN.ja.md 3.7-3.8). Past 42 layers
+ * the audio broke at 40 (12 and 14 too), so the rest is the ranking only.
+ * 15 blocks: down to H3_MIN_DIT_LAYERS. */
+static const unsigned h3tiny_drop_order[] = {
+    10, 7, 9, 11, 8, 13, 15, 6, 16, 14, 12, 21, 19, 20, 24,
+};
+
 /* With fewer layers (dit_layers < 50), which blocks to leave out: by
- * default HyperFlow's order, then gate rank past its 19 blocks;
- * H3_DIT_LAYER_POLICY=gate ranks them all by gate, =uniform spreads them
- * evenly (configure_active_blocks). */
+ * default HyperFlow's order, then gate rank past its 19 blocks; H3-Tiny's
+ * order when the load asked for it (h3tiny_order). H3_DIT_LAYER_POLICY
+ * overrides both: =gate ranks them all by gate, =uniform spreads them
+ * evenly (configure_active_blocks), =h3tiny and =hyperflow pick that
+ * order. */
 static void configure_gate_ranked_blocks(h3_dit *dit) {
     if (configure_named_blocks(dit)) return;
     const char *policy = h3_option("H3_DIT_LAYER_POLICY");
     if ((policy && !strcmp(policy, "uniform")) || dit->hyperflow ||
         dit->active_block_count == H3_DIT_BLOCKS) return;
     int by_gate = policy && !strcmp(policy, "gate");
+    int h3tiny = policy ? !strcmp(policy, "h3tiny") : dit->h3tiny_order;
+    const unsigned *order = h3tiny ? h3tiny_drop_order : hyperflow_drop_order;
     unsigned skipped = H3_DIT_BLOCKS - dit->active_block_count;
-    unsigned listed = by_gate ? 0 : sizeof(hyperflow_drop_order) /
-                                    sizeof(hyperflow_drop_order[0]);
+    unsigned listed = by_gate ? 0
+        : h3tiny ? sizeof(h3tiny_drop_order) / sizeof(h3tiny_drop_order[0])
+        : sizeof(hyperflow_drop_order) / sizeof(hyperflow_drop_order[0]);
     if (listed > skipped) listed = skipped;
     uint8_t active[H3_DIT_BLOCKS];
     memset(active, 1, sizeof(active));
     for (unsigned index = 0; index < listed; index++)
-        active[hyperflow_drop_order[index]] = 0;
+        active[order[index]] = 0;
     typedef struct { unsigned block; double score; } block_score;
     /* The first two and final blocks establish/close the residual stream.
      * Block 1 has a small gate but proved structurally essential in decoded
@@ -537,9 +555,9 @@ static void configure_gate_ranked_blocks(h3_dit *dit) {
     memcpy(dit->block_active, active, sizeof(active));
     if (h3_option("H3_PROFILE")) {
         fprintf(stderr, "h3: DiT skips");
-        if (listed) fprintf(stderr, " (HyperFlow's order)");
+        if (listed) fprintf(stderr, h3tiny ? " (H3-Tiny's order)" : " (HyperFlow's order)");
         for (unsigned index = 0; index < listed; index++)
-            fprintf(stderr, " %u", hyperflow_drop_order[index]);
+            fprintf(stderr, " %u", order[index]);
         if (skipped > listed) fprintf(stderr, " (gate rank)");
         for (unsigned index = 0; index < skipped - listed; index++)
             fprintf(stderr, " %u(%.4g)", scores[index].block,
@@ -1279,6 +1297,8 @@ static h3_dit *load_dit(const char *weight_directory,
                         h3_dit_progress progress, void *progress_opaque,
                         char *error, size_t error_size) {
     if (error && error_size) error[0] = '\0';
+    int h3tiny_order = (active_blocks & H3_DIT_ACTIVE_BLOCKS_H3TINY_ORDER) != 0;
+    active_blocks &= ~H3_DIT_ACTIVE_BLOCKS_H3TINY_ORDER;
     if (!weight_directory || !shader_source_path || !layout || !sigmas ||
         (ssd_streaming != 0 && ssd_streaming != 1) ||
         !isfinite(spatial_rope_scale) || spatial_rope_scale <= 0.0f ||
@@ -1303,6 +1323,7 @@ static h3_dit *load_dit(const char *weight_directory,
     dit->ssd_streaming = ssd_streaming;
     dit->spatial_rope_scale = spatial_rope_scale;
     configure_active_blocks(dit, active_blocks);
+    dit->h3tiny_order = h3tiny_order;
     if (!h3_dit_copy_layout(dit, layout, error, error_size) ||
         !h3_dit_validate_layout(dit, text, error, error_size) ||
         !h3_dit_configure_token_reduction(dit, token_reduction,

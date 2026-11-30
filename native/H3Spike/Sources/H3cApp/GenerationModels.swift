@@ -319,10 +319,47 @@ enum ImageInputMode: String, CaseIterable, Identifiable {
 // LoRA stacks apply in all three (h3_lora.c patches whichever weights the
 // mode loads or streams).
 // Approximations the engine already implements and validated (h3.h):
-// DiT block skipping in HyperFlow's order (dit_layers), transformer-core reuse across
+// DiT block skipping in HyperFlow's or H3-Tiny's order (dit_layers, dit_layer_order), transformer-core reuse across
 // steps (core_reuse) and horizontal token pairing in the middle blocks
 // (token_reduction). See GenerationViewModel.speedSettings for the values
 // and the measurements behind them.
+/// Which DiT blocks a layer count below 50 leaves out first (h3.h
+/// dit_layer_order). HyperFlow's order is the long-standing default;
+/// H3-Tiny's keeps the blocks the audio depends on. With the cat, ambient,
+/// talking, music and reference scenes (plans/H3_TINY_PLAN.ja.md 2-3),
+/// HyperFlow's order broke the background sound at 42-43 layers, while
+/// H3-Tiny's kept it down to 42; 42 lost two reference pictures in pi-H3
+/// 2-step and plain H3, 43 kept them; 40 broke the audio either way.
+enum DitLayerOrder: String, CaseIterable, Identifiable, Codable {
+    case hyperflow
+    case h3tiny
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .hyperflow: return String(localized: "HyperFlow方式")
+        case .h3tiny: return String(localized: "H3-Tiny方式")
+        }
+    }
+
+    /// h3.h H3_DIT_LAYER_ORDER_*.
+    var engineValue: Int32 {
+        switch self {
+        case .hyperflow: return 0
+        case .h3tiny: return 1
+        }
+    }
+
+    /// Stored in drafts and presets: nil for the default, so ones saved
+    /// before this setting still match.
+    var storedValue: String? { self == .hyperflow ? nil : rawValue }
+
+    init(stored: String?) {
+        self = stored.flatMap(DitLayerOrder.init(rawValue:)) ?? .hyperflow
+    }
+}
+
 enum SpeedMode: String, CaseIterable, Identifiable, Codable {
     case quality, fast, fastest
     var id: String { rawValue }
@@ -431,6 +468,7 @@ struct ResolvedResult {
     let denoiseReuse: Int           // the form's setting
     let effectiveDenoiseReuse: Int  // what ran (1 under a speed preset)
     let ditLayers: Int
+    var ditLayerOrder: DitLayerOrder = .hyperflow
     let computeMode: ComputeMode
     let speedMode: SpeedMode
     // Requested (the checkbox), and what the engine reports actually ran.
@@ -508,6 +546,10 @@ struct ResolvedResult {
         if effectiveDenoiseReuse != denoiseReuse {
             reuseLine += String(localized: "（設定値 \(denoiseReuse)、速度プリセットのため1で計算）")
         }
+        var layersLine = String(localized: "使用する層数: \(ditLayers) / 50")
+        if ditLayers < 50 && ditLayerOrder != .hyperflow {
+            layersLine += String(localized: "（\(ditLayerOrder.label)）")
+        }
         let seedLine = seedWasRandom
             ? String(localized: "シード: \(seedDecimalString)（毎回変える設定で決定）")
             : String(localized: "シード: \(seedDecimalString)（固定）")
@@ -521,7 +563,7 @@ struct ResolvedResult {
             String(localized: "長さ: 指定\(requestedSeconds)秒 / 実測\(actual)"),
             String(localized: "生成ステップ数: \(steps)"),
             reuseLine,
-            String(localized: "使用する層数: \(ditLayers) / 50"),
+            layersLine,
             String(localized: "計算方式: \(computeMode.label)"),
             String(localized: "速度: \(speedMode.label)"),
             String(localized: "注意の計算: \(attentionSummary)"),
@@ -531,7 +573,7 @@ struct ResolvedResult {
         if modelFamily == "hyperflow" { // H3ModelFamily.hyperflow
             // Its own schedule on all of its blocks: no reuse, layer count
             // or speed preset to report.
-            let hidden: Set<String> = [reuseLine, String(localized: "使用する層数: \(ditLayers) / 50"),
+            let hidden: Set<String> = [reuseLine, layersLine,
                                        String(localized: "速度: \(speedMode.label)")]
             lines.removeAll { hidden.contains($0) }
             lines.insert(String(localized: "モデル: HyperFlow H3 Flash（4・6・8ステップ用）"), at: min(4, lines.count))

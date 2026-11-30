@@ -234,6 +234,8 @@ public struct H3GenerationParams: Sendable {
     public var steps: Int32 = 20
     public var seed: UInt64 = 42
     public var ditLayers: Int32 = 50
+    /// H3_DIT_LAYER_ORDER_HYPERFLOW (0) or H3_DIT_LAYER_ORDER_H3TINY (1).
+    public var ditLayerOrder: Int32 = 0
     public var denoiseReuse: Int32 = 1
     public var coreReuse: Int32 = 1
     public var tokenReduction = false
@@ -741,6 +743,7 @@ public final class H3Engine: @unchecked Sendable {
                 cParams.steps = params.steps
                 cParams.seed = params.seed
                 cParams.dit_layers = params.ditLayers
+                cParams.dit_layer_order = params.ditLayerOrder
                 cParams.denoise_reuse = params.denoiseReuse
                 cParams.core_reuse = params.coreReuse
                 cParams.token_reduction = params.tokenReduction ? 1 : 0
@@ -758,9 +761,9 @@ public final class H3Engine: @unchecked Sendable {
                 cParams.continue_frames = params.continueFrames
                 // The values actually handed to the engine (not the form's
                 // labels), for checking presets and defaults end to end.
-                NSLog("h3: generation params - %dx%d, %d frames, %d steps, dit_layers %d, denoise_reuse %d, core_reuse %d, token_reduction %d, fast_attention %d, sparse_attention %d (tau %.2f), ssd_streaming %d, sampler %d, audio_shift %.3g, forced_audio %d (offset %.3f s), continue %d (%d frames), latent preview every %d, seed %llu",
+                NSLog("h3: generation params - %dx%d, %d frames, %d steps, dit_layers %d (order %d), denoise_reuse %d, core_reuse %d, token_reduction %d, fast_attention %d, sparse_attention %d (tau %.2f), ssd_streaming %d, sampler %d, audio_shift %.3g, forced_audio %d (offset %.3f s), continue %d (%d frames), latent preview every %d, seed %llu",
                       cParams.width, cParams.height, cParams.frames, cParams.steps,
-                      cParams.dit_layers, cParams.denoise_reuse, cParams.core_reuse,
+                      cParams.dit_layers, cParams.dit_layer_order, cParams.denoise_reuse, cParams.core_reuse,
                       cParams.token_reduction, cParams.fast_attention,
                       cParams.sparse_attention, Double(cParams.sparse_attention_tau), cParams.ssd_streaming,
                       cParams.sampler, Double(cParams.audio_sigma_shift),

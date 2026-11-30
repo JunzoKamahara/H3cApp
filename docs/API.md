@@ -117,6 +117,7 @@ language should read the file and set the header in its own code.
 | `compute_mode` | the app's own default for this GPU | `attentionCache`, `resident`, or `ssdStreaming`. |
 | `speed_mode` | `"quality"` | `quality`, `fast`, or `fastest` (see [Speed modes](TECHNICAL.md#speed-modes)). |
 | `dit_layers` | `50` | 35–50. Fewer blocks can break the audio. |
+| `dit_layer_order` | `"hyperflow"` | Which blocks a layer count below 50 leaves out first: `hyperflow` or `h3tiny` (see [Speed modes](TECHNICAL.md#speed-modes)). Only `hyperflow` with a HyperFlow H3 Flash model. |
 | `fast_attention` | `false` | `true` for [fast mode](TECHNICAL.md#fast-mode-experimental) (Fast (int8) under Attention in the advanced settings); `400` where it isn't available. |
 | `sol_attention` | `false` | `true` for [Sol-Attn](TECHNICAL.md#sol-attn-experimental) (Sol-Attn (sparse) under Attention); not together with `fast_attention` (`400`); `400` where it isn't available. |
 | `sol_tau` | `0.5` | Sol-Attn's sparsity: `0.5` (Faster) or `1.0` (Fastest). |

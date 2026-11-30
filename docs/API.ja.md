@@ -117,6 +117,7 @@ Network.frameworkやサードパーティ製サーバーは使っていません
 | `compute_mode` | このGPUでのアプリの既定値 | `attentionCache`、`resident`、`ssdStreaming`のいずれか。 |
 | `speed_mode` | `"quality"` | `quality`、`fast`、`fastest`のいずれか（[速度モード](TECHNICAL.ja.md#速度モード)参照）。 |
 | `dit_layers` | `50` | 35〜50。減らすと音声が壊れることがある。 |
+| `dit_layer_order` | `"hyperflow"` | 層数が50未満のとき、どのブロックから省くか。`hyperflow`か`h3tiny`（[速度モード](TECHNICAL.ja.md#速度モード)参照）。HyperFlow H3 Flash のモデルでは`hyperflow`のみ。 |
 | `fast_attention` | `false` | `true`で[高速モード](TECHNICAL.ja.md#高速モード試験的)（詳細設定の「注意の計算」の「高速（int8）」）。使えない環境では`400`。 |
 | `sol_attention` | `false` | `true`で[Sol-Attn](TECHNICAL.ja.md#sol-attn試験的)（「注意の計算」の「Sol-Attn（疎）」）。`fast_attention`と同時には指定できない（`400`）。使えない環境では`400`。 |
 | `sol_tau` | `0.5` | Sol-Attnの間引きの強さ。`0.5`（やや速い）か`1.0`（速い）。 |

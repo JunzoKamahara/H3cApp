@@ -456,11 +456,13 @@ char *h3_prepared_key(const char *conditioning,
     h3_key key = {0};
     if (!h3_key_append(
             &key,
-            "%s|shape=%dx%dx%d|steps=%d|layers=%d|reuse-core=%d|reduce=%d"
+            "%s|shape=%dx%dx%d|steps=%d|layers=%d|order=%d|reuse-core=%d|reduce=%d"
             "|row-fc2=%d|reference-rope=%d|ssd-streaming=%d"
             "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%.6g|clean-audio=%d",
             conditioning, render_width, render_height, params->frames,
-            params->steps, params->dit_layers, params->core_reuse,
+            params->steps, params->dit_layers,
+            params->dit_layers < H3_DEFAULT_DIT_LAYERS ? params->dit_layer_order : 0,
+            params->core_reuse,
             params->token_reduction, params->use_int8_row_fc2,
             params->use_reference_rope,
             params->ssd_streaming,
