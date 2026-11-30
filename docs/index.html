@@ -69,9 +69,9 @@
     <section class="section updates" id="updates" aria-labelledby="updates-title">
       <h2 id="updates-title">更新履歴</h2>
       <ul class="update-list">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.1"><strong>v0.13.1</strong><span class="update-date">（<time datetime="2026-11-30">2026年11月30日</time>）</span>使用する層数を減らすときに省くブロックの順を、H3-Tiny方式から選べるように（音声が頼るブロックを残す。試した場面では43層まで音声と参照画像を保ち、デノイズが約15%短く）</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.0"><strong>v0.13.0</strong><span class="update-date">（<time datetime="2026-11-29">2026年11月29日</time>）</span>試験的な軽量のテキストエンコーダを追加（Qwen3-VL-4B・2Bと行列、Qwen3.5-9Bと投影・LoRA。Qwen3-VL-32Bを置かずに、文章・画像からの動画とMiniMax H3 Imageに使える）、モデルのダウンロードのウィザードでも選べるように、pi-H3の音の低いうなりを抑えるように</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.12.3"><strong>v0.12.3</strong><span class="update-date">（<time datetime="2026-11-26">2026年11月26日</time>）</span>注意の計算に試験的なSol-Attn（疎）を追加（M5で、20ステップのデノイズが512×512で16〜20%、960×544で24〜37%短く）、カスタムサイズをプロンプト欄の「大きさ」の「カスタム…」で指定するように、詳細設定を「基本」「速さ」「追加モデル」の3つのタブに、使用する層数を減らすときはHyperFlow H3 Flashの順でブロックを省くように</a></li>
-        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.12.2"><strong>v0.12.2</strong><span class="update-date">（<time datetime="2026-11-22">2026年11月22日</time>）</span>HyperFlow H3 Flashを選んでいる間、チェックが残った追加モデル（LoRA）を、使うかのようにプロンプトの下に表示しないように。使わないことを、プロンプトの下とモデル管理に表示</a></li>
       </ul>
       <p class="small"><a href="updates.html">これまでの更新履歴（すべての版）</a></p>
     </section>
@@ -292,13 +292,13 @@
 
     <section class="section" id="download" aria-labelledby="dl-title">
       <h2 id="dl-title">ダウンロード</h2>
-      <p>最新版はGitHubのリリースページで配布しています。2026年11月29日時点の最新版はv0.13.0（2026年11月29日公開）です。</p>
+      <p>最新版はGitHubのリリースページで配布しています。2026年11月30日時点の最新版はv0.13.1（2026年11月30日公開）です。</p>
       <div class="cta-row">
         <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版をダウンロード</a>
         <a class="button button-secondary" href="getting-started.html#install">インストール手順</a>
       </div>
       <div class="note">
-        <p>リリースページの<strong>Assets</strong>にある <code>H3cApp-0.13.0.dmg</code> のような <strong>.dmg</strong> ファイルを選んでください。「Source code (zip)」「Source code (tar.gz)」は開発者向けのソースコードで、通常のインストールには使いません。</p>
+        <p>リリースページの<strong>Assets</strong>にある <code>H3cApp-0.13.1.dmg</code> のような <strong>.dmg</strong> ファイルを選んでください。「Source code (zip)」「Source code (tar.gz)」は開発者向けのソースコードで、通常のインストールには使いません。</p>
       </div>
       <p class="small">各版の変更点はリリースページの説明をご覧ください。</p>
     </section>
