@@ -46,7 +46,7 @@ BIN := $(BUILD)/bin
 # Sources: the engine in src/ (core, io, model, gpu, upscale), the public
 # headers in include/. Includes stay "h3_x.h" everywhere; the directories
 # are on the include path.
-SRC_DIRS := src/core src/io src/model src/gpu src/upscale
+SRC_DIRS := src/core src/io src/model src/gpu src/upscale src/llm
 INCLUDES := -Iinclude $(addprefix -I,$(SRC_DIRS))
 vpath %.c $(SRC_DIRS) tests tools tools/ccv_eval
 vpath %.m $(SRC_DIRS) tools
@@ -224,6 +224,12 @@ $(BIN)/h3_lora_extract_tests: $(OBJ)/test_lora_extract.o $(LIB_OBJ)
 
 # PNG in, PNG out through the SeedVR2 session (tools/seedvr2_cli.m).
 $(BIN)/h3_seedvr2_cli: $(OBJ)/seedvr2_cli.o $(LIB_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+# Text generation with a stock Qwen3-VL (plans/PROMPT_PLAN.ja.md L1): its own
+# objects (src/llm), not part of libh3.a, so the app does not link them.
+LLM_OBJ := $(OBJ)/h3_llm.o $(OBJ)/h3_llm_gpu.o
+$(BIN)/h3_llm: $(OBJ)/h3_llm_cli.o $(LLM_OBJ) $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
 $(BIN)/h3_tokenizer_tests: $(OBJ)/test_tokenizer.o $(LIB_OBJ)
@@ -526,7 +532,7 @@ $(OBJ)/h3_gpu_ccv_attention.o: h3_gpu_ccv_attention.mm | $(OBJ)
 		-D USE_DISPATCH -D HAVE_MPS -c $< -o $@
 
 # Every program can be asked for by its bare name (make h3_tests).
-PROGRAMS := h3_options h3_model_family_tests build_attention_cache build_vsr_cache h3_latent_upscale build_adaln_curve \
+PROGRAMS := h3_llm h3_options h3_model_family_tests build_attention_cache build_vsr_cache h3_latent_upscale build_adaln_curve \
 	h3_adaln_curve_check h3_weight_compare h3_gguf_tool h3_generate_cli \
 	h3_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests \
 	h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_bench_tapconv \
