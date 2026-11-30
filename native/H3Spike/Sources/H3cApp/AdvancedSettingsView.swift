@@ -404,7 +404,7 @@ struct AdvancedSettingsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 280)
+            .fixedSize()
             Text("HyperFlow方式は、HyperFlow H3 Flashが削った・小さくしたブロックから省きます。H3-Tiny方式は、H3-Tinyが測った影響の小さいブロックから省き、音声が頼るブロックを残します。")
                 .font(.caption)
                 .foregroundStyle(palette.textSecondary)
