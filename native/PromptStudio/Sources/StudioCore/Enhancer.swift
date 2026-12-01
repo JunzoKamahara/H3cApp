@@ -127,14 +127,17 @@ public enum Enhancer {
         let fields: CandidateFields
         let text: String
         let failed: [String]
+        var cleanups: [String] = []
         if template.keys == Templates.translationKeys {
             let f = TranslationFields(english: values["english"]!, summaryJa: values["summary_ja"]!)
             fields = .translation(f)
             text = f.english
             failed = TranslationChecks.check(f, quoted: quoted)
         } else if template.keys == Templates.imageKeys {
-            let f = ImageFields(expandedCaption: values["expanded_caption"]!,
+            var f = ImageFields(expandedCaption: values["expanded_caption"]!,
                                 aspectRatio: values["aspect_ratio"]!, summaryJa: values["summary_ja"]!)
+            let (caption, changed) = QuotedText.normalizeQuotes(f.expandedCaption, spans: quoted)
+            if changed { f.expandedCaption = caption; cleanups.append("quotes_normalized") }
             fields = .image(f)
             text = f.expandedCaption
             failed = ImageChecks.check(f, quoted: quoted)
@@ -143,7 +146,10 @@ public enum Enhancer {
                                       soundscape: values["overall_soundscape"]!,
                                       music: values["non_diegetic_music"]!,
                                       summaryJa: values["summary_ja"]!)
-            let f = VideoChecks.cleaned(written, mode: item.mode, seconds: item.seconds)
+            var f = VideoChecks.cleaned(written, mode: item.mode, seconds: item.seconds)
+            if f.description != written.description { cleanups.append("alignment_line_removed") }
+            let (description, changed) = QuotedText.normalizeQuotes(f.description, spans: quoted)
+            if changed { f.description = description; cleanups.append("quotes_normalized") }
             fields = .video(f)
             text = VideoChecks.assemble(f, mode: item.mode, seconds: item.seconds)
             failed = VideoChecks.check(f, mode: item.mode, level: item.level,
@@ -151,6 +157,7 @@ public enum Enhancer {
         }
         return PromptCandidate(level: item.level, templateID: template.id,
                                templateHash: template.hash, writer: record, fields: fields,
-                               text: text, failedChecks: failed, seconds: seconds)
+                               text: text, failedChecks: failed, seconds: seconds,
+                               cleanups: cleanups.isEmpty ? nil : cleanups)
     }
 }

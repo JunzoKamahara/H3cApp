@@ -48,14 +48,16 @@ public enum Templates {
         return PromptTemplate(id: "video-context-ir-short", version: "1", systemText: text, keys: videoKeys)
     }()
 
+    /// Image and translate-only: version 2 of tools/prompt_h1/templates (the
+    /// better of three measured with the 4B, plans/PROMPT_PLAN.ja.md A.12).
     public static let image: PromptTemplate = {
         let text = resource("image_instruction") + jsonRule(imageKeys)
-        return PromptTemplate(id: "image-caption", version: "1", systemText: text, keys: imageKeys)
+        return PromptTemplate(id: "image-caption", version: "2", systemText: text, keys: imageKeys)
     }()
 
     public static let translation: PromptTemplate = {
         let text = resource("translate_instruction") + jsonRule(translationKeys)
-        return PromptTemplate(id: "translate", version: "1", systemText: text, keys: translationKeys)
+        return PromptTemplate(id: "translate", version: "2", systemText: text, keys: translationKeys)
     }()
 
     public static func template(for item: PromptItem) -> PromptTemplate {

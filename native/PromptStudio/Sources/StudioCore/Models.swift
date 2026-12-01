@@ -139,11 +139,15 @@ public struct PromptCandidate: Codable, Identifiable, Equatable, Sendable {
     public var rawReply: String?
     public var error: String?
     public var seconds: Double?
+    /// What the app changed in the writer's strings before checking them
+    /// ("alignment_line_removed", "quotes_normalized"); nil in older files.
+    public var cleanups: [String]?
 
     public init(id: UUID = UUID(), createdAt: Date = Date(), level: EnhanceLevel,
                 templateID: String, templateHash: String, writer: WriterRecord?,
                 fields: CandidateFields?, text: String?, failedChecks: [String],
-                rawReply: String? = nil, error: String? = nil, seconds: Double? = nil) {
+                rawReply: String? = nil, error: String? = nil, seconds: Double? = nil,
+                cleanups: [String]? = nil) {
         self.id = id
         self.createdAt = createdAt
         self.level = level
@@ -156,6 +160,7 @@ public struct PromptCandidate: Codable, Identifiable, Equatable, Sendable {
         self.rawReply = rawReply
         self.error = error
         self.seconds = seconds
+        self.cleanups = cleanups
     }
 
     public var isUsable: Bool { text != nil && error == nil }

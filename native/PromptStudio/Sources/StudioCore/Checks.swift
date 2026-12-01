@@ -42,6 +42,20 @@ public enum QuotedText {
         }
         return spans
     }
+
+    /// The exact quoted text in single, curly or Japanese quotes becomes
+    /// straight double quotes, the form H3's prompts use for visible text
+    /// (A.12: the 4B writes '珈琲 月光'). Only the user's own spans are
+    /// touched. Returns the text and whether anything changed.
+    public static func normalizeQuotes(_ text: String, spans: [String]) -> (String, Bool) {
+        var result = text
+        for span in spans {
+            for (left, right) in [("'", "'"), ("\u{2018}", "\u{2019}"), ("\u{201C}", "\u{201D}"), ("「", "」")] {
+                result = result.replacingOccurrences(of: left + span + right, with: "\"" + span + "\"")
+            }
+        }
+        return (result, result != text)
+    }
 }
 
 /// The checks of a video prompt (enhance.check of tools/prompt_phase0, with
@@ -224,6 +238,8 @@ public enum TranslationChecks {
         if quoted.contains(where: { !fields.english.contains($0) }) {
             failed.append("quoted_text_not_verbatim")
         }
+        let prose = fields.english.replacing(/「[^」]*」/, with: "").replacing(VideoChecks.quotedEnglish, with: "")
+        if prose.firstMatch(of: VideoChecks.cjk) != nil { failed.append("not_english_outside_quotes") }
         return failed
     }
 }

@@ -79,6 +79,16 @@ final class VideoChecksTests: XCTestCase {
                        ["quoted_text_not_verbatim"])
     }
 
+    func testQuoteNormalization() {
+        let (fixed, changed) = QuotedText.normalizeQuotes("a sign reads '珈琲 月光' and 'other'", spans: ["珈琲 月光"])
+        XCTAssertTrue(changed)
+        XCTAssertEqual(fixed, "a sign reads \"珈琲 月光\" and 'other'")
+        XCTAssertFalse(QuotedText.normalizeQuotes("no quotes", spans: ["x"]).1)
+        XCTAssertEqual(TranslationChecks.check(TranslationFields(english: "She says 「熱い」.", summaryJa: "訳"), quoted: ["熱い"]), [])
+        XCTAssertEqual(TranslationChecks.check(TranslationFields(english: "A 柴犬 runs.", summaryJa: "訳"), quoted: []),
+                       ["not_english_outside_quotes"])
+    }
+
     func testSentences() {
         XCTAssertEqual(VideoChecks.sentences("One. Two! Three? Four."), 4)
         XCTAssertEqual(VideoChecks.sentences("Dr.Who is here."), 1)
