@@ -91,3 +91,51 @@ public final class PlanStore: @unchecked Sendable {
         try encoder.encode(item)
     }
 }
+
+/// The clip plans, one JSON file each, beside the prompts (same rules as
+/// PlanStore: atomic writes, newer schemas not written back, unreadable
+/// files reported and left alone, deletion to the Trash).
+public final class ClipStore: @unchecked Sendable {
+    public let folder: URL
+
+    public static var defaultFolder: URL {
+        PlanStore.defaultFolder.deletingLastPathComponent().appendingPathComponent("ClipProjects", isDirectory: true)
+    }
+
+    public init(folder: URL = ClipStore.defaultFolder) { self.folder = folder }
+
+    func url(for id: UUID) -> URL { folder.appendingPathComponent(id.uuidString + ".json") }
+
+    public func loadAll() -> (projects: [ClipProject], readOnly: Set<UUID>, problems: [String]) {
+        var projects: [ClipProject] = []
+        var readOnly = Set<UUID>()
+        var problems: [String] = []
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names.sorted() where name.hasSuffix(".json") {
+            do {
+                let project = try PlanStore.decoder.decode(ClipProject.self,
+                                                           from: Data(contentsOf: folder.appendingPathComponent(name)))
+                if project.schemaVersion > ClipProject.currentSchemaVersion { readOnly.insert(project.id) }
+                projects.append(project)
+            } catch {
+                problems.append("\(name): \(error)")
+            }
+        }
+        return (projects.sorted { $0.updatedAt > $1.updatedAt }, readOnly, problems)
+    }
+
+    public func save(_ project: ClipProject) throws {
+        if project.schemaVersion > ClipProject.currentSchemaVersion {
+            throw PlanStore.StoreError.newerSchema(project.schemaVersion)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try PlanStore.encoder.encode(project).write(to: url(for: project.id), options: .atomic)
+    }
+
+    public func delete(_ id: UUID) throws {
+        let file = url(for: id)
+        if FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.trashItem(at: file, resultingItemURL: nil)
+        }
+    }
+}

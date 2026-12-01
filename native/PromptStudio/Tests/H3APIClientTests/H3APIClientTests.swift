@@ -16,6 +16,7 @@ final class FakeH3: URLProtocol {
         var generateError = ""
         var errorMessage: String?
         var addFiles = 1
+        var joinedLast = false
         var switchProject = false
         var family = "h3"
         var modelPath = "/nonexistent"
@@ -59,8 +60,10 @@ final class FakeH3: URLProtocol {
                     if s.generating == 0 {
                         for n in 0..<s.addFiles {
                             let file = "new\(n).\(s.images.isEmpty && s.videos.count >= 0 ? "mp4" : "png")"
-                            s.videos.append(["file": file, "path": s.projectPath + "/videos/" + file,
-                                             "seed": "42", "generation_seconds": 12.5])
+                            var video: [String: Any] = ["file": file, "path": s.projectPath + "/videos/" + file,
+                                                        "seed": "42", "generation_seconds": 12.5]
+                            if s.joinedLast && n == s.addFiles - 1 { video["joined_clips"] = ["a.mp4", "b.mp4"] }
+                            s.videos.append(video)
                         }
                         if s.switchProject { s.projectPath = "/tmp/other" }
                     }
@@ -169,6 +172,14 @@ final class GenerationCoordinatorTests: XCTestCase {
         let job = await run()
         XCTAssertEqual(job.state, .failed)
         XCTAssertNil(job.result)
+    }
+
+    func testChainTakesTheJoinedVideo() async {
+        FakeH3.state.addFiles = 3
+        FakeH3.state.joinedLast = true
+        let job = await run()
+        XCTAssertEqual(job.state, .completed, job.message ?? "")
+        XCTAssertEqual(job.result?.file, "new2.mp4")
     }
 
     func testEngineError() async {

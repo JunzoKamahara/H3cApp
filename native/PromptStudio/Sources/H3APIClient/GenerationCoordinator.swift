@@ -170,7 +170,13 @@ public final class GenerationCoordinator: @unchecked Sendable {
                   URL(fileURLWithPath: pathAfter).standardizedFileURL == URL(fileURLWithPath: projectPath).standardizedFileURL else {
                 return finish(.failed, "生成のあいだに、H3cApp のプロジェクトが切り替わりました")
             }
-            let new = Self.files(after, kind).filter { !known.contains($0["file"] as? String ?? "") }
+            var new = Self.files(after, kind).filter { !known.contains($0["file"] as? String ?? "") }
+            // A chain (custom clips) adds its joined video, which names the
+            // clips it joined; take that one when there are several.
+            if new.count > 1 {
+                let joined = new.filter { $0["joined_clips"] != nil }
+                if joined.count == 1 { new = joined }
+            }
             guard new.count == 1, let file = new[0]["file"] as? String else {
                 return finish(.failed, new.isEmpty ? "新しい\(kind == .video ? "動画" : "画像")が見つかりません（中止されたかもしれません）"
                                                     : "新しいファイルが \(new.count) つあり、どれか決められません")

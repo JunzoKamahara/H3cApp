@@ -1,0 +1,128 @@
+import Foundation
+
+/// Has the writer turn a story into a clip plan (5.1): settings, a common
+/// prompt and 2 to 6 clips; reads and checks the reply. A reply that cannot
+/// be read gets one repair (or one retry for a one-turn writer); then the
+/// plan stays as it was.
+public enum ClipPlanner {
+    public static let keys = ["style", "characters", "setting", "sound", "common_prompt", "clips", "summary_ja"]
+
+    public static let template: PromptTemplate = {
+        let text = Templates.resource("clip_plan_instruction") + """
+
+        ## How to reply
+
+        Reply with one JSON object and nothing else: no Markdown fence, no text before or after it. It has exactly these seven keys: "style", "characters", "setting", "sound", "common_prompt" and "summary_ja", each a string, and "clips", a list of objects with the keys "title", "seconds", "connection" and "prompt".
+
+        """
+        return PromptTemplate(id: "clip-plan", version: "1", systemText: text, keys: keys)
+    }()
+
+    public static func userText(_ project: ClipProject) -> String {
+        "target length: \(project.targetSeconds) seconds\n\nThe user's story:\n\(project.story)"
+    }
+
+    public struct Plan: Equatable, Sendable {
+        public var bible: ClipBible
+        public var commonPrompt: String
+        public var clips: [ClipSpec]
+        public var summaryJa: String
+    }
+
+    public enum Failure: String, Error, Sendable {
+        case notJSON = "not_json", wrongShape = "wrong_shape"
+    }
+
+    public static func parse(_ reply: String) -> Result<Plan, Failure> {
+        var body = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let fenced = body.wholeMatch(of: /```(?:json)?\s*(?<inner>(?s:.*?))\s*```/) { body = String(fenced.inner) }
+        guard let data = body.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) else {
+            return .failure(.notJSON)
+        }
+        guard let dictionary = object as? [String: Any], Set(dictionary.keys) == Set(keys),
+              let style = dictionary["style"] as? String, let characters = dictionary["characters"] as? String,
+              let setting = dictionary["setting"] as? String, let sound = dictionary["sound"] as? String,
+              let common = dictionary["common_prompt"] as? String, let summary = dictionary["summary_ja"] as? String,
+              let list = dictionary["clips"] as? [[String: Any]], !list.isEmpty else {
+            return .failure(.wrongShape)
+        }
+        var clips: [ClipSpec] = []
+        for (index, item) in list.enumerated() {
+            guard let prompt = item["prompt"] as? String else { return .failure(.wrongShape) }
+            let seconds = (item["seconds"] as? NSNumber)?.intValue ?? Int(item["seconds"] as? String ?? "") ?? 5
+            let connection = index == 0 ? ClipConnection.continuation
+                : ClipConnection(rawValue: item["connection"] as? String ?? "") ?? .continuation
+            clips.append(ClipSpec(title: item["title"] as? String ?? "クリップ \(index + 1)",
+                                  seconds: min(max(seconds, 3), 15), connection: connection, prompt: prompt))
+        }
+        return .success(Plan(bible: ClipBible(style: style, characters: characters, setting: setting, sound: sound),
+                             commonPrompt: common, clips: clips, summaryJa: summary))
+    }
+
+    /// The plan's warnings (shown, not blocking): length, number of clips,
+    /// English prose, the user's quoted text kept.
+    public static func check(_ plan: Plan, story: String, targetSeconds: Int) -> [String] {
+        var failed: [String] = []
+        if !(2...6).contains(plan.clips.count) { failed.append("clip_count") }
+        let total = ClipMath.totalSeconds(plan.clips)
+        if abs(total - Double(targetSeconds)) > max(3, Double(targetSeconds) * 0.3) { failed.append("length_off_target") }
+        let texts = [plan.commonPrompt] + plan.clips.map(\.prompt)
+        let all = texts.joined(separator: "\n")
+        let prose = all.replacing(VideoChecks.spokenPattern, with: "").replacing(VideoChecks.quotedEnglish, with: "")
+        if prose.firstMatch(of: VideoChecks.cjk) != nil { failed.append("not_english_outside_quotes") }
+        let quoted = QuotedText.spans(in: story)
+        if quoted.contains(where: { !all.contains($0) }) { failed.append("quoted_text_not_verbatim") }
+        if plan.clips.contains(where: { $0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            failed.append("clip_prompt_empty")
+        }
+        if plan.summaryJa.firstMatch(of: VideoChecks.cjk) == nil { failed.append("summary_not_japanese") }
+        return failed
+    }
+
+    public struct Outcome: Sendable {
+        public var plan: Plan?
+        public var failedChecks: [String]
+        public var rawReply: String?
+        public var error: String?
+        public var writer: WriterRecord
+        public var seconds: Double
+    }
+
+    public static func plan(_ project: ClipProject, provider: LLMProvider, sampling: Sampling) async -> Outcome {
+        let record = WriterRecord(provider: provider.record.provider, model: provider.record.model,
+                                  revision: provider.record.revision, temperature: sampling.temperature,
+                                  topP: sampling.topP, topK: sampling.topK, seed: sampling.seed)
+        var messages = [LLMMessage(.system, template.systemText), LLMMessage(.user, userText(project))]
+        let began = Date()
+        var raw = ""
+        var parsed: Result<Plan, Failure> = .failure(.notJSON)
+        do {
+            let reply = try await provider.complete(LLMRequest(messages: messages, sampling: sampling))
+            raw = reply.text
+            parsed = parse(raw)
+            if case .failure = parsed, reply.stop != .cancel {
+                var second = sampling
+                if provider.takesTurns {
+                    messages += [LLMMessage(.assistant, raw), LLMMessage(.user, Enhancer.repairText)]
+                } else {
+                    second.seed &+= 1
+                }
+                raw = try await provider.complete(LLMRequest(messages: messages, sampling: second)).text
+                parsed = parse(raw)
+            }
+        } catch {
+            return Outcome(plan: nil, failedChecks: [], rawReply: raw.isEmpty ? nil : raw,
+                           error: (error as? LocalizedError)?.errorDescription ?? "\(error)",
+                           writer: record, seconds: Date().timeIntervalSince(began))
+        }
+        switch parsed {
+        case .success(let plan):
+            return Outcome(plan: plan, failedChecks: check(plan, story: project.story, targetSeconds: project.targetSeconds),
+                           rawReply: nil, error: nil, writer: record, seconds: Date().timeIntervalSince(began))
+        case .failure(let failure):
+            return Outcome(plan: nil, failedChecks: [failure.rawValue], rawReply: raw,
+                           error: "プランの返事を読めませんでした（\(failure.rawValue)）。今のプランはそのままです。",
+                           writer: record, seconds: Date().timeIntervalSince(began))
+        }
+    }
+}

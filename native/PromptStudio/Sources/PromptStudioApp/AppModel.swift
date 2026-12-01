@@ -70,6 +70,13 @@ final class AppModel: ObservableObject {
     @Published var projectDirectory: String { didSet { defaults.set(projectDirectory, forKey: "projectDirectory") } }
     @Published var projectName: String { didSet { defaults.set(projectName, forKey: "projectName") } }
 
+    // Clip plans (H3)
+    @Published var sidebarMode = 0          // 0: prompts, 1: clip plans
+    @Published var clipProjects: [ClipProject] = []
+    @Published var clipSelection: UUID?
+    @Published var planningProject: UUID?
+    let clipStore: ClipStore
+
     // H3cApp (H2)
     @Published var h3Environment: H3Environment?
     @Published var h3Problem: String?
@@ -90,8 +97,16 @@ final class AppModel: ObservableObject {
         return PlanStore()
     }
 
-    init(store: PlanStore = AppModel.defaultStore()) {
+    nonisolated static func defaultClipStore() -> ClipStore {
+        if let path = ProcessInfo.processInfo.environment["H3_PROMPT_STUDIO_FOLDER"], !path.isEmpty {
+            return ClipStore(folder: URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("ClipProjects"))
+        }
+        return ClipStore()
+    }
+
+    init(store: PlanStore = AppModel.defaultStore(), clipStore: ClipStore = AppModel.defaultClipStore()) {
         self.store = store
+        self.clipStore = clipStore
         let defaults = UserDefaults.standard
         writerKind = WriterKind(rawValue: defaults.string(forKey: "writerKind") ?? "") ?? .worker
         workerPath = defaults.string(forKey: "workerPath") ??
@@ -118,6 +133,11 @@ final class AppModel: ObservableObject {
         readOnly = loaded.readOnly
         problems = loaded.problems.map { "\($0.file): \($0.reason)" }
         if selection == nil { selection = items.first?.id }
+        let clips = clipStore.loadAll()
+        clipProjects = clips.projects
+        readOnly.formUnion(clips.readOnly)
+        problems += clips.problems
+        if clipSelection == nil { clipSelection = clipProjects.first?.id }
     }
 
     func binding(for id: UUID) -> PromptItem? { items.first { $0.id == id } }
@@ -365,6 +385,174 @@ final class AppModel: ObservableObject {
 
     func reveal(_ path: String) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    // MARK: clip plans (H3)
+
+    func clipProject(_ id: UUID) -> ClipProject? { clipProjects.first { $0.id == id } }
+
+    func newClipProject() {
+        var project = ClipProject()
+        project.title = "新しいクリップの制作プラン"
+        clipProjects.insert(project, at: 0)
+        clipSelection = project.id
+        saveClip(project)
+    }
+
+    func updateClip(_ project: ClipProject) {
+        guard let index = clipProjects.firstIndex(where: { $0.id == project.id }), clipProjects[index] != project else { return }
+        var changed = project
+        changed.updatedAt = Date()
+        clipProjects[index] = changed
+        saveTasks[project.id]?.cancel()
+        saveTasks[project.id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveClip(changed)
+        }
+    }
+
+    func saveClip(_ project: ClipProject) {
+        guard !readOnly.contains(project.id) else { return }
+        do { try clipStore.save(project) } catch { message = "保存できません: \(error.localizedDescription)" }
+    }
+
+    func deleteClip(_ id: UUID) {
+        do {
+            try clipStore.delete(id)
+            clipProjects.removeAll { $0.id == id }
+            if clipSelection == id { clipSelection = clipProjects.first?.id }
+        } catch { message = "削除できません: \(error.localizedDescription)" }
+    }
+
+    /// The writer makes the plan; on a reply that cannot be read the plan
+    /// stays as it was (the raw reply is kept to look at).
+    func planClips(_ id: UUID) {
+        guard planningProject == nil, busyItem == nil, let project = clipProject(id) else { return }
+        let writer: LLMProvider
+        do { writer = try makeProvider() } catch {
+            message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            return
+        }
+        planningProject = id
+        progress = "プランを書いています"
+        var sampling = Sampling.qwenDefault
+        sampling.temperature = temperature
+        sampling.seed = UInt64.random(in: 1...UInt64(UInt32.max))
+        Task {
+            let outcome = await ClipPlanner.plan(project, provider: writer, sampling: sampling)
+            if var current = self.clipProject(id) {
+                current.writer = outcome.writer
+                if let plan = outcome.plan {
+                    current.bible = plan.bible
+                    current.commonPrompt = plan.commonPrompt
+                    current.clips = plan.clips
+                    current.summaryJa = plan.summaryJa
+                    current.lastRawReply = nil
+                    if !outcome.failedChecks.isEmpty {
+                        self.message = "プランを入れました。確かめてください: " + outcome.failedChecks.joined(separator: ", ")
+                    }
+                } else {
+                    current.lastRawReply = outcome.rawReply
+                    self.message = outcome.error
+                }
+                self.updateClip(current)
+            }
+            self.planningProject = nil
+            self.progress = ""
+        }
+    }
+
+    func chooseFirstFrame(_ projectID: UUID, clip clipID: UUID) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url, var project = clipProject(projectID),
+              let index = project.clips.firstIndex(where: { $0.id == clipID }) else { return }
+        project.clips[index].firstFramePath = url.path
+        project.clips[index].stale = true
+        updateClip(project)
+    }
+
+    func exportStoryboard(_ id: UUID) {
+        guard let project = clipProject(id) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "storyboard.json"
+        panel.allowedContentTypes = [.json]
+        if panel.runModal() == .OK, let url = panel.url {
+            do { try ClipRequest.storyboard(project).write(to: url, options: .atomic) } catch {
+                message = "書き出せません: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func clipProblems(_ project: ClipProject) -> [String] {
+        guard let environment = h3Environment else { return [h3Problem ?? "H3cApp の状態をまだ読んでいません"] }
+        var assumed = environment
+        assumed.projectPath = projectPath
+        assumed.projectUntitled = false
+        return ClipRequest.problems(project, project.profile ?? .standard, assumed)
+    }
+
+    func clipPreviewBody(_ project: ClipProject) -> String {
+        ClipRequest.body(project, project.profile ?? .standard, seed: project.profile?.seed ?? 0)
+    }
+
+    /// The whole plan as one chain (standard encoder), or with a light
+    /// encoder each clip as a video of its own (5.2).
+    func generateClips(_ id: UUID, independently: Bool) {
+        guard generatingItem == nil, planningProject == nil, let project = clipProject(id) else { return }
+        stopWorker()
+        generatingItem = id
+        generationProgress = "H3cApp を確かめています"
+        let coordinator = self.coordinator
+        let directory = URL(fileURLWithPath: NSString(string: projectDirectory).expandingTildeInPath, isDirectory: true)
+        let name = projectName
+        Task {
+            defer { self.generatingItem = nil; self.generationProgress = "" }
+            do {
+                let path = try await coordinator.openProject(directory: directory, name: name)
+                let environment = try await coordinator.environment()
+                self.h3Environment = environment
+                let profile = project.profile ?? .standard
+                let seed = profile.seed ?? UInt64.random(in: 0...UInt64(UInt32.max))
+                var jobs: [JobRecord] = []
+                let report: @Sendable (GenerationCoordinator.Progress) -> Void = { progress in
+                    Task { @MainActor in
+                        var text = progress.phase
+                        if let fraction = progress.fraction { text += String(format: " %.0f%%", fraction * 100) }
+                        self.generationProgress = text
+                    }
+                }
+                if independently {
+                    for (index, item) in ClipRequest.independentItems(project).enumerated() {
+                        let problems = H3RequestCompiler.problems(item, profile, environment)
+                        guard problems.isEmpty else { self.message = "クリップ \(index + 1): " + problems.joined(separator: "\n"); break }
+                        self.generationProgress = "クリップ \(index + 1) / \(project.clips.count)"
+                        let job = await coordinator.run(kind: .video, request: H3RequestCompiler.body(item, profile, seed: seed),
+                                                        projectPath: path, modelName: environment.videoModel?.name, progress: report)
+                        jobs.append(job)
+                        if job.state != .completed { self.message = job.message; break }
+                    }
+                } else {
+                    let problems = ClipRequest.problems(project, profile, environment)
+                    guard problems.isEmpty else { self.message = problems.joined(separator: "\n"); return }
+                    let job = await coordinator.run(kind: .video, request: ClipRequest.body(project, profile, seed: seed),
+                                                    projectPath: path, modelName: environment.videoModel?.name, progress: report)
+                    jobs.append(job)
+                    if job.state != .completed { self.message = job.message }
+                }
+                if var current = self.clipProject(id) {
+                    current.jobs = jobs.reversed() + (current.jobs ?? [])
+                    if jobs.allSatisfy({ $0.state == .completed }) && !jobs.isEmpty {
+                        for index in current.clips.indices { current.clips[index].stale = false }
+                    }
+                    self.updateClip(current)
+                }
+            } catch {
+                self.message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            }
+        }
     }
 
     // MARK: models

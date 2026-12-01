@@ -32,25 +32,51 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.selection) {
-                ForEach(model.items) { item in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title.isEmpty ? "無題" : item.title).lineLimit(1)
-                        Text(item.original.isEmpty ? "（依頼文なし）" : item.original)
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            VStack(spacing: 0) {
+                Picker("", selection: $model.sidebarMode) {
+                    Text("プロンプト").tag(0)
+                    Text("クリップの制作プラン").tag(1)
+                }.pickerStyle(.segmented).padding(8)
+                if model.sidebarMode == 0 {
+                    List(selection: $model.selection) {
+                        ForEach(model.items) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title.isEmpty ? "無題" : item.title).lineLimit(1)
+                                Text(item.original.isEmpty ? "（依頼文なし）" : item.original)
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .tag(item.id)
+                            .contextMenu { Button("ゴミ箱に入れる") { model.delete(item.id) } }
+                        }
                     }
-                    .tag(item.id)
-                    .contextMenu {
-                        Button("ゴミ箱に入れる") { model.delete(item.id) }
+                } else {
+                    List(selection: $model.clipSelection) {
+                        ForEach(model.clipProjects) { project in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(project.title.isEmpty ? "無題" : project.title).lineLimit(1)
+                                Text("\(project.clips.count) 本・約 \(String(format: "%.0f", ClipMath.totalSeconds(project.clips))) 秒")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .tag(project.id)
+                            .contextMenu { Button("ゴミ箱に入れる") { model.deleteClip(project.id) } }
+                        }
                     }
                 }
             }
             .toolbar {
-                Button { model.newItem() } label: { Label("新しいプロンプト", systemImage: "plus") }
+                Button {
+                    if model.sidebarMode == 0 { model.newItem() } else { model.newClipProject() }
+                } label: { Label("新しく作る", systemImage: "plus") }
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
-            if let id = model.selection, model.binding(for: id) != nil {
+            if model.sidebarMode == 1 {
+                if let id = model.clipSelection, model.clipProject(id) != nil {
+                    ClipProjectEditor(id: id)
+                } else {
+                    Text("左の「＋」で新しいクリップの制作プランを作ります").foregroundStyle(.secondary)
+                }
+            } else if let id = model.selection, model.binding(for: id) != nil {
                 ItemEditor(id: id)
             } else {
                 Text("左の「＋」で新しいプロンプトを作ります").foregroundStyle(.secondary)
