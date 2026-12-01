@@ -122,8 +122,17 @@ final class ClipPlanTests: XCTestCase {
         XCTAssertEqual(ClipPlanner.assembleCommon(ClipBible(style: "live-action, warm sepia tones",
                                                             characters: "a black cat with sleek fur, wearing none")),
                        "Live-action, warm sepia tones. A black cat with sleek fur.")
+        XCTAssertEqual(ClipPlanner.assembleCommon(ClipBible(style: "Live-action.", characters: "A black cat A shopkeeper in an apron")),
+                       "Live-action. A black cat. A shopkeeper in an apron.")
+        var copied = plan
+        copied.bible.characters = "A samurai with a missing eye, in a dark kimono."
+        XCTAssertTrue(ClipPlanner.check(copied, story: "侍が竹林で刀を抜く", targetSeconds: 13).contains("trait_not_in_story"))
+        XCTAssertFalse(ClipPlanner.check(copied, story: "片目の侍が竹林で刀を抜く", targetSeconds: 13).contains("trait_not_in_story"))
         XCTAssertEqual(ClipPlanner.commonWarnings("Live-action, cool gray tones, steady handheld camera.",
                                                   setting: "The gray surface of the moon."), [])
+        let listed = Self.goodPlan.replacingOccurrences(of: "\"characters\": \"A leopard-headed warrior in bronze armor.\"",
+                                                        with: "\"characters\": [\"A leopard-headed warrior.\", \"Bronze armor.\"]")
+        XCTAssertEqual(try ClipPlanner.parse(listed).get().bible.characters, "A leopard-headed warrior. Bronze armor.")
         if case .failure(let failure) = ClipPlanner.parse("{\"style\": \"x\"}") { XCTAssertEqual(failure, .wrongShape) }
         else { XCTFail() }
         if case .failure(let failure) = ClipPlanner.parse("no") { XCTAssertEqual(failure, .notJSON) } else { XCTFail() }

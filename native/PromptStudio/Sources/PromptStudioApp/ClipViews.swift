@@ -74,7 +74,14 @@ struct ClipProjectEditor: View {
                 Text("設定").font(.headline)
                 Grid(alignment: .leading) {
                     GridRow { Text("画風"); TextField("", text: field(\.bible.style, staleAll: true)) }
-                    GridRow { Text("人物"); TextField("", text: field(\.bible.characters, staleAll: true)) }
+                    GridRow {
+                        Text("人物").bold()
+                        VStack(alignment: .leading, spacing: 2) {
+                            TextField("", text: field(\.bible.characters, staleAll: true))
+                            Text("ストーリーで指定した人物の特徴（動物の頭、面、色、数など）が残っているか確かめてください")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
                     GridRow { Text("舞台"); TextField("", text: field(\.bible.setting, staleAll: true)) }
                     GridRow { Text("音"); TextField("", text: field(\.bible.sound, staleAll: true)) }
                 }.font(.callout)

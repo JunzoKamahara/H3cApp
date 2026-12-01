@@ -11,8 +11,10 @@ A clip either continues from the clip before (the picture flows on from its last
 ## What you return
 
 - `style`: one English sentence on how this film looks, and nothing else: live-action or animation (as the user asked), the color and light that suit this story, the lens, the era. No place, no people, no action. Shape: `<live-action or animation>, <colors>, <light>, <lens or camera feel>.` Choose the words for this story; do not reuse a stock phrase.
-- `characters`: one or two English sentences on how each person, creature or robot of this story looks, and nothing else: age, face, hair, clothes or suit or body and their colors. No place, no action, no mood. Everyone who appears counts (an astronaut in a spacesuit, an animal, a machine). Write "none" only if nobody and nothing alive or moving appears. Shape: `<who> with <face, hair or body>, wearing <clothes and colors>.`
-  - Wrong: `... stands in the fog and does not move.` (an action), `... in a bamboo grove.` (a place)
+- `characters`: one or two English sentences on how each person, creature or robot of this story looks, and nothing else. No place, no action, no mood. Everyone who appears counts (an astronaut in a spacesuit, an animal, a machine). Write "none" only if nobody and nothing alive or moving appears.
+  - Start each one with everything the user wrote about them, translated into English and kept whole: an animal head, a mask, a missing eye, an age, a color, a number. These are what the user asked for; never replace them with something else or leave them out, and add no trait the user did not write. For example (these two are only examples, not part of any story): 三つ目の猫 begins `A three-eyed cat`, and 角の生えた巨人 begins `A horned giant`.
+  - Then add what the story leaves open: face or body, hair or fur, clothes and their colors.
+  - Wrong: `... stands in the fog and does not move.` (an action), `... in a bamboo grove.` (a place), `A cat with green eyes` for 三つ目の猫 (the user's trait replaced), `三つ目の猫` (not translated)
 - `setting`: one English sentence about the places of the story.
 - `sound`: one English sentence about the sound: ambience, and music or no music.
 - `clips`: a list of 2 to 6 clips, in order. Each clip is an object with:

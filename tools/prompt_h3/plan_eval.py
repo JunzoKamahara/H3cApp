@@ -34,6 +34,19 @@ STORIES = [
     ("samurai", 14, "侍が竹林で刀を抜いて構える。風が吹き、竹の葉が舞う。場面が変わり、侍が城の門をくぐる。"),
     ("robot", 12, "小さなロボットが工場で箱を運び、棚に置く。夜になり、ロボットが窓から星を見る。"),
 ]
+# What each story says about who appears, which the common text must keep
+# (A.15: v3 turned the leopard-headed warrior into a man): one pattern per
+# person or creature, all of them needed.
+TRAITS = {
+    "warrior": [r"leopard"],
+    "station": [r"\bgirl\b"],
+    "kitchen": [r"grand(mother|ma)|elderly woman|old woman", r"grand(child|son|daughter)|\bchild\b|\bboy\b|\bgirl\b"],
+    "cafe": [r"black cat", r"owner|shopkeeper|master|barista|\bman\b|\bwoman\b"],
+    "moon": [r"astronaut"],
+    "kite": [r"\bboy\b"],
+    "samurai": [r"samurai"],
+    "robot": [r"(small|little|tiny|compact)\b[^.]*robot|robot[^.]*\b(small|little|tiny|compact)"],
+}
 ACTION = re.compile(r"\b(stand|stands|standing|stood|walk|walks|walking|run|runs|running|sit|sits|sitting|"
                     r"move|moves|moving|movement|look|looks|looking|hold|holds|holding|rise|rises|rising|wake|"
                     r"wakes|waking|turn|turns|turning|enter|enters|entering|open|opens|wait|waits|waiting|"
@@ -74,8 +87,14 @@ def sentence(text):
     return text if text[-1] in ".!?" else text + "."
 
 
+def text_of(value):
+    """A field the 4B sometimes returns as a list of sentences."""
+    return " ".join(map(str, value)) if isinstance(value, list) else str(value)
+
+
 def assemble(plan):
     """ClipPlanner.assembleCommon in Swift: style, then the characters."""
+    plan = dict(plan, style=text_of(plan["style"]), characters=text_of(plan["characters"]))
     parts = [sentence(plan["style"])]
     if plan["characters"].strip().lower().rstrip(".") not in ("none", ""):
         parts.append(sentence(plan["characters"]))
@@ -110,7 +129,8 @@ def main():
     os.makedirs(out, exist_ok=True)
     worker = None if arguments.rescore else Worker(os.path.abspath(os.path.expanduser(arguments.worker)),
                                                    arguments.model_dir, 4096)
-    summary = {"plans": 0, "no_json": 0, "action_in_common": 0, "place_in_common": 0, "warnings": {}}
+    summary = {"plans": 0, "no_json": 0, "action_in_common": 0, "place_in_common": 0, "traits_lost": 0,
+               "warnings": {}}
     for name, target, story in STORIES:
         for seed in map(int, arguments.seeds.split(",")):
             request_id = "%s_%d" % (name, seed)
@@ -137,7 +157,7 @@ def main():
                 record["failed"] = ["no_json"]
             else:
                 common = plan["common_prompt"] if arguments.version == "v1" else assemble(plan)
-                place_words = {w for w in re.findall(r"[a-z]{4,}", plan["setting"].lower()) if w not in STOP}
+                place_words = {w for w in re.findall(r"[a-z]{4,}", text_of(plan["setting"]).lower()) if w not in STOP}
                 failed = []
                 actions = sorted(set(m.lower() for m in ACTION.findall(common)))
                 places = sorted(w for w in place_words if re.search(r"\b%s\b" % w, common.lower()))
@@ -147,6 +167,10 @@ def main():
                 if places:
                     failed.append("place_in_common")
                     summary["place_in_common"] += 1
+                lost = [t for t in TRAITS[name] if not re.search(t, common, re.I)]
+                if lost:
+                    failed.append("traits_lost")
+                    summary["traits_lost"] += 1
                 clips = [c for c in plan["clips"] if isinstance(c, dict)]
                 for c in clips:
                     c["seconds"] = min(max(int(c.get("seconds", 5) or 5), 3), 15)
@@ -161,7 +185,7 @@ def main():
                 if any(next(g for g in m.groups() if g) not in every for m in QUOTED.finditer(story)):
                     failed.append("quoted_text_not_verbatim")
                 for item in failed:
-                    if item not in ("action_in_common", "place_in_common"):
+                    if item not in ("action_in_common", "place_in_common", "traits_lost"):
                         summary["warnings"][item] = summary["warnings"].get(item, 0) + 1
                 record.update({"common": common, "actions": actions, "places": places, "failed": failed,
                                "clips": [(c.get("seconds"), c.get("connection")) for c in clips]})

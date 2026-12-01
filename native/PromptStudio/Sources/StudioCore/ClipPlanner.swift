@@ -5,7 +5,7 @@ import Foundation
 /// be read gets one repair (or one retry for a one-turn writer); then the
 /// plan stays as it was.
 public enum ClipPlanner {
-    /// Version 3 (A.15): no common_prompt; the app joins style and
+    /// Version 6 of tools/prompt_h3/templates (A.15): no common_prompt; the app joins style and
     /// characters itself, so no place or action gets in front of every clip.
     public static let keys = ["style", "characters", "setting", "sound", "clips", "summary_ja"]
 
@@ -17,7 +17,7 @@ public enum ClipPlanner {
         Reply with one JSON object and nothing else: no Markdown fence, no text before or after it. It has exactly these six keys: "style", "characters", "setting", "sound" and "summary_ja", each a string, and "clips", a list of objects with the keys "title", "seconds", "connection" and "prompt".
 
         """
-        return PromptTemplate(id: "clip-plan", version: "3", systemText: text, keys: keys)
+        return PromptTemplate(id: "clip-plan", version: "6", systemText: text, keys: keys)
     }()
 
     public static func userText(_ project: ClipProject) -> String {
@@ -41,10 +41,17 @@ public enum ClipPlanner {
         guard let data = body.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) else {
             return .failure(.notJSON)
         }
+        // A text field may come as a list of sentences (the 4B does that
+        // now and then): joined, not refused.
+        func text(_ value: Any?) -> String? {
+            if let string = value as? String { return string }
+            if let list = value as? [String] { return list.joined(separator: " ") }
+            return nil
+        }
         guard let dictionary = object as? [String: Any], Set(dictionary.keys) == Set(keys),
-              let style = dictionary["style"] as? String, let characters = dictionary["characters"] as? String,
-              let setting = dictionary["setting"] as? String, let sound = dictionary["sound"] as? String,
-              let summary = dictionary["summary_ja"] as? String,
+              let style = text(dictionary["style"]), let characters = text(dictionary["characters"]),
+              let setting = text(dictionary["setting"]), let sound = text(dictionary["sound"]),
+              let summary = text(dictionary["summary_ja"]),
               let list = dictionary["clips"] as? [[String: Any]], !list.isEmpty else {
             return .failure(.wrongShape)
         }
@@ -76,6 +83,8 @@ public enum ClipPlanner {
     static func sentence(_ text: String) -> String {
         var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacing(/,?\s*wearing none\b/, with: "")
+            // "A black cat A shopkeeper ...": two descriptions run together.
+            .replacing(/([a-z]) (A|An) (?=[a-z])/) { "\($0.1). \($0.2) " }
         guard let first = result.first else { return "" }
         result = first.uppercased() + result.dropFirst()
         if let last = result.last, !".!?".contains(last) { result += "." }
@@ -88,6 +97,15 @@ public enum ClipPlanner {
                                          "small", "large", "gray", "grey", "blue", "green", "greens", "brown",
                                          "browns", "golden", "gold", "white", "black", "warm", "cool", "tones",
                                          "colors", "muted", "amber", "sepia", "silver", "bright"]
+
+    /// Traits from the instruction's own examples and trait list that a
+    /// small writer copies into a story that has none of them (A.15: "a
+    /// girl wearing a fox mask", "a samurai with a missing eye"): the
+    /// English phrase, and the Japanese that would justify it.
+    static let exampleTraits: [(english: Regex<Substring>, japanese: Regex<Substring>)] = [
+        (/(?i)three-eyed/, /三つ目/), (/(?i)horned/, /角/), (/(?i)missing eye|one-eyed/, /片目|隻眼/),
+        (/(?i)\bmask\b/, /面|マスク|仮面/),
+    ]
 
     /// Action or camera words in the common text (it should only say how
     /// things look), and words of the story's places in it.
@@ -120,6 +138,10 @@ public enum ClipPlanner {
         }
         if plan.summaryJa.firstMatch(of: VideoChecks.cjk) == nil { failed.append("summary_not_japanese") }
         failed += commonWarnings(plan.commonPrompt, setting: plan.bible.setting)
+        if exampleTraits.contains(where: { plan.bible.characters.firstMatch(of: $0.english) != nil
+                                           && story.firstMatch(of: $0.japanese) == nil }) {
+            failed.append("trait_not_in_story")
+        }
         return failed
     }
 
