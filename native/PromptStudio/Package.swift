@@ -23,9 +23,13 @@ let package = Package(
         // The Qwen models H3cApp's light text encoders keep, found and
         // checked read-only.
         .target(name: "SharedModels", dependencies: ["StudioCore"]),
+        // H3cApp's local API (v0.13.1): the client and one generation at a
+        // time (plans/PROMPT_PLAN.ja.md 7, H2).
+        .target(name: "H3APIClient", dependencies: ["StudioCore"]),
         .executableTarget(name: "PromptStudioApp",
-                          dependencies: ["StudioCore", "LLMProviders", "SharedModels"]),
+                          dependencies: ["StudioCore", "LLMProviders", "SharedModels", "H3APIClient"]),
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"]),
-        .testTarget(name: "LLMProvidersTests", dependencies: ["LLMProviders", "SharedModels", "StudioCore"]),
+        .testTarget(name: "H3APIClientTests", dependencies: ["H3APIClient", "StudioCore"]),
+        .testTarget(name: "LLMProvidersTests", dependencies: ["LLMProviders", "SharedModels", "StudioCore", "H3APIClient"]),
     ]
 )

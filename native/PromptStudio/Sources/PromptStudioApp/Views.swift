@@ -226,7 +226,107 @@ struct AcceptedView: View {
                     Button("送る版をコピー") { model.copyRendered(id) }
                     Button("JSON を出力…") { model.export(id) }
                     Spacer()
-                    Text("H3cApp への生成の依頼は H2 で").font(.caption).foregroundStyle(.secondary)
+                }
+                GenerateView(id: id)
+            }
+        }
+    }
+}
+
+/// H2: one generation through H3cApp's API.
+struct GenerateView: View {
+    @EnvironmentObject var model: AppModel
+    let id: UUID
+    @State private var confirming = false
+
+    private func profile<T>(_ keyPath: WritableKeyPath<GenerationProfile, T>) -> Binding<T> {
+        Binding(get: { model.profile(for: model.binding(for: id)!)[keyPath: keyPath] },
+                set: { value in
+                    guard var item = model.binding(for: id) else { return }
+                    var profile = model.profile(for: item)
+                    profile[keyPath: keyPath] = value
+                    item.profile = profile
+                    model.update(item)
+                })
+    }
+
+    var body: some View {
+        let item = model.binding(for: id)!
+        let busy = model.generatingItem == id
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack {
+                Text("H3cApp で生成").font(.headline)
+                Spacer()
+                if let environment = model.h3Environment {
+                    Text("動画モデル: \(environment.videoModel?.name ?? "なし")・画像モデル: \(environment.imageModel?.name ?? "なし")")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(model.h3Problem ?? "未確認").font(.caption).foregroundStyle(.orange).lineLimit(2)
+                }
+                Button("確かめ直す") { Task { await model.refreshH3() } }
+            }
+            HStack {
+                if item.kind == .video {
+                    TextField("大きさ（size_profile）", text: profile(\.sizeProfile)).frame(width: 220)
+                    Stepper("ステップ \(model.profile(for: item).steps)", value: profile(\.steps), in: 2...40)
+                } else {
+                    TextField("画像の大きさ（image_size）", text: profile(\.imageSize)).frame(width: 220)
+                }
+                Toggle("シードを固定", isOn: Binding(
+                    get: { model.profile(for: item).seed != nil },
+                    set: { fixed in
+                        guard var current = model.binding(for: id) else { return }
+                        var profile = model.profile(for: current)
+                        profile.seed = fixed ? 20261201 : nil
+                        current.profile = profile
+                        model.update(current)
+                    }))
+                if model.profile(for: item).seed != nil {
+                    TextField("シード", value: profile(\.seed), format: .number).frame(width: 140)
+                }
+            }
+            let problems = model.sendProblems(item)
+            ForEach(problems, id: \.self) { Text("・" + $0).font(.caption).foregroundStyle(.orange) }
+            HStack {
+                Button(busy ? "生成しています…" : "送る内容を確かめて生成…") { confirming = true }
+                    .disabled(busy || model.generatingItem != nil || !problems.isEmpty || item.accepted == nil)
+                if busy {
+                    ProgressView().controlSize(.small)
+                    Text(model.generationProgress).font(.caption).foregroundStyle(.secondary)
+                    Button("中止") { model.cancelGeneration() }
+                }
+            }
+            .sheet(isPresented: $confirming) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("H3cApp で生成します").font(.headline)
+                    Text("H3cApp のウィンドウのプロジェクトを「\(model.projectPath)」に切り替えます（無ければ作ります）。ローカルの LLM は止めて、メモリを空けます。")
+                        .font(.callout)
+                    Text("送る内容（シードは送るときに決めます。ここでは \(model.profile(for: item).seed.map(String.init) ?? "0（仮）")）")
+                        .font(.caption)
+                    ScrollView {
+                        Text(model.previewBody(item)).font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(height: 200).border(.quaternary)
+                    HStack {
+                        Spacer()
+                        Button("やめる") { confirming = false }.keyboardShortcut(.cancelAction)
+                        Button("生成する") { confirming = false; model.generate(id) }.keyboardShortcut(.defaultAction)
+                    }
+                }.padding().frame(width: 620)
+            }
+            ForEach(item.jobs ?? []) { job in
+                HStack(alignment: .top) {
+                    Text(job.createdAt.formatted(date: .omitted, time: .shortened)).font(.caption)
+                    Text(job.state.rawValue).font(.caption)
+                        .foregroundStyle(job.state == .completed ? .green : .orange)
+                    if let result = job.result {
+                        Text(result.file).font(.caption).textSelection(.enabled)
+                        if let seconds = result.generationSeconds { Text(String(format: "%.0f 秒", seconds)).font(.caption) }
+                        Button("Finder で表示") { model.reveal(result.path) }.font(.caption)
+                    } else if let message = job.message {
+                        Text(message).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -263,6 +363,12 @@ struct SettingsView: View {
                     TextEditor(text: $model.extraFolders).frame(height: 48)
                     Button("探し直す") { Task { await model.refreshModels() } }
                 }
+            }
+            Section("H3cApp") {
+                TextField("API のポート", value: $model.h3Port, format: .number)
+                TextField("生成先のプロジェクトを置くフォルダ", text: $model.projectDirectory)
+                TextField("生成先のプロジェクトの名前", text: $model.projectName)
+                Text("H3 Prompt Studio はこのプロジェクトだけに生成します。いつものプロジェクトは使いません。").font(.caption).foregroundStyle(.secondary)
             }
             if model.writerKind == .openAI {
                 Section("OpenAI 互換のサーバー") {

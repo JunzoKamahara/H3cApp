@@ -199,6 +199,9 @@ public struct PromptItem: Codable, Identifiable, Equatable, Sendable {
     public var targetEncoder: TargetEncoder
     public var candidates: [PromptCandidate]
     public var accepted: AcceptedPrompt?
+    /// The settings for H3cApp and what was sent (H2); nil in older files.
+    public var profile: GenerationProfile?
+    public var jobs: [JobRecord]?
     public var createdAt: Date
     public var updatedAt: Date
 

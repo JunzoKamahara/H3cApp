@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import H3APIClient
 import LLMProviders
 import Security
 import SharedModels
@@ -65,6 +66,15 @@ final class AppModel: ObservableObject {
     @Published var serverModel: String { didSet { defaults.set(serverModel, forKey: "serverModel"); dropProvider() } }
     @Published var serverConsent: Bool { didSet { defaults.set(serverConsent, forKey: "serverConsent") } }
     @Published var temperature: Double { didSet { defaults.set(temperature, forKey: "temperature") } }
+    @Published var h3Port: Int { didSet { defaults.set(h3Port, forKey: "h3Port") } }
+    @Published var projectDirectory: String { didSet { defaults.set(projectDirectory, forKey: "projectDirectory") } }
+    @Published var projectName: String { didSet { defaults.set(projectName, forKey: "projectName") } }
+
+    // H3cApp (H2)
+    @Published var h3Environment: H3Environment?
+    @Published var h3Problem: String?
+    @Published var generatingItem: UUID?
+    @Published var generationProgress: String = ""
 
     let store: PlanStore
     private let defaults = UserDefaults.standard
@@ -92,8 +102,12 @@ final class AppModel: ObservableObject {
         serverModel = defaults.string(forKey: "serverModel") ?? ""
         serverConsent = defaults.bool(forKey: "serverConsent")
         temperature = defaults.object(forKey: "temperature") as? Double ?? Sampling.qwenDefault.temperature
+        h3Port = defaults.object(forKey: "h3Port") as? Int ?? 8420
+        projectDirectory = defaults.string(forKey: "projectDirectory") ??
+            (NSHomeDirectory() + "/Documents/H3 Prompt Studio")
+        projectName = defaults.string(forKey: "projectName") ?? "H3 Prompt Studio"
         reload()
-        Task { await refreshModels() }
+        Task { await refreshModels(); await refreshH3() }
     }
 
     // MARK: items
@@ -264,6 +278,93 @@ final class AppModel: ObservableObject {
                 message = "書き出せません: \(error.localizedDescription)"
             }
         }
+    }
+
+    // MARK: H3cApp (H2)
+
+    var coordinator: GenerationCoordinator { GenerationCoordinator(api: H3API(port: h3Port)) }
+
+    func refreshH3() async {
+        do {
+            h3Environment = try await coordinator.environment()
+            h3Problem = nil
+        } catch {
+            h3Environment = nil
+            h3Problem = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        }
+    }
+
+    func profile(for item: PromptItem) -> GenerationProfile { item.profile ?? .standard }
+
+    /// The problems that would stop sending, against what H3cApp reported
+    /// last; the project is checked again when it is opened.
+    func sendProblems(_ item: PromptItem) -> [String] {
+        guard let environment = h3Environment else { return [h3Problem ?? "H3cApp の状態をまだ読んでいません"] }
+        var assumed = environment
+        assumed.projectPath = projectPath
+        assumed.projectUntitled = false
+        return H3RequestCompiler.problems(item, profile(for: item), assumed)
+    }
+
+    var projectPath: String {
+        URL(fileURLWithPath: NSString(string: projectDirectory).expandingTildeInPath, isDirectory: true)
+            .appendingPathComponent(projectName).path
+    }
+
+    func previewBody(_ item: PromptItem) -> String {
+        H3RequestCompiler.body(item, profile(for: item), seed: profile(for: item).seed ?? 0)
+    }
+
+    /// 9.2: the local LLM gives its memory back, H3cApp opens the helper's
+    /// project, and the request goes once.
+    func generate(_ id: UUID) {
+        guard generatingItem == nil, busyItem == nil, var item = binding(for: id) else { return }
+        stopWorker()
+        generatingItem = id
+        generationProgress = "H3cApp を確かめています"
+        let coordinator = self.coordinator
+        let directory = URL(fileURLWithPath: NSString(string: projectDirectory).expandingTildeInPath, isDirectory: true)
+        let name = projectName
+        Task {
+            defer { self.generatingItem = nil; self.generationProgress = "" }
+            do {
+                let path = try await coordinator.openProject(directory: directory, name: name)
+                let environment = try await coordinator.environment()
+                self.h3Environment = environment
+                let problems = H3RequestCompiler.problems(item, self.profile(for: item), environment)
+                guard problems.isEmpty else {
+                    self.message = problems.joined(separator: "\n")
+                    return
+                }
+                let seed = self.profile(for: item).seed ?? UInt64.random(in: 0...UInt64(UInt32.max))
+                let body = H3RequestCompiler.body(item, self.profile(for: item), seed: seed)
+                let model = item.kind == .video ? environment.videoModel?.name : environment.imageModel?.name
+                let job = await coordinator.run(kind: item.kind, request: body, projectPath: path,
+                                                modelName: model) { progress in
+                    Task { @MainActor in
+                        var text = progress.phase
+                        if let fraction = progress.fraction { text += String(format: " %.0f%%", fraction * 100) }
+                        if let elapsed = progress.elapsed { text += String(format: "（%.0f 秒）", elapsed) }
+                        self.generationProgress = text
+                    }
+                }
+                item = self.binding(for: id) ?? item
+                item.jobs = [job] + (item.jobs ?? [])
+                self.update(item)
+                if job.state != .completed { self.message = job.message ?? "生成が終わりませんでした" }
+            } catch {
+                self.message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            }
+        }
+    }
+
+    func cancelGeneration() {
+        let coordinator = self.coordinator
+        Task { await coordinator.cancel() }
+    }
+
+    func reveal(_ path: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
     // MARK: models
