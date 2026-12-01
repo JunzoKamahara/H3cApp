@@ -133,10 +133,12 @@ final class ClipEndToEndTests: XCTestCase {
         XCTAssertEqual(chain.state, .completed, chain.message ?? "")
         project.jobs = [chain]
 
-        // The 4B encoder: refused as a chain, made clip by clip.
+        // The 4B encoder: refused as a chain, made clip by clip
+        // (H3_LIVE_SKIP_LIGHT=1 leaves this out).
         project.targetEncoder = .qwen3vl4b
-        XCTAssertFalse(ClipRequest.problems(project, profile, h3).isEmpty)
-        for (index, item) in ClipRequest.independentItems(project).enumerated() {
+        if environment["H3_LIVE_SKIP_LIGHT"] == "1" { project.targetEncoder = .standard }
+        if project.targetEncoder != .standard { XCTAssertFalse(ClipRequest.problems(project, profile, h3).isEmpty) }
+        for (index, item) in (project.targetEncoder == .standard ? [] : ClipRequest.independentItems(project)).enumerated() {
             XCTAssertEqual(H3RequestCompiler.problems(item, profile, h3), [])
             let job = await coordinator.run(kind: .video, request: H3RequestCompiler.body(item, profile, seed: 20261201),
                                             projectPath: path, modelName: h3.videoModel?.name) { _ in }
