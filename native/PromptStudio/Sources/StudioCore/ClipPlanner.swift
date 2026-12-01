@@ -5,17 +5,19 @@ import Foundation
 /// be read gets one repair (or one retry for a one-turn writer); then the
 /// plan stays as it was.
 public enum ClipPlanner {
-    public static let keys = ["style", "characters", "setting", "sound", "common_prompt", "clips", "summary_ja"]
+    /// Version 3 (A.15): no common_prompt; the app joins style and
+    /// characters itself, so no place or action gets in front of every clip.
+    public static let keys = ["style", "characters", "setting", "sound", "clips", "summary_ja"]
 
     public static let template: PromptTemplate = {
         let text = Templates.resource("clip_plan_instruction") + """
 
         ## How to reply
 
-        Reply with one JSON object and nothing else: no Markdown fence, no text before or after it. It has exactly these seven keys: "style", "characters", "setting", "sound", "common_prompt" and "summary_ja", each a string, and "clips", a list of objects with the keys "title", "seconds", "connection" and "prompt".
+        Reply with one JSON object and nothing else: no Markdown fence, no text before or after it. It has exactly these six keys: "style", "characters", "setting", "sound" and "summary_ja", each a string, and "clips", a list of objects with the keys "title", "seconds", "connection" and "prompt".
 
         """
-        return PromptTemplate(id: "clip-plan", version: "1", systemText: text, keys: keys)
+        return PromptTemplate(id: "clip-plan", version: "3", systemText: text, keys: keys)
     }()
 
     public static func userText(_ project: ClipProject) -> String {
@@ -42,7 +44,7 @@ public enum ClipPlanner {
         guard let dictionary = object as? [String: Any], Set(dictionary.keys) == Set(keys),
               let style = dictionary["style"] as? String, let characters = dictionary["characters"] as? String,
               let setting = dictionary["setting"] as? String, let sound = dictionary["sound"] as? String,
-              let common = dictionary["common_prompt"] as? String, let summary = dictionary["summary_ja"] as? String,
+              let summary = dictionary["summary_ja"] as? String,
               let list = dictionary["clips"] as? [[String: Any]], !list.isEmpty else {
             return .failure(.wrongShape)
         }
@@ -55,8 +57,49 @@ public enum ClipPlanner {
             clips.append(ClipSpec(title: item["title"] as? String ?? "クリップ \(index + 1)",
                                   seconds: min(max(seconds, 3), 15), connection: connection, prompt: prompt))
         }
-        return .success(Plan(bible: ClipBible(style: style, characters: characters, setting: setting, sound: sound),
-                             commonPrompt: common, clips: clips, summaryJa: summary))
+        let bible = ClipBible(style: style, characters: characters, setting: setting, sound: sound)
+        return .success(Plan(bible: bible, commonPrompt: assembleCommon(bible), clips: clips, summaryJa: summary))
+    }
+
+    /// What goes in front of every clip: the style, then how the people
+    /// look (5.4 (b)). The place and the action belong to each clip.
+    public static func assembleCommon(_ bible: ClipBible) -> String {
+        var parts = [sentence(bible.style)]
+        let characters = bible.characters.trimmingCharacters(in: .whitespacesAndNewlines)
+        let none = characters.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "none"
+        if !characters.isEmpty && !none { parts.append(sentence(characters)) }
+        return parts.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Capital first, a full stop last, no "wearing none" (A.15: the 4B
+    /// leaves the style without a stop, which ran it into the characters).
+    static func sentence(_ text: String) -> String {
+        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacing(/,?\s*wearing none\b/, with: "")
+        guard let first = result.first else { return "" }
+        result = first.uppercased() + result.dropFirst()
+        if let last = result.last, !".!?".contains(last) { result += "." }
+        return result
+    }
+
+    static let actionWords = /(?i)\b(stand|stands|standing|stood|walk|walks|walking|run|runs|running|sit|sits|sitting|move|moves|moving|movement|look|looks|looking|hold|holds|holding|rise|rises|rising|wake|wakes|waking|turn|turns|turning|enter|enters|entering|open|opens|wait|waits|waiting|carry|carries|drink|drinks|say|says|speak|speaks|pans|panning|zoom|zooms|tracking|cut|still|motionless|faces|facing|gazes|gazing|watches|watching)\b/
+    static let stopWords: Set<String> = ["with", "from", "into", "that", "this", "their", "there", "where", "which",
+                                         "while", "under", "over", "night", "evening", "light", "soft", "dark",
+                                         "small", "large", "gray", "grey", "blue", "green", "greens", "brown",
+                                         "browns", "golden", "gold", "white", "black", "warm", "cool", "tones",
+                                         "colors", "muted", "amber", "sepia", "silver", "bright"]
+
+    /// Action or camera words in the common text (it should only say how
+    /// things look), and words of the story's places in it.
+    public static func commonWarnings(_ common: String, setting: String) -> [String] {
+        var failed: [String] = []
+        if common.firstMatch(of: actionWords) != nil { failed.append("action_in_common") }
+        let lower = common.lowercased()
+        let places = setting.lowercased().matches(of: /[a-z]{4,}/).map { String($0.0) }.filter { !stopWords.contains($0) }
+        if places.contains(where: { word in lower.matches(of: /[a-z]+/).contains { String($0.0) == word } }) {
+            failed.append("place_in_common")
+        }
+        return failed
     }
 
     /// The plan's warnings (shown, not blocking): length, number of clips,
@@ -76,6 +119,7 @@ public enum ClipPlanner {
             failed.append("clip_prompt_empty")
         }
         if plan.summaryJa.firstMatch(of: VideoChecks.cjk) == nil { failed.append("summary_not_japanese") }
+        failed += commonWarnings(plan.commonPrompt, setting: plan.bible.setting)
         return failed
     }
 

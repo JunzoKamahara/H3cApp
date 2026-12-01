@@ -78,7 +78,21 @@ struct ClipProjectEditor: View {
                     GridRow { Text("舞台"); TextField("", text: field(\.bible.setting, staleAll: true)) }
                     GridRow { Text("音"); TextField("", text: field(\.bible.sound, staleAll: true)) }
                 }.font(.callout)
-                Text("共通のプロンプト（どのクリップにも先に入る）").font(.headline)
+                HStack {
+                    Text("共通のプロンプト（どのクリップにも先に入る。画風と人物の見た目だけ）").font(.headline)
+                    Spacer()
+                    Button("設定から組み立て直す") {
+                        guard var current = model.clipProject(id) else { return }
+                        current.commonPrompt = ClipPlanner.assembleCommon(current.bible)
+                        for index in current.clips.indices { current.clips[index].stale = true }
+                        model.updateClip(current)
+                    }.font(.caption)
+                }
+                ForEach(ClipPlanner.commonWarnings(project.commonPrompt, setting: project.bible.setting), id: \.self) { warning in
+                    Text(warning == "action_in_common" ? "共通のプロンプトに動きやカメラの語があります。動きは各クリップに書きます"
+                                                       : "共通のプロンプトに場所の語があります。場所は各クリップに書きます")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 TextEditor(text: field(\.commonPrompt, staleAll: true)).frame(minHeight: 60).border(.quaternary)
                     .font(.system(.body, design: .monospaced))
 

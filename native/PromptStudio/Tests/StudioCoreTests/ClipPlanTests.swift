@@ -101,7 +101,6 @@ final class ClipPlanTests: XCTestCase {
     static let goodPlan = """
     {"style": "Live-action, cinematic fantasy.", "characters": "A leopard-headed warrior in bronze armor.",
      "setting": "A misty forest and old ruins.", "sound": "Forest ambience, no music.",
-     "common_prompt": "A cinematic fantasy film. A leopard-headed warrior in bronze armor.",
      "clips": [{"title": "目覚め", "seconds": 5, "connection": "cut", "prompt": "He rises."},
                {"title": "歩く", "seconds": 20, "connection": "continuation", "prompt": "He walks."},
                {"title": "廃墟", "seconds": 4, "connection": "cut", "prompt": "He enters the ruins."}],
@@ -112,8 +111,19 @@ final class ClipPlanTests: XCTestCase {
         let plan = try ClipPlanner.parse(Self.goodPlan).get()
         XCTAssertEqual(plan.clips.map(\.connection), [.continuation, .continuation, .cut])  // the first never cuts
         XCTAssertEqual(plan.clips.map(\.seconds), [5, 15, 4])                                // clamped to 3-15
+        XCTAssertEqual(plan.commonPrompt, "Live-action, cinematic fantasy. A leopard-headed warrior in bronze armor.")
         XCTAssertEqual(ClipPlanner.check(plan, story: "森で「起きろ」", targetSeconds: 13),
                        ["length_off_target", "quoted_text_not_verbatim"])
+        XCTAssertEqual(ClipPlanner.commonWarnings("Live-action. A warrior stands still in a misty forest.",
+                                                  setting: "A misty forest and old ruins."),
+                       ["action_in_common", "place_in_common"])
+        XCTAssertEqual(ClipPlanner.assembleCommon(ClipBible(style: "Animation, pastel.", characters: "none")),
+                       "Animation, pastel.")
+        XCTAssertEqual(ClipPlanner.assembleCommon(ClipBible(style: "live-action, warm sepia tones",
+                                                            characters: "a black cat with sleek fur, wearing none")),
+                       "Live-action, warm sepia tones. A black cat with sleek fur.")
+        XCTAssertEqual(ClipPlanner.commonWarnings("Live-action, cool gray tones, steady handheld camera.",
+                                                  setting: "The gray surface of the moon."), [])
         if case .failure(let failure) = ClipPlanner.parse("{\"style\": \"x\"}") { XCTAssertEqual(failure, .wrongShape) }
         else { XCTFail() }
         if case .failure(let failure) = ClipPlanner.parse("no") { XCTAssertEqual(failure, .notJSON) } else { XCTFail() }
