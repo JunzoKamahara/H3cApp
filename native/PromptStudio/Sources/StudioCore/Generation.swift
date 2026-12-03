@@ -66,12 +66,28 @@ public struct H3Environment: Equatable, Sendable {
 }
 
 /// One request sent to H3cApp and what came of it (6, JobRecord).
+extension Array where Element == JobRecord {
+    /// The job in place of the one with its ID, or first (the list is
+    /// newest first). A finished job is not put back to running by a late
+    /// report of it.
+    public func upserting(_ job: JobRecord) -> [JobRecord] {
+        var list = self
+        guard let index = list.firstIndex(where: { $0.id == job.id }) else { return [job] + list }
+        let settled: Set<JobRecord.State> = [.completed, .failed, .cancelled, .interrupted]
+        if settled.contains(list[index].state) && !settled.contains(job.state) { return list }
+        list[index] = job
+        return list
+    }
+}
+
 public struct JobRecord: Codable, Identifiable, Equatable, Sendable {
     public enum State: String, Codable, Sendable {
         case submitting, running, completed, failed, cancelled
         /// The request may or may not have been taken (the connection broke
         /// while sending): never sent again by itself (7.5).
         case acceptanceUnknown
+        /// H3cApp quit while it ran (its job record says so after a restart).
+        case interrupted
     }
     public struct ResultRef: Codable, Equatable, Sendable {
         public var file: String
@@ -94,6 +110,17 @@ public struct JobRecord: Codable, Identifiable, Equatable, Sendable {
     public var message: String?
     public var result: ResultRef?
     public var wallSeconds: Double?
+    /// Sent as "client_request_id" to an H3cApp with jobs (API version 3,
+    /// plans/PROMPT_PLAN.ja.md H5): sending it again cannot start a second
+    /// generation, and the job can be found by it after a lost reply.
+    public var clientRequestID: String?
+    /// H3cApp's job ID for it, once known.
+    public var appJobID: String?
+
+    /// Still to be settled, and findable in H3cApp by its client ID.
+    public var canReconnect: Bool {
+        clientRequestID != nil && [.submitting, .running, .acceptanceUnknown].contains(state)
+    }
 
     public init(kind: GenerationKind, request: String, projectPath: String, modelName: String?) {
         self.id = UUID()
@@ -104,6 +131,7 @@ public struct JobRecord: Codable, Identifiable, Equatable, Sendable {
         self.projectPath = projectPath
         self.modelName = modelName
         self.state = .submitting
+        self.clientRequestID = "studio-" + id.uuidString.lowercased()
     }
 }
 

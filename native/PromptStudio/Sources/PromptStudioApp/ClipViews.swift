@@ -206,6 +206,11 @@ struct ClipProjectEditor: View {
                         } else if let message = job.message {
                             Text(message).font(.caption).foregroundStyle(.secondary)
                         }
+                        if job.canReconnect {
+                            Button("つなぎ直す") { model.reconnect(job, for: id) }.font(.caption)
+                                .disabled(model.generatingItem != nil)
+                                .help("H3cApp でこの生成を探して、終わりまで見届けます（送り直しはしません）")
+                        }
                     }
                 }
             }

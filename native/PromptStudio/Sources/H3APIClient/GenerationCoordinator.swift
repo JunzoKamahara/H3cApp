@@ -2,11 +2,17 @@ import Foundation
 import StudioCore
 
 /// One generation through H3cApp at a time (7.5): read what H3cApp has,
-/// open the helper's own named project, send the request once, follow the
-/// status, and tie the result to a file of that project by comparing its
-/// lists before and after. There is no job ID in v0.13.1, so this assumes
-/// nobody else generates in that window meanwhile; anything that does not
-/// add up stops instead of guessing.
+/// open the helper's own named project, send the request once and follow it
+/// to its result.
+///
+/// An H3cApp with jobs (API version 3, plans/PROMPT_PLAN.ja.md H5) gets the
+/// request with a "client_request_id": the reply names the job, which is
+/// followed by its ID, cancelled by its ID, and found again by the client ID
+/// when a reply was lost (sending again with the same ID cannot start a
+/// second generation). An older H3cApp (v0.13.1) has no job ID: the result
+/// is tied to a file of the project by comparing its lists before and
+/// after, which assumes nobody else generates in that window meanwhile;
+/// anything that does not add up stops instead of guessing.
 public final class GenerationCoordinator: @unchecked Sendable {
     public let api: H3API
     public var pollInterval: TimeInterval = 2
@@ -95,8 +101,11 @@ public final class GenerationCoordinator: @unchecked Sendable {
     }
 
     /// Sends `request` (a body from H3RequestCompiler) into the open project
-    /// `projectPath` and follows it to the end. Never sends twice.
+    /// `projectPath` and follows it to the end. Never starts two
+    /// generations. `record` gets the job before it is sent and once H3cApp
+    /// names it, for the caller to keep (and reconnect to after a quit).
     public func run(kind: GenerationKind, request: String, projectPath: String, modelName: String?,
+                    record: @escaping @Sendable (JobRecord) -> Void = { _ in },
                     progress: @escaping @Sendable (Progress) -> Void) async -> JobRecord {
         var job = JobRecord(kind: kind, request: request, projectPath: projectPath, modelName: modelName)
         let began = Date()
@@ -134,6 +143,10 @@ public final class GenerationCoordinator: @unchecked Sendable {
             case .valid, .unavailable:
                 break
             }
+        }
+
+        if Self.hasJobs(await capabilities()) {
+            return await runAsJob(job, began: began, record: record, progress: progress)
         }
 
         // Send once.
@@ -206,6 +219,150 @@ public final class GenerationCoordinator: @unchecked Sendable {
         }
     }
 
+    // MARK: jobs (API version 3)
+
+    static func hasJobs(_ capabilities: [String: Any]?) -> Bool {
+        ((capabilities?["api_version"] as? Int) ?? 0) >= 3
+    }
+
+    static func clientQuery(_ id: String) -> String {
+        "/api/jobs?client_request_id=" + (id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id)
+    }
+
+    /// Sends with the job's client ID. When the reply is lost, asks H3cApp
+    /// for the job by that ID, and sends again (with the same ID, so at most
+    /// one generation) only when H3cApp says it has none.
+    func runAsJob(_ start: JobRecord, began: Date, record: @Sendable (JobRecord) -> Void,
+                  progress: @escaping @Sendable (Progress) -> Void) async -> JobRecord {
+        var job = start
+        func finish(_ state: JobRecord.State, _ message: String?) -> JobRecord {
+            job.state = state
+            job.message = message
+            job.wallSeconds = Date().timeIntervalSince(began)
+            return job
+        }
+        guard let clientID = job.clientRequestID,
+              var object = (try? JSONSerialization.jsonObject(with: Data(job.request.utf8))) as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: { object["client_request_id"] = clientID; return object }(),
+                                                     options: [.sortedKeys]) else {
+            return finish(.failed, "送る内容を JSON として読めません")
+        }
+        let body = String(decoding: data, as: UTF8.self)
+        record(job)
+        var appID: String?
+        for attempt in 0..<2 where appID == nil {
+            do {
+                let (_, reply) = try await api.postRaw("/api/generate", body)
+                guard let id = (reply as? [String: Any])?["job_id"] as? String else {
+                    return finish(.failed, "H3cApp の返事にジョブ ID がありません")
+                }
+                appID = id
+            } catch let error as H3APIError where error.kind == .unknownOutcome {
+                do {
+                    let found = try await api.get(Self.clientQuery(clientID))
+                    appID = found["job_id"] as? String
+                } catch let lookup as H3APIError where lookup.kind == .notFound {
+                    // H3cApp did not take it: sending again is safe.
+                    if attempt == 1 { return finish(.acceptanceUnknown, error.errorDescription) }
+                } catch _ {
+                    return finish(.acceptanceUnknown, (error.errorDescription ?? "") + "（あとで「つなぎ直す」で確かめられます）")
+                }
+            } catch let error as H3APIError {
+                // 400/409: H3cApp may have changed its form before refusing (2.4).
+                return finish(.failed, (error.errorDescription ?? "") + "（H3cApp のフォームが変わっていることがあります）")
+            } catch {
+                return finish(.acceptanceUnknown, "\(error)")
+            }
+        }
+        guard let appID else { return finish(.acceptanceUnknown, "H3cApp がこの要求を受け取ったか分かりません") }
+        job.appJobID = appID
+        job.state = .running
+        record(job)
+        return await follow(job, began: began, progress: progress)
+    }
+
+    /// Follows H3cApp's job until it ends. When H3cApp cannot be reached for
+    /// a minute, returns the job still running (it can be reconnected to).
+    func follow(_ start: JobRecord, began: Date, progress: @escaping @Sendable (Progress) -> Void) async -> JobRecord {
+        var job = start
+        func finish(_ state: JobRecord.State, _ message: String?) -> JobRecord {
+            job.state = state
+            job.message = message
+            job.wallSeconds = Date().timeIntervalSince(began)
+            return job
+        }
+        guard let id = job.appJobID else { return finish(.failed, "H3cApp のジョブ ID がありません") }
+        var failures = 0
+        while true {
+            do {
+                let item = try await api.get("/api/jobs/" + id)
+                failures = 0
+                switch item["state"] as? String {
+                case "completed":
+                    guard let path = item["result"] as? String else {
+                        return finish(.failed, "H3cApp のジョブに結果のファイルがありません")
+                    }
+                    let file = URL(fileURLWithPath: path).lastPathComponent
+                    // The seed and time, from the project's list (best effort).
+                    var listed: [String: Any] = [:]
+                    if let project = try? await api.get("/api/project") {
+                        listed = Self.files(project, job.kind).first { ($0["file"] as? String) == file } ?? [:]
+                    }
+                    let seed = (listed["seed"] as? String) ?? (listed["seed"] as? NSNumber)?.stringValue
+                    job.result = .init(file: file, path: path, seed: seed,
+                                       generationSeconds: listed["generation_seconds"] as? Double)
+                    return finish(.completed, nil)
+                case "failed":
+                    return finish(.failed, "H3cApp: " + ((item["message"] as? String) ?? "生成が終わりませんでした"))
+                case "cancelled":
+                    return finish(.cancelled, "中止されました")
+                case "interrupted":
+                    return finish(.interrupted, "H3cApp がこの生成の途中で終了しました")
+                default:
+                    if let status = try? await api.get("/api/status"), status["job_id"] as? String == id {
+                        progress(Progress(fraction: status["progress"] as? Double,
+                                          phase: status["stage_title"] as? String ?? status["phase"] as? String ?? "",
+                                          elapsed: status["elapsed_seconds"] as? Double))
+                    }
+                }
+            } catch let error as H3APIError where error.kind == .notFound {
+                return finish(.failed, "H3cApp にこのジョブの記録がありません")
+            } catch {
+                failures += 1
+                if failures >= 30 {
+                    return finish(.running, "H3cApp の状態を取れなくなりました（生成は続いているかもしれません。あとで「つなぎ直す」で確かめられます）")
+                }
+            }
+            try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
+        }
+    }
+
+    /// Settles a job kept from before (the helper quit, or the reply was
+    /// lost): finds it in H3cApp by its client ID and follows it to the end.
+    /// A job H3cApp never took ends "failed" saying so (it can be sent again).
+    public func reconnect(_ saved: JobRecord, progress: @escaping @Sendable (Progress) -> Void) async -> JobRecord {
+        var job = saved
+        guard Self.hasJobs(await capabilities()) else {
+            job.message = "この H3cApp にはジョブの API（バージョン 3）がありません"
+            return job
+        }
+        if job.appJobID == nil {
+            guard let clientID = job.clientRequestID else { return job }
+            do {
+                job.appJobID = try await api.get(Self.clientQuery(clientID))["job_id"] as? String
+            } catch let error as H3APIError where error.kind == .notFound {
+                job.state = .failed
+                job.message = "H3cApp はこの要求を受け取っていませんでした（もう一度送れます）"
+                return job
+            } catch {
+                job.message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+                return job
+            }
+        }
+        job.state = .running
+        return await follow(job, began: job.createdAt, progress: progress)
+    }
+
     public enum Validation: Equatable, Sendable {
         case valid
         case problems([String])
@@ -252,7 +409,9 @@ public final class GenerationCoordinator: @unchecked Sendable {
     }
 
     /// Stops the generation this helper started (7.5: only when it is ours).
-    public func cancel() async {
-        _ = try? await api.post("/api/cancel", [:])
+    /// With H3cApp's job ID, H3cApp cancels that job only, and nothing when
+    /// another generation is running instead.
+    public func cancel(jobID: String? = nil) async {
+        _ = try? await api.post("/api/cancel", jobID.map { ["job_id": $0] } ?? [:])
     }
 }

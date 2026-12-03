@@ -241,14 +241,18 @@ extension GenerationViewModel {
              "has_standard_text_encoder": modelHasOwnTextEncoder]
         } ?? NSNull()
         return .json(200, [
-            "api_version": 2,
+            "api_version": 3,
             "app_version": Self.appVersion,
             "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev",
             "endpoints": ["GET /api/capabilities", "POST /api/validate", "POST /api/draft",
-                          "POST /api/generate", "GET /api/status", "GET /api/project",
+                          "POST /api/generate", "POST /api/cancel", "GET /api/jobs", "GET /api/jobs/{id}",
+                          "GET /api/status", "GET /api/project",
                           "GET /api/text-encoders", "GET /api/models", "GET /api/image-models"],
             "validate": ["kinds": ["video"], "changes_nothing": true],
             "draft": ["kinds": ["video"], "starts_generation": false, "revision_field": "expected_form_revision"],
+            "jobs": ["client_request_id": true, "duplicate_returns_same_job": true,
+                     "cancel_by_job_id": true, "kept": APIJobStore.limit,
+                     "states": ["accepted", "running", "completed", "failed", "cancelled", "interrupted"]],
             "video": ["seconds": ["single": [1, 15], "chained": [chainedSecondsRange.lowerBound,
                                                                  chainedSecondsRange.upperBound]],
                       "custom_clip_seconds": [ChainClipSpec.secondsRange.lowerBound,
