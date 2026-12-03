@@ -42,6 +42,11 @@ public final class WorkerProvider: LLMProvider, @unchecked Sendable {
         lock.withLock { process?.isRunning == true }
     }
 
+    /// The running worker's process ID (for measuring its memory).
+    public var processIdentifier: Int32? {
+        lock.withLock { process?.isRunning == true ? process?.processIdentifier : nil }
+    }
+
     /// Starts the worker and waits for its "ready" line.
     public func start() async throws {
         if isRunning { return }
@@ -182,7 +187,14 @@ public final class WorkerProvider: LLMProvider, @unchecked Sendable {
                 resume = { continuation.resume(returning: object) }
             } else if let continuation = readyContinuation {
                 readyContinuation = nil
-                let message = object["message"] as? String ?? "読み込めません"
+                var message = object["message"] as? String ?? "読み込めません"
+                if (object["code"] as? String) == "gpu_busy" {
+                    // The GPU lock shared with H3cApp (H6): it is generating,
+                    // enlarging or making a RefMod, or another worker runs.
+                    message = message.contains("another LLM worker")
+                        ? "別のローカルの LLM が GPU を使っています（\(message)）"
+                        : "H3cApp が GPU を使っています（生成・拡大などの最中です）。終わってから書かせてください"
+                }
                 resume = { continuation.resume(throwing: ProviderError.workerFailed(message)) }
             }
         default:

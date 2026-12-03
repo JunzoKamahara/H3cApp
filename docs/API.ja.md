@@ -60,7 +60,7 @@ Network.frameworkやサードパーティ製サーバーは使っていません
 
 | メソッド | パス | 内容 |
 |---|---|---|
-| `POST` | `/api/generate` | ジョブを開始。JSONボディで現在のドラフトを完全に置き換えます（下記参照）。開始できれば`202`、リクエスト不正なら`400`、ジョブ実行中なら`409`。`202`の返事には`job_id`（`GET /api/jobs/{id}`で追える）と`state`が入る。本文に`client_request_id`（1〜128文字の依頼側のID）を付けると、同じIDで同じ本文（キーの順は問わない）を送り直したときは新しい生成を始めず、同じジョブを`200`と`"duplicate": true`で返す（返事が届かなかったときに安全に送り直せる）。同じIDで違う本文は`409`。 |
+| `POST` | `/api/generate` | ジョブを開始。JSONボディで現在のドラフトを完全に置き換えます（下記参照）。開始できれば`202`、リクエスト不正なら`400`、ジョブ実行中なら`409`（H3 Prompt Studio のローカルの LLM が GPU を使っているあいだも`409`。下の「GPU の共有」）。`202`の返事には`job_id`（`GET /api/jobs/{id}`で追える）と`state`が入る。本文に`client_request_id`（1〜128文字の依頼側のID）を付けると、同じIDで同じ本文（キーの順は問わない）を送り直したときは新しい生成を始めず、同じジョブを`200`と`"duplicate": true`で返す（返事が届かなかったときに安全に送り直せる）。同じIDで違う本文は`409`。 |
 | `GET` | `/api/status` | エンジン/ジョブの状態、進捗割合、フェーズ/ステージ文言、エラーメッセージ、結果が用意できているか。複数本の生成やつなげて生成の間は、`batch`に`index`・`total`・`chained`と、全体の`elapsed_seconds`・`estimated_remaining_seconds`（今の1本の見積りに、残りの本数分の見積りをこれまでの実際の速さで補正して足したもの）が入る。最上位の`estimated_remaining_seconds`は今の1本の値。`generation_kind`はパネルがつくるもの（`video`か`image`）、`generating_image`は実行中の生成が画像かどうか、`form`はフォームが持っている入力で、動画側の`prompt`・`creation_method`・`image_input_mode`・`first_frame`・`last_frame`・`references`（パス）と、`image`の下に画像側の`prompt`・`size`・`width`・`height`・`count`・`references`（画像の編集で使う参照のパス。プロンプトで呼ぶ順。プロンプトだけからつくるときは空）、`plan`（その編集に必要な量の見積もり。フォームが計算し終えるまでと、参照が無いときは`null`。`verdict`は`ok`・`tight`・`too_large`、ほかに`text_tokens`・`vision_tokens`・`text_token_limit`・`dit_tokens`・`dit_reference_tokens`・`peak_bytes`・`memory_bytes`・`peak_stage`）が入る。 `form_revision`はフォームの版（`POST /api/draft`の`expected_form_revision`に使う）。`job_id`はいま動いているAPIのジョブ（無ければ`null`）。 |
 | `POST` | `/api/cancel` | 実行中のジョブがあれば中止。本文に`{"job_id": "…"}`を付けると、**そのジョブが実行中のときだけ**中止する（無いIDは`404`、終わったジョブや、ほかの生成が動いているときは`409`で何も止めない）。 |
 | `GET` | `/api/jobs` | `POST /api/generate`が受け付けたジョブの記録（新しい順、`limit`で件数、既定50）と`active_job`。`?client_request_id=…`でそのIDのジョブ1件（無ければ`404`）。記録は最後の200件を`~/Library/Application Support/H3cApp/api-jobs.json`に保ち、アプリを起動し直しても残る。 |
@@ -189,3 +189,7 @@ Macのネットワークのアドレス（`http://192.168.1.5:8420`や
 リクエストの中のパスは、H3cAppが動いているMacの上のパスです。
 1つの接続がリクエストを送り終えるまでの時間は最大30秒、本文は最大1MBで、
 同時に扱う接続は32本までです。
+
+## GPU の共有（H3 Prompt Studio のローカルの LLM）
+
+H3cApp と H3 Prompt Studio のローカルの LLM（`h3_llm_worker`）は、`~/Library/Application Support/H3cApp/gpu.lock` を `flock(2)` で取り合って GPU を分ける。ワーカーは重みを読む前にこのファイルを排他で取り、終わるまで持つ。H3cApp は生成・クリップの結合・拡大・RefMod の作成のあいだ共有で持つ（ウィンドウどうしは止め合わない）。ワーカーが持っているあいだ、H3cApp は生成・拡大・RefMod を始めず、理由を返す（API では`409`、`POST /api/validate`では`problems`）。H3cApp が持っているあいだ、ワーカーは読み込まずに`gpu_busy`で終わる。どちらのプロセスが落ちても、ロックはカーネルが外す。ファイルの中身（ワーカーの`pid`など）は、だれが持っているかを示すためだけのもの。

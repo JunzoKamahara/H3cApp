@@ -792,6 +792,7 @@ extension GenerationViewModel {
     /// import, as those wait for an enlargement (validationMessage).
     func upscaleBlockedReason(_ upscaler: VideoUpscaler) -> String? {
         guard upscaler.needsIdleGPU else { return nil }
+        if !isUpscalingVideo, let busy = GPULease.heldElsewhereMessage() { return busy }
         if isGenerating || isBuildingCache {
             return String(localized: "生成中は\(upscaler.label)で拡大できません。生成が終わってから拡大してください")
         }

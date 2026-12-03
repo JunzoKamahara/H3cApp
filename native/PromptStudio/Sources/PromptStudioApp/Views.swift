@@ -383,7 +383,10 @@ struct SettingsView: View {
             }
             if model.writerKind == .worker {
                 Section("ローカル") {
-                    TextField("ワーカー（h3_llm_worker）", text: $model.workerPath)
+                    TextField("ワーカー（空ならアプリに入っているもの）", text: $model.workerPath)
+                    Stepper(model.idleStopMinutes == 0 ? "使わなくなっても終了しない"
+                                                       : "\(model.idleStopMinutes) 分使わなければ終了する",
+                            value: $model.idleStopMinutes, in: 0...60)
                     Picker("モデル", selection: $model.modelDirectory) {
                         Text("選んでいません").tag("")
                         ForEach(model.sharedModels) { status in
@@ -395,6 +398,12 @@ struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Text("ほかに探すフォルダ（1 行に 1 つ）").font(.caption)
                     TextEditor(text: $model.extraFolders).frame(height: 48)
+                    ForEach(model.sharedModels.filter { !$0.isReady }) { status in
+                        HStack {
+                            Text("\(status.model.label): \(stateText(status.state))").font(.caption)
+                            Button("H3cApp で準備する") { model.showSetupInH3(status.model.id) }.font(.caption)
+                        }
+                    }
                     Button("探し直す") { Task { await model.refreshModels() } }
                 }
             }

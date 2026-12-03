@@ -13,6 +13,7 @@ extension GenerationViewModel {
     func imageUpscaleBlockedReason(_ method: ImageUpscaleMethod) -> String? {
         if isGenerating { return String(localized: "生成中は高解像度化できません。生成が終わってからにしてください") }
         if isUpscalingVideo { return String(localized: "拡大しています。終わってからにしてください") }
+        if let busy = GPULease.heldElsewhereMessage() { return busy }
         switch method {
         case .redraw:
             guard let model = library.activeImageModel else {
