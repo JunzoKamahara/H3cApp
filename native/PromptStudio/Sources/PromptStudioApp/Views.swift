@@ -317,6 +317,9 @@ struct GenerateView: View {
             HStack {
                 Button(busy ? "生成しています…" : "送る内容を確かめて生成…") { confirming = true }
                     .disabled(busy || model.generatingItem != nil || !problems.isEmpty || item.accepted == nil)
+                Button("H3cApp のフォームに入れる") { model.sendToH3Form(model.formBody(item)) }
+                    .disabled(busy || item.accepted == nil || item.kind != .video)
+                    .help("H3cApp のいま開いているウィンドウのフォームを、この内容に置き換えます。生成は始めません（H3cApp が /api/draft を持つとき）")
                 if busy {
                     ProgressView().controlSize(.small)
                     Text(model.generationProgress).font(.caption).foregroundStyle(.secondary)

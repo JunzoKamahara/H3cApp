@@ -728,6 +728,14 @@ final class ModelLibrary: ObservableObject {
         return true
     }
 
+    /// Puts the LoRA list back as it was (POST /api/validate reads a
+    /// request into the form and the stack, then undoes it).
+    func restoreLoRAs(_ saved: [LoRAEntry]) {
+        guard loras != saved else { return }
+        loras = saved
+        persistLoRAs()
+    }
+
     /// Replaces the whole stack: exactly `ids` end up enabled.
     func setEnabledLoRAs(_ ids: Set<UUID>) {
         for index in loras.indices { loras[index].enabled = ids.contains(loras[index].id) }

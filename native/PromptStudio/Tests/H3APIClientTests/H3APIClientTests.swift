@@ -22,6 +22,9 @@ final class FakeH3: URLProtocol {
         var modelPath = "/nonexistent"
         var unauthorized = false
         var generatePosts: [String] = []
+        var validateReply: [String: Any]? = nil   // nil: no /api/validate (an older H3cApp)
+        var formRevision = "rev1"
+        var draftPosts: [[String: Any]] = []
     }
     nonisolated(unsafe) static var state = State()
     static let lock = NSLock()
@@ -68,7 +71,7 @@ final class FakeH3: URLProtocol {
                         if s.switchProject { s.projectPath = "/tmp/other" }
                     }
                 }
-                var body: [String: Any] = ["engine_state": "ready", "is_generating": running,
+                var body: [String: Any] = ["engine_state": "ready", "is_generating": running, "form_revision": s.formRevision,
                                            "progress": 0.5, "stage_title": "ノイズ除去"]
                 if !running, let message = s.errorMessage { body["error_message"] = message }
                 json = body
@@ -90,6 +93,16 @@ final class FakeH3: URLProtocol {
                 s.generatePosts.append(Self.body(request))
                 status = s.generateStatus
                 if status == 202 { s.generating = 3; json = ["accepted": true] } else { json = ["error": s.generateError] }
+            case ("POST", "/api/validate"):
+                if let reply = s.validateReply { json = reply } else { status = 404; json = ["error": "no such endpoint"] }
+            case ("POST", "/api/draft"):
+                let posted = (try? JSONSerialization.jsonObject(with: Data(Self.body(request).utf8))) as? [String: Any] ?? [:]
+                s.draftPosts.append(posted)
+                if posted["expected_form_revision"] as? String != s.formRevision {
+                    status = 409; json = ["error": "the form changed"]
+                } else {
+                    s.formRevision = "rev2"; json = ["ok": true, "problems": ["注意"], "form_revision": "rev2"]
+                }
             case ("POST", "/api/cancel"):
                 json = ["ok": true]
             default:
@@ -182,6 +195,28 @@ final class GenerationCoordinatorTests: XCTestCase {
         XCTAssertEqual(job.result?.file, "new2.mp4")
     }
 
+    func testValidateProblemsStopBeforeSending() async {
+        FakeH3.state.validateReply = ["valid": false, "problems": ["テキストエンコーダが読めません"]]
+        let job = await run()
+        XCTAssertEqual(job.state, .failed)
+        XCTAssertTrue(job.message!.contains("テキストエンコーダが読めません"))
+        XCTAssertTrue(FakeH3.state.generatePosts.isEmpty)
+    }
+
+    func testValidOrNoValidateGoesOn() async {
+        FakeH3.state.validateReply = ["valid": true, "problems": [String]()]
+        let job = await run()
+        XCTAssertEqual(job.state, .completed, job.message ?? "")
+        XCTAssertEqual(FakeH3.state.generatePosts.count, 1)
+    }
+
+    func testDraftSendsTheRevisionItRead() async throws {
+        let problems = try await coordinator.draft("{\"kind\":\"video\",\"prompt\":\"x\"}")
+        XCTAssertEqual(problems, ["注意"])
+        XCTAssertEqual(FakeH3.state.draftPosts.first?["expected_form_revision"] as? String, "rev1")
+        XCTAssertEqual(FakeH3.state.draftPosts.first?["prompt"] as? String, "x")
+    }
+
     func testEngineError() async {
         FakeH3.state.errorMessage = "out of memory"
         let job = await run()
@@ -268,5 +303,37 @@ final class RequestCompilerTests: XCTestCase {
         XCTAssertFalse(H3RequestCompiler.validSize("custom-670x384"))
         XCTAssertTrue(H3RequestCompiler.validImageSize("1024x1024"))
         XCTAssertFalse(H3RequestCompiler.validImageSize("100x100"))
+    }
+}
+
+/// H4 against a running H3cApp built from this repository (API version 2).
+/// H3_LIVE_H4=1; the window's form is changed by the draft step.
+final class LiveH4Tests: XCTestCase {
+    func testValidateDraftCapabilities() async throws {
+        guard ProcessInfo.processInfo.environment["H3_LIVE_H4"] == "1" else { throw XCTSkip("H3_LIVE_H4 is not set") }
+        let coordinator = GenerationCoordinator(api: H3API())
+        let fetched = await coordinator.capabilities()
+        let capabilities = try XCTUnwrap(fetched)
+        XCTAssertEqual(capabilities["api_version"] as? Int, 2)
+        var item = PromptItem(kind: .video, mode: .t2va, seconds: 3, original: "x", targetEncoder: .standard)
+        item.accepted = AcceptedPrompt(text: "integrated_multimodal_description: [Shot 1] A lighthouse at dusk.", fromCandidate: nil)
+        var profile = GenerationProfile.standard
+        profile.steps = 8
+        let good = H3RequestCompiler.body(item, profile, seed: 1)
+        let verdict = await coordinator.validate(good)
+        XCTAssertEqual(verdict, .valid)
+        var project = ClipProject(title: "t", story: "s")
+        project.commonPrompt = "Live-action."
+        project.clips = [ClipSpec(seconds: 3, prompt: "a"), ClipSpec(seconds: 3, prompt: "b")]
+        project.targetEncoder = .qwen3vl4b
+        let chainVerdict = await coordinator.validate(ClipRequest.body(project, profile, seed: 1))
+        if case .problems(let problems) = chainVerdict {
+            print("light chain refused: \(problems.first ?? "")")
+        } else { XCTFail("a light encoder chain should be refused") }
+        let problems = try await coordinator.draft(good)
+        XCTAssertEqual(problems, [])
+        let status = try await coordinator.api.get("/api/status")
+        XCTAssertEqual((status["form"] as? [String: Any])?["prompt"] as? String, item.accepted?.text)
+        XCTAssertEqual(status["is_generating"] as? Bool, false)
     }
 }

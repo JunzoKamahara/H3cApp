@@ -123,6 +123,19 @@ public final class GenerationCoordinator: @unchecked Sendable {
         }
         let known = Set(Self.files(before, kind).compactMap { $0["file"] as? String })
 
+        // Check first with POST /api/validate (H3cApp with API version 2,
+        // plans/PROMPT_PLAN.ja.md H4): it reads the request as generate
+        // would, runs the form's own checks, and changes nothing. An app
+        // without it (404) goes on as before.
+        if kind == .video {
+            switch await validate(request) {
+            case .problems(let problems):
+                return finish(.failed, "H3cApp の検査: " + problems.joined(separator: " / "))
+            case .valid, .unavailable:
+                break
+            }
+        }
+
         // Send once.
         do {
             let (status, _) = try await api.postRaw("/api/generate", request)
@@ -191,6 +204,51 @@ public final class GenerationCoordinator: @unchecked Sendable {
         } catch {
             return finish(.failed, (error as? LocalizedError)?.errorDescription ?? "\(error)")
         }
+    }
+
+    public enum Validation: Equatable, Sendable {
+        case valid
+        case problems([String])
+        case unavailable          // an H3cApp before validate (or not reachable for it)
+    }
+
+    /// POST /api/validate: whether H3cApp would take this video request
+    /// now, without changing its form.
+    public func validate(_ request: String) async -> Validation {
+        do {
+            let (_, body) = try await api.postRaw("/api/validate", request)
+            guard let object = body as? [String: Any], let valid = object["valid"] as? Bool else { return .unavailable }
+            if valid { return .valid }
+            var problems = object["problems"] as? [String] ?? []
+            if let error = object["error"] as? String { problems.insert(error, at: 0) }
+            return .problems(problems.isEmpty ? ["H3cApp が受け付けません"] : problems)
+        } catch {
+            return .unavailable
+        }
+    }
+
+    /// POST /api/draft: puts the request into H3cApp's form without
+    /// generating, only if the form is still at the revision read just
+    /// before (GET /api/status "form_revision"). Returns the problems the
+    /// form reports, or throws (409 when the form changed meanwhile).
+    public func draft(_ request: String) async throws -> [String] {
+        let status = try await api.get("/api/status")
+        guard let revision = status["form_revision"] as? String else {
+            throw H3APIError(kind: .notFound, status: 404,
+                             message: "この H3cApp には、生成せずにフォームへ反映する API（/api/draft）がありません")
+        }
+        guard var object = (try? JSONSerialization.jsonObject(with: Data(request.utf8))) as? [String: Any] else {
+            throw H3APIError(kind: .badReply, status: 0, message: "bad request JSON")
+        }
+        object["expected_form_revision"] = revision
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        let (_, body) = try await api.postRaw("/api/draft", String(decoding: data, as: UTF8.self))
+        return (body as? [String: Any])?["problems"] as? [String] ?? []
+    }
+
+    /// GET /api/capabilities, or nil from an H3cApp before it.
+    public func capabilities() async -> [String: Any]? {
+        try? await api.get("/api/capabilities")
     }
 
     /// Stops the generation this helper started (7.5: only when it is ours).

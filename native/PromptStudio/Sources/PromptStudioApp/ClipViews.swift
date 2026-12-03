@@ -159,6 +159,9 @@ struct ClipProjectEditor: View {
                 let problems = model.clipProblems(project)
                 ForEach(problems, id: \.self) { Text("・" + $0).font(.caption).foregroundStyle(.orange) }
                 HStack {
+                    Button("H3cApp のフォームに入れる") { model.sendToH3Form(model.formBody(project)) }
+                        .disabled(project.clips.isEmpty || busy)
+                        .help("H3cApp のいま開いているウィンドウのフォームを、このカスタムクリップに置き換えます。生成は始めません（H3cApp が /api/draft を持つとき）")
                     Button("ストーリーボードとして書き出す…") { model.exportStoryboard(id) }
                         .help("H3cApp のカスタムクリップの画面で読み込めます（生成は始まりません）")
                         .disabled(project.clips.isEmpty)
