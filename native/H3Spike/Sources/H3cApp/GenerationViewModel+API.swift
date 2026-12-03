@@ -37,6 +37,12 @@ extension GenerationViewModel {
         switch (request.method, request.path) {
         case ("GET", "/api/status"):
             return statusResponse()
+        case ("POST", "/api/validate"):
+            return handleValidateOrDraft(request, draft: false)
+        case ("POST", "/api/draft"):
+            return handleValidateOrDraft(request, draft: true)
+        case ("GET", "/api/capabilities"):
+            return capabilitiesResponse()
         case ("POST", "/api/generate"):
             return handleGenerateRequest(request)
         case ("POST", "/api/cancel"):
@@ -678,6 +684,9 @@ extension GenerationViewModel {
         }
         var body: [String: Any] = [
             "engine_state": engineStateText,
+            // The video form's revision (POST /api/draft's
+            // "expected_form_revision").
+            "form_revision": formRevision,
             "device": deviceLine,
             "is_generating": isGenerating,
             // The text encoder the form uses (GET /api/text-encoders).
@@ -1431,6 +1440,29 @@ extension GenerationViewModel {
                 return .json(202, ["ok": true])
             }
         }
+        var override = SamplingOverride()
+        if let failure = applyVideoGenerateBody(json, override: &override) { return failure }
+        guard canGenerate else {
+            return .error(409, validationMessage ?? "a generation is already running")
+        }
+        guard !isChained || project != nil else {
+            return .error(400, "a chained length needs an open project (POST /api/project/new or /api/project/open)")
+        }
+        guard !isChained || count == 1 else {
+            return .error(400, "a chained length makes one video; \"count\" must be 1")
+        }
+        samplingOverride = override.renoise == nil && override.audioShift == nil ? nil : override
+        generate(count: count)
+        return .json(202, ["ok": true])
+    }
+
+    /// The part of POST /api/generate that reads a video body into the
+    /// form (and the LoRA stack), as it always has: every field set from
+    /// the body, defaults for what it leaves out. Returns the refusal, or
+    /// nil with `override` filled in. Shared with POST /api/validate and
+    /// /api/draft, which put the form back afterwards or on a refusal
+    /// (GenerationViewModel+APIForm.swift).
+    func applyVideoGenerateBody(_ json: [String: Any], override overrideOut: inout SamplingOverride) -> HTTPResponse? {
         guard let requestedPrompt = (json["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !requestedPrompt.isEmpty else {
             return .error(400, "\"prompt\" is required")
@@ -1841,19 +1873,8 @@ extension GenerationViewModel {
             }
             if number.doubleValue > 0 { override.audioShift = number.floatValue }
         }
-
-        guard canGenerate else {
-            return .error(409, validationMessage ?? "a generation is already running")
-        }
-        guard !isChained || project != nil else {
-            return .error(400, "a chained length needs an open project (POST /api/project/new or /api/project/open)")
-        }
-        guard !isChained || count == 1 else {
-            return .error(400, "a chained length makes one video; \"count\" must be 1")
-        }
-        samplingOverride = override.renoise == nil && override.audioShift == nil ? nil : override
-        generate(count: count)
-        return .json(202, ["ok": true])
+        overrideOut = override
+        return nil
     }
 }
 

@@ -378,6 +378,33 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// POST /api/draft: the request goes into H3cApp's form (the window's
+    /// current project) without generating, so the user can look at it and
+    /// press 生成 there. Refused when the form changed since it was read.
+    func sendToH3Form(_ body: String) {
+        let coordinator = self.coordinator
+        Task {
+            do {
+                let problems = try await coordinator.draft(body)
+                self.message = problems.isEmpty
+                    ? "H3cApp のフォームに入れました（生成はしていません）"
+                    : "H3cApp のフォームに入れました（生成はしていません）。H3cApp の注意: " + problems.joined(separator: " / ")
+            } catch {
+                self.message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            }
+        }
+    }
+
+    func formBody(_ item: PromptItem) -> String {
+        H3RequestCompiler.body(item, profile(for: item),
+                               seed: profile(for: item).seed ?? UInt64.random(in: 0...UInt64(UInt32.max)))
+    }
+
+    func formBody(_ project: ClipProject) -> String {
+        let profile = project.profile ?? .standard
+        return ClipRequest.body(project, profile, seed: profile.seed ?? UInt64.random(in: 0...UInt64(UInt32.max)))
+    }
+
     func cancelGeneration() {
         let coordinator = self.coordinator
         Task { await coordinator.cancel() }
