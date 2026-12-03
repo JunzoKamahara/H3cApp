@@ -427,6 +427,14 @@ final class GenerationViewModel: ObservableObject {
     /// The つなげて生成 running now: kept past a cancel, so the clips made so
     /// far are still joined.
     var chainRun: ChainRun?
+    /// True while a つなげて生成's clips are being joined after its last
+    /// clip (finishChain): the API's job is not done until then.
+    @Published var isJoiningChain = false
+    /// The API's jobs (GenerationViewModel+APIJobs.swift): their record,
+    /// and the watch on the one running now.
+    let apiJobs = APIJobStore()
+    var apiJobWatch: AnyCancellable?
+    var apiJobFinish: Task<Void, Never>?
     /// 続きを生成 on a video outside any project: continue it once
     /// プロジェクトとして保存 has moved it into the new project.
     var continueAfterSavingAsProject = false

@@ -34,6 +34,9 @@ extension GenerationViewModel {
     }
 
     func handleAPIRequest(_ request: HTTPRequest) async -> HTTPResponse {
+        if request.method == "GET", request.path == "/api/jobs" || request.path.hasPrefix("/api/jobs/") {
+            return handleJobsRequest(request)
+        }
         switch (request.method, request.path) {
         case ("GET", "/api/status"):
             return statusResponse()
@@ -44,10 +47,9 @@ extension GenerationViewModel {
         case ("GET", "/api/capabilities"):
             return capabilitiesResponse()
         case ("POST", "/api/generate"):
-            return handleGenerateRequest(request)
+            return handleGenerateWithJob(request)
         case ("POST", "/api/cancel"):
-            cancel()
-            return .json(200, ["ok": true])
+            return handleCancelRequest(request)
         case ("POST", "/api/window/show"):
             // {"panel": "advanced_settings" | "model_manager" | "none",
             //  "section"?: 詳細設定's tab - "basic", "speed", "lora" - or
@@ -687,6 +689,8 @@ extension GenerationViewModel {
             // The video form's revision (POST /api/draft's
             // "expected_form_revision").
             "form_revision": formRevision,
+            // The API job running now (GET /api/jobs/<id>), if any.
+            "job_id": apiJobs.activeID.map { $0 as Any } ?? NSNull(),
             "device": deviceLine,
             "is_generating": isGenerating,
             // The text encoder the form uses (GET /api/text-encoders).
@@ -1381,7 +1385,7 @@ extension GenerationViewModel {
         return .file(atPath: resultURL.path, contentType: "video/mp4")
     }
 
-    private func handleGenerateRequest(_ request: HTTPRequest) -> HTTPResponse {
+    func handleGenerateRequest(_ request: HTTPRequest) -> HTTPResponse {
         guard let json = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] else {
             return .error(400, "expected a JSON object body")
         }

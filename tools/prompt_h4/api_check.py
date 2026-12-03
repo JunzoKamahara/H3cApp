@@ -64,7 +64,7 @@ def main():
     status, caps = call(port, "GET", "/api/capabilities")
     check("capabilities 200", status == 200)
     encoders = {e["id"]: e for e in caps.get("text_encoders", [])}
-    check("capabilities: api_version 2", caps.get("api_version") == 2)
+    check("capabilities: api_version 2 or later", (caps.get("api_version") or 0) >= 2)
     check("capabilities: light encoders cannot chain",
           all(not e["can"]["chained"] for i, e in encoders.items() if i != "standard"))
     check("capabilities: standard availability is the model's", "available" in encoders.get("standard", {}),

@@ -308,6 +308,8 @@ extension GenerationViewModel {
     /// joined into the project's own folder as one video with a record; a
     /// single clip just moves there.
     func finishChain(_ chain: ChainRun) async {
+        isJoiningChain = true
+        defer { isJoiningChain = false }
         guard let projectURL = chain.request.projectURL else { return }
         let clips = chain.clips
         defer { if project?.url == projectURL { reloadProjectVideos() } }

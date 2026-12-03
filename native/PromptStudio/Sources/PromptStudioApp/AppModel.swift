@@ -82,6 +82,8 @@ final class AppModel: ObservableObject {
     @Published var h3Problem: String?
     @Published var generatingItem: UUID?
     @Published var generationProgress: String = ""
+    /// H3cApp's job ID for the generation running now (API version 3).
+    @Published var currentAppJobID: String?
 
     let store: PlanStore
     private let defaults = UserDefaults.standard
@@ -346,7 +348,7 @@ final class AppModel: ObservableObject {
         let directory = URL(fileURLWithPath: NSString(string: projectDirectory).expandingTildeInPath, isDirectory: true)
         let name = projectName
         Task {
-            defer { self.generatingItem = nil; self.generationProgress = "" }
+            defer { self.generatingItem = nil; self.generationProgress = ""; self.currentAppJobID = nil }
             do {
                 let path = try await coordinator.openProject(directory: directory, name: name)
                 let environment = try await coordinator.environment()
@@ -359,8 +361,8 @@ final class AppModel: ObservableObject {
                 let seed = self.profile(for: item).seed ?? UInt64.random(in: 0...UInt64(UInt32.max))
                 let body = H3RequestCompiler.body(item, self.profile(for: item), seed: seed)
                 let model = item.kind == .video ? environment.videoModel?.name : environment.imageModel?.name
-                let job = await coordinator.run(kind: item.kind, request: body, projectPath: path,
-                                                modelName: model) { progress in
+                let job = await coordinator.run(kind: item.kind, request: body, projectPath: path, modelName: model,
+                                                record: self.recorder(for: id)) { progress in
                     Task { @MainActor in
                         var text = progress.phase
                         if let fraction = progress.fraction { text += String(format: " %.0f%%", fraction * 100) }
@@ -368,9 +370,7 @@ final class AppModel: ObservableObject {
                         self.generationProgress = text
                     }
                 }
-                item = self.binding(for: id) ?? item
-                item.jobs = [job] + (item.jobs ?? [])
-                self.update(item)
+                self.keepJob(job, for: id)
                 if job.state != .completed { self.message = job.message ?? "生成が終わりませんでした" }
             } catch {
                 self.message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
@@ -407,7 +407,51 @@ final class AppModel: ObservableObject {
 
     func cancelGeneration() {
         let coordinator = self.coordinator
-        Task { await coordinator.cancel() }
+        let jobID = currentAppJobID
+        Task { await coordinator.cancel(jobID: jobID) }
+    }
+
+    /// Keeps `job` in the prompt or clip plan `id` (in place of its earlier
+    /// self), so a running job is saved and can be reconnected to.
+    func keepJob(_ job: JobRecord, for id: UUID) {
+        if var item = binding(for: id) {
+            item.jobs = (item.jobs ?? []).upserting(job)
+            update(item)
+        } else if var project = clipProject(id) {
+            project.jobs = (project.jobs ?? []).upserting(job)
+            updateClip(project)
+        }
+    }
+
+    func recorder(for id: UUID) -> @Sendable (JobRecord) -> Void {
+        { job in
+            Task { @MainActor in
+                self.currentAppJobID = job.appJobID
+                self.keepJob(job, for: id)
+            }
+        }
+    }
+
+    /// 「つなぎ直す」: finds a kept job in H3cApp by its client ID and follows
+    /// it to the end (after the helper quit or a reply was lost). Sends nothing.
+    func reconnect(_ job: JobRecord, for id: UUID) {
+        guard generatingItem == nil, job.canReconnect else { return }
+        generatingItem = id
+        generationProgress = "H3cApp でこの生成を探しています"
+        currentAppJobID = job.appJobID
+        let coordinator = self.coordinator
+        Task {
+            defer { self.generatingItem = nil; self.generationProgress = ""; self.currentAppJobID = nil }
+            let settled = await coordinator.reconnect(job) { progress in
+                Task { @MainActor in
+                    var text = progress.phase
+                    if let fraction = progress.fraction { text += String(format: " %.0f%%", fraction * 100) }
+                    self.generationProgress = text
+                }
+            }
+            self.keepJob(settled, for: id)
+            if settled.state != .completed { self.message = settled.message ?? "生成はまだ終わっていません" }
+        }
     }
 
     func reveal(_ path: String) {
@@ -536,7 +580,7 @@ final class AppModel: ObservableObject {
         let directory = URL(fileURLWithPath: NSString(string: projectDirectory).expandingTildeInPath, isDirectory: true)
         let name = projectName
         Task {
-            defer { self.generatingItem = nil; self.generationProgress = "" }
+            defer { self.generatingItem = nil; self.generationProgress = ""; self.currentAppJobID = nil }
             do {
                 let path = try await coordinator.openProject(directory: directory, name: name)
                 let environment = try await coordinator.environment()
@@ -557,20 +601,23 @@ final class AppModel: ObservableObject {
                         guard problems.isEmpty else { self.message = "クリップ \(index + 1): " + problems.joined(separator: "\n"); break }
                         self.generationProgress = "クリップ \(index + 1) / \(project.clips.count)"
                         let job = await coordinator.run(kind: .video, request: H3RequestCompiler.body(item, profile, seed: seed),
-                                                        projectPath: path, modelName: environment.videoModel?.name, progress: report)
+                                                        projectPath: path, modelName: environment.videoModel?.name,
+                                                        record: self.recorder(for: id), progress: report)
                         jobs.append(job)
+                        self.keepJob(job, for: id)
                         if job.state != .completed { self.message = job.message; break }
                     }
                 } else {
                     let problems = ClipRequest.problems(project, profile, environment)
                     guard problems.isEmpty else { self.message = problems.joined(separator: "\n"); return }
                     let job = await coordinator.run(kind: .video, request: ClipRequest.body(project, profile, seed: seed),
-                                                    projectPath: path, modelName: environment.videoModel?.name, progress: report)
+                                                    projectPath: path, modelName: environment.videoModel?.name,
+                                                    record: self.recorder(for: id), progress: report)
                     jobs.append(job)
+                    self.keepJob(job, for: id)
                     if job.state != .completed { self.message = job.message }
                 }
                 if var current = self.clipProject(id) {
-                    current.jobs = jobs.reversed() + (current.jobs ?? [])
                     if jobs.allSatisfy({ $0.state == .completed }) && !jobs.isEmpty {
                         for index in current.clips.indices { current.clips[index].stale = false }
                     }
