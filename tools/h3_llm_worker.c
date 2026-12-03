@@ -4,7 +4,14 @@
  * time, and exits when asked or when its input closes, giving the memory
  * back to the system.
  *
- *   h3_llm_worker --model DIR [--capacity 4096] [--shaders PATH]
+ *   h3_llm_worker --model DIR [--capacity 4096] [--shaders PATH] [--gpu-lock PATH|none]
+ *
+ * The GPU is shared with H3cApp through a file lock (H6): before loading,
+ * the worker takes ~/Library/Application Support/H3cApp/gpu.lock (or
+ * --gpu-lock PATH) exclusively and keeps it until it exits; H3cApp holds
+ * it shared while it uses the GPU. If it is held, the worker does not load
+ * and answers {"event": "error", "code": "gpu_busy", ...}. The kernel lets
+ * the lock go when the process ends, however it ends.
  *
  * One JSON object per line on stdin:
  *   {"type": "generate", "id": "a1", "system": "...", "user": "...",
@@ -22,7 +29,13 @@
 #include "h3_llm_text.h"
 #include "h3_tokenizer.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <mach/mach.h>
+#include <signal.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -178,6 +191,53 @@ static void emit_error(const char *id, const char *message) {
     pthread_mutex_unlock(&out_lock);
 }
 
+/* ---- the GPU lock shared with H3cApp (see the top) ---- */
+static int gpu_lock_fd = -1;
+
+/* 0 when taken (or turned off); otherwise writes why into `why`. */
+static int take_gpu_lock(const char *path, char *why, size_t why_size) {
+    char fallback[4096];
+    if (path && !strcmp(path, "none")) return 0;
+    if (!path) {
+        const char *home = getenv("HOME");
+        if (!home) return 0;
+        snprintf(fallback, sizeof(fallback), "%s/Library/Application Support/H3cApp", home);
+        mkdir(fallback, 0755);
+        strncat(fallback, "/gpu.lock", sizeof(fallback) - strlen(fallback) - 1);
+        path = fallback;
+    }
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return 0;                       /* no lock possible: do not refuse */
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        /* Who holds it: another worker writes itself in; H3cApp does not. */
+        char holder[256] = {0};
+        ssize_t got = pread(fd, holder, sizeof(holder) - 1, 0);
+        int pid = 0;
+        const char *at = got > 0 ? strstr(holder, "\"pid\": ") : NULL;
+        if (at) pid = atoi(at + 7);
+        if (pid > 0 && kill(pid, 0) == 0)
+            snprintf(why, why_size, "the GPU is in use by another LLM worker (pid %d)", pid);
+        else
+            snprintf(why, why_size, "the GPU is in use by H3cApp");
+        close(fd);
+        return -1;
+    }
+    char line[160];
+    int n = snprintf(line, sizeof(line), "{\"holder\": \"h3_llm_worker\", \"pid\": %d, \"since\": %ld}\n",
+                     (int)getpid(), (long)time(NULL));
+    if (ftruncate(fd, 0) == 0 && n > 0) { ssize_t put = pwrite(fd, line, (size_t)n, 0); (void)put; }
+    gpu_lock_fd = fd;
+    return 0;
+}
+
+static void release_gpu_lock(void) {
+    if (gpu_lock_fd < 0) return;
+    if (ftruncate(gpu_lock_fd, 0) != 0) { /* the lock goes anyway */ }
+    flock(gpu_lock_fd, LOCK_UN);
+    close(gpu_lock_fd);
+    gpu_lock_fd = -1;
+}
+
 static void *reader(void *unused) {
     (void)unused;
     char *line = NULL;
@@ -328,22 +388,31 @@ static void generate(h3_llm *llm, const h3_tokenizer *tokenizer,
 }
 
 int main(int argc, char **argv) {
-    const char *model = NULL, *shaders = "h3_shaders.metal";
+    const char *model = NULL, *shaders = "h3_shaders.metal", *gpu_lock = NULL;
     uint32_t capacity = 4096;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--model") && i + 1 < argc) model = argv[++i];
         else if (!strcmp(argv[i], "--shaders") && i + 1 < argc) shaders = argv[++i];
         else if (!strcmp(argv[i], "--capacity") && i + 1 < argc) capacity = (uint32_t)strtoul(argv[++i], NULL, 10);
-        else { fprintf(stderr, "usage: h3_llm_worker --model DIR [--capacity N] [--shaders PATH]\n"); return 2; }
+        else if (!strcmp(argv[i], "--gpu-lock") && i + 1 < argc) gpu_lock = argv[++i];
+        else { fprintf(stderr, "usage: h3_llm_worker --model DIR [--capacity N] [--shaders PATH] [--gpu-lock PATH|none]\n"); return 2; }
     }
     if (!model) { fprintf(stderr, "h3_llm_worker: --model is required\n"); return 2; }
     char error[1024] = {0}, path[4096];
+    if (take_gpu_lock(gpu_lock, error, sizeof(error)) != 0) {
+        printf("{\"event\": \"error\", \"id\": \"\", \"code\": \"gpu_busy\", \"message\": ");
+        h3_llm_print_json_string(stdout, error);
+        printf("}\n");
+        fflush(stdout);
+        return 3;
+    }
     snprintf(path, sizeof(path), "%s/tokenizer.json", model);
     h3_tokenizer *tokenizer = h3_tokenizer_load(path, error, sizeof(error));
     h3_llm *llm = tokenizer ? h3_llm_open(model, shaders, capacity, 0, error, sizeof(error)) : NULL;
     if (!llm) {
         emit_error(NULL, error[0] ? error : "cannot load the model");
         h3_tokenizer_free(tokenizer);
+        release_gpu_lock();
         return 1;
     }
     const h3_llm_info *info = h3_llm_info_of(llm);
@@ -383,6 +452,7 @@ int main(int argc, char **argv) {
     h3_llm_sampler_free(sampler);
     h3_llm_free(llm);
     h3_tokenizer_free(tokenizer);
+    release_gpu_lock();
     printf("{\"event\": \"bye\"}\n");
     fflush(stdout);
     return 0;

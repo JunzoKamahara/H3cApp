@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
     @Published var selection: UUID?
     @Published var readOnly: Set<UUID> = []
     @Published var problems: [String] = []
-    @Published var busyItem: UUID?
+    @Published var busyItem: UUID? { didSet { workerUsageChanged() } }
     @Published var progress: String = ""
     @Published var sharedModels: [SharedModelStatus] = []
     @Published var message: String?
@@ -67,6 +67,9 @@ final class AppModel: ObservableObject {
     @Published var serverConsent: Bool { didSet { defaults.set(serverConsent, forKey: "serverConsent") } }
     @Published var temperature: Double { didSet { defaults.set(temperature, forKey: "temperature") } }
     @Published var h3Port: Int { didSet { defaults.set(h3Port, forKey: "h3Port") } }
+    /// The local LLM stops by itself after this many idle minutes (0: never),
+    /// giving its memory back (9.2, H6).
+    @Published var idleStopMinutes: Int { didSet { defaults.set(idleStopMinutes, forKey: "idleStopMinutes"); workerUsageChanged() } }
     @Published var projectDirectory: String { didSet { defaults.set(projectDirectory, forKey: "projectDirectory") } }
     @Published var projectName: String { didSet { defaults.set(projectName, forKey: "projectName") } }
 
@@ -74,7 +77,7 @@ final class AppModel: ObservableObject {
     @Published var sidebarMode = 0          // 0: prompts, 1: clip plans
     @Published var clipProjects: [ClipProject] = []
     @Published var clipSelection: UUID?
-    @Published var planningProject: UUID?
+    @Published var planningProject: UUID? { didSet { workerUsageChanged() } }
     let clipStore: ClipStore
 
     // H3cApp (H2)
@@ -89,6 +92,35 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private var provider: LLMProvider?
     private var saveTasks: [UUID: Task<Void, Never>] = [:]
+    private var idleStop: Task<Void, Never>?
+
+    /// The worker inside the app bundle (H3 Prompt Studio.app/Contents/MacOS).
+    nonisolated static var bundledWorkerPath: String? {
+        let path = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/h3_llm_worker").path
+        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    }
+
+    /// The worker to start: the one set in the settings when it is there,
+    /// else the app's own, else a development build.
+    var resolvedWorkerPath: String {
+        if !workerPath.isEmpty, FileManager.default.isExecutableFile(atPath: workerPath) { return workerPath }
+        return Self.bundledWorkerPath ?? (NSHomeDirectory() + "/H3cApp-models/prompt-h6/build/bin/h3_llm_worker")
+    }
+
+    /// Stops the idle local LLM after idleStopMinutes; called whenever it
+    /// starts or stops being used.
+    func workerUsageChanged() {
+        idleStop?.cancel()
+        guard busyItem == nil, planningProject == nil, idleStopMinutes > 0 else { return }
+        let seconds = UInt64(idleStopMinutes) * 60
+        idleStop = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard !Task.isCancelled, let self, self.busyItem == nil, self.planningProject == nil,
+                  self.workerRunning else { return }
+            self.stopWorker()
+            self.message = "ローカルの LLM を、\(self.idleStopMinutes) 分使わなかったので終了しました（メモリを空けました）"
+        }
+    }
 
     /// H3_PROMPT_STUDIO_FOLDER moves the saved prompts (for trying the app
     /// without touching the usual ones).
@@ -111,8 +143,8 @@ final class AppModel: ObservableObject {
         self.clipStore = clipStore
         let defaults = UserDefaults.standard
         writerKind = WriterKind(rawValue: defaults.string(forKey: "writerKind") ?? "") ?? .worker
-        workerPath = defaults.string(forKey: "workerPath") ??
-            (NSHomeDirectory() + "/H3cApp-models/prompt-l1/build/bin/h3_llm_worker")
+        workerPath = defaults.string(forKey: "workerPath") ?? ""
+        idleStopMinutes = defaults.object(forKey: "idleStopMinutes") as? Int ?? 5
         modelDirectory = defaults.string(forKey: "modelDirectory") ?? ""
         extraFolders = defaults.string(forKey: "extraFolders") ?? ""
         serverURL = defaults.string(forKey: "serverURL") ?? "http://127.0.0.1:8080"
@@ -219,6 +251,7 @@ final class AppModel: ObservableObject {
             guard let status, status.isReady else {
                 throw ProviderError.workerFailed("設定で、準備済みのモデルを選んでください")
             }
+            let workerPath = resolvedWorkerPath
             guard FileManager.default.isExecutableFile(atPath: workerPath) else {
                 throw ProviderError.workerFailed("ワーカー（h3_llm_worker）が見つかりません: \(workerPath)")
             }
@@ -340,7 +373,7 @@ final class AppModel: ObservableObject {
     /// 9.2: the local LLM gives its memory back, H3cApp opens the helper's
     /// project, and the request goes once.
     func generate(_ id: UUID) {
-        guard generatingItem == nil, busyItem == nil, var item = binding(for: id) else { return }
+        guard generatingItem == nil, busyItem == nil, let item = binding(for: id) else { return }
         stopWorker()
         generatingItem = id
         generationProgress = "H3cApp を確かめています"
@@ -642,8 +675,24 @@ final class AppModel: ObservableObject {
         let fromApp = await SharedModelResolver.directoriesFromApp()
         let found = SharedModelResolver.scan(extraFolders: extraFolderURLs, appDirectories: fromApp)
         sharedModels = found
-        if modelDirectory.isEmpty, let first = found.first(where: { $0.isReady }) {
+        // The 4B first (the first release's model, plans/PROMPT_PLAN.ja.md H6).
+        if modelDirectory.isEmpty,
+           let first = found.first(where: { $0.isReady && $0.model.id == "qwen3vl-4b" }) ?? found.first(where: { $0.isReady }) {
             modelDirectory = first.directory.path
+        }
+    }
+
+    /// Opens H3cApp's own text encoder setup for a model the helper lacks:
+    /// the helper never downloads or accepts a licence itself (9.6).
+    func showSetupInH3(_ modelID: String) {
+        let api = H3API(port: h3Port)
+        Task {
+            do {
+                _ = try await api.post("/api/window/show", ["panel": "text_encoder_setup", "section": modelID])
+                self.message = "H3cApp でテキストエンコーダの準備を開きました。準備が終わったら「探し直す」を押してください"
+            } catch {
+                self.message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            }
         }
     }
 }
