@@ -133,17 +133,25 @@ int h3_serving_schedule_build_shifted(int evaluations, float audio_shift,
  * shift 12 and the audio shift 3 applied to the same grid. */
 int h3_hyperflow_schedule_build(int steps, h3_sigma_schedule *schedule);
 /* pi-H3's sampler (LakonLab's FlowEulerODEScheduler as its pi-H3 pipeline
- * sets it up): raw times spaced evenly from max_raw_t (0.93 for 2 steps,
- * 0.96 for 4; anything else fails) down to max_raw_t * 0.6 / (steps - 0.4),
+ * sets it up): raw times spaced evenly from max_raw_t down to
+ * max_raw_t * final_step_size_scale / (steps - 1 + final_step_size_scale),
  * then 0, with the video shift 12 and audio_shift on the same raw times.
+ * 1.0 uses max_raw_t 0.93 for 2 steps, 0.96 for 4, and a final scale of
+ * 0.6; 1.5 uses 1.0 and 0.5 for both step counts (ComfyUI-piFlow
+ * docs/piH3.md). version selects 1.0 (0) or 1.5 (1); anything else fails.
  * LakonLab's pipeline uses audio shift 3, but the released adapters' audio
  * predictions break at its low last audio sigmas (0.62 for 2 steps, 0.36
  * for 4) into a loud rumble under 100 Hz; audio_shift <= 0 is
  * H3_PI_H3_AUDIO_SIGMA_SHIFT, the video's shift, which keeps the audio on
  * the video's sigmas (plans/PI_H3_AUDIO.ja.md). */
 #define H3_PI_H3_AUDIO_SIGMA_SHIFT 12.0
-int h3_pi_h3_schedule_build(int steps, double audio_shift,
+int h3_pi_h3_schedule_build(int steps, double audio_shift, int version,
                             h3_sigma_schedule *schedule);
+/* The pi-H3 adapter version (0 for 1.0, 1 for 1.5) read from a registered
+ * adapter's path: 1.5 keeps 1.0's tensor names, so only the name tells -
+ * the file's own pi_h3_1_5_ prefix, or, for the fixed Diffusers file name
+ * inside a pi_h3_1_5_* folder, that folder's. Anything else is 1.0. */
+int h3_pi_h3_version_for_path(const char *path);
 
 int h3_layout_build(const h3_layout_spec *spec, h3_layout *layout,
                     char *error, size_t error_size);
