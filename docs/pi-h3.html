@@ -212,7 +212,7 @@
       <p class="small muted">AdaLNが「密な形」のモデル（公式の重みなど）では確かめていません。合わないモデルでは、生成の開始時にエラーが表示されます（<a href="#trouble">困ったとき</a>）。</p>
 
       <h3>3. pi-H3のファイル</h3>
-      <p>H3cAppはpi-H3をダウンロードしません。<a href="https://huggingface.co/Lakonik/pi-H3/tree/main">Hugging FaceのLakonik/pi-H3</a>から、使うものを自分でダウンロードします。全部で4つあり、1つだけでも使えます。</p>
+      <p>H3cAppはpi-H3をダウンロードしません。<a href="https://huggingface.co/Lakonik/pi-H3/tree/main">Hugging FaceのLakonik/pi-H3</a>から、使うものを自分でダウンロードします。全部で4つあり（1.5にも同じ4つがあります。<a href="#v15">下</a>を参照）、1つだけでも使えます。</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th scope="col">種類</th><th scope="col">ステップ数</th><th scope="col">ダウンロードするファイル</th><th scope="col">大きさ</th></tr></thead>
@@ -228,6 +228,14 @@
         <li><strong>画素ヘッドつきは、2つの形のどちらでも使えます。</strong>名前の最後が <code>_int8_convrot.safetensors</code> の単一ファイル（2.2GB）か、<code>pi_h3_4step_dwd_adapter</code>・<code>pi_h3_2step_dwd_adapter</code> の各フォルダにある <code>diffusion_pytorch_model.safetensors</code>（各3.8GB、v0.12.1から）です。中身は同じ追加モデルで、単一ファイルのほうはint8に量子化されています。同じシードでほぼ同じ場面になり、時間も変わりません。ダウンロードが小さい単一ファイルで足ります。</li>
         <li><strong>画素ヘッドなしは、フォルダごとダウンロードするか、フォルダの名前が分かるように保存します。</strong>ファイルの名前が2つとも <code>diffusion_pytorch_model.safetensors</code> なので、H3cAppはフォルダの名前（<code>pi_h3_4step_adapter</code>）で見分けて、ステップ数もそこから読み取ります。</li>
         <li>配布元は、画素ヘッドつきの版をすすめています。</li>
+      </ul>
+
+      <h3 id="v15">pi-H3 1.5（v0.13.2から）</h3>
+      <p>2026年12月3日に、配布元が更新版のpi-H3 1.5を公開しました。上の4つと同じ種類・同じ大きさで、名前が <code>pi_h3_1_5_</code> で始まります（例：<code>pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors</code>、<code>pi_h3_1_5_2step_adapter</code> フォルダ）。登録の手順は1.0と同じです。</p>
+      <ul>
+        <li><strong>1.0と1.5は、サンプリングの進め方だけが違います。</strong>H3cAppは名前（ファイルの名前、フォルダの中のファイルはフォルダの名前）で1.5を見分けて、1.5の進め方で生成します。<strong>1.5のファイルの名前を変えると1.0として扱われる</strong>ので、名前はそのままにしてください。</li>
+        <li><strong>同じシードでも、1.0とは別の絵になります。</strong>M5で5つの場面（猫、英語と日本語の会話、環境音、参照画像2枚）を2・4ステップで比べたところ、映像・音声とも崩れはなく、生成の時間も1.0と同じでした。配布元は、短いプロンプトでは1.0より悪くなる場合があると書いています。</li>
+        <li><strong>音声シフトは、1.5でも1.0と同じ既定（映像と同じ12）です。</strong>3にすると、1.0と同じように100Hzより低い音が増えました。</li>
       </ul>
     </section>
 
@@ -330,6 +338,8 @@
         <dd>使用中のMiniMax H3モデルのAdaLNが「曲線形」ではありません。prunedのGGUFから取り込んだモデルに切り替えます（<a href="#need">用意するもの</a>）。</dd>
         <dt>v0.12.0で、一覧に「MiniMax-H3用として読み込めません: /Users/…」と出る（理由の後半が切れて見えない）</dt>
         <dd><code>pi_h3_4step_dwd_adapter</code>・<code>pi_h3_2step_dwd_adapter</code> フォルダの中のファイルを選んでいます。v0.12.0はこの形を読めません。v0.12.1に更新するか、<code>pi_h3_4step_dwd_adapter_int8_convrot.safetensors</code> を使います。v0.12.1からは、読み込めないときの理由が最後まで表示されます。</dd>
+        <dt>pi-H3 1.5のファイルなのに、1.0と同じ絵になる</dt>
+        <dd>ファイルの名前が <code>pi_h3_1_5_</code> で始まっていないと、1.0として扱われます。フォルダの中のファイル（<code>diffusion_pytorch_model.safetensors</code>）は、フォルダの名前が <code>pi_h3_1_5_</code> で始まっている必要があります。名前を戻して、「モデル管理」で登録し直します。</dd>
         <dt>「only one pi-H3 adapter can be applied at a time」と出る</dt>
         <dd>pi-H3を2つオンにしています。1つだけにします。</dd>
         <dt>一覧に「diffusion_pytorch_model.safetensors」や「LoRA」という名前で出て、ステップ数が入らない</dt>
@@ -364,6 +374,7 @@
         <li><strong>確かめたMac</strong>：M5・24GBの1台です。M1〜M4では動かしていません。M5以外では、画素ヘッドの計算がint8ではなくF32になります（M5でその経路に切り替えて動かしました。int8の結果との差は46dBです）。</li>
         <li><strong>確かめたこと</strong>：4つのファイルそれぞれでの生成（画素ヘッドつきは、単一ファイルとフォルダの中のファイルの両方）、最初の画像、最初と最後の画像、参照画像、続き、途中の様子の表示、3つの計算方式、960×544・5秒と1344×768・5秒、ステップ数が合わないときに生成の前に断ること。できた動画は、コマを並べて目で確かめました。</li>
         <li><strong>画素ヘッドの計算</strong>：配布元の説明をもとに別に書いた実装（numpy）と比べて、F32では255段階のうち最大1の差、M5が使うint8では46dBでした。</li>
+        <li><strong>pi-H3 1.5</strong>（v0.13.2）：画素ヘッドつきの単一ファイル（2・4ステップ）で、5つの場面を1.0と比べました。画素ヘッドなしの版とフォルダの中のファイルは、名前の見分け方だけを確かめました。</li>
         <li><strong>確かめていないこと</strong>：AdaLNが「密な形」のモデル、メモリ16GB以下のMac、2倍の拡大、音声の聞き比べ、画質の数値での比較。</li>
         <li><strong>記録</strong>：オンにした追加モデルの名前は、動画の記録とプロジェクトに残ります。</li>
       </ul>
