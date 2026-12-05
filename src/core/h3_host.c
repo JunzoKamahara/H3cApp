@@ -200,14 +200,18 @@ int h3_serving_schedule_build_shifted(int evaluations, float audio_shift,
     return 1;
 }
 
-int h3_pi_h3_schedule_build(int steps, double audio_shift,
+int h3_pi_h3_schedule_build(int steps, double audio_shift, int version,
                             h3_sigma_schedule *schedule) {
     if (!schedule || (steps != 2 && steps != 4)) return 0;
+    if (version != 0 && version != 1) return 0;
     if (!(audio_shift > 0.0)) audio_shift = H3_PI_H3_AUDIO_SIGMA_SHIFT;
     memset(schedule, 0, sizeof(*schedule));
     schedule->steps = steps;
-    const double max_raw = steps == 2 ? 0.93 : 0.96;
-    const double final_scale = 0.6;
+    /* 1.0: max_raw_t 0.93 (2 steps) or 0.96 (4), final scale 0.6.
+     * 1.5: 1.0 and 0.5 for both step counts. */
+    const double max_raw =
+        version == 1 ? 1.0 : (steps == 2 ? 0.93 : 0.96);
+    const double final_scale = version == 1 ? 0.5 : 0.6;
     const double last = max_raw * final_scale / ((double)steps - 1.0 + final_scale);
     const double video_shift = (double)H3_VIDEO_SIGMA_SHIFT;
     for (int index = 0; index < steps; index++) {
@@ -222,6 +226,22 @@ int h3_pi_h3_schedule_build(int steps, double audio_shift,
     schedule->video[steps] = 0.0f;
     schedule->audio[steps] = 0.0f;
     return 1;
+}
+
+int h3_pi_h3_version_for_path(const char *path) {
+    if (!path) return 0;
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    if (strncmp(base, "pi_h3_1_5_", 10) == 0) return 1;
+    /* A single file speaks for itself; only the fixed Diffusers file name
+     * defers to the folder above it, so a 1.0 file kept inside a folder
+     * named pi_h3_1_5_* is not misread as 1.5. */
+    if (strcmp(base, "diffusion_pytorch_model.safetensors") != 0 ||
+        base <= path + 1)
+        return 0;
+    const char *parent = base - 2;
+    while (parent > path && parent[-1] != '/') parent--;
+    return strncmp(parent, "pi_h3_1_5_", 10) == 0 ? 1 : 0;
 }
 
 /* The base grids of HyperFlow H3 Flash's schedule.py (Apache-2.0). */

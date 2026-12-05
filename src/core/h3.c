@@ -1561,7 +1561,7 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         fprintf(stderr, "h3: %s %d-step schedule\n", family->log_name,
                 params->steps);
     /* A pi-H3 adapter among the LoRAs brings its own time grid. */
-    int pi_h3 = 0;
+    int pi_h3 = 0, pi_h3_version = 0;
     for (size_t index = 0; index < params->lora_count && !pi_h3; index++) {
         h3_lora_info lora_info;
         char ignored[256];
@@ -1569,6 +1569,12 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                             sizeof(ignored)))
             pi_h3 = lora_info.pi_h3;
         if (pi_h3 == H3_PI_H3_PIXELS) pixel_adapter = params->loras[index].path;
+        /* 1.5 keeps 1.0's tensor names; the version only shows in the
+         * name (h3_pi_h3_version_for_path). A renamed 1.5 file still
+         * falls back to the 1.0 schedule. */
+        if (pi_h3 && !pi_h3_version)
+            pi_h3_version =
+                h3_pi_h3_version_for_path(params->loras[index].path);
     }
     if (pi_h3) {
         /* An audio shift given with the request (or H3_PI_H3_AUDIO_SHIFT)
@@ -1577,13 +1583,15 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         double shift = params->audio_sigma_shift > 0.0f
             ? (double)params->audio_sigma_shift
             : audio_shift ? strtod(audio_shift, NULL) : 0.0;
-        if (!h3_pi_h3_schedule_build(params->steps, shift, &sigmas)) {
+        if (!h3_pi_h3_schedule_build(params->steps, shift, pi_h3_version,
+                                     &sigmas)) {
             h3_set_error(ctx, "a pi-H3 adapter samples in 2 or 4 steps, "
                          "not %d", params->steps);
             goto cleanup;
         }
-        fprintf(stderr, "h3: pi-H3 %d-step schedule, video sigmas from "
-                "%.4f to %.4f, audio from %.4f to %.4f\n", params->steps,
+        fprintf(stderr, "h3: pi-H3 %s %d-step schedule, video sigmas from "
+                "%.4f to %.4f, audio from %.4f to %.4f\n",
+                pi_h3_version ? "1.5" : "1.0", params->steps,
                 (double)sigmas.video[0],
                 (double)sigmas.video[params->steps - 1],
                 (double)sigmas.audio[0],
