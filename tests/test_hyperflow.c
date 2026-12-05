@@ -73,23 +73,68 @@ static void test_pi_h3_grid(void) {
     static const double video2[] = {0.9938, 0.8653};
     static const double audio2[] = {0.9755, 0.6163};
     h3_sigma_schedule schedule;
-    CHECK(h3_pi_h3_schedule_build(4, 0.0, &schedule));
+    CHECK(h3_pi_h3_schedule_build(4, 0.0, 0, &schedule));
     for (int step = 0; step < 4; step++) {
         CHECK(fabs(schedule.video[step] - video4[step]) < 1e-4);
         CHECK(schedule.audio[step] == schedule.video[step] ||
               fabs(schedule.audio[step] - schedule.video[step]) < 1e-6);
     }
     CHECK(schedule.video[4] == 0.0f && schedule.audio[4] == 0.0f);
-    CHECK(h3_pi_h3_schedule_build(4, 3.0, &schedule));
+    CHECK(h3_pi_h3_schedule_build(4, 3.0, 0, &schedule));
     for (int step = 0; step < 4; step++)
         CHECK(fabs(schedule.audio[step] - audio4[step]) < 1e-4);
-    CHECK(h3_pi_h3_schedule_build(2, 3.0, &schedule));
+    CHECK(h3_pi_h3_schedule_build(2, 3.0, 0, &schedule));
     for (int step = 0; step < 2; step++) {
         CHECK(fabs(schedule.video[step] - video2[step]) < 1e-4);
         CHECK(fabs(schedule.audio[step] - audio2[step]) < 1e-4);
     }
-    CHECK(!h3_pi_h3_schedule_build(3, 0.0, &schedule));
-    CHECK(!h3_pi_h3_schedule_build(2, 0.0, NULL));
+    CHECK(!h3_pi_h3_schedule_build(3, 0.0, 0, &schedule));
+    CHECK(!h3_pi_h3_schedule_build(2, 0.0, 0, NULL));
+    /* 1.5: max_raw_t 1.0 and a final scale of 0.5 for both step counts, so
+     * the video starts at 1.0; the audio follows it by default and sits on
+     * shift 3 when asked. */
+    static const double video4_15[] = {1.0, 0.9677, 0.9000, 0.6667};
+    static const double audio4_15[] = {1.0, 0.8824, 0.6923, 0.3333};
+    static const double video2_15[] = {1.0, 0.8571};
+    static const double audio2_15[] = {1.0, 0.6000};
+    CHECK(h3_pi_h3_schedule_build(4, 0.0, 1, &schedule));
+    for (int step = 0; step < 4; step++) {
+        CHECK(fabs(schedule.video[step] - video4_15[step]) < 1e-4);
+        CHECK(schedule.audio[step] == schedule.video[step] ||
+              fabs(schedule.audio[step] - schedule.video[step]) < 1e-6);
+    }
+    CHECK(schedule.video[4] == 0.0f && schedule.audio[4] == 0.0f);
+    CHECK(h3_pi_h3_schedule_build(4, 3.0, 1, &schedule));
+    for (int step = 0; step < 4; step++)
+        CHECK(fabs(schedule.audio[step] - audio4_15[step]) < 1e-4);
+    CHECK(h3_pi_h3_schedule_build(2, 3.0, 1, &schedule));
+    for (int step = 0; step < 2; step++) {
+        CHECK(fabs(schedule.video[step] - video2_15[step]) < 1e-4);
+        CHECK(fabs(schedule.audio[step] - audio2_15[step]) < 1e-4);
+    }
+    CHECK(schedule.video[2] == 0.0f && schedule.audio[2] == 0.0f);
+    CHECK(!h3_pi_h3_schedule_build(2, 0.0, 2, &schedule));
+}
+
+/* The version shows only in the name: a single file by its own name, the
+ * fixed Diffusers file name by its folder's. */
+static void test_pi_h3_version_path(void) {
+    CHECK(h3_pi_h3_version_for_path(
+              "/models/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors") == 1);
+    CHECK(h3_pi_h3_version_for_path(
+              "/models/pi_h3_1_5_2step_dwd_adapter/"
+              "diffusion_pytorch_model.safetensors") == 1);
+    CHECK(h3_pi_h3_version_for_path(
+              "/Volumes/Models-1.5/"
+              "pi_h3_2step_dwd_adapter_int8_convrot.safetensors") == 0);
+    CHECK(h3_pi_h3_version_for_path(
+              "/models/pi_h3_1_5_archive/"
+              "pi_h3_2step_dwd_adapter_int8_convrot.safetensors") == 0);
+    CHECK(h3_pi_h3_version_for_path(
+              "/models/pi_h3_2step_dwd_adapter/"
+              "diffusion_pytorch_model.safetensors") == 0);
+    CHECK(h3_pi_h3_version_for_path("/models/renamed.safetensors") == 0);
+    CHECK(h3_pi_h3_version_for_path(NULL) == 0);
 }
 
 static void test_rows(void) {
@@ -501,6 +546,7 @@ static void test_checkpoint(void) {
 int main(void) {
     test_grids();
     test_pi_h3_grid();
+    test_pi_h3_version_path();
     test_rows();
     test_kernels();
     test_checkpoint();
