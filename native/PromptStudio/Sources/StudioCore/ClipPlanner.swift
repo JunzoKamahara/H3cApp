@@ -5,8 +5,9 @@ import Foundation
 /// be read gets one repair (or one retry for a one-turn writer); then the
 /// plan stays as it was.
 public enum ClipPlanner {
-    /// Version 6 of tools/prompt_h3/templates (A.15): no common_prompt; the app joins style and
-    /// characters itself, so no place or action gets in front of every clip.
+    /// Version 8 of tools/prompt_h3/templates (A.24): the characters one by one, and in each
+    /// clip the ones it shows; the app puts the style in front of every clip and a character's
+    /// looks only in front of the clips that show them.
     public static let keys = ["style", "characters", "setting", "sound", "clips", "summary_ja"]
 
     public static let template: PromptTemplate = {
@@ -14,10 +15,10 @@ public enum ClipPlanner {
 
         ## How to reply
 
-        Reply with one JSON object and nothing else: no Markdown fence, no text before or after it. It has exactly these six keys: "style", "characters", "setting", "sound" and "summary_ja", each a string, and "clips", a list of objects with the keys "title", "seconds", "connection" and "prompt".
+        Reply with one JSON object and nothing else: no Markdown fence, no text before or after it. It has exactly these six keys: "style", "setting", "sound" and "summary_ja", each a string; "characters", a list of objects with the keys "name" and "looks"; and "clips", a list of objects with the keys "title", "seconds", "connection", "characters" (a list of names) and "prompt".
 
         """
-        return PromptTemplate(id: "clip-plan", version: "6", systemText: text, keys: keys)
+        return PromptTemplate(id: "clip-plan", version: "8", systemText: text, keys: keys)
     }()
 
     public static func userText(_ project: ClipProject) -> String {
@@ -29,6 +30,8 @@ public enum ClipPlanner {
         public var commonPrompt: String
         public var clips: [ClipSpec]
         public var summaryJa: String
+        /// Names a clip gave that are not in the cast (dropped).
+        public var unknownNames: [String] = []
     }
 
     public enum Failure: String, Error, Sendable {
@@ -49,30 +52,87 @@ public enum ClipPlanner {
             return nil
         }
         guard let dictionary = object as? [String: Any], Set(dictionary.keys) == Set(keys),
-              let style = text(dictionary["style"]), let characters = text(dictionary["characters"]),
+              let style = text(dictionary["style"]),
               let setting = text(dictionary["setting"]), let sound = text(dictionary["sound"]),
               let summary = text(dictionary["summary_ja"]),
               let list = dictionary["clips"] as? [[String: Any]], !list.isEmpty else {
             return .failure(.wrongShape)
         }
+        // The characters: a list of {name, looks}. A writer that wrote
+        // them as one text (or a list of sentences) gets the plan of before:
+        // everyone in front of every clip.
+        var characters = ""
+        var cast: [ClipCharacter] = []
+        if let entries = dictionary["characters"] as? [Any], entries.allSatisfy({ $0 is [String: Any] }) {
+            for case let entry as [String: Any] in entries {
+                guard let looks = text(entry["looks"]) else { return .failure(.wrongShape) }
+                cast.append(ClipCharacter(name: (text(entry["name"]) ?? "").trimmingCharacters(in: .whitespaces),
+                                          looks: looks.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
+        } else if let joined = text(dictionary["characters"]) {
+            characters = joined
+        } else {
+            return .failure(.wrongShape)
+        }
+        var unknown: [String] = []
         var clips: [ClipSpec] = []
         for (index, item) in list.enumerated() {
             guard let prompt = item["prompt"] as? String else { return .failure(.wrongShape) }
+            // The clip's characters by name; with no list, the ones its
+            // prompt names.
+            var seen: [UUID] = []
+            if let names = item["characters"] as? [Any] {
+                for case let name as String in names {
+                    if let found = cast.first(where: { sameName($0.name, name) }) {
+                        if !seen.contains(found.id) { seen.append(found.id) }
+                    } else {
+                        unknown.append(name)
+                    }
+                }
+            } else if let name = item["characters"] as? String, let found = cast.first(where: { sameName($0.name, name) }) {
+                seen = [found.id]
+            } else {
+                seen = cast.filter { names(prompt, $0.name) }.map(\.id)
+            }
             let seconds = (item["seconds"] as? NSNumber)?.intValue ?? Int(item["seconds"] as? String ?? "") ?? 5
             let connection = index == 0 ? ClipConnection.continuation
                 : ClipConnection(rawValue: item["connection"] as? String ?? "") ?? .continuation
             clips.append(ClipSpec(title: item["title"] as? String ?? "クリップ \(index + 1)",
-                                  seconds: min(max(seconds, 3), 15), connection: connection, prompt: prompt))
+                                  seconds: min(max(seconds, 3), 15), connection: connection,
+                                  cast: cast.filter { seen.contains($0.id) }.map(\.id), prompt: prompt))
         }
-        let bible = ClipBible(style: style, characters: characters, setting: setting, sound: sound)
-        return .success(Plan(bible: bible, commonPrompt: assembleCommon(bible), clips: clips, summaryJa: summary))
+        let bible = ClipBible(style: style, characters: characters, cast: cast, setting: setting, sound: sound)
+        return .success(Plan(bible: bible, commonPrompt: assembleCommon(bible), clips: clips, summaryJa: summary,
+                             unknownNames: unknown))
     }
 
-    /// What goes in front of every clip: the style, then how the people
-    /// look (5.4 (b)). The place and the action belong to each clip.
+    /// "the Snowman" and "snowman" are one name.
+    static func sameName(_ a: String, _ b: String) -> Bool {
+        func key(_ s: String) -> String {
+            s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).replacing(/^the\s+/, with: "")
+        }
+        return !key(a).isEmpty && key(a) == key(b)
+    }
+
+    /// Whether a clip's text names this character: every word of their
+    /// name, each as written or as its plural or singular ("pups" for
+    /// "pup"; "two students" needs "two", so "students" alone is not them).
+    static func names(_ text: String, _ name: String) -> Bool {
+        let words = name.lowercased().matches(of: /[a-z]+/).map { String($0.0) }
+            .filter { !["the", "and", "of", "with"].contains($0) }
+        guard !words.isEmpty else { return false }
+        let found = Set(text.lowercased().matches(of: /[a-z]+/).map { String($0.0) })
+        return words.allSatisfy { word in
+            found.contains(word) || found.contains(word.hasSuffix("s") ? String(word.dropLast()) : word + "s")
+        }
+    }
+
+    /// What goes in front of every clip: the style, and only for a plan
+    /// without a cast, how everyone looks (5.4 (b), A.24). The place, the
+    /// light and the action belong to each clip.
     public static func assembleCommon(_ bible: ClipBible) -> String {
         var parts = [sentence(bible.style)]
-        let characters = bible.characters.trimmingCharacters(in: .whitespacesAndNewlines)
+        let characters = bible.cast.isEmpty ? bible.characters.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         let none = characters.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "none"
         if !characters.isEmpty && !none { parts.append(sentence(characters)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " ")
@@ -80,7 +140,7 @@ public enum ClipPlanner {
 
     /// Capital first, a full stop last, no "wearing none" (A.15: the 4B
     /// leaves the style without a stop, which ran it into the characters).
-    static func sentence(_ text: String) -> String {
+    public static func sentence(_ text: String) -> String {
         var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacing(/,?\s*wearing none\b/, with: "")
             // "A black cat A shopkeeper ...": two descriptions run together.
@@ -107,11 +167,16 @@ public enum ClipPlanner {
         (/(?i)\bmask\b/, /面|マスク|仮面/),
     ]
 
+    /// A time of day or weather: it holds for every clip when it is in the
+    /// common text (R6: "dusk" in the style turned the morning clips amber).
+    static let timeWords = /(?i)\b(dawn|sunrise|morning|noon|midday|afternoon|dusk|sunset|twilight|evening|night|nighttime|golden hour|blizzard|snowstorm|rainstorm|storm)\b/
+
     /// Action or camera words in the common text (it should only say how
-    /// things look), and words of the story's places in it.
+    /// things look), words of the story's places, and a time of day.
     public static func commonWarnings(_ common: String, setting: String) -> [String] {
         var failed: [String] = []
         if common.firstMatch(of: actionWords) != nil { failed.append("action_in_common") }
+        if common.firstMatch(of: timeWords) != nil { failed.append("time_in_common") }
         let lower = common.lowercased()
         let places = setting.lowercased().matches(of: /[a-z]{4,}/).map { String($0.0) }.filter { !stopWords.contains($0) }
         if places.contains(where: { word in lower.matches(of: /[a-z]+/).contains { String($0.0) == word } }) {
@@ -138,11 +203,31 @@ public enum ClipPlanner {
         }
         if plan.summaryJa.firstMatch(of: VideoChecks.cjk) == nil { failed.append("summary_not_japanese") }
         failed += commonWarnings(plan.commonPrompt, setting: plan.bible.setting)
-        if exampleTraits.contains(where: { plan.bible.characters.firstMatch(of: $0.english) != nil
+        let looks = ([plan.bible.characters] + plan.bible.cast.map(\.looks)).joined(separator: " ")
+        if exampleTraits.contains(where: { looks.firstMatch(of: $0.english) != nil
                                            && story.firstMatch(of: $0.japanese) == nil }) {
             failed.append("trait_not_in_story")
         }
+        failed += castWarnings(plan.bible.cast, clips: plan.clips)
+        if !plan.unknownNames.isEmpty { failed.append("unknown_character_in_clip") }
+        if plan.bible.cast.isEmpty && !plan.bible.characters.isEmpty { failed.append("characters_not_listed") }
         return failed
+    }
+
+    /// The cast against the clips: someone in no clip, and a clip whose
+    /// prompt names someone it does not show (their looks would be missing).
+    public static func castWarnings(_ cast: [ClipCharacter], clips: [ClipSpec]) -> [String] {
+        var failed: [String] = []
+        if cast.contains(where: { member in !clips.contains { $0.cast.contains(member.id) } }) {
+            failed.append("character_in_no_clip")
+        }
+        if !clips.allSatisfy({ unlisted(cast, in: $0).isEmpty }) { failed.append("character_named_not_listed") }
+        return failed
+    }
+
+    /// The characters a clip's prompt names but does not show.
+    public static func unlisted(_ cast: [ClipCharacter], in clip: ClipSpec) -> [ClipCharacter] {
+        cast.filter { !clip.cast.contains($0.id) && names(clip.prompt, $0.name) }
     }
 
     public struct Outcome: Sendable {

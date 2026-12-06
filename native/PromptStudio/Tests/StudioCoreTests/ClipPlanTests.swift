@@ -113,7 +113,7 @@ final class ClipPlanTests: XCTestCase {
         XCTAssertEqual(plan.clips.map(\.seconds), [5, 15, 4])                                // clamped to 3-15
         XCTAssertEqual(plan.commonPrompt, "Live-action, cinematic fantasy. A leopard-headed warrior in bronze armor.")
         XCTAssertEqual(ClipPlanner.check(plan, story: "森で「起きろ」", targetSeconds: 13),
-                       ["length_off_target", "quoted_text_not_verbatim"])
+                       ["length_off_target", "quoted_text_not_verbatim", "characters_not_listed"])
         XCTAssertEqual(ClipPlanner.commonWarnings("Live-action. A warrior stands still in a misty forest.",
                                                   setting: "A misty forest and old ruins."),
                        ["action_in_common", "place_in_common"])
@@ -136,6 +136,82 @@ final class ClipPlanTests: XCTestCase {
         if case .failure(let failure) = ClipPlanner.parse("{\"style\": \"x\"}") { XCTAssertEqual(failure, .wrongShape) }
         else { XCTFail() }
         if case .failure(let failure) = ClipPlanner.parse("no") { XCTAssertEqual(failure, .notJSON) } else { XCTFail() }
+    }
+
+    /// v8 (A.24): the characters one by one, and in each clip the ones it shows.
+    static let castPlan = """
+    {"style": "Live-action, soft whites and cool blues, a gentle wide-angle lens.",
+     "characters": [{"name": "snowman", "looks": "a snowman wearing a red scarf, with coal eyes"},
+                    {"name": "children", "looks": "Three children of about eight in puffy jackets."}],
+     "setting": "A snowy park.", "sound": "Winter ambience.",
+     "clips": [{"title": "目を覚ます", "seconds": 4, "connection": "continuation", "characters": ["Snowman"],
+                "prompt": "In the morning park, the snowman blinks awake."},
+               {"title": "遊ぶ", "seconds": 6, "connection": "continuation", "characters": ["the children", "snowman", "dog"],
+                "prompt": "The children roll a snowball with the snowman."},
+               {"title": "夕日", "seconds": 5, "connection": "cut",
+                "prompt": "At sunset, the snowman looks at the orange sun."}],
+     "summary_ja": "雪だるまが目を覚まし、子どもたちと遊び、夕日を見ます。"}
+    """
+
+    func testCastGoesOnlyToItsClips() throws {
+        let parsed = try ClipPlanner.parse(Self.castPlan).get()
+        XCTAssertEqual(parsed.commonPrompt, "Live-action, soft whites and cool blues, a gentle wide-angle lens.")
+        XCTAssertEqual(parsed.bible.cast.map(\.name), ["snowman", "children"])
+        XCTAssertEqual(parsed.bible.characters, "")
+        let snowman = parsed.bible.cast[0].id, children = parsed.bible.cast[1].id
+        XCTAssertEqual(parsed.clips.map(\.cast), [[snowman], [snowman, children], [snowman]])  // cast order; the last inferred
+        XCTAssertEqual(parsed.unknownNames, ["dog"])
+        var project = ClipProject(title: "雪だるま", story: "雪だるまが子どもたちと遊ぶ", targetSeconds: 15)
+        project.bible = parsed.bible
+        project.commonPrompt = parsed.commonPrompt
+        project.clips = parsed.clips
+        XCTAssertEqual(project.sentPrompt(for: project.clips[0]),
+                       "Live-action, soft whites and cool blues, a gentle wide-angle lens.\n\n"
+                       + "A snowman wearing a red scarf, with coal eyes. In the morning park, the snowman blinks awake.")
+        XCTAssertFalse(project.sentPrompt(for: project.clips[2]).contains("children"))
+        XCTAssertTrue(project.sentPrompt(for: project.clips[1]).contains("Three children of about eight"))
+        let body = try JSONSerialization.jsonObject(with: Data(ClipRequest.body(project, .standard, seed: 7).utf8)) as! [String: Any]
+        XCTAssertEqual(body["prompt"] as? String, project.commonPrompt)
+        XCTAssertEqual((body["clips"] as! [[String: Any]])[2]["prompt"] as? String, project.clipText(for: project.clips[2]))
+        let storyboard = try JSONSerialization.jsonObject(with: ClipRequest.storyboard(project)) as! [String: Any]
+        XCTAssertEqual((storyboard["clips"] as! [[String: Any]])[0]["prompt"] as? String, project.clipText(for: project.clips[0]))
+        XCTAssertEqual(ClipPlanner.check(parsed, story: "雪だるまが子どもたちと遊ぶ", targetSeconds: 15),
+                       ["unknown_character_in_clip"])
+
+        var lonely = parsed
+        lonely.clips[1].cast = [snowman]
+        XCTAssertEqual(ClipPlanner.castWarnings(lonely.bible.cast, clips: lonely.clips),
+                       ["character_in_no_clip", "character_named_not_listed"])
+        XCTAssertEqual(ClipPlanner.unlisted(lonely.bible.cast, in: lonely.clips[1]).map(\.name), ["children"])
+        XCTAssertTrue(ClipPlanner.names("Three wolf pups sleep.", "wolf pup"))
+        XCTAssertTrue(ClipPlanner.names("The boy and the girl wave.", "boy and girl"))
+        XCTAssertFalse(ClipPlanner.names("The students cheer.", "two students"))
+        XCTAssertFalse(ClipPlanner.names("The snowman waves.", "children"))
+        XCTAssertEqual(ClipPlanner.commonWarnings("Live-action, amber light at dusk.", setting: "A park."), ["time_in_common"])
+    }
+
+    /// A file of schema 1 (no cast) still opens, and sends what it sent.
+    func testSchemaOneProjectOpens() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("clips-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ClipStore(folder: folder)
+        var old = plan()
+        old.bible = ClipBible(style: "A cinematic fantasy film.", characters: "A leopard-headed warrior in bronze armor.")
+        try store.save(old)
+        let file = folder.appendingPathComponent(old.id.uuidString + ".json")
+        var json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        json["schemaVersion"] = 1
+        var bible = json["bible"] as! [String: Any]
+        bible.removeValue(forKey: "cast")
+        json["bible"] = bible
+        json["clips"] = (json["clips"] as! [[String: Any]]).map { clip in clip.filter { $0.key != "cast" } }
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        let loaded = try XCTUnwrap(store.loadAll().projects.first)
+        XCTAssertEqual(loaded.schemaVersion, 1)
+        XCTAssertEqual(loaded.bible.cast, [])
+        XCTAssertEqual(loaded.sentPrompt(for: loaded.clips[0]), old.sentPrompt(for: old.clips[0]))
+        try store.save(loaded)
+        XCTAssertEqual(store.loadAll().projects.first?.schemaVersion, 2)
     }
 
     func testPlannerRepairsOnce() async {

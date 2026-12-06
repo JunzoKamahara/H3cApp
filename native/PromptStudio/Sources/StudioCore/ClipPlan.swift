@@ -15,6 +15,9 @@ public struct ClipSpec: Codable, Identifiable, Equatable, Sendable {
     public var connection: ClipConnection
     /// A cut starts from this picture (an absolute path); nil is unresolved.
     public var firstFramePath: String?
+    /// The characters seen in this clip (ids of the bible's cast): only
+    /// their looks go in front of this clip's prompt (A.24).
+    public var cast: [UUID]
     /// The clip's own instruction, added after the common prompt.
     public var prompt: String
     /// Changed upstream since this clip was written or made (5.5).
@@ -22,35 +25,81 @@ public struct ClipSpec: Codable, Identifiable, Equatable, Sendable {
 
     public init(id: UUID = UUID(), title: String = "", seconds: Int = 5,
                 connection: ClipConnection = .continuation, firstFramePath: String? = nil,
-                prompt: String = "", stale: Bool = false) {
+                cast: [UUID] = [], prompt: String = "", stale: Bool = false) {
         self.id = id
         self.title = title
         self.seconds = seconds
         self.connection = connection
         self.firstFramePath = firstFramePath
+        self.cast = cast
         self.prompt = prompt
         self.stale = stale
+    }
+
+    enum CodingKeys: String, CodingKey { case id, title, seconds, connection, firstFramePath, cast, prompt, stale }
+
+    /// A file of schema 1 has no cast.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(UUID.self, forKey: .id), title: try c.decode(String.self, forKey: .title),
+                  seconds: try c.decode(Int.self, forKey: .seconds),
+                  connection: try c.decode(ClipConnection.self, forKey: .connection),
+                  firstFramePath: try c.decodeIfPresent(String.self, forKey: .firstFramePath),
+                  cast: try c.decodeIfPresent([UUID].self, forKey: .cast) ?? [],
+                  prompt: try c.decode(String.self, forKey: .prompt), stale: try c.decode(Bool.self, forKey: .stale))
+    }
+}
+
+/// One person, creature or robot of the story, and how they look (A.24).
+public struct ClipCharacter: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    /// The short English words the clip prompts use for them ("snowman").
+    public var name: String
+    /// One sentence on how they look; it goes in front of every clip they are in.
+    public var looks: String
+    public init(id: UUID = UUID(), name: String = "", looks: String = "") {
+        self.id = id
+        self.name = name
+        self.looks = looks
     }
 }
 
 /// The settings that hold for the whole story (5.1, Project Bible).
 public struct ClipBible: Codable, Equatable, Sendable {
     public var style: String
+    /// Everyone's looks as one text that goes in front of every clip: plans
+    /// of schema 1 (v6 and before), and a writer that did not list the
+    /// characters one by one. Empty when `cast` holds them.
     public var characters: String
+    /// The characters one by one; each clip names the ones it shows (A.24).
+    public var cast: [ClipCharacter]
     public var setting: String
     public var sound: String
-    public init(style: String = "", characters: String = "", setting: String = "", sound: String = "") {
+    public init(style: String = "", characters: String = "", cast: [ClipCharacter] = [], setting: String = "",
+                sound: String = "") {
         self.style = style
         self.characters = characters
+        self.cast = cast
         self.setting = setting
         self.sound = sound
+    }
+
+    enum CodingKeys: String, CodingKey { case style, characters, cast, setting, sound }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(style: try c.decode(String.self, forKey: .style),
+                  characters: try c.decode(String.self, forKey: .characters),
+                  cast: try c.decodeIfPresent([ClipCharacter].self, forKey: .cast) ?? [],
+                  setting: try c.decode(String.self, forKey: .setting), sound: try c.decode(String.self, forKey: .sound))
     }
 }
 
 /// A clip plan: a story, its settings, the common prompt and the clips, and
 /// what was sent for it. Saved as one file by ClipStore.
 public struct ClipProject: Codable, Identifiable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    /// 2: the cast, and each clip's characters (A.24).
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
     public var id: UUID
@@ -58,8 +107,8 @@ public struct ClipProject: Codable, Identifiable, Equatable, Sendable {
     public var story: String
     public var targetSeconds: Int
     public var bible: ClipBible
-    /// What every clip starts with (5.4 (b): a short natural sentence of the
-    /// style and the people, not a whole Context-IR).
+    /// What every clip starts with (5.4 (b)): the style, and only for a plan
+    /// without a cast, everyone's looks (A.24).
     public var commonPrompt: String
     public var clips: [ClipSpec]
     public var targetEncoder: TargetEncoder
@@ -86,12 +135,27 @@ public struct ClipProject: Codable, Identifiable, Equatable, Sendable {
         self.updatedAt = createdAt
     }
 
+    /// The looks of the characters seen in this clip, in the cast's order.
+    public func castText(for clip: ClipSpec) -> String {
+        bible.cast.filter { clip.cast.contains($0.id) }
+            .map { ClipPlanner.sentence($0.looks) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// What goes to H3cApp as the clip's own prompt: the looks of its
+    /// characters, then what happens in it (A.24).
+    public func clipText(for clip: ClipSpec) -> String {
+        let own = clip.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cast = castText(for: clip)
+        if own.isEmpty { return cast }
+        return cast.isEmpty ? own : cast + " " + own
+    }
+
     /// What H3cApp reads for each clip: the common prompt, a blank line, the
     /// clip's own (chainClipPrompt, ChainGeneration.swift:66). This is what
     /// the screen shows as each clip's prompt (5.4).
     public func sentPrompt(for clip: ClipSpec) -> String {
         let common = commonPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let own = clip.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let own = clipText(for: clip)
         if common.isEmpty { return own }
         if own.isEmpty { return common }
         return common + "\n\n" + own
@@ -193,7 +257,7 @@ public enum ClipRequest {
     /// make their own sound ("audio": "none" is no lip sync, not silence).
     public static func body(_ project: ClipProject, _ profile: GenerationProfile, seed: UInt64) -> String {
         let clips: [[String: Any]] = project.clips.enumerated().map { index, clip in
-            var item: [String: Any] = ["seconds": clip.seconds, "prompt": clip.prompt]
+            var item: [String: Any] = ["seconds": clip.seconds, "prompt": project.clipText(for: clip)]
             if index > 0 {
                 item["audio"] = "none"
                 if clip.connection == .cut, let path = clip.firstFramePath {
@@ -251,7 +315,7 @@ public enum ClipRequest {
                 clip: index + 1,
                 start: (Double(starts[index]) / 24 * 100).rounded() / 100,
                 seconds: (Double(ClipMath.frames(seconds: clip.seconds)) / 24 * 100).rounded() / 100,
-                prompt: clip.prompt)
+                prompt: project.clipText(for: clip))
             if index > 0 {
                 item.audio = "none"
                 if clip.connection == .cut, let path = clip.firstFramePath {

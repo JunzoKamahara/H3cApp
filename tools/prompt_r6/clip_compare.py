@@ -153,8 +153,9 @@ def plan_path(writer, story_id):
 
 
 def system_text():
-    return (open(os.path.join(r3.RESOURCES, "clip_plan_instruction.md"), encoding="utf-8").read()
-            + plan_eval.reply_rule("v6"))
+    # v6, as R6 ran it (the app moved on to v8, A.24).
+    return (open(os.path.join(HERE, "..", "prompt_h3", "templates", "v6", "clip_plan_instruction.md"),
+                 encoding="utf-8").read() + plan_eval.reply_rule("v6"))
 
 
 def user_text(story):
