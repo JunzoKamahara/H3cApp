@@ -112,7 +112,7 @@ CLAUDE = {
 }
 
 TIME = re.compile(r"(?i)\b(dawn|sunrise|morning|noon|midday|afternoon|dusk|sunset|twilight|evening|night|nighttime|"
-                  r"golden hour|blizzard|snowstorm|rainstorm|storm)\b")
+                  r"golden hour|daylight|moonlight|blizzard|snowstorm|rainstorm|storm)\b")
 
 
 def sentence(text):

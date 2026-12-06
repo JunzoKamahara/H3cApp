@@ -188,6 +188,7 @@ final class ClipPlanTests: XCTestCase {
         XCTAssertFalse(ClipPlanner.names("The students cheer.", "two students"))
         XCTAssertFalse(ClipPlanner.names("The snowman waves.", "children"))
         XCTAssertEqual(ClipPlanner.commonWarnings("Live-action, amber light at dusk.", setting: "A park."), ["time_in_common"])
+        XCTAssertEqual(ClipPlanner.commonWarnings("Live-action, warm tones, soft daylight.", setting: "A school."), ["time_in_common"])
     }
 
     /// A file of schema 1 (no cast) still opens, and sends what it sent.

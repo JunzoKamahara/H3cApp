@@ -169,7 +169,7 @@ public enum ClipPlanner {
 
     /// A time of day or weather: it holds for every clip when it is in the
     /// common text (R6: "dusk" in the style turned the morning clips amber).
-    static let timeWords = /(?i)\b(dawn|sunrise|morning|noon|midday|afternoon|dusk|sunset|twilight|evening|night|nighttime|golden hour|blizzard|snowstorm|rainstorm|storm)\b/
+    static let timeWords = /(?i)\b(dawn|sunrise|morning|noon|midday|afternoon|dusk|sunset|twilight|evening|night|nighttime|golden hour|daylight|moonlight|blizzard|snowstorm|rainstorm|storm)\b/
 
     /// Action or camera words in the common text (it should only say how
     /// things look), words of the story's places, and a time of day.
