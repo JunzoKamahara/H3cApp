@@ -217,6 +217,9 @@ char *h3_codec_prepared_key(const char *base, const h3_codecopsd_config *codec) 
     CC_SHA256_Init(&sha);
     uint64_t header[2] = {codec->mask_count, codec->profile_version};
     CC_SHA256_Update(&sha, header, sizeof(header));
+    if (codec->strength > 0.0f && codec->adapter_path)
+        CC_SHA256_Update(&sha, codec->adapter_path,
+                         (CC_LONG)strlen(codec->adapter_path) + 1);
     for (size_t i = 0; i < codec->mask_count; i++) {
         const h3_codecopsd_mask *mask = &codec->masks[i];
         uint64_t fields[2] = {mask->reference_index, mask->count};

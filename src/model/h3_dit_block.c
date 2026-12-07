@@ -493,6 +493,18 @@ static int run_block(h3_dit *dit, unsigned index, int step,
              "AdaLN input, the previous block quantized it", index);
         return 0;
     }
+    int codec = h3_dit_codec_on(dit, index);
+    if (codec) {
+        if (attention_input_quantized) {
+            h3_dit_fail(error, error_size, "DiT block %u: CodecOPSD needs the "
+                        "BF16 attention input", index);
+            return 0;
+        }
+        OP(h3_dit_codec_take(dit, dit->mod_attention, HIDDEN),
+           "CodecOPSD attention input");
+    }
+    int int8_qkv_path = !factored_qkv && dit->int8_qkv &&
+        !h3_option("H3_DISABLE_INT8_QKV");
     if (factored_qkv) {
         /* HyperFlow: Q, K, V each up(down(x)). The raw Q goes to the qkv
          * buffer and the raw K to the MLP's activated buffer (both free
@@ -546,10 +558,13 @@ static int run_block(h3_dit *dit, unsigned index, int step,
             rope_cos, rope_sin, rows, HIDDEN, HEADS, HEAD_DIM, ROPE_HALF,
             1e-5f), "DiT QKV projection/norm/RoPE");
     }
+    if (codec)
+        OP(h3_dit_codec_patch_qkv(dit, index, weight, int8_qkv_path, rope_cos,
+                                  rope_sin, rows), "CodecOPSD reference QKV");
     debug_dump_attention_qkv(dit, index, step, rows);
     int int8_attention_output = dit->int8_attention_out && !factored_out &&
         !h3_option("H3_DISABLE_INT8_ATTENTION_OUT");
-    int head_major_attention_output = int8_attention_output &&
+    int head_major_attention_output = int8_attention_output && !codec &&
         !dit->use_slower_row_major_attention_output &&
         !dit->use_slower_uncached_int8_scales &&
         !h3_option("H3_DISABLE_HEAD_MAJOR_ATTENTION_OUTPUT");
@@ -613,6 +628,10 @@ static int run_block(h3_dit *dit, unsigned index, int step,
            "DiT full attention");
     debug_dump_attention_output(dit, index, step, rows,
                                 head_major_attention_output);
+    if (codec)
+        OP(h3_dit_codec_take(dit, dit->attention_heads, INNER) &&
+           h3_dit_codec_attention_delta(dit, index),
+           "CodecOPSD attention output delta");
     if (factored_out) {
         OP(factored_linear(dit, dit->lowrank_tmp,
             dit->attention_heads, weight->out_down, NULL, rows, INNER,
@@ -647,7 +666,10 @@ static int run_block(h3_dit *dit, unsigned index, int step,
             dit->attention_heads, weight->out, NULL, rows, INNER, HIDDEN),
            "DiT attention output");
     }
-    int fused_int8_mlp_input = dit->int8_mlp && !factored_mlp &&
+    if (codec && dit->codec_lora->blocks[index].a[H3_CODEC_LORA_OUT])
+        OP(h3_dit_codec_add_attention(dit, rows),
+           "CodecOPSD attention output");
+    int fused_int8_mlp_input = dit->int8_mlp && !factored_mlp && !codec &&
         !dit->use_slower_unfused_int8_inputs &&
         !h3_option("H3_DISABLE_FUSED_INT8_MLP_INPUT") &&
         !h3_option("H3_INT8_MLP_STAGE");
@@ -677,6 +699,11 @@ static int run_block(h3_dit *dit, unsigned index, int step,
     }
     h3_gpu_tensor *mlp_output = dit->activation_aliases ?
         dit->attention_output : dit->mlp_output;
+    int int8_mlp_path = dit->comfy_direct ||
+        (dit->int8_mlp && (!h3_option("H3_DISABLE_INT8_MLP") ||
+                           !weight->fc1 || !weight->fc2));
+    if (codec)
+        OP(h3_dit_codec_take(dit, dit->mod_mlp, HIDDEN), "CodecOPSD MLP input");
     if (factored_mlp) {
         /* HyperFlow: gate and up halves of FC1 separately, then SwiGLU in
          * place on the up half (in activated), then FC2. The gate half goes
@@ -762,11 +789,15 @@ static int run_block(h3_dit *dit, unsigned index, int step,
         OP(h3_gpu_linear_bf16(dit->gpu, mlp_output, dit->activated,
             weight->fc2, NULL, rows, FFN, HIDDEN), "DiT MLP output");
     }
+    if (codec)
+        OP(h3_dit_codec_patch_mlp(dit, index, weight, int8_mlp_path,
+                                  mlp_output, rows), "CodecOPSD reference MLP");
     if (fuse_next_attention) {
         h3_dit_block *next_weight = &dit->blocks[next_index];
         const h3_gpu_tensor *next_modulation = h3_dit_schedule_block(
             dit->schedule, next_index);
         int fuse_int8_qkv_input = dit->int8_qkv && !next_weight->q_down &&
+            !h3_dit_codec_on(dit, next_index) &&
             !dit->use_slower_unfused_int8_inputs &&
             !h3_option("H3_DISABLE_INT8_QKV") &&
             !h3_option("H3_DISABLE_FUSED_INT8_QKV_INPUT");

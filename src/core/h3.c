@@ -1,4 +1,5 @@
 #include "h3_codec_layout.h"
+#include "h3_codec_lora.h"
 #include "h3_private.h"
 static char h3_global_error[512];
 
@@ -458,9 +459,17 @@ static int h3_codecopsd_check(h3_ctx *ctx, const h3_params *params,
         h3_set_error(ctx, "CodecOPSD settings of an unknown version");
         return 0;
     }
-    if (codec->strength != 0.0f) {
-        h3_set_error(ctx, "CodecOPSD reference-row LoRA is not available yet "
-                     "(strength must be 0)");
+    if (!(codec->strength >= 0.0f) || codec->strength > 4.0f ||
+        (codec->strength > 0.0f && !codec->adapter_path)) {
+        h3_set_error(ctx, "CodecOPSD strength must be 0 to 4, and a positive "
+                     "one needs the adapter file");
+        return 0;
+    }
+    if (codec->strength > 0.0f &&
+        (params->token_reduction || params->fast_attention ||
+         params->sparse_attention)) {
+        h3_set_error(ctx, "CodecOPSD reference-row LoRA runs without token "
+                     "reduction, fast attention or Sol attention");
         return 0;
     }
     if (!params->reference_count) {
@@ -517,7 +526,9 @@ static int h3_codecopsd_apply(h3_ctx *ctx, const h3_params *params,
                               const h3_layout_ref *layout_references,
                               h3_layout *layout, float **condition_rows,
                               size_t *condition_elements,
-                              h3_codecopsd_stats *stats) {
+                              h3_codecopsd_stats *stats,
+                              uint32_t **reference_rows,
+                              size_t *reference_row_count) {
     h3_codec_keep keeps[H3_CODECOPSD_MAX_REFERENCES];
     size_t reference_of[H3_CODECOPSD_MAX_REFERENCES];
     size_t visual = 0;
@@ -587,6 +598,25 @@ static int h3_codecopsd_apply(h3_ctx *ctx, const h3_params *params,
         h3_set_error(ctx, "CodecOPSD: cannot gather the kept condition rows");
         return 0;
     }
+    size_t total = 0;
+    for (size_t v = 0; v < visual; v++)
+        total += compaction.reference_ranges[v].stop -
+                 compaction.reference_ranges[v].start;
+    uint32_t *row_list = malloc((total ? total : 1) * sizeof(*row_list));
+    if (!row_list) {
+        free(kept);
+        h3_codec_compaction_free(&compaction);
+        h3_set_error(ctx, "out of memory for the CodecOPSD rows");
+        return 0;
+    }
+    size_t filled = 0;
+    for (size_t v = 0; v < visual; v++)
+        for (size_t row = compaction.reference_ranges[v].start;
+             row < compaction.reference_ranges[v].stop; row++)
+            row_list[filled++] = (uint32_t)row;
+    free(*reference_rows);
+    *reference_rows = row_list;
+    *reference_row_count = total;
     h3_codecopsd_stats local;
     memset(&local, 0, sizeof(local));
     local.reference_count = visual;
@@ -637,6 +667,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     if (!h3_codecopsd_check(ctx, params, codec)) return NULL;
     h3_codecopsd_stats codec_run;
     memset(&codec_run, 0, sizeof(codec_run));
+    uint32_t *codec_rows = NULL;
+    size_t codec_row_count = 0;
     h3_memory_watch_start();
     int planned = 0;
     size_t planned_text_tokens = 0, planned_dit_tokens = 0;
@@ -1741,7 +1773,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     if (codec) {
         if (!h3_codecopsd_apply(ctx, params, codec, layout_references, &layout,
                                 &condition_video_rows,
-                                &condition_video_elements, &codec_run))
+                                &condition_video_elements, &codec_run,
+                                &codec_rows, &codec_row_count))
             goto cleanup;
         h3_debug_hash("codecopsd condition video", condition_video_rows,
                       condition_video_elements * sizeof(*condition_video_rows));
@@ -1878,6 +1911,22 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     if (!dit) {
         h3_set_error(ctx, "%s", detail);
         goto cleanup;
+    }
+    if (!dit_is_cached && codec && codec->strength > 0.0f) {
+        h3_codec_lora *codec_lora = h3_codec_lora_load(
+            h3_dit_gpu(dit), codec->adapter_path, codec->strength, detail,
+            sizeof(detail));
+        if (!codec_lora || !h3_dit_set_codec_lora(
+                dit, codec_lora, codec_rows, (uint32_t)codec_row_count,
+                detail, sizeof(detail))) {
+            h3_set_error(ctx, "%s", detail);
+            goto cleanup;
+        }
+        fprintf(stderr, "h3: CodecOPSD LoRA strength %.3g on %zu reference "
+                "rows: %.2f GiB of factors read in %.1f s\n",
+                (double)codec->strength, codec_row_count,
+                (double)codec_lora->bytes / (1024.0 * 1024.0 * 1024.0),
+                codec_lora->load_seconds);
     }
     if (h3_cache_target(ctx, H3_CACHE_DIT) && !dit_is_cached) {
         char *key_copy = strdup(prepared_key);
@@ -2245,13 +2294,16 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         result->seed = params->seed;
         result->ccv_attention_calls = ccv_calls;
         result->ccv_attention_direct_calls = ccv_direct_calls;
-        if (codec_stats && codec_stats->struct_size >= sizeof(*codec_stats)) {
-            *codec_stats = codec_run;
-            codec_stats->struct_size = (uint32_t)sizeof(*codec_stats);
-        }
     }
 
 cleanup:
+    /* Filled only when a result was made (every path that makes one). */
+    if (result && codec && codec_stats &&
+        codec_stats->struct_size >= sizeof(*codec_stats)) {
+        *codec_stats = codec_run;
+        codec_stats->struct_size = (uint32_t)sizeof(*codec_stats);
+    }
+    free(codec_rows);
     h3_memory_phase(NULL);
     h3_video_vae_set_cancel(NULL);
     free(pixel_rows);

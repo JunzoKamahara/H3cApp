@@ -116,6 +116,15 @@ h3_dit *h3_dit_load_conditioned(
                          h3_dit_progress progress, void *progress_opaque,
                          char *error, size_t error_size);
 void h3_dit_free(h3_dit *dit);
+/* CodecOPSD: run the reference-row LoRA (h3_codec_lora.h; owned by the
+ * DiT from here on, freed on failure too) on these rows of the sequence
+ * (increasing). Replaces an earlier one. */
+struct h3_codec_lora;
+int h3_dit_set_codec_lora(h3_dit *dit, struct h3_codec_lora *lora,
+                          const uint32_t *rows, uint32_t count,
+                          char *error, size_t error_size);
+/* The DiT's GPU, to upload such an adapter to. */
+h3_gpu *h3_dit_gpu(h3_dit *dit);
 /* Releases attention-backend scratch that only the denoise loop uses (see
  * h3_gpu_ccv_release_scratch); call once denoising has finished. */
 void h3_dit_release_backend_scratch(h3_dit *dit);

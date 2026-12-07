@@ -592,6 +592,42 @@ kernel void h3_gather_rows_bf16(device const ushort *input [[buffer(0)]],
         input[(size_t)index[row] * args.width + column];
 }
 
+/* CodecOPSD reference rows: src [rows, width] row-major BF16 to or onto
+ * the rows index[r] of dst. layout 0: dst row-major [*, width]; 1: dst
+ * the interleaved QKV projection [*, heads, 3, head_dim], src one part of
+ * it (part 0/1/2) as [rows, heads * head_dim]; 2: dst head-major
+ * [heads, sequence, head_dim]. add: dst += src (in F32, rounded once),
+ * else dst = src. */
+struct codec_rows_args {
+    uint rows, width, layout, add, heads, head_dim, part, sequence;
+};
+
+kernel void h3_codec_rows_bf16(device const ushort *src [[buffer(0)]],
+                               device const uint *index [[buffer(1)]],
+                               device ushort *dst [[buffer(2)]],
+                               constant codec_rows_args &args [[buffer(3)]],
+                               uint2 gid [[thread_position_in_grid]]) {
+    uint column = gid.x, row = gid.y;
+    if (column >= args.width || row >= args.rows) return;
+    size_t target_row = index[row];
+    size_t target;
+    if (args.layout == 1u) {
+        uint head = column / args.head_dim, dim = column % args.head_dim;
+        target = target_row * (size_t)(3u * args.width) +
+                 (size_t)head * 3u * args.head_dim +
+                 (size_t)args.part * args.head_dim + dim;
+    } else if (args.layout == 2u) {
+        uint head = column / args.head_dim, dim = column % args.head_dim;
+        target = ((size_t)head * args.sequence + target_row) * args.head_dim + dim;
+    } else {
+        target = target_row * args.width + column;
+    }
+    ushort value = src[(size_t)row * args.width + column];
+    dst[target] = args.add ?
+        h3_f32_to_bf16(h3_bf16_to_f32(dst[target]) + h3_bf16_to_f32(value)) :
+        value;
+}
+
 kernel void h3_scatter_rows_bf16(device const ushort *input [[buffer(0)]],
                                  device const uint *index [[buffer(1)]],
                                  device ushort *output [[buffer(2)]],

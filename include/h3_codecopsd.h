@@ -5,8 +5,8 @@
  * out (plans/CODECOPSD_SPEC.ja.md §3.1). h3_generate is h3_generate_ex
  * with codec == NULL; its contract and struct sizes are unchanged.
  *
- * Experimental, unit 1: only fixed masks from a development harness, no
- * reference-row LoRA (strength must be 0) and no text-encoder pruning. */
+ * Experimental: fixed masks from a development harness, the reference-row
+ * LoRA from a file (unit 2), no text-encoder pruning yet. */
 
 #include "h3.h"
 
@@ -29,9 +29,11 @@ typedef struct {
 typedef struct {
     uint32_t struct_size;        /* sizeof(h3_codecopsd_config) */
     uint32_t profile_version;    /* H3_CODECOPSD_PROFILE_VERSION */
-    float strength;              /* reference-row LoRA; 0 until unit 2 */
+    float strength;              /* reference-row LoRA; 0: none */
     const h3_codecopsd_mask *masks;
     size_t mask_count;
+    /* The CodecOPSD adapter (safetensors, gazer=codec) when strength > 0. */
+    const char *adapter_path;
 } h3_codecopsd_config;
 
 typedef struct {

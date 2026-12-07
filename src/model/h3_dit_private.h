@@ -9,6 +9,7 @@
 #include "h3_hyperflow.h"
 #include "h3_model_family.h"
 #include "h3_lora.h"
+#include "h3_codec_lora.h"
 #include "h3_quant.h"
 #include "h3_weights.h"
 #include <errno.h>
@@ -326,6 +327,30 @@ struct h3_dit {
      * once as they load; streamed ones (SSD BF16 slots, int8 attention
      * cache slots) every time a block is streamed in. NULL without LoRA. */
     h3_lora_set *loras;
+    /* CodecOPSD reference-row LoRA (h3_dit_codec.c): NULL when off. The
+     * rows it acts on (codec_index, U32 [codec_rows], in sequence order)
+     * and scratch for them; codec_iota is 0..codec_rows-1. */
+    h3_codec_lora *codec_lora;
+    uint32_t codec_rows;
+    h3_gpu_tensor *codec_index;
+    h3_gpu_tensor *codec_iota;
+    h3_gpu_tensor *codec_x;
+    h3_gpu_tensor *codec_rot;
+    h3_gpu_tensor *codec_y;
+    h3_gpu_tensor *codec_u;
+    h3_gpu_tensor *codec_d;
+    h3_gpu_tensor *codec_q;
+    h3_gpu_tensor *codec_k;
+    h3_gpu_tensor *codec_v;
+    h3_gpu_tensor *codec_f;
+    h3_gpu_tensor *codec_act;
+    h3_gpu_tensor *codec_o;
+    h3_gpu_tensor *codec_attention_delta;
+    h3_gpu_tensor *codec_rope_cos;
+    h3_gpu_tensor *codec_rope_sin;
+    h3_gpu_tensor *codec_i8;
+    h3_gpu_tensor *codec_i8_scales;
+    uint32_t codec_rope_width;
     /* A pi-H3 adapter among the LoRAs (h3_lora_info.pi_h3): its file as a
      * weight store whose tensors replace the checkpoint's of the same name
      * - the AdaLN curve projections, the final layer, the last blocks'
@@ -551,5 +576,20 @@ unsigned h3_dit_next_active_block(const h3_dit *dit, unsigned current);
 int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                           int disable_command_split, char *error,
                           size_t error_size);
+
+/* CodecOPSD reference-row LoRA (h3_dit_codec.c). */
+void h3_dit_codec_free(h3_dit *dit);
+int h3_dit_codec_on(const h3_dit *dit, unsigned index);
+int h3_dit_codec_take(h3_dit *dit, const h3_gpu_tensor *source,
+                      uint32_t width);
+int h3_dit_codec_patch_qkv(h3_dit *dit, unsigned index,
+                           const h3_dit_block *weight, int int8,
+                           const h3_gpu_tensor *rope_cos,
+                           const h3_gpu_tensor *rope_sin, uint32_t rows);
+int h3_dit_codec_attention_delta(h3_dit *dit, unsigned index);
+int h3_dit_codec_add_attention(h3_dit *dit, uint32_t rows);
+int h3_dit_codec_patch_mlp(h3_dit *dit, unsigned index,
+                           const h3_dit_block *weight, int int8,
+                           h3_gpu_tensor *mlp_output, uint32_t rows);
 
 #endif

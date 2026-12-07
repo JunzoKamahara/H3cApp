@@ -242,7 +242,10 @@ int main(int argc, char **argv) {
     }
     if (getenv("H3SPIKE_AUDIO_SHIFT"))
         params.audio_sigma_shift = (float)atof(getenv("H3SPIKE_AUDIO_SHIFT"));
-    params.reference_image_size = H3_REFERENCE_IMAGE_MATCH;
+    /* H3SPIKE_REF_IMAGE_SIZE=max: pictures up to a 2048 short edge. */
+    params.reference_image_size = getenv("H3SPIKE_REF_IMAGE_SIZE") &&
+        !strcmp(getenv("H3SPIKE_REF_IMAGE_SIZE"), "max") ?
+        H3_REFERENCE_IMAGE_MAX : H3_REFERENCE_IMAGE_MATCH;
     params.on_progress = on_progress;
     params.on_frame = on_frame;
     params.callback_opaque = NULL;
@@ -250,7 +253,12 @@ int main(int argc, char **argv) {
     printf("Generating %dx%d, %d frames, %d steps...\n", params.width, params.height,
            params.frames, params.steps);
     h3_codecopsd_config codec = {sizeof(codec), H3_CODECOPSD_PROFILE_VERSION,
-                                 0.0f, NULL, 0};
+                                 0.0f, NULL, 0, NULL};
+    /* H3SPIKE_CODECOPSD_LORA=<adapter>, H3SPIKE_CODECOPSD_STRENGTH (1). */
+    codec.adapter_path = getenv("H3SPIKE_CODECOPSD_LORA");
+    if (codec.adapter_path && *codec.adapter_path)
+        codec.strength = getenv("H3SPIKE_CODECOPSD_STRENGTH") ?
+            (float)atof(getenv("H3SPIKE_CODECOPSD_STRENGTH")) : 1.0f;
     h3_codecopsd_stats codec_stats;
     memset(&codec_stats, 0, sizeof(codec_stats));
     codec_stats.struct_size = sizeof(codec_stats);
