@@ -24,7 +24,7 @@ LIB_C := h3.c h3_image.c h3_conditioning.c h3_text_rows.c h3_params.c h3_referen
 	h3_dit_schedule.c h3_dit.c h3_dit_weights.c h3_dit_setup.c h3_dit_block.c h3_dit_fbc_log.c h3_lora.c h3_hyperflow.c h3_model_family.c \
 	h3_video_vae.c h3_video_encoder.c h3_audio_vae.c h3_image_vae.c h3_pixel_head.c \
 	h3_vision_encoder.c h3_multimodal.c h3_attention_cache.c h3_adaln_curve.c \
-	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c
+	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c h3_codecopsd.c
 LIB_M := h3_metal.m h3_gpu.m h3_gpu_attention.m h3_gpu_conv.m h3_gpu_linear.m h3_gpu_blocks.m h3_tokenizer.m h3_av_writer.m h3_av_reader.m
 UPSCALE_C := h3_vsr_chunk.c h3_vsr_window.c h3_vsr_weights.c h3_vsr_reae.c h3_vsr_wan.c h3_vsr.c \
 	h3_latent_upscale.c h3_seedvr2.c h3_seedvr2_vae.c h3_seedvr2_video.c
@@ -152,6 +152,11 @@ $(BIN)/h3_generate_cli: $(OBJ)/h3_generate_cli.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) \
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
 
 $(BIN)/h3_tests: $(OBJ)/test_h3.o $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+# CodecOPSD host pieces (layout compaction, the 17-frame clip grid, the
+# kept-row augmentation): no GPU, no weights. plans/CODECOPSD_SPEC.ja.md.
+$(BIN)/h3_codecopsd_tests: $(OBJ)/test_codecopsd.o $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
 # One-step VSR host geometry (chunk protocol, window layout, RoPE): no GPU,
@@ -383,7 +388,7 @@ $(BIN)/h3_vsr_run: $(OBJ)/vsr_run.o $(LIB_OBJ)
 $(BIN)/h3_semantic_vae_test: $(OBJ)/test_semantic_vae.o $(LIB_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
-test: h3_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_extract_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_real_vsr_test h3_gguf_header_tests h3_quant_tests h3_metal_tests h3_bf16_tests h3_tokenizer_tests h3_text_tests \
+test: h3_tests h3_codecopsd_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_extract_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_real_vsr_test h3_gguf_header_tests h3_quant_tests h3_metal_tests h3_bf16_tests h3_tokenizer_tests h3_text_tests \
 	h3_audio_gpu_tests h3_determinism_tests h3_real_audio_vae_test \
 	h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_model_family_tests h3_frame_latent_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
@@ -391,6 +396,7 @@ test: h3_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_
 	h3_real_ref_video_text_test h3_hyperflow_tests h3_hyperflow_real_tests
 
 	$(BIN)/h3_tests
+	$(BIN)/h3_codecopsd_tests
 	$(BIN)/h3_hyperflow_tests
 	$(BIN)/h3_hyperflow_real_tests
 	$(BIN)/h3_sdpa_tests
@@ -528,7 +534,7 @@ $(OBJ)/h3_gpu_ccv_attention.o: h3_gpu_ccv_attention.mm | $(OBJ)
 # Every program can be asked for by its bare name (make h3_tests).
 PROGRAMS := h3_options h3_model_family_tests build_attention_cache build_vsr_cache h3_latent_upscale build_adaln_curve \
 	h3_adaln_curve_check h3_weight_compare h3_gguf_tool h3_generate_cli \
-	h3_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests \
+	h3_tests h3_codecopsd_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests \
 	h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_bench_tapconv \
 	h3_metal_tests h3_renoise_tests h3_bf16_tests h3_sdpa_tests \
 	h3_seedvr2_tests h3_seedvr2_temporal_tests h3_hyperflow_tests h3_hyperflow_real_tests \

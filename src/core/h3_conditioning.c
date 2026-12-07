@@ -620,9 +620,7 @@ int h3_conditioning_cache_load(
 static void h3_augment_span(float *values, size_t count, uint64_t seed) {
     h3_rng rng;
     h3_rng_seed(&rng, seed);
-    for (size_t index = 0; index < count; index++)
-        values[index] = 0.999f * values[index] +
-                        0.001f * h3_rng_normal(&rng);
+    h3_augment_draws(values, count, &rng);
 }
 
 int h3_augment_conditions(const h3_params *params, int ref2va,
