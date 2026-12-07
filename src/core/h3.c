@@ -659,6 +659,102 @@ static int h3_codecopsd_apply(h3_ctx *ctx, const h3_params *params,
     return 1;
 }
 
+/* The reference-row LoRA's GPU footprint: its BF16 factors and the row
+ * scratch (measured 1.2 to 1.3 GiB for 1.22 GiB of factors). */
+static uint64_t h3_codec_resident_bytes(const h3_codecopsd_config *codec) {
+    if (!codec || !(codec->strength > 0.0f)) return 0;
+    uint64_t factors = h3_codec_lora_bytes(codec->adapter_path);
+    return factors + factors / 16 + (64ull << 20);
+}
+
+/* Rows a given mask leaves out. */
+static size_t h3_codec_mask_dropped(const h3_codecopsd_mask *mask) {
+    size_t kept = 0;
+    for (size_t t = 0; t < mask->count; t++) kept += mask->dit_keep[t] != 0;
+    return mask->count - kept;
+}
+
+int h3_plan_generation_ex(const h3_ctx *ctx, const char *prompt,
+                          const h3_params *params,
+                          const h3_codecopsd_config *codec,
+                          h3_codecopsd_plan *plan) {
+    if (!plan || plan->struct_size < sizeof(*plan)) return 0;
+    uint32_t size = plan->struct_size;
+    memset(plan, 0, sizeof(*plan));
+    plan->struct_size = size;
+    h3_plan_adjust adjust;
+    memset(&adjust, 0, sizeof(adjust));
+    adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
+    for (size_t i = 0; codec && codec->masks && i < codec->mask_count; i++)
+        adjust.dit_dropped += h3_codec_mask_dropped(&codec->masks[i]);
+    if (!h3_plan_generation_adjusted(ctx, prompt, params, &adjust, &plan->plan))
+        return 0;
+    plan->floor = plan->plan;
+    size_t pictures = adjust.picture_tokens;
+    plan->picture_share = plan->plan.dit_tokens ?
+        (double)pictures / (double)plan->plan.dit_tokens : 0.0;
+    plan->limited_speedup = plan->picture_share < 0.08;
+    if (codec && codec->mask_method && adjust.picture_count) {
+        h3_plan_adjust floor = adjust;
+        size_t most = pictures - adjust.picture_count;
+        if (floor.dit_dropped < most) floor.dit_dropped = most;
+        floor.text_dropped = codec->prune_text_encoder ? most : 0;
+        if (!h3_plan_generation_adjusted(ctx, prompt, params, &floor,
+                                         &plan->floor)) return 0;
+        plan->needs_mask = plan->plan.verdict == H3_PLAN_TOO_LARGE &&
+                           plan->floor.verdict != H3_PLAN_TOO_LARGE;
+    }
+    return 1;
+}
+
+/* Once the masks are known (computed, or restored with the conditioning):
+ * the plan with the rows they leave out, before the text encoder. Returns
+ * 0 with the error set when it would be refused. *text_tokens gets the
+ * text encoder's count. */
+static int h3_codec_actual_plan(h3_ctx *ctx, const char *prompt,
+                                const h3_params *params,
+                                const h3_codecopsd_config *codec,
+                                uint8_t *const *dit, uint8_t *const *vlm,
+                                const size_t *tokens, size_t *text_tokens) {
+    h3_plan_adjust adjust;
+    memset(&adjust, 0, sizeof(adjust));
+    adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
+    for (size_t i = 0; i < codec->mask_count; i++)
+        adjust.dit_dropped += h3_codec_mask_dropped(&codec->masks[i]);
+    for (size_t index = 0; index < params->reference_count &&
+                           index < H3_CODECOPSD_MAX_REFERENCES; index++) {
+        if (!dit[index]) continue;
+        int given = 0;
+        for (size_t i = 0; i < codec->mask_count; i++)
+            given |= codec->masks[i].reference_index == index;
+        size_t dit_kept = 0, vlm_kept = 0;
+        for (size_t t = 0; t < tokens[index]; t++) {
+            dit_kept += dit[index][t] != 0;
+            vlm_kept += vlm[index][t] != 0;
+        }
+        if (!given) adjust.dit_dropped += tokens[index] - dit_kept;
+        if (codec->prune_text_encoder)
+            adjust.text_dropped += tokens[index] - vlm_kept;
+    }
+    h3_plan plan;
+    if (!h3_plan_generation_adjusted(ctx, prompt, params, &adjust, &plan))
+        return 1;   /* as before: the generation reports what it cannot read */
+    *text_tokens = plan.text_tokens;
+    fprintf(stderr, "h3: plan (CodecOPSD, actual counts): text encoder %zu "
+            "tokens, DiT %zu tokens (%zu from references), peak about %.1f "
+            "GiB in the %s\n", plan.text_tokens, plan.dit_tokens,
+            plan.dit_reference_tokens,
+            (double)plan.peak_bytes / (1024.0 * 1024.0 * 1024.0),
+            plan.peak_stage);
+    if (plan.verdict == H3_PLAN_TOO_LARGE) {
+        h3_set_error(ctx, "%s", plan.message);
+        return 0;
+    }
+    if (plan.verdict == H3_PLAN_TIGHT)
+        fprintf(stderr, "h3: plan: %s\n", plan.message);
+    return 1;
+}
+
 static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                                    const h3_params *params,
                                    const h3_codecopsd_config *codec,
@@ -680,17 +776,19 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     memset(&codec_run, 0, sizeof(codec_run));
     uint32_t *codec_rows = NULL;
     size_t codec_row_count = 0;
-    /* Native masks: computed after the references are decoded, so the
-     * conditioning and prepared-DiT caches (keyed before that) are not
-     * used for such a request. Per reference index; NULL where none. */
+    /* Native masks: computed from the decoded references, a function of
+     * what the conditioning key names plus the mask profile, so they are
+     * kept with the cached conditioning and the profile extends its key.
+     * Per reference index; NULL where none. */
     int codec_native = codec && codec->mask_method;
     uint8_t *native_dit[H3_CODECOPSD_MAX_REFERENCES] = {0};
     uint8_t *native_vlm[H3_CODECOPSD_MAX_REFERENCES] = {0};
+    size_t native_tokens[H3_CODECOPSD_MAX_REFERENCES] = {0};
     h3_codecopsd_mask codec_masks[H3_CODECOPSD_MAX_REFERENCES];
     h3_codecopsd_config codec_effective;
     if (codec) codec_effective = *codec;
     h3_memory_watch_start();
-    int planned = 0;
+    int planned = 0, codec_preflight = 0;
     size_t planned_text_tokens = 0, planned_dit_tokens = 0;
     {
         /* Refuse what cannot run before loading anything - a reference
@@ -700,8 +798,23 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
          * unreadable file) is left for the generation to report. */
         const char *preflight = h3_option("H3_PREFLIGHT");
         h3_plan plan;
-        planned = (!preflight || strcmp(preflight, "0")) &&
-            h3_plan_generation(ctx, prompt, params, &plan);
+        h3_codecopsd_plan codec_plan;
+        codec_plan.struct_size = sizeof(codec_plan);
+        codec_preflight = !preflight || strcmp(preflight, "0");
+        planned = codec_preflight && (codec ?
+            h3_plan_generation_ex(ctx, prompt, params, codec, &codec_plan) :
+            h3_plan_generation(ctx, prompt, params, &plan));
+        if (planned && codec) {
+            plan = codec_plan.plan;
+            fprintf(stderr, "h3: plan (CodecOPSD, upper bound): pictures are "
+                    "%.1f%% of the DiT's rows%s\n", 100.0 * codec_plan.picture_share,
+                    codec_plan.limited_speedup ? ": little or no speed-up" : "");
+            if (codec_plan.needs_mask) {
+                fprintf(stderr, "h3: plan: with every row: %s; deciding with "
+                        "the masks\n", plan.message);
+                plan.verdict = H3_PLAN_OK;
+            }
+        }
         if (planned) {
             planned_text_tokens = plan.text_tokens;
             planned_dit_tokens = plan.dit_tokens;
@@ -935,6 +1048,25 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_set_error(ctx, "out of memory constructing conditioning cache key");
         goto cleanup;
     }
+    if (codec_native) {
+        h3_codec_mask_profile profile =
+            h3_codec_mask_default((h3_codec_mask_method)codec->mask_method);
+        h3_key extended = {0};
+        int ok = h3_key_append(&extended, "%s|codec-mask=%s:%.9g:%.9g:%d:%d|"
+                               "codec-prune=%u", conditioning_key,
+                               h3_codec_mask_name(profile.method),
+                               (double)profile.threshold,
+                               (double)profile.vlm_scale, profile.qp,
+                               h3_option("H3_CODECOPSD_VLM_KEEP_ALL") != NULL,
+                               codec->prune_text_encoder);
+        free(conditioning_key);
+        conditioning_key = ok ? extended.text : NULL;
+        if (!ok) free(extended.text);
+        if (!conditioning_key) {
+            h3_set_error(ctx, "out of memory constructing conditioning cache key");
+            goto cleanup;
+        }
+    }
     prepared_key = h3_prepared_key(
         conditioning_key, params, render_width, render_height);
     if (prepared_key && codec) {
@@ -971,8 +1103,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_conditioning_cache_clear(ctx);
     conditioning_hit = h3_cache_target(ctx, H3_CACHE_CONDITIONING) &&
         ctx->conditioning_key &&
-        !strcmp(ctx->conditioning_key, conditioning_key) &&
-        !codec_native;
+        !strcmp(ctx->conditioning_key, conditioning_key);
     char detail[512];
     if (conditioning_hit) {
         size_t cached_reference_count = 0;
@@ -984,6 +1115,19 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "cannot restore cached conditioning");
             goto cleanup;
         }
+        if (codec_native && ref2va &&
+            !h3_conditioning_cache_load_codec(
+                ctx, native_dit, native_vlm, native_tokens,
+                params->reference_count < H3_CODECOPSD_MAX_REFERENCES ?
+                    params->reference_count : H3_CODECOPSD_MAX_REFERENCES)) {
+            h3_set_error(ctx, "cannot restore cached CodecOPSD masks");
+            goto cleanup;
+        }
+        if (codec_native && ref2va && codec_preflight &&
+            !h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,
+                                  native_vlm, native_tokens,
+                                  &planned_text_tokens))
+            goto cleanup;
         if (!ref2va) {
             if (params->first_frame) keyframes[keyframe_count++] = 0;
             if (params->last_frame)
@@ -1145,6 +1289,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                     index >= H3_CODECOPSD_MAX_REFERENCES) continue;
                 int w = condition_widths[v], h = condition_heights[v];
                 size_t tokens = (size_t)((h + 31) / 32) * (size_t)((w + 31) / 32);
+                native_tokens[index] = tokens;
                 native_dit[index] = malloc(tokens);
                 native_vlm[index] = malloc(tokens);
                 if (!native_dit[index] || !native_vlm[index] ||
@@ -1172,23 +1317,11 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                     presentations[index].keep_w = (uint32_t)((w + 31) / 32);
                 }
             }
-            /* The DiT masks: the given ones, then the computed ones. */
-            size_t count = 0;
-            for (size_t i = 0; i < codec->mask_count; i++) codec_masks[count++] = codec->masks[i];
-            for (size_t index = 0; index < params->reference_count &&
-                                   index < H3_CODECOPSD_MAX_REFERENCES; index++) {
-                int given = 0;
-                for (size_t i = 0; i < codec->mask_count; i++)
-                    given |= codec->masks[i].reference_index == index;
-                if (native_dit[index] && !given && count < H3_CODECOPSD_MAX_REFERENCES) {
-                    const h3_layout_ref *ref = &layout_references[index];
-                    codec_masks[count++] = (h3_codecopsd_mask){
-                        index, native_dit[index],
-                        (size_t)(ref->latent_h / 2) * (size_t)(ref->latent_w / 2)};
-                }
-            }
-            codec_effective.masks = codec_masks;
-            codec_effective.mask_count = count;
+            if (codec_preflight &&
+                !h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,
+                                      native_vlm, native_tokens,
+                                      &planned_text_tokens))
+                goto cleanup;
         }
         size_t total_audio_samples = 0;
         for (size_t index = 0; index < params->reference_count; index++) {
@@ -1768,17 +1901,41 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
     conditioned = visual_count != 0 || condition_video_elements != 0 ||
                   condition_audio_elements != 0;
-    if (h3_cache_target(ctx, H3_CACHE_CONDITIONING) && !codec_native) {
+    if (h3_cache_target(ctx, H3_CACHE_CONDITIONING)) {
         if (!h3_conditioning_cache_store(
                 ctx, conditioning_key, &text,
                 condition_video_rows, condition_video_elements,
                 condition_audio_rows, condition_audio_elements,
                 layout_references, ref2va ? params->reference_count : 0,
-                conditioned))
+                conditioned) ||
+            (codec_native && ref2va && !h3_conditioning_cache_store_codec(
+                ctx, native_dit, native_vlm, native_tokens,
+                params->reference_count < H3_CODECOPSD_MAX_REFERENCES ?
+                    params->reference_count : H3_CODECOPSD_MAX_REFERENCES))) {
+            h3_conditioning_cache_clear(ctx);
             fprintf(stderr, "h3: warning: could not retain conditioning cache\n");
-        else
+        } else
             fprintf(stderr, "h3: conditioning cache miss; stored exact BF16\n");
     }
+    }
+    if (codec_native && ref2va) {
+        /* The DiT masks: the given ones, then the computed ones. */
+        size_t count = 0;
+        for (size_t i = 0; i < codec->mask_count; i++) codec_masks[count++] = codec->masks[i];
+        for (size_t index = 0; index < params->reference_count &&
+                               index < H3_CODECOPSD_MAX_REFERENCES; index++) {
+            int given = 0;
+            for (size_t i = 0; i < codec->mask_count; i++)
+                given |= codec->masks[i].reference_index == index;
+            if (native_dit[index] && !given && count < H3_CODECOPSD_MAX_REFERENCES) {
+                const h3_layout_ref *ref = &layout_references[index];
+                codec_masks[count++] = (h3_codecopsd_mask){
+                    index, native_dit[index],
+                    (size_t)(ref->latent_h / 2) * (size_t)(ref->latent_w / 2)};
+            }
+        }
+        codec_effective.masks = codec_masks;
+        codec_effective.mask_count = count;
     }
     h3_debug_hash("text", text.values,
                   text.tokens * text.width * sizeof(*text.values));
@@ -1937,7 +2094,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     h3_dit_prep *dit_prep =
         h3_cache_target(ctx, H3_CACHE_REFINED_TEXT | H3_CACHE_ADALN)
             ? ctx->dit_prep : NULL;
-    if (h3_cache_target(ctx, H3_CACHE_DIT) && !codec_native && ctx->dit && ctx->dit_key &&
+    if (h3_cache_target(ctx, H3_CACHE_DIT) && ctx->dit && ctx->dit_key &&
         !strcmp(ctx->dit_key, prepared_key)) {
         dit = ctx->dit;
         dit_is_cached = 1;
@@ -2012,7 +2169,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 (double)codec_lora->bytes / (1024.0 * 1024.0 * 1024.0),
                 codec_lora->load_seconds);
     }
-    if (h3_cache_target(ctx, H3_CACHE_DIT) && !codec_native && !dit_is_cached) {
+    if (h3_cache_target(ctx, H3_CACHE_DIT) && !dit_is_cached) {
         char *key_copy = strdup(prepared_key);
         if (!key_copy) {
             fprintf(stderr, "h3: warning: could not retain prepared DiT key\n");

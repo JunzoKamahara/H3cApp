@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 enum { CLIP_FRAMES = 17, FRAMES_PER_STEP = 4 };
 
@@ -218,9 +219,20 @@ char *h3_codec_prepared_key(const char *base, const h3_codecopsd_config *codec) 
     uint64_t header[4] = {codec->mask_count, codec->profile_version,
                           codec->mask_method, codec->prune_text_encoder};
     CC_SHA256_Update(&sha, header, sizeof(header));
-    if (codec->strength > 0.0f && codec->adapter_path)
+    if (codec->strength > 0.0f && codec->adapter_path) {
+        /* The adapter by path and the file's size and time, as the other
+         * cache keys name files. */
         CC_SHA256_Update(&sha, codec->adapter_path,
                          (CC_LONG)strlen(codec->adapter_path) + 1);
+        struct stat status;
+        int64_t identity[3] = {-1, -1, -1};
+        if (!stat(codec->adapter_path, &status)) {
+            identity[0] = (int64_t)status.st_size;
+            identity[1] = (int64_t)status.st_mtimespec.tv_sec;
+            identity[2] = (int64_t)status.st_mtimespec.tv_nsec;
+        }
+        CC_SHA256_Update(&sha, identity, sizeof(identity));
+    }
     for (size_t i = 0; i < codec->mask_count; i++) {
         const h3_codecopsd_mask *mask = &codec->masks[i];
         uint64_t fields[2] = {mask->reference_index, mask->count};

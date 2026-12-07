@@ -141,6 +141,15 @@ int h3_conditioning_cache_load(
         float **audio, size_t *audio_elements,
         h3_layout_ref **references, size_t *reference_count,
         int *conditioned);
+/* The CodecOPSD masks made with the conditioning just stored (after
+ * h3_conditioning_cache_store), and back on a hit. Per reference index,
+ * count <= 16; NULL where none. */
+int h3_conditioning_cache_store_codec(h3_ctx *ctx, uint8_t *const *dit,
+                                      uint8_t *const *vlm,
+                                      const size_t *tokens, size_t count);
+int h3_conditioning_cache_load_codec(const h3_ctx *ctx, uint8_t **dit,
+                                     uint8_t **vlm, size_t *tokens,
+                                     size_t count);
 int h3_augment_conditions(const h3_params *params, int ref2va,
                                  int render_width, int render_height,
                                  const h3_layout_ref *references,

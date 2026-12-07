@@ -55,6 +55,16 @@ static uint64_t h3_hyperflow_resident_bytes(const h3_ctx *ctx, int ref2va) {
 
 int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                        const h3_params *params, h3_plan *plan) {
+    return h3_plan_generation_adjusted(ctx, prompt, params, NULL, plan);
+}
+
+int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
+                                const h3_params *params,
+                                h3_plan_adjust *adjust, h3_plan *plan) {
+    if (adjust) {
+        adjust->picture_tokens = 0;
+        adjust->picture_count = 0;
+    }
     if (!plan) return 0;
     memset(plan, 0, sizeof(*plan));
     char *message = plan->message;
@@ -171,6 +181,10 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                     height / 16, width / 16, block_tokens, NULL, {NULL}, {0},
                     H3_VISION_OUTPUT_WIDTH};
                 vision_tokens += block_tokens;
+                if (adjust) {
+                    adjust->picture_tokens += block_tokens;
+                    adjust->picture_count++;
+                }
             } else {
                 if (!h3_av_video_frame_count(reference->path, &frames,
                                              detail, sizeof(detail))) {
@@ -452,6 +466,20 @@ int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                 qwen35, weights.tensor_bytes, projection_bytes);
             input.light_text_encoder_qwen35 = qwen35;
         }
+    }
+    if (adjust) {
+        /* CodecOPSD: its factors beside the blocks, and the rows its masks
+         * leave out - of the text encoder's sequence (the Qwen vision
+         * tower still reads every patch) and of the DiT's (its reference
+         * rows, and the text rows the text encoder no longer gives). */
+        input.dit_resident_bytes += adjust->extra_resident_bytes;
+        size_t text_dropped = adjust->text_dropped < input.text_tokens ?
+            adjust->text_dropped : 0;
+        size_t dit_dropped = adjust->dit_dropped <= input.dit_reference_tokens ?
+            adjust->dit_dropped : 0;
+        input.text_tokens -= text_dropped;
+        input.dit_reference_tokens -= dit_dropped;
+        input.dit_tokens -= dit_dropped + text_dropped;
     }
     h3_plan_compute(&input, plan);
     ok = 1;

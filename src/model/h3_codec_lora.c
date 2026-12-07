@@ -130,6 +130,17 @@ void h3_codec_lora_free(h3_codec_lora *lora) {
     free(lora);
 }
 
+uint64_t h3_codec_lora_bytes(const char *path) {
+    h3_st_header header;
+    char error[256];
+    if (!path || !h3_st_read_header(path, &header, error, sizeof(error))) return 0;
+    uint64_t bytes = 0;
+    for (size_t i = 0; i < header.tensor_count; i++)
+        bytes += 2 * h3_st_tensor_elements(&header.tensors[i]);
+    h3_st_free_header(&header);
+    return bytes;
+}
+
 h3_codec_lora *h3_codec_lora_load(h3_gpu *gpu, const char *path,
                                   float strength, char *error,
                                   size_t error_size) {

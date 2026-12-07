@@ -46,6 +46,10 @@ h3_codec_lora *h3_codec_lora_load(h3_gpu *gpu, const char *path,
                                   size_t error_size);
 void h3_codec_lora_free(h3_codec_lora *lora);
 
+/* What h3_codec_lora_load would hold on the GPU for this file (BF16
+ * factors), from its header alone; 0 when it cannot be read. */
+uint64_t h3_codec_lora_bytes(const char *path);
+
 /* Input and output widths of a target. */
 uint32_t h3_codec_lora_in(int target);
 uint32_t h3_codec_lora_out(int target);
