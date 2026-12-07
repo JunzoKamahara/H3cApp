@@ -335,6 +335,89 @@ static void test_picture_masks(void) {
     CHECK(!h3_codec_mask_picture(one, 1, 1, &bad, &keep, NULL, NULL));
 }
 
+/* §4.2 video masks on synthetic clips of 22 frames at 128 x 96: 7 token
+ * frames of 3 x 4 tokens. */
+static float *synthetic_video(int frames, int width, int height, int kind) {
+    size_t area = (size_t)width * height;
+    float *pixels = malloc((size_t)3 * frames * area * sizeof(*pixels));
+    if (!pixels) return NULL;
+    uint32_t state = 12345;
+    for (int f = 0; f < frames; f++)
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++) {
+                float value;
+                state = state * 1664525u + 1013904223u;
+                float noise = (float)(state >> 24) / 255.0f;
+                if (kind == 0) {          /* still texture */
+                    uint32_t h = (uint32_t)(y * 7919 + x * 104729) * 2654435761u;
+                    value = (float)(h >> 24) / 255.0f;
+                } else if (kind == 1) {   /* fresh noise every frame */
+                    value = noise;
+                } else {                  /* a textured square moving +4 px */
+                    int sx = 20 + 4 * f, sy = 40;
+                    int inside = x >= sx && x < sx + 16 && y >= sy && y < sy + 16;
+                    uint32_t h = (uint32_t)((y - sy) * 31 + (x - sx) * 17) * 2654435761u;
+                    value = inside ? (float)(h >> 24) / 255.0f : (float)y / (float)height;
+                }
+                for (int c = 0; c < 3; c++)
+                    pixels[((size_t)c * frames + f) * area + (size_t)y * width + x] = value;
+            }
+    return pixels;
+}
+
+static void test_video_masks(void) {
+    const int frames = 22, width = 128, height = 96;
+    const size_t plane = 12, tokens = 7 * plane;
+    CHECK(h3_codec_mask_video_tokens(frames, width, height) == tokens);
+    h3_codec_mask_profile profile = h3_codec_mask_default(H3_CODEC_MASK_NATIVE_V1);
+    uint8_t keep[84], vlm[84], again[84];
+    float residual[84], motion[84];
+
+    /* Still: the first frame is a picture (all kept, noise-like texture),
+     * every later frame copies the one before. */
+    float *pixels = synthetic_video(frames, width, height, 0);
+    CHECK(pixels && h3_codec_mask_video(pixels, frames, width, height, &profile,
+                                        keep, vlm, residual, motion));
+    CHECK(!memcmp(keep, vlm, tokens));
+    for (size_t t = 0; t < tokens; t++) {
+        CHECK(keep[t] == (t < plane));
+        if (t >= plane) CHECK(residual[t] == 0.0f && motion[t] == 0.0f);
+    }
+    free(pixels);
+
+    /* Fresh noise: the thresholds keep everything, so exactly 30 %
+     * (round-half-even(0.3 * 84) = 25) by priority; the same twice. */
+    pixels = synthetic_video(frames, width, height, 1);
+    CHECK(pixels && h3_codec_mask_video(pixels, frames, width, height, &profile,
+                                        keep, NULL, NULL, NULL));
+    CHECK(h3_codec_mask_video(pixels, frames, width, height, &profile,
+                              again, NULL, NULL, NULL));
+    size_t kept = 0;
+    for (size_t t = 0; t < tokens; t++) kept += keep[t];
+    CHECK(kept == 25);
+    CHECK(!memcmp(keep, again, tokens));
+    free(pixels);
+
+    /* A square moving 4 px a frame over a vertical ramp: found at exactly
+     * 4 px with no residual; only the tokens it crosses (and the first
+     * frame) are kept, motion >= 5 * sqrt(128 * 96 / (480 * 640)) = 1. */
+    pixels = synthetic_video(frames, width, height, 2);
+    CHECK(pixels && h3_codec_mask_video(pixels, frames, width, height, &profile,
+                                        keep, NULL, residual, motion));
+    /* Token frame 2 (frames 5-8): the square spans x 40-67, y 40-55:
+     * token row 1, columns 1-2. */
+    CHECK(keep[2 * plane + 1 * 4 + 1] && keep[2 * plane + 1 * 4 + 2]);
+    CHECK(motion[2 * plane + 1 * 4 + 1] == 4.0f);
+    CHECK(!keep[2 * plane + 0 * 4 + 3] && !keep[2 * plane + 2 * 4 + 0]);
+    for (size_t g = 1; g < 7; g++) {
+        size_t n = 0;
+        for (size_t t = 0; t < plane; t++) n += keep[g * plane + t];
+        CHECK(n >= 1 && n <= 4);
+    }
+    free(pixels);
+    CHECK(!h3_codec_mask_video(NULL, frames, width, height, &profile, keep, NULL, NULL, NULL));
+}
+
 int main(void) {
     test_clip_grid();
     test_spec_example();
@@ -342,6 +425,7 @@ int main(void) {
     test_kept_row_augmentation();
     test_qwen_positions();
     test_picture_masks();
+    test_video_masks();
     printf("h3_codecopsd_tests: %d checks passed\n", tests_run);
     return 0;
 }

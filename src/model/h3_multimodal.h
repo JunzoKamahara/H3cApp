@@ -109,8 +109,10 @@ typedef struct {
     const double *timestamps;
     /* CodecOPSD (plans/CODECOPSD_SPEC.ja.md §5.1): a picture's text
      * encoder keep mask on its H3 token grid (keep_h x keep_w, one byte
-     * per token); the language model then reads only the vision tokens of
-     * Qwen's merged grid that overlap a kept token. NULL: every token. */
+     * per token), a video's one such mask per two-frame block
+     * (vision_count x keep_h x keep_w); the language model then reads only
+     * the vision tokens of Qwen's merged grid that overlap a kept token.
+     * NULL: every token. */
     const uint8_t *vision_keep;
     uint32_t keep_h, keep_w;
 } h3_reference_presentation;

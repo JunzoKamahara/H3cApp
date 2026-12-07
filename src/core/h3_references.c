@@ -236,6 +236,36 @@ int h3_pooled_video_encode(const char *vae_path, const float *pixels,
     return ok;
 }
 
+int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
+                                 int frames, int height, int width,
+                                 h3_video_encoder_progress progress,
+                                 void *opaque, h3_video_latent *latent,
+                                 char *error, size_t error_size) {
+    void *pool = h3_autorelease_push();
+    int ok = h3_video_vae_encode_clips(vae_path, "h3_shaders.metal", pixels,
+                                       frames, height, width, progress, opaque,
+                                       latent, error, error_size);
+    h3_autorelease_pop(pool);
+    return ok;
+}
+
+int h3_reference_video_clips(int codecopsd) {
+    const char *choice = h3_option("H3_REFERENCE_VIDEO_CLIPS");
+    if (choice && *choice) return *choice != '0';
+    return codecopsd != 0;
+}
+
+int h3_reference_video_latent_t(int frames, int clips) {
+    if (!clips) return h3_video_encoder_latent_t(frames);
+    int steps = 0;
+    for (int first = 0; first < frames; first += H3_VIDEO_ENCODER_CLIP_FRAMES) {
+        int count = frames - first < H3_VIDEO_ENCODER_CLIP_FRAMES ?
+                    frames - first : H3_VIDEO_ENCODER_CLIP_FRAMES;
+        steps += h3_video_encoder_latent_t(count);
+    }
+    return steps;
+}
+
 int h3_frame_latent_load(const char *path, int latent_h, int latent_w,
                          float *values, char *reason, size_t reason_size) {
     h3_st_header header;

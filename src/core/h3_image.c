@@ -534,7 +534,7 @@ int h3_image_plan(const h3_image_ctx *ctx, const h3_image_params *params,
         reference_rows += (size_t)(encode_h / 32) * (size_t)(encode_w / 32);
         /* A reference taken by its own latent is not encoded; counting it
          * keeps the estimate on the safe side. */
-        visuals[index] = (h3_plan_visual){encode_w, encode_h, 1};
+        visuals[index] = (h3_plan_visual){encode_w, encode_h, 1, 0};
     }
     h3_tokenizer *tokenizer = h3_tokenizer_load(ctx->tokenizer, detail,
                                                 sizeof(detail));

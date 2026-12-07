@@ -34,6 +34,12 @@ typedef struct {
     float threshold;     /* 1.5, given at a 1024 short side */
     float vlm_scale;     /* 0.25 */
     int qp;              /* native-v2's QP */
+    /* Videos (§4.2): residual threshold (no size scaling), motion threshold
+     * in pixels at 480 x 640 (times sqrt(H * W / (480 * 640))), and the
+     * share a video drops at least (priority drop). */
+    float video_residual;   /* 1.0 */
+    float video_motion;     /* 5.0 */
+    float video_drop;       /* 0.70 */
 } h3_codec_mask_profile;
 
 /* The profile a method uses by default. */
@@ -52,5 +58,29 @@ int h3_codec_mask_picture(const float *pixels, int width, int height,
                           const h3_codec_mask_profile *profile,
                           uint8_t *dit_keep, uint8_t *vlm_keep,
                           float *signal);
+
+/* A video (native-v1 only): pixels channel-major F32 [3, frames, height,
+ * width] in [0, 1], frames 17n + 5. The token grid is groups x
+ * ceil(height / 32) x ceil(width / 32), groups the 17-frame clip grid
+ * (h3_codec_frame_groups: 1 + 4 + 4 + 4 + 4 frames per clip). Frame 0 is
+ * predicted as a picture (4 x 4 DC / vertical / horizontal); every later
+ * frame per 16 x 16 block from the previous frame's luma (integer search:
+ * +-8 in steps of 4, then +-3 around the best, within +-8 and the frame;
+ * equal SADs: the shorter vector, then dy, then dx) or from the block's
+ * own intra predictions when their SADs sum to less. Per token: the mean
+ * |residual| over its pixels and the longest vector of its blocks, each
+ * the most over the frames of its group. Kept: motion >= the motion
+ * threshold or residual > the residual threshold; when that keeps more
+ * than (1 - drop) of the tokens, the max(1, round-half-even((1 - drop) * N))
+ * of highest rank(residual) * (1 + rank(motion)) instead (percentile ranks
+ * over all tokens, ties at their mean; equal scores: the earlier token).
+ * vlm_keep (may be NULL) is the same mask. residual and motion (F32 per
+ * token, may be NULL) receive the signals. */
+int h3_codec_mask_video(const float *pixels, int frames, int width, int height,
+                        const h3_codec_mask_profile *profile,
+                        uint8_t *dit_keep, uint8_t *vlm_keep,
+                        float *residual, float *motion);
+/* Tokens of that grid. */
+size_t h3_codec_mask_video_tokens(int frames, int width, int height);
 
 #endif

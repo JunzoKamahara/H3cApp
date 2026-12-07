@@ -64,6 +64,7 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
     if (adjust) {
         adjust->picture_tokens = 0;
         adjust->picture_count = 0;
+        adjust->video_tokens = 0;
     }
     if (!plan) return 0;
     memset(plan, 0, sizeof(*plan));
@@ -238,13 +239,20 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                     presentations[index].has_audio = 1;
                 }
             }
-            visuals[visual_count++] = (h3_plan_visual){width, height, frames};
+            int clips = h3_reference_video_clips(adjust && adjust->codecopsd);
+            visuals[visual_count++] = (h3_plan_visual){
+                width, height, frames,
+                clips && frames > 1 ? H3_VIDEO_ENCODER_CLIP_FRAMES : 0};
             layout_references[index] = (h3_layout_ref){
                 reference->kind == H3_REFERENCE_IMAGE ?
                     H3_LAYOUT_REF_IMAGE : H3_LAYOUT_REF_VIDEO,
-                h3_video_encoder_latent_t(frames), height / 16, width / 16, 0};
+                h3_reference_video_latent_t(frames, clips),
+                height / 16, width / 16, 0};
             reference_rows += (size_t)layout_references[index].latent_t *
                               (size_t)(height / 32) * (size_t)(width / 32);
+            if (adjust && frames > 1)
+                adjust->video_tokens += (size_t)layout_references[index].latent_t *
+                                        (size_t)(height / 32) * (size_t)(width / 32);
         }
         if (samples > 0) {
             if ((uint64_t)samples > (uint64_t)32000 * 15 - audio_samples_total) {
@@ -283,7 +291,7 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                 {0}, H3_VISION_OUTPUT_WIDTH};
             vision_tokens += tokens;
             visuals[visual_count++] =
-                (h3_plan_visual){render_width, render_height, 1};
+                (h3_plan_visual){render_width, render_height, 1, 0};
         }
     }
     for (int step = 0; continuation.active && step < continuation.steps; step++)

@@ -199,6 +199,18 @@ int h3_pooled_video_encode(const char *vae_path, const float *pixels,
                                   h3_video_encoder_progress progress,
                                   void *opaque, h3_video_latent *latent,
                                   char *error, size_t error_size);
+/* Reference videos in 17-frame clips (h3_video_vae_encode_clips) or in one
+ * causal pass (h3_video_vae_encode, v0.13.2): clips with CodecOPSD, whose
+ * masks are on that grid; H3_REFERENCE_VIDEO_CLIPS=1 or 0 chooses for any
+ * request (the A/B comparison of plans/CODECOPSD_SPEC.ja.md section 6). */
+int h3_reference_video_clips(int codecopsd);
+/* A reference video's latent steps either way. */
+int h3_reference_video_latent_t(int frames, int clips);
+int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
+                                 int frames, int height, int width,
+                                 h3_video_encoder_progress progress,
+                                 void *opaque, h3_video_latent *latent,
+                                 char *error, size_t error_size);
 /* A frame's own latent in place of encoding its image (h3_params.
  * first_frame_latent): reads "latent" F32 [24, latent_h, latent_w] of the
  * H3 VAE's normalized latent space into values. Returns 0 with the reason

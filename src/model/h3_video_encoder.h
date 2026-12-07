@@ -57,6 +57,20 @@ int h3_video_vae_encode_chunked(const char *weight_directory,
                                 h3_video_encoder_progress progress,
                                 void *progress_opaque, h3_video_latent *output,
                                 char *error, size_t error_size);
+/* A Ref2VA reference video as the released pipelines encode it (ComfyUI's
+ * MiniMaxH3VideoVAE.encode, upstream CodecOPSD): clips of 17 frames, each
+ * from a fresh causal history, the last filled up with copies of its final
+ * frame; a clip of n frames keeps (n + 3) / 4 steps. 17n + 5 frames give
+ * 5n + 2 steps (h3_video_latent_t), the grid the generated video and the
+ * layout's positions use; h3_video_vae_encode's one causal pass gives
+ * (F + 3) / 4. Conv3d as in h3_video_vae_encode. */
+enum { H3_VIDEO_ENCODER_CLIP_FRAMES = 17 };
+int h3_video_vae_encode_clips(const char *weight_directory,
+                              const char *shader_source_path,
+                              const float *pixels, int frames, int height,
+                              int width, h3_video_encoder_progress progress,
+                              void *progress_opaque, h3_video_latent *output,
+                              char *error, size_t error_size);
 void h3_video_latent_free(h3_video_latent *latent);
 
 #endif

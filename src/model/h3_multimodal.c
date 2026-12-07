@@ -762,6 +762,21 @@ static int ref2va_run(const h3_tokenizer *tokenizer,
                     }
                     span++;
                 } else if (reference->kind == H3_PRESENTATION_VIDEO) {
+                    /* A video: one mask per block, in block order. */
+                    size_t plane = (size_t)reference->keep_h * reference->keep_w;
+                    for (size_t b = 0; keep_ok && b < reference->vision_count; b++) {
+                        if (reference->vision_keep && plane) {
+                            const h3_vision_output *vision = &reference->vision[b];
+                            size_t mh = (size_t)vision->grid_h / 2;
+                            size_t mw = (size_t)vision->grid_w / 2;
+                            keeps[span + b] = mh * mw == spans[span + b].tokens ?
+                                malloc(mh * mw) : NULL;
+                            if (!keeps[span + b]) keep_ok = 0;
+                            else or_resize(reference->vision_keep + b * plane,
+                                           reference->keep_h, reference->keep_w,
+                                           mh, mw, keeps[span + b]);
+                        }
+                    }
                     span += reference->vision_count;
                 }
             }

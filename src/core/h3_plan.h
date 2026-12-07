@@ -15,6 +15,7 @@ typedef struct {
     int width;
     int height;
     int frames;        /* 1 for an image */
+    int clip_frames;   /* 17: encoded in clips of that many, else 0 */
 } h3_plan_visual;
 
 typedef struct {
@@ -89,8 +90,10 @@ typedef struct {
     uint64_t extra_resident_bytes;
     size_t text_dropped;
     size_t dit_dropped;
+    int codecopsd;              /* in: reference videos in 17-frame clips */
     size_t picture_tokens;      /* out */
     size_t picture_count;       /* out */
+    size_t video_tokens;        /* out: the reference videos' DiT rows */
 } h3_plan_adjust;
 
 int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,

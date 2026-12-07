@@ -685,14 +685,19 @@ int h3_plan_generation_ex(const h3_ctx *ctx, const char *prompt,
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
+    adjust.codecopsd = codec != NULL;
     for (size_t i = 0; codec && codec->masks && i < codec->mask_count; i++)
         adjust.dit_dropped += h3_codec_mask_dropped(&codec->masks[i]);
     if (!h3_plan_generation_adjusted(ctx, prompt, params, &adjust, &plan->plan))
         return 0;
     plan->floor = plan->plan;
     size_t pictures = adjust.picture_tokens;
+    /* The share counts the reference videos' rows too (what masks can
+     * drop); the floor below drops pictures only, a video keeping at
+     * least one token per block is not modelled. */
     plan->picture_share = plan->plan.dit_tokens ?
-        (double)pictures / (double)plan->plan.dit_tokens : 0.0;
+        (double)(pictures + adjust.video_tokens) /
+        (double)plan->plan.dit_tokens : 0.0;
     plan->limited_speedup = plan->picture_share < 0.08;
     if (codec && codec->mask_method && adjust.picture_count) {
         h3_plan_adjust floor = adjust;
@@ -715,10 +720,13 @@ static int h3_codec_actual_plan(h3_ctx *ctx, const char *prompt,
                                 const h3_params *params,
                                 const h3_codecopsd_config *codec,
                                 uint8_t *const *dit, uint8_t *const *vlm,
-                                const size_t *tokens, size_t *text_tokens) {
+                                const size_t *tokens,
+                                const size_t *text_dropped,
+                                size_t *text_tokens) {
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
+    adjust.codecopsd = codec != NULL;
     for (size_t i = 0; i < codec->mask_count; i++)
         adjust.dit_dropped += h3_codec_mask_dropped(&codec->masks[i]);
     for (size_t index = 0; index < params->reference_count &&
@@ -734,7 +742,8 @@ static int h3_codec_actual_plan(h3_ctx *ctx, const char *prompt,
         }
         if (!given) adjust.dit_dropped += tokens[index] - dit_kept;
         if (codec->prune_text_encoder)
-            adjust.text_dropped += tokens[index] - vlm_kept;
+            adjust.text_dropped += text_dropped && text_dropped[index] != SIZE_MAX ?
+                                   text_dropped[index] : tokens[index] - vlm_kept;
     }
     h3_plan plan;
     if (!h3_plan_generation_adjusted(ctx, prompt, params, &adjust, &plan))
@@ -781,9 +790,18 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
      * kept with the cached conditioning and the profile extends its key.
      * Per reference index; NULL where none. */
     int codec_native = codec && codec->mask_method;
+    /* Reference videos in 17-frame clips (h3_reference_video_clips). */
+    int video_clips = h3_reference_video_clips(codec != NULL);
     uint8_t *native_dit[H3_CODECOPSD_MAX_REFERENCES] = {0};
     uint8_t *native_vlm[H3_CODECOPSD_MAX_REFERENCES] = {0};
     size_t native_tokens[H3_CODECOPSD_MAX_REFERENCES] = {0};
+    /* A video's text encoder masks, one per two-frame block Qwen reads,
+     * and the vision tokens they leave out (SIZE_MAX: none, a picture's
+     * count is its token grid's). */
+    uint8_t *native_vlm_blocks[H3_CODECOPSD_MAX_REFERENCES] = {0};
+    size_t native_text_dropped[H3_CODECOPSD_MAX_REFERENCES];
+    for (size_t i = 0; i < H3_CODECOPSD_MAX_REFERENCES; i++)
+        native_text_dropped[i] = SIZE_MAX;
     h3_codecopsd_mask codec_masks[H3_CODECOPSD_MAX_REFERENCES];
     h3_codecopsd_config codec_effective;
     if (codec) codec_effective = *codec;
@@ -806,7 +824,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             h3_plan_generation(ctx, prompt, params, &plan));
         if (planned && codec) {
             plan = codec_plan.plan;
-            fprintf(stderr, "h3: plan (CodecOPSD, upper bound): pictures are "
+            fprintf(stderr, "h3: plan (CodecOPSD, upper bound): pictures and videos are "
                     "%.1f%% of the DiT's rows%s\n", 100.0 * codec_plan.picture_share,
                     codec_plan.limited_speedup ? ": little or no speed-up" : "");
             if (codec_plan.needs_mask) {
@@ -1048,15 +1066,38 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_set_error(ctx, "out of memory constructing conditioning cache key");
         goto cleanup;
     }
+    if (video_clips && ref2va) {
+        int videos = 0;
+        for (size_t index = 0; index < params->reference_count; index++)
+            videos += params->references[index].kind == H3_REFERENCE_VIDEO ||
+                      params->references[index].kind == H3_REFERENCE_VIDEO_AUDIO;
+        h3_key extended = {0};
+        int ok = !videos || h3_key_append(&extended, "%s|video-clips=%d",
+                                          conditioning_key,
+                                          H3_VIDEO_ENCODER_CLIP_FRAMES);
+        if (videos) {
+            free(conditioning_key);
+            conditioning_key = ok ? extended.text : NULL;
+            if (!ok) free(extended.text);
+        }
+        if (!conditioning_key) {
+            h3_set_error(ctx, "out of memory constructing conditioning cache key");
+            goto cleanup;
+        }
+    }
     if (codec_native) {
         h3_codec_mask_profile profile =
             h3_codec_mask_default((h3_codec_mask_method)codec->mask_method);
         h3_key extended = {0};
-        int ok = h3_key_append(&extended, "%s|codec-mask=%s:%.9g:%.9g:%d:%d|"
-                               "codec-prune=%u", conditioning_key,
+        int ok = h3_key_append(&extended, "%s|codec-mask=%s:%.9g:%.9g:%d:"
+                               "%.9g:%.9g:%.9g:%d|codec-prune=%u",
+                               conditioning_key,
                                h3_codec_mask_name(profile.method),
                                (double)profile.threshold,
                                (double)profile.vlm_scale, profile.qp,
+                               (double)profile.video_residual,
+                               (double)profile.video_motion,
+                               (double)profile.video_drop,
                                h3_option("H3_CODECOPSD_VLM_KEEP_ALL") != NULL,
                                codec->prune_text_encoder);
         free(conditioning_key);
@@ -1125,7 +1166,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         }
         if (codec_native && ref2va && codec_preflight &&
             !h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,
-                                  native_vlm, native_tokens,
+                                  native_vlm, native_tokens, NULL,
                                   &planned_text_tokens))
             goto cleanup;
         if (!ref2va) {
@@ -1270,7 +1311,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             layout_references[index] = (h3_layout_ref){
                 reference->kind == H3_REFERENCE_IMAGE ?
                     H3_LAYOUT_REF_IMAGE : H3_LAYOUT_REF_VIDEO,
-                h3_video_encoder_latent_t(condition_frames[visual_count]),
+                h3_reference_video_latent_t(condition_frames[visual_count],
+                                            video_clips),
                 ref_latent_h, ref_latent_w, 0};
             visual_count++;
         }
@@ -1285,17 +1327,32 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 h3_codec_mask_default((h3_codec_mask_method)codec->mask_method);
             for (size_t v = 0; v < visual_count; v++) {
                 size_t index = visual_reference_indices[v];
-                if (params->references[index].kind != H3_REFERENCE_IMAGE ||
-                    index >= H3_CODECOPSD_MAX_REFERENCES) continue;
+                if (index >= H3_CODECOPSD_MAX_REFERENCES) continue;
+                int is_video = params->references[index].kind != H3_REFERENCE_IMAGE;
+                if (is_video && (!video_clips ||
+                              profile.method != H3_CODEC_MASK_NATIVE_V1)) {
+                    fprintf(stderr, "h3: CodecOPSD: reference %zu is a video: "
+                            "kept whole (%s)\n", index + 1, video_clips ?
+                            "videos have native-v1 masks only" :
+                            "H3_REFERENCE_VIDEO_CLIPS=0");
+                    continue;
+                }
                 int w = condition_widths[v], h = condition_heights[v];
-                size_t tokens = (size_t)((h + 31) / 32) * (size_t)((w + 31) / 32);
+                int clip_frames = condition_frames[v];
+                size_t tokens = is_video ?
+                    h3_codec_mask_video_tokens(clip_frames, w, h) :
+                    (size_t)((h + 31) / 32) * (size_t)((w + 31) / 32);
                 native_tokens[index] = tokens;
                 native_dit[index] = malloc(tokens);
                 native_vlm[index] = malloc(tokens);
                 if (!native_dit[index] || !native_vlm[index] ||
-                    !h3_codec_mask_picture(condition_pixels[v], w, h, &profile,
-                                           native_dit[index], native_vlm[index],
-                                           NULL)) {
+                    !(is_video ?
+                      h3_codec_mask_video(condition_pixels[v], clip_frames, w, h,
+                                          &profile, native_dit[index],
+                                          native_vlm[index], NULL, NULL) :
+                      h3_codec_mask_picture(condition_pixels[v], w, h, &profile,
+                                            native_dit[index], native_vlm[index],
+                                            NULL))) {
                     h3_set_error(ctx, "CodecOPSD: cannot analyse reference %zu",
                                  index + 1);
                     goto cleanup;
@@ -1307,19 +1364,67 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                     dit_kept += native_dit[index][t];
                     vlm_kept += native_vlm[index][t];
                 }
-                fprintf(stderr, "h3: CodecOPSD %s reference %zu (%dx%d): DiT keeps "
-                        "%zu of %zu tokens, text encoder %zu\n",
+                fprintf(stderr, "h3: CodecOPSD %s reference %zu (%dx%d%s): DiT "
+                        "keeps %zu of %zu tokens, text encoder %zu\n",
                         h3_codec_mask_name(profile.method), index + 1, w, h,
-                        dit_kept, tokens, vlm_kept);
-                if (codec->prune_text_encoder) {
+                        is_video ? ", video" : "", dit_kept, tokens, vlm_kept);
+                if (codec->prune_text_encoder && !is_video) {
                     presentations[index].vision_keep = native_vlm[index];
                     presentations[index].keep_h = (uint32_t)((h + 31) / 32);
                     presentations[index].keep_w = (uint32_t)((w + 31) / 32);
+                } else if (codec->prune_text_encoder) {
+                    /* One mask per two-frame block Qwen reads: the token
+                     * frames of the source frames the block covers, OR-ed
+                     * (upstream vlm_drop.py: a block runs from the frame
+                     * after the previous block's last sample to its own
+                     * last sample; samples every 12 frames). */
+                    size_t th = (size_t)((h + 31) / 32), tw = (size_t)((w + 31) / 32);
+                    size_t plane = th * tw;
+                    size_t groups = tokens / plane;
+                    size_t blocks = presentations[index].vision_count;
+                    size_t samples = ((size_t)clip_frames + 11) / 12;
+                    int starts[512];
+                    if (groups > 512 ||
+                        h3_codec_frame_groups(clip_frames, starts, 512) != groups) {
+                        h3_set_error(ctx, "CodecOPSD: reference %zu has an "
+                                     "unexpected token grid", index + 1);
+                        goto cleanup;
+                    }
+                    uint8_t *per_block = calloc(blocks * plane, 1);
+                    if (!per_block) {
+                        h3_set_error(ctx, "out of memory for CodecOPSD masks");
+                        goto cleanup;
+                    }
+                    for (size_t b = 0; b < blocks; b++) {
+                        size_t first = b == 0 ? 0 : 12 * (2 * b - 1) + 1;
+                        size_t last_sample = 2 * b + 2 < samples ? 2 * b + 2 : samples;
+                        size_t last = 12 * (last_sample - 1);
+                        for (size_t g = 0; g < groups; g++) {
+                            size_t g_first = (size_t)starts[g];
+                            size_t g_last = g + 1 < groups ?
+                                            (size_t)starts[g + 1] - 1 : (size_t)clip_frames - 1;
+                            if (g_last < first || g_first > last) continue;
+                            for (size_t t = 0; t < plane; t++)
+                                per_block[b * plane + t] |= native_vlm[index][g * plane + t];
+                        }
+                    }
+                    native_vlm_blocks[index] = per_block;
+                    size_t block_kept = 0;
+                    for (size_t t = 0; t < blocks * plane; t++)
+                        block_kept += per_block[t];
+                    native_text_dropped[index] = blocks * plane - block_kept;
+                    fprintf(stderr, "h3: CodecOPSD reference %zu: the text "
+                            "encoder reads %zu of %zu tokens in %zu blocks\n",
+                            index + 1, block_kept, blocks * plane, blocks);
+                    presentations[index].vision_keep = per_block;
+                    presentations[index].keep_h = (uint32_t)th;
+                    presentations[index].keep_w = (uint32_t)tw;
                 }
             }
             if (codec_preflight &&
                 !h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,
                                       native_vlm, native_tokens,
+                                      native_text_dropped,
                                       &planned_text_tokens))
                 goto cleanup;
         }
@@ -1608,8 +1713,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             int image_latent_w, image_latent_h;
             h3_latent_canvas(condition_widths[image], condition_heights[image],
                              &image_latent_w, &image_latent_h);
-            int image_latent_t = h3_video_encoder_latent_t(
-                condition_frames[image]);
+            int image_latent_t = h3_reference_video_latent_t(
+                condition_frames[image], video_clips);
             size_t row_elements = (size_t)image_latent_t *
                                   (size_t)image_latent_h *
                                   (size_t)image_latent_w / 4 * 96;
@@ -1642,7 +1747,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             }
             h3_video_latent latent;
             memset(&latent, 0, sizeof(latent));
-            if (!h3_pooled_video_encode(
+            if (!(video_clips && condition_frames[image] > 1 ?
+                  h3_pooled_video_encode_clips : h3_pooled_video_encode)(
                     vae_path, condition_pixels[image],
                     condition_frames[image], condition_heights[image],
                     condition_widths[image],
@@ -1931,7 +2037,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 const h3_layout_ref *ref = &layout_references[index];
                 codec_masks[count++] = (h3_codecopsd_mask){
                     index, native_dit[index],
-                    (size_t)(ref->latent_h / 2) * (size_t)(ref->latent_w / 2)};
+                    (size_t)ref->latent_t * (size_t)(ref->latent_h / 2) *
+                        (size_t)(ref->latent_w / 2)};
             }
         }
         codec_effective.masks = codec_masks;
@@ -2541,6 +2648,7 @@ cleanup:
     for (size_t i = 0; i < H3_CODECOPSD_MAX_REFERENCES; i++) {
         free(native_dit[i]);
         free(native_vlm[i]);
+        free(native_vlm_blocks[i]);
     }
     /* Filled only when a result was made (every path that makes one). */
     if (result && codec && codec_stats &&

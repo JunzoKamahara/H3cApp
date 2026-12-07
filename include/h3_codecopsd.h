@@ -5,8 +5,10 @@
  * out (plans/CODECOPSD_SPEC.ja.md §3.1). h3_generate is h3_generate_ex
  * with codec == NULL; its contract and struct sizes are unchanged.
  *
- * Experimental: masks given or computed from the pictures, text-encoder
- * pruning, the reference-row LoRA from a file; no video references yet. */
+ * Experimental: masks given or computed from the pictures and videos,
+ * text-encoder pruning, the reference-row LoRA from a file. With a codec
+ * config, reference videos are encoded in 17-frame clips (5n + 2 steps,
+ * the grid the masks and the released pipelines use). */
 
 #include "h3.h"
 
@@ -34,10 +36,11 @@ typedef struct {
     size_t mask_count;
     /* The CodecOPSD adapter (safetensors, gazer=codec) when strength > 0. */
     const char *adapter_path;
-    /* Masks of the picture references computed in the process from the
+    /* Masks of the visual references computed in the process from the
      * pixels the VAE reads: 0 none (only `masks`), 1 native-v1, 2
-     * native-v2 (plans/CODECOPSD_VERIFY.ja.md). A reference named in
-     * `masks` keeps that mask; video references are not masked yet. */
+     * native-v2 (plans/CODECOPSD_VERIFY.ja.md). Videos have native-v1
+     * masks only (with 2, they are kept whole). A reference named in
+     * `masks` keeps that mask. */
     uint32_t mask_method;
     /* With mask_method: the text encoder reads only the vision tokens the
      * pictures' text encoder masks keep (§5.1). */
@@ -68,10 +71,12 @@ typedef struct {
  * one token (with mask_method; the most its masks can take away; it is
  * `plan` without). needs_mask: `plan` would be refused but `floor` would
  * not, so h3_generate_ex goes on to the masks and decides there, before
- * the text encoder (counts_actual in its log). picture_share: the picture
- * references' rows in the DiT's sequence, the most the masks can leave
- * out; limited_speedup when it is under 8%, where the run gains little or
- * nothing (slower with the LoRA, plans/CODECOPSD_VERIFY.ja.md §6).
+ * the text encoder (counts_actual in its log); the floor models pictures
+ * only. picture_share: the picture and video references' rows in the
+ * DiT's sequence, the most the masks can leave out; limited_speedup when
+ * it is under 8%, where the run gains little or nothing (slower with the
+ * LoRA, plans/CODECOPSD_VERIFY.ja.md §6). A reference video's VAE encode,
+ * which masks do not shorten, is most of such a run (§10).
  * Returns 0 as h3_plan_generation does. */
 typedef struct {
     uint32_t struct_size;        /* sizeof(h3_codecopsd_plan) */
