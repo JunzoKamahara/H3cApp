@@ -33,8 +33,22 @@
 
 ## 3. 単位0・1の土台（ビルドと試験のみ、GPU不要）
 
-- `src/core/h3_codecopsd.{c,h}`：17枚区画、レイアウト短縮（参照ごとのkeep mask、任意のテキストkeep、元行の写像、参照ごとのLoRA対象区間、条件行の写像）、行・Qwen座標の抽出、保持行だけのaugmentation。
+- `src/core/h3_codec_layout.{c,h}`：17枚区画、レイアウト短縮（参照ごとのkeep mask、任意のテキストkeep、元行の写像、参照ごとのLoRA対象区間、条件行の写像）、行・Qwen座標の抽出、保持行だけのaugmentation。
 - `h3_rng_advance`（LCG jump-ahead）と `h3_augment_draws`（augmentationの式を1か所に集約）を `h3_host.c` に追加。v0.13.2の `h3_augment_conditions` とは5 seedで出力の全バイト一致。
 - `tests/test_codecopsd.c`（`make test` に追加）：8,889 checks。§3.2の18→14行の例、実際のRef2VAレイアウト（参照音声が2参照の間に入る例）、全保持で元と同一、不正マスクの拒否、PCG、T05。既存 `h3_tests` 621,866 checksも通過。
 
-未実施：生成本体への接続（T01／T02の実生成）、LoRA、自前マスク、参照動画の17枚方式、M5での計測。
+## 4. 単位1：生成本体への接続（T01・T02）
+
+- 公開入口 `h3_generate_ex`（`include/h3_codecopsd.h`）。`h3_generate` は `codec == NULL` で同じ実装を呼ぶ。単位1は固定マスクのみ（強度0、RefMod・継続生成は拒否）。`h3_layout_build` の直後、augmentation済みの条件行と一緒にレイアウトを短縮する。準備済みDiTのキーにはプロファイル版・強度・全マスクのSHA-256を加える。
+- 開発ハーネス：`h3_generate_cli` の `H3SPIKE_CODECOPSD=1`（マスクなし＝全保持で短縮経路を通す）と `H3SPIKE_CODECOPSD_MASKS=<file>`（`<参照番号>: 0101…`）。
+
+共通条件：M5 24 GB、MiniMax-H3 GGUF（Ref2VA Q4_K、Qwen 32B Q4_K_M）、INT8 attention cache（アプリの attentionCache と同じ設定）、672×384、22フレーム、通常サンプラー4ステップ、seed 7、参照は fisher.png（1024²→16×16パッチ）と grandmother.png（672×384→12×21パッチ）、プロンプトは pi-H3 1.5 比較の ref_2 と同じ。
+
+| 試験 | 条件 | 結果 |
+|---|---|---|
+| T01 | v0.13.2のCLI／新ビルド・オフ／オン・マスクなし／オン・全1マスク | 63個のデバッグハッシュ（Qwen全層、条件・augmentation、ノイズ、デノイズ後の映像・音声latent、音声波形、RGBフレーム）がすべてv0.13.2と一致。デコードしたフレームのMD5も一致（mp4のバイト差はコンテナのメタデータのみ）。DiT 2,938行 |
+| T02 | 中央ブロック（80/256、80/252）、市松（128/256、126/252）、1行のみ（1/256、1/252） | DiT 2,938行が2,590／2,684／2,432行。3件とも完走し、中央ブロックの2回の実行はデノイズ後latentが一致 |
+
+所見：1行しか残さない場合でも、2人の人物（帽子・服装・顔立ち）は保たれた。テキストエンコーダーが参照画像の全視覚トークンを読んでおり（VLM剪定は未接続）、人物の情報はテキスト行からもDiTに届いている。P0〜P3の比較ではDiT剪定とVLM剪定を一要素ずつ変え、人物の細部（顔・小物・左右）で判定する必要がある。総時間は51秒前後でほぼQwenが占め、この条件では速度の差は測れない。
+
+未実施：参照行LoRA、自前マスク、VLM剪定、参照動画の17枚方式、準備済みDiTキャッシュの再利用（T07）、M5での性能計測。

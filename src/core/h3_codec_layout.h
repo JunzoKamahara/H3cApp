@@ -1,5 +1,5 @@
-#ifndef H3_CODECOPSD_H
-#define H3_CODECOPSD_H
+#ifndef H3_CODEC_LAYOUT_H
+#define H3_CODEC_LAYOUT_H
 
 /* CodecOPSD (reference-token pruning) host side: the pieces that need no
  * GPU and no weights. See plans/CODECOPSD_SPEC.ja.md (§3, §6).
@@ -10,6 +10,7 @@
  * H3_SEG_REF_IMAGE segment in and h3_dit_patchify_video writes its rows in.
  * A keep mask holds one byte per row: 0 = dropped, 1 = kept. */
 
+#include "h3_codecopsd.h"
 #include "h3_host.h"
 
 #include <stddef.h>
@@ -87,5 +88,10 @@ int h3_codec_augment_kept_rows(float *rows, const size_t *source_rows,
 int h3_codec_gather_positions(const uint32_t *src, size_t sequence,
                               const size_t *rows, size_t count,
                               uint32_t *dst);
+
+/* The prepared-DiT cache key of a CodecOPSD request: base plus the
+ * profile, the strength and a SHA-256 of every mask (reference index,
+ * length, bytes, in the order given). NULL codec: a copy of base. */
+char *h3_codec_prepared_key(const char *base, const h3_codecopsd_config *codec);
 
 #endif

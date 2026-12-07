@@ -1,5 +1,6 @@
-#include "h3_codecopsd.h"
+#include "h3_codec_layout.h"
 
+#include <CommonCrypto/CommonDigest.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -207,4 +208,33 @@ int h3_codec_augment_kept_rows(float *rows, const size_t *source_rows,
         j += run;
     }
     return 1;
+}
+
+char *h3_codec_prepared_key(const char *base, const h3_codecopsd_config *codec) {
+    if (!base) return NULL;
+    if (!codec) return strdup(base);
+    CC_SHA256_CTX sha;
+    CC_SHA256_Init(&sha);
+    uint64_t header[2] = {codec->mask_count, codec->profile_version};
+    CC_SHA256_Update(&sha, header, sizeof(header));
+    for (size_t i = 0; i < codec->mask_count; i++) {
+        const h3_codecopsd_mask *mask = &codec->masks[i];
+        uint64_t fields[2] = {mask->reference_index, mask->count};
+        CC_SHA256_Update(&sha, fields, sizeof(fields));
+        for (size_t done = 0; done < mask->count; ) {
+            size_t part = mask->count - done > (1u << 30) ? (1u << 30) : mask->count - done;
+            CC_SHA256_Update(&sha, mask->dit_keep + done, (CC_LONG)part);
+            done += part;
+        }
+    }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &sha);
+    size_t length = strlen(base) + 96;
+    char *key = malloc(length);
+    if (!key) return NULL;
+    int used = snprintf(key, length, "%s|codecopsd:v%u:s%.9g:", base,
+                        codec->profile_version, (double)codec->strength);
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH && used > 0 && (size_t)used + 2 < length; i++)
+        used += snprintf(key + used, length - (size_t)used, "%02x", digest[i]);
+    return key;
 }

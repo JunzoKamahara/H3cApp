@@ -1,3 +1,4 @@
+#include "h3_codec_layout.h"
 #include "h3_private.h"
 static char h3_global_error[512];
 
@@ -446,15 +447,196 @@ static h3_dit_attention_mode h3_resolve_attention_mode(const h3_params *params) 
     return H3_DIT_ATTENTION_MPS;
 }
 
-h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
-                       const h3_params *params) {
+/* What unit 1 of CodecOPSD supports (plans/CODECOPSD_SPEC.ja.md): Ref2VA
+ * with at least one picture or video reference, fixed masks on those, no
+ * reference-row LoRA yet. */
+static int h3_codecopsd_check(h3_ctx *ctx, const h3_params *params,
+                              const h3_codecopsd_config *codec) {
+    if (!codec) return 1;
+    if (codec->struct_size < sizeof(*codec) ||
+        codec->profile_version != H3_CODECOPSD_PROFILE_VERSION) {
+        h3_set_error(ctx, "CodecOPSD settings of an unknown version");
+        return 0;
+    }
+    if (codec->strength != 0.0f) {
+        h3_set_error(ctx, "CodecOPSD reference-row LoRA is not available yet "
+                     "(strength must be 0)");
+        return 0;
+    }
+    if (!params->reference_count) {
+        h3_set_error(ctx, "CodecOPSD needs Ref2VA picture or video references");
+        return 0;
+    }
+    size_t visual = 0;
+    for (size_t index = 0; index < params->reference_count; index++) {
+        h3_reference_kind kind = params->references[index].kind;
+        if (kind == H3_REFERENCE_REFMOD) {
+            h3_set_error(ctx, "CodecOPSD does not take RefMod references yet");
+            return 0;
+        }
+        if (kind != H3_REFERENCE_AUDIO) visual++;
+    }
+    if (!visual || visual > H3_CODECOPSD_MAX_REFERENCES) {
+        h3_set_error(ctx, "CodecOPSD needs 1 to %d picture or video references",
+                     H3_CODECOPSD_MAX_REFERENCES);
+        return 0;
+    }
+    if (params->continue_latent_path) {
+        h3_set_error(ctx, "CodecOPSD does not take clip continuation yet");
+        return 0;
+    }
+    if (codec->mask_count && !codec->masks) {
+        h3_set_error(ctx, "CodecOPSD masks are missing");
+        return 0;
+    }
+    for (size_t i = 0; i < codec->mask_count; i++) {
+        const h3_codecopsd_mask *mask = &codec->masks[i];
+        if (mask->reference_index >= params->reference_count ||
+            params->references[mask->reference_index].kind == H3_REFERENCE_AUDIO ||
+            !mask->dit_keep || !mask->count) {
+            h3_set_error(ctx, "CodecOPSD mask %zu names no picture or video "
+                         "reference", i);
+            return 0;
+        }
+        for (size_t j = 0; j < i; j++)
+            if (codec->masks[j].reference_index == mask->reference_index) {
+                h3_set_error(ctx, "CodecOPSD masks name reference %zu twice",
+                             mask->reference_index + 1);
+                return 0;
+            }
+    }
+    return 1;
+}
+
+/* Leaves the rows the masks drop out of the layout and of the (already
+ * augmented) video condition rows. The n-th H3_SEG_REF_IMAGE segment is
+ * the n-th reference whose layout kind is a picture or a video
+ * (h3_layout_build emits them in reference order). */
+static int h3_codecopsd_apply(h3_ctx *ctx, const h3_params *params,
+                              const h3_codecopsd_config *codec,
+                              const h3_layout_ref *layout_references,
+                              h3_layout *layout, float **condition_rows,
+                              size_t *condition_elements,
+                              h3_codecopsd_stats *stats) {
+    h3_codec_keep keeps[H3_CODECOPSD_MAX_REFERENCES];
+    size_t reference_of[H3_CODECOPSD_MAX_REFERENCES];
+    size_t visual = 0;
+    for (size_t index = 0; index < params->reference_count; index++) {
+        if (layout_references[index].kind == H3_LAYOUT_REF_AUDIO) continue;
+        if (visual == H3_CODECOPSD_MAX_REFERENCES) {
+            h3_set_error(ctx, "CodecOPSD: too many visual references");
+            return 0;
+        }
+        const h3_layout_ref *ref = &layout_references[index];
+        size_t rows = (size_t)ref->latent_t * (size_t)(ref->latent_h / 2) *
+                      (size_t)(ref->latent_w / 2);
+        keeps[visual] = (h3_codec_keep){NULL, rows};
+        for (size_t i = 0; i < codec->mask_count; i++)
+            if (codec->masks[i].reference_index == index) {
+                if (codec->masks[i].count != rows) {
+                    h3_set_error(ctx, "CodecOPSD mask for reference %zu has %zu "
+                                 "rows; the reference has %zu (%d x %d x %d)",
+                                 index + 1, codec->masks[i].count, rows,
+                                 ref->latent_t, ref->latent_h / 2,
+                                 ref->latent_w / 2);
+                    return 0;
+                }
+                keeps[visual].keep = codec->masks[i].dit_keep;
+            }
+        reference_of[visual++] = index;
+    }
+    /* References without a mask keep every row. */
+    uint8_t *all = NULL;
+    size_t largest = 0;
+    for (size_t v = 0; v < visual; v++)
+        if (!keeps[v].keep && keeps[v].count > largest) largest = keeps[v].count;
+    if (largest) {
+        all = malloc(largest);
+        if (!all) {
+            h3_set_error(ctx, "out of memory for CodecOPSD masks");
+            return 0;
+        }
+        memset(all, 1, largest);
+        for (size_t v = 0; v < visual; v++)
+            if (!keeps[v].keep) keeps[v].keep = all;
+    }
+    char detail[512];
+    h3_codec_compaction compaction;
+    int ok = h3_layout_compact(layout, keeps, visual, NULL, &compaction,
+                               detail, sizeof(detail));
+    free(all);
+    if (!ok) {
+        h3_set_error(ctx, "CodecOPSD: %s", detail);
+        return 0;
+    }
+    enum { ROW = 96 };
+    if (*condition_elements != compaction.dense_condition_rows * ROW) {
+        h3_codec_compaction_free(&compaction);
+        h3_set_error(ctx, "CodecOPSD: %zu video condition values for %zu rows",
+                     *condition_elements, compaction.dense_condition_rows);
+        return 0;
+    }
+    float *kept = malloc((compaction.condition_rows ? compaction.condition_rows : 1) *
+                         ROW * sizeof(*kept));
+    if (!kept || !h3_codec_gather_rows(*condition_rows,
+                                       compaction.dense_condition_rows, ROW,
+                                       compaction.condition_source_rows,
+                                       compaction.condition_rows, kept)) {
+        free(kept);
+        h3_codec_compaction_free(&compaction);
+        h3_set_error(ctx, "CodecOPSD: cannot gather the kept condition rows");
+        return 0;
+    }
+    h3_codecopsd_stats local;
+    memset(&local, 0, sizeof(local));
+    local.reference_count = visual;
+    local.dit_sequence_before = layout->seq_len;
+    local.dit_sequence_after = compaction.layout.seq_len;
+    for (size_t v = 0; v < visual; v++) {
+        local.references[v].reference_index = reference_of[v];
+        local.references[v].dit_total = keeps[v].count;
+        local.references[v].dit_kept = compaction.reference_ranges[v].stop -
+                                       compaction.reference_ranges[v].start;
+        fprintf(stderr, "h3: CodecOPSD reference %zu keeps %zu of %zu DiT rows\n",
+                reference_of[v] + 1, local.references[v].dit_kept,
+                local.references[v].dit_total);
+    }
+    fprintf(stderr, "h3: CodecOPSD DiT sequence %zu -> %zu rows\n",
+            local.dit_sequence_before, local.dit_sequence_after);
+    free(*condition_rows);
+    *condition_rows = kept;
+    *condition_elements = compaction.condition_rows * ROW;
+    h3_layout_free(layout);
+    *layout = compaction.layout;
+    memset(&compaction.layout, 0, sizeof(compaction.layout));
+    h3_codec_compaction_free(&compaction);
+    if (stats) {
+        uint32_t size = stats->struct_size;
+        *stats = local;
+        stats->struct_size = size;
+    }
+    return 1;
+}
+
+static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
+                                   const h3_params *params,
+                                   const h3_codecopsd_config *codec,
+                                   h3_codecopsd_stats *codec_stats) {
     if (!ctx) return NULL;
     ctx->error[0] = '\0';
+    if (codec_stats) {
+        uint32_t size = codec_stats->struct_size;
+        memset(codec_stats, 0, sizeof(*codec_stats));
+        codec_stats->struct_size = size;
+    }
     if (!prompt || !*prompt) {
         h3_set_error(ctx, "prompt must not be empty");
         return NULL;
     }
     if (!h3_valid_params(ctx, params)) return NULL;
+    if (!h3_codecopsd_check(ctx, params, codec)) return NULL;
+    h3_codecopsd_stats codec_run;
+    memset(&codec_run, 0, sizeof(codec_run));
     h3_memory_watch_start();
     int planned = 0;
     size_t planned_text_tokens = 0, planned_dit_tokens = 0;
@@ -697,6 +879,11 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
     }
     prepared_key = h3_prepared_key(
         conditioning_key, params, render_width, render_height);
+    if (prepared_key && codec) {
+        char *codec_key = h3_codec_prepared_key(prepared_key, codec);
+        free(prepared_key);
+        prepared_key = codec_key;
+    }
     if (!prepared_key) {
         h3_set_error(ctx, "out of memory constructing prepared-model cache key");
         goto cleanup;
@@ -1551,6 +1738,14 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                 "tokens, the generation has %zu and %zu\n",
                 planned_text_tokens, planned_dit_tokens, text.tokens,
                 layout.seq_len);
+    if (codec) {
+        if (!h3_codecopsd_apply(ctx, params, codec, layout_references, &layout,
+                                &condition_video_rows,
+                                &condition_video_elements, &codec_run))
+            goto cleanup;
+        h3_debug_hash("codecopsd condition video", condition_video_rows,
+                      condition_video_elements * sizeof(*condition_video_rows));
+    }
     h3_sigma_schedule sigmas;
     if (!family->build_schedule(params->steps, h3_audio_sigma_shift(params),
                                 &sigmas)) {
@@ -2050,6 +2245,10 @@ h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
         result->seed = params->seed;
         result->ccv_attention_calls = ccv_calls;
         result->ccv_attention_direct_calls = ccv_direct_calls;
+        if (codec_stats && codec_stats->struct_size >= sizeof(*codec_stats)) {
+            *codec_stats = codec_run;
+            codec_stats->struct_size = (uint32_t)sizeof(*codec_stats);
+        }
     }
 
 cleanup:
@@ -2095,6 +2294,18 @@ cleanup:
     h3_video_frames_free(&frames);
     h3_audio_waveform_free(&waveform);
     return result;
+}
+
+h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
+                       const h3_params *params) {
+    return h3_generate_impl(ctx, prompt, params, NULL, NULL);
+}
+
+h3_result *h3_generate_ex(h3_ctx *ctx, const char *prompt,
+                          const h3_params *params,
+                          const h3_codecopsd_config *codec,
+                          h3_codecopsd_stats *stats) {
+    return h3_generate_impl(ctx, prompt, params, codec, stats);
 }
 
 void h3_result_free(h3_result *result) {

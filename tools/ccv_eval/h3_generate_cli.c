@@ -22,6 +22,7 @@
 //   vars (H3_ATTENTION_CACHE, H3_DUMP_ATTENTION_QKV, etc.) all work as-is
 //   since this drives the exact same public h3.h API H3Spike does.
 #include "h3.h"
+#include "h3_codecopsd.h"
 #include "h3_gpu.h"
 #include "h3_host.h"
 #include <stdio.h>
@@ -61,6 +62,38 @@ static int on_frame(const h3_frame *frame, void *opaque) {
             fwrite(frame->rgb + (size_t)row * frame->stride, 1, (size_t)row_bytes, g_dump);
     }
     return 0;
+}
+
+
+/* CodecOPSD development harness (plans/CODECOPSD_SPEC.ja.md, unit 1):
+ * H3SPIKE_CODECOPSD=1 runs h3_generate_ex with CodecOPSD on; without
+ * masks every reference row is kept (through the compaction path).
+ * H3SPIKE_CODECOPSD_MASKS=<file>: one line per masked reference,
+ * "<reference index, 0-based>: <0/1 characters>" (spaces ignored), the
+ * characters in DiT row order (t, y, x). */
+static h3_codecopsd_mask g_masks[H3_CODECOPSD_MAX_REFERENCES];
+static size_t g_mask_count;
+
+static int read_masks(const char *path) {
+    FILE *file = fopen(path, "r");
+    if (!file) { fprintf(stderr, "cannot open %s\n", path); return 0; }
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t length;
+    while ((length = getline(&line, &capacity, file)) > 0) {
+        char *colon = strchr(line, ':');
+        if (!colon || line[0] == '#') continue;
+        if (g_mask_count == H3_CODECOPSD_MAX_REFERENCES) break;
+        uint8_t *keep = malloc((size_t)length);
+        size_t count = 0;
+        for (char *c = colon + 1; *c; c++)
+            if (*c == '0' || *c == '1') keep[count++] = (uint8_t)(*c - '0');
+        g_masks[g_mask_count++] = (h3_codecopsd_mask){
+            (size_t)strtoul(line, NULL, 10), keep, count};
+    }
+    free(line);
+    fclose(file);
+    return 1;
 }
 
 static int env_int(const char *name, int fallback) {
@@ -216,7 +249,29 @@ int main(int argc, char **argv) {
 
     printf("Generating %dx%d, %d frames, %d steps...\n", params.width, params.height,
            params.frames, params.steps);
-    h3_result *result = h3_generate(ctx, prompt, &params);
+    h3_codecopsd_config codec = {sizeof(codec), H3_CODECOPSD_PROFILE_VERSION,
+                                 0.0f, NULL, 0};
+    h3_codecopsd_stats codec_stats;
+    memset(&codec_stats, 0, sizeof(codec_stats));
+    codec_stats.struct_size = sizeof(codec_stats);
+    int codecopsd = env_int("H3SPIKE_CODECOPSD", 0);
+    if (codecopsd && getenv("H3SPIKE_CODECOPSD_MASKS")) {
+        if (!read_masks(getenv("H3SPIKE_CODECOPSD_MASKS"))) return 1;
+        codec.masks = g_masks;
+        codec.mask_count = g_mask_count;
+    }
+    h3_result *result = codecopsd
+        ? h3_generate_ex(ctx, prompt, &params, &codec, &codec_stats)
+        : h3_generate(ctx, prompt, &params);
+    if (result && codecopsd) {
+        printf("CodecOPSD: DiT %zu -> %zu rows\n",
+               codec_stats.dit_sequence_before, codec_stats.dit_sequence_after);
+        for (size_t i = 0; i < codec_stats.reference_count; i++)
+            printf("CodecOPSD: reference %zu keeps %zu of %zu\n",
+                   codec_stats.references[i].reference_index + 1,
+                   codec_stats.references[i].dit_kept,
+                   codec_stats.references[i].dit_total);
+    }
     if (!result) {
         fprintf(stderr, "h3_generate failed: %s\n", h3_last_error(ctx));
         h3_free(ctx);
