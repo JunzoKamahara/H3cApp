@@ -1,8 +1,10 @@
 /* CodecOPSD host pieces: no GPU, no weights (plans/CODECOPSD_SPEC.ja.md
  * §3.2, §5.1, §6; stage 0 of plans/CODECOPSD_PLAN.ja.md). */
 #include "h3_codec_layout.h"
+#include "h3_codec_mask.h"
 #include "h3_host.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -268,12 +270,78 @@ static void test_qwen_positions(void) {
     CHECK(!h3_codec_gather_positions(src, S, outside, 2, dst));
 }
 
+
+/* §4.2: the picture analysers on synthetic pictures. */
+static float *picture(int w, int h, float (*f)(int, int, int)) {
+    float *p = malloc(sizeof(float) * 3 * (size_t)w * h);
+    for (int c = 0; c < 3; c++)
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) p[((size_t)c * h + y) * w + x] = f(c, y, x);
+    return p;
+}
+static float flat(int c, int y, int x) { (void)c; (void)y; (void)x; return 0.4f; }
+static float noise(int c, int y, int x) {
+    uint32_t v = (uint32_t)(x * 73856093u) ^ (uint32_t)(y * 19349663u) ^ (uint32_t)(c * 83492791u);
+    v ^= v >> 13; v *= 0x5bd1e995u; v ^= v >> 15;
+    return (float)(v & 255u) / 255.0f;
+}
+static float stripes(int c, int y, int x) { (void)c; (void)y; return (x / 3) % 2 ? 0.9f : 0.1f; }
+static float half_noise(int c, int y, int x) { return x < 64 ? 0.5f : noise(c, y, x); }
+
+static void test_picture_masks(void) {
+    CHECK(h3_codec_to_u8(0.5f / 255.0f) == 0 && h3_codec_to_u8(1.5f / 255.0f) == 2);
+    CHECK(h3_codec_to_u8(-1.0f) == 0 && h3_codec_to_u8(2.0f) == 255 && h3_codec_to_u8(NAN) == 0);
+    for (int method = 1; method <= 2; method++) {
+        h3_codec_mask_profile profile = h3_codec_mask_default((h3_codec_mask_method)method);
+        enum { W = 128, H = 96, T = (W / 32) * (H / 32) };
+        uint8_t dit[T], vlm[T], again[T];
+        float sig[T];
+        float *p = picture(W, H, flat);
+        CHECK(h3_codec_mask_picture(p, W, H, &profile, dit, vlm, sig));
+        /* Only the first 4 x 4 block (predicted as 128) has a residual. */
+        CHECK(sig[0] > 0.0f && sig[0] < 1.0f);
+        for (int t = 0; t < T; t++)
+            CHECK((t == 0 || sig[t] == 0.0f) && dit[t] == (t == 0) && vlm[t] == (t == 0));
+        free(p);
+        p = picture(W, H, noise);
+        CHECK(h3_codec_mask_picture(p, W, H, &profile, dit, vlm, sig));
+        for (int t = 0; t < T; t++) CHECK(dit[t] && vlm[t] && sig[t] > 10.0f);
+        CHECK(h3_codec_mask_picture(p, W, H, &profile, again, NULL, NULL));
+        CHECK(!memcmp(dit, again, T));
+        free(p);
+        /* Vertical stripes: the vertical prediction is exact below the
+         * first block row, so only the top tokens carry a signal. */
+        p = picture(W, H, stripes);
+        CHECK(h3_codec_mask_picture(p, W, H, &profile, dit, vlm, sig));
+        for (int t = W / 32; t < T; t++) CHECK(!dit[t] && sig[t] == 0.0f);
+        CHECK(sig[0] > 0.0f);
+        free(p);
+        /* Left half flat, right half noise. */
+        p = picture(W, H, half_noise);
+        CHECK(h3_codec_mask_picture(p, W, H, &profile, dit, vlm, sig));
+        for (int t = 0; t < T; t++) CHECK(dit[t] == ((t % 4) >= 2));
+        free(p);
+        /* A size that is not a multiple of 32 (or 4): partial tokens. */
+        p = picture(70, 45, noise);
+        uint8_t small[3 * 2];
+        CHECK(h3_codec_mask_picture(p, 70, 45, &profile, small, NULL, NULL));
+        for (int t = 0; t < 6; t++) CHECK(small[t]);
+        free(p);
+    }
+    h3_codec_mask_profile bad = h3_codec_mask_default(H3_CODEC_MASK_NATIVE_V2);
+    bad.qp = 52;
+    float one[3] = {0, 0, 0};
+    uint8_t keep;
+    CHECK(!h3_codec_mask_picture(one, 1, 1, &bad, &keep, NULL, NULL));
+}
+
 int main(void) {
     test_clip_grid();
     test_spec_example();
     test_ref2va_layout();
     test_kept_row_augmentation();
     test_qwen_positions();
+    test_picture_masks();
     printf("h3_codecopsd_tests: %d checks passed\n", tests_run);
     return 0;
 }

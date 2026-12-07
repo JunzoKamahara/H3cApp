@@ -107,6 +107,12 @@ typedef struct {
     const h3_vision_output *vision;
     size_t vision_count;
     const double *timestamps;
+    /* CodecOPSD (plans/CODECOPSD_SPEC.ja.md §5.1): a picture's text
+     * encoder keep mask on its H3 token grid (keep_h x keep_w, one byte
+     * per token); the language model then reads only the vision tokens of
+     * Qwen's merged grid that overlap a kept token. NULL: every token. */
+    const uint8_t *vision_keep;
+    uint32_t keep_h, keep_w;
 } h3_reference_presentation;
 
 /* Construct Ref2VA labels in exact request order, including pending audio

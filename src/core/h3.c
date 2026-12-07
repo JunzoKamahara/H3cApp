@@ -1,5 +1,6 @@
 #include "h3_codec_layout.h"
 #include "h3_codec_lora.h"
+#include "h3_codec_mask.h"
 #include "h3_private.h"
 static char h3_global_error[512];
 
@@ -498,6 +499,13 @@ static int h3_codecopsd_check(h3_ctx *ctx, const h3_params *params,
         h3_set_error(ctx, "CodecOPSD masks are missing");
         return 0;
     }
+    if (codec->mask_method > H3_CODEC_MASK_NATIVE_V2 ||
+        (codec->prune_text_encoder && !codec->mask_method)) {
+        h3_set_error(ctx, "CodecOPSD: unknown mask method, or text encoder "
+                     "pruning without one");
+        return 0;
+    }
+
     for (size_t i = 0; i < codec->mask_count; i++) {
         const h3_codecopsd_mask *mask = &codec->masks[i];
         if (mask->reference_index >= params->reference_count ||
@@ -528,7 +536,8 @@ static int h3_codecopsd_apply(h3_ctx *ctx, const h3_params *params,
                               size_t *condition_elements,
                               h3_codecopsd_stats *stats,
                               uint32_t **reference_rows,
-                              size_t *reference_row_count) {
+                              size_t *reference_row_count,
+                              const uint8_t *text_keep) {
     h3_codec_keep keeps[H3_CODECOPSD_MAX_REFERENCES];
     size_t reference_of[H3_CODECOPSD_MAX_REFERENCES];
     size_t visual = 0;
@@ -573,7 +582,7 @@ static int h3_codecopsd_apply(h3_ctx *ctx, const h3_params *params,
     }
     char detail[512];
     h3_codec_compaction compaction;
-    int ok = h3_layout_compact(layout, keeps, visual, NULL, &compaction,
+    int ok = h3_layout_compact(layout, keeps, visual, text_keep, &compaction,
                                detail, sizeof(detail));
     free(all);
     if (!ok) {
@@ -619,6 +628,8 @@ static int h3_codecopsd_apply(h3_ctx *ctx, const h3_params *params,
     *reference_row_count = total;
     h3_codecopsd_stats local;
     memset(&local, 0, sizeof(local));
+    local.text_rows_before = (size_t)layout->signature[0];
+    local.text_rows_after = (size_t)compaction.layout.signature[0];
     local.reference_count = visual;
     local.dit_sequence_before = layout->seq_len;
     local.dit_sequence_after = compaction.layout.seq_len;
@@ -669,6 +680,15 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     memset(&codec_run, 0, sizeof(codec_run));
     uint32_t *codec_rows = NULL;
     size_t codec_row_count = 0;
+    /* Native masks: computed after the references are decoded, so the
+     * conditioning and prepared-DiT caches (keyed before that) are not
+     * used for such a request. Per reference index; NULL where none. */
+    int codec_native = codec && codec->mask_method;
+    uint8_t *native_dit[H3_CODECOPSD_MAX_REFERENCES] = {0};
+    uint8_t *native_vlm[H3_CODECOPSD_MAX_REFERENCES] = {0};
+    h3_codecopsd_mask codec_masks[H3_CODECOPSD_MAX_REFERENCES];
+    h3_codecopsd_config codec_effective;
+    if (codec) codec_effective = *codec;
     h3_memory_watch_start();
     int planned = 0;
     size_t planned_text_tokens = 0, planned_dit_tokens = 0;
@@ -833,6 +853,12 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         goto cleanup;
     }
     const char *text_projection = text_choice.projection;
+    if (codec && codec->prune_text_encoder &&
+        (text_projection || h3_option("H3_TEXT_ROWS_FILE"))) {
+        h3_set_error(ctx, "CodecOPSD text encoder pruning runs on the standard "
+                     "text encoder");
+        goto cleanup;
+    }
     const char *text_projection_encoder = text_choice.encoder;
     const char *text_projection_lora = text_choice.lora;
     float text_projection_lora_strength = text_choice.strength;
@@ -945,7 +971,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_conditioning_cache_clear(ctx);
     conditioning_hit = h3_cache_target(ctx, H3_CACHE_CONDITIONING) &&
         ctx->conditioning_key &&
-        !strcmp(ctx->conditioning_key, conditioning_key);
+        !strcmp(ctx->conditioning_key, conditioning_key) &&
+        !codec_native;
     char detail[512];
     if (conditioning_hit) {
         size_t cached_reference_count = 0;
@@ -1108,6 +1135,60 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                                  detail, sizeof(detail))) {
             h3_set_error(ctx, "%s", detail);
             goto cleanup;
+        }
+        if (codec_native && ref2va) {
+            h3_codec_mask_profile profile =
+                h3_codec_mask_default((h3_codec_mask_method)codec->mask_method);
+            for (size_t v = 0; v < visual_count; v++) {
+                size_t index = visual_reference_indices[v];
+                if (params->references[index].kind != H3_REFERENCE_IMAGE ||
+                    index >= H3_CODECOPSD_MAX_REFERENCES) continue;
+                int w = condition_widths[v], h = condition_heights[v];
+                size_t tokens = (size_t)((h + 31) / 32) * (size_t)((w + 31) / 32);
+                native_dit[index] = malloc(tokens);
+                native_vlm[index] = malloc(tokens);
+                if (!native_dit[index] || !native_vlm[index] ||
+                    !h3_codec_mask_picture(condition_pixels[v], w, h, &profile,
+                                           native_dit[index], native_vlm[index],
+                                           NULL)) {
+                    h3_set_error(ctx, "CodecOPSD: cannot analyse reference %zu",
+                                 index + 1);
+                    goto cleanup;
+                }
+                if (h3_option("H3_CODECOPSD_VLM_KEEP_ALL"))
+                    memset(native_vlm[index], 1, tokens);
+                size_t dit_kept = 0, vlm_kept = 0;
+                for (size_t t = 0; t < tokens; t++) {
+                    dit_kept += native_dit[index][t];
+                    vlm_kept += native_vlm[index][t];
+                }
+                fprintf(stderr, "h3: CodecOPSD %s reference %zu (%dx%d): DiT keeps "
+                        "%zu of %zu tokens, text encoder %zu\n",
+                        h3_codec_mask_name(profile.method), index + 1, w, h,
+                        dit_kept, tokens, vlm_kept);
+                if (codec->prune_text_encoder) {
+                    presentations[index].vision_keep = native_vlm[index];
+                    presentations[index].keep_h = (uint32_t)((h + 31) / 32);
+                    presentations[index].keep_w = (uint32_t)((w + 31) / 32);
+                }
+            }
+            /* The DiT masks: the given ones, then the computed ones. */
+            size_t count = 0;
+            for (size_t i = 0; i < codec->mask_count; i++) codec_masks[count++] = codec->masks[i];
+            for (size_t index = 0; index < params->reference_count &&
+                                   index < H3_CODECOPSD_MAX_REFERENCES; index++) {
+                int given = 0;
+                for (size_t i = 0; i < codec->mask_count; i++)
+                    given |= codec->masks[i].reference_index == index;
+                if (native_dit[index] && !given && count < H3_CODECOPSD_MAX_REFERENCES) {
+                    const h3_layout_ref *ref = &layout_references[index];
+                    codec_masks[count++] = (h3_codecopsd_mask){
+                        index, native_dit[index],
+                        (size_t)(ref->latent_h / 2) * (size_t)(ref->latent_w / 2)};
+                }
+            }
+            codec_effective.masks = codec_masks;
+            codec_effective.mask_count = count;
         }
         size_t total_audio_samples = 0;
         for (size_t index = 0; index < params->reference_count; index++) {
@@ -1687,7 +1768,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
     conditioned = visual_count != 0 || condition_video_elements != 0 ||
                   condition_audio_elements != 0;
-    if (h3_cache_target(ctx, H3_CACHE_CONDITIONING)) {
+    if (h3_cache_target(ctx, H3_CACHE_CONDITIONING) && !codec_native) {
         if (!h3_conditioning_cache_store(
                 ctx, conditioning_key, &text,
                 condition_video_rows, condition_video_elements,
@@ -1754,7 +1835,10 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         if (progress.cancelled) goto cleanup;
     }
 
-    h3_layout_spec spec = {(int)text.tokens, temporal.video_t, latent_h,
+    /* With a pruned text encoder, the layout is the dense presentation's
+     * (positions as released) and CodecOPSD leaves the dropped rows out. */
+    h3_layout_spec spec = {text.dense_keep ? (int)text.dense_rows : (int)text.tokens,
+                           temporal.video_t, latent_h,
                            latent_w, temporal.audio_t, temporal.frame_count,
                            keyframes, keyframe_count,
                            layout_references,
@@ -1771,10 +1855,10 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 planned_text_tokens, planned_dit_tokens, text.tokens,
                 layout.seq_len);
     if (codec) {
-        if (!h3_codecopsd_apply(ctx, params, codec, layout_references, &layout,
+        if (!h3_codecopsd_apply(ctx, params, &codec_effective, layout_references, &layout,
                                 &condition_video_rows,
                                 &condition_video_elements, &codec_run,
-                                &codec_rows, &codec_row_count))
+                                &codec_rows, &codec_row_count, text.dense_keep))
             goto cleanup;
         h3_debug_hash("codecopsd condition video", condition_video_rows,
                       condition_video_elements * sizeof(*condition_video_rows));
@@ -1853,7 +1937,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     h3_dit_prep *dit_prep =
         h3_cache_target(ctx, H3_CACHE_REFINED_TEXT | H3_CACHE_ADALN)
             ? ctx->dit_prep : NULL;
-    if (h3_cache_target(ctx, H3_CACHE_DIT) && ctx->dit && ctx->dit_key &&
+    if (h3_cache_target(ctx, H3_CACHE_DIT) && !codec_native && ctx->dit && ctx->dit_key &&
         !strcmp(ctx->dit_key, prepared_key)) {
         dit = ctx->dit;
         dit_is_cached = 1;
@@ -1928,7 +2012,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 (double)codec_lora->bytes / (1024.0 * 1024.0 * 1024.0),
                 codec_lora->load_seconds);
     }
-    if (h3_cache_target(ctx, H3_CACHE_DIT) && !dit_is_cached) {
+    if (h3_cache_target(ctx, H3_CACHE_DIT) && !codec_native && !dit_is_cached) {
         char *key_copy = strdup(prepared_key);
         if (!key_copy) {
             fprintf(stderr, "h3: warning: could not retain prepared DiT key\n");
@@ -2297,6 +2381,10 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
 
 cleanup:
+    for (size_t i = 0; i < H3_CODECOPSD_MAX_REFERENCES; i++) {
+        free(native_dit[i]);
+        free(native_vlm[i]);
+    }
     /* Filled only when a result was made (every path that makes one). */
     if (result && codec && codec_stats &&
         codec_stats->struct_size >= sizeof(*codec_stats)) {

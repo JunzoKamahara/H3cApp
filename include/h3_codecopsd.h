@@ -34,6 +34,14 @@ typedef struct {
     size_t mask_count;
     /* The CodecOPSD adapter (safetensors, gazer=codec) when strength > 0. */
     const char *adapter_path;
+    /* Masks of the picture references computed in the process from the
+     * pixels the VAE reads: 0 none (only `masks`), 1 native-v1, 2
+     * native-v2 (plans/CODECOPSD_VERIFY.ja.md). A reference named in
+     * `masks` keeps that mask; video references are not masked yet. */
+    uint32_t mask_method;
+    /* With mask_method: the text encoder reads only the vision tokens the
+     * pictures' text encoder masks keep (§5.1). */
+    uint32_t prune_text_encoder;
 } h3_codecopsd_config;
 
 typedef struct {
@@ -49,6 +57,8 @@ typedef struct {
     h3_codecopsd_reference_stats references[H3_CODECOPSD_MAX_REFERENCES];
     size_t dit_sequence_before;
     size_t dit_sequence_after;
+    size_t text_rows_before;     /* the text encoder's presentation */
+    size_t text_rows_after;
 } h3_codecopsd_stats;
 
 h3_result *h3_generate_ex(h3_ctx *ctx, const char *prompt,

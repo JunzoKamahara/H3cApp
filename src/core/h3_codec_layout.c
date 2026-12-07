@@ -215,7 +215,8 @@ char *h3_codec_prepared_key(const char *base, const h3_codecopsd_config *codec) 
     if (!codec) return strdup(base);
     CC_SHA256_CTX sha;
     CC_SHA256_Init(&sha);
-    uint64_t header[2] = {codec->mask_count, codec->profile_version};
+    uint64_t header[4] = {codec->mask_count, codec->profile_version,
+                          codec->mask_method, codec->prune_text_encoder};
     CC_SHA256_Update(&sha, header, sizeof(header));
     if (codec->strength > 0.0f && codec->adapter_path)
         CC_SHA256_Update(&sha, codec->adapter_path,

@@ -583,7 +583,7 @@ int h3_conditioning_cache_load(
         int *conditioned) {
     h3_text_embedding source = {
         ctx->conditioning_tokens, ctx->conditioning_width,
-        ctx->conditioning_values, {0}, ctx->conditioning_tags};
+        ctx->conditioning_values, {0}, ctx->conditioning_tags, NULL, 0};
     if (!h3_text_embedding_copy(text, &source)) return 0;
     *video = NULL;
     *audio = NULL;

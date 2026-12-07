@@ -35,6 +35,8 @@ static const h3_option_info options[] = {
      "CodecOPSD check: print how far the recomputed reference-row SwiGLU activation is from the fused MLP's, block by block (waits for the GPU)."},
     {"H3_CODECOPSD_PATCH", "debug", "<parts>",
      "CodecOPSD check: write back only these reference-row parts (any of q, k, v, mlp; default all)."},
+    {"H3_CODECOPSD_VLM_KEEP_ALL", "debug", "set",
+     "CodecOPSD check: the text encoder masks keep every token, through the pruning path (should match no pruning)."},
     {"H3_CODECOPSD_ZERO_DELTA", "debug", "set",
      "CodecOPSD check: recompute and write back the reference rows without adding the LoRA's deltas (should match no LoRA up to the recomputation's rounding)."},
     {"H3_CPU_SAMPLER", "sampler", "0|1",

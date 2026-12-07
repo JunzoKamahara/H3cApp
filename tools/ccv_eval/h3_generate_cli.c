@@ -253,7 +253,7 @@ int main(int argc, char **argv) {
     printf("Generating %dx%d, %d frames, %d steps...\n", params.width, params.height,
            params.frames, params.steps);
     h3_codecopsd_config codec = {sizeof(codec), H3_CODECOPSD_PROFILE_VERSION,
-                                 0.0f, NULL, 0, NULL};
+                                 0.0f, NULL, 0, NULL, 0, 0};
     /* H3SPIKE_CODECOPSD_LORA=<adapter>, H3SPIKE_CODECOPSD_STRENGTH (1). */
     codec.adapter_path = getenv("H3SPIKE_CODECOPSD_LORA");
     if (codec.adapter_path && *codec.adapter_path)
@@ -263,6 +263,12 @@ int main(int argc, char **argv) {
     memset(&codec_stats, 0, sizeof(codec_stats));
     codec_stats.struct_size = sizeof(codec_stats);
     int codecopsd = env_int("H3SPIKE_CODECOPSD", 0);
+    /* H3SPIKE_CODECOPSD_MASK=v1|v2: native picture masks;
+     * H3SPIKE_CODECOPSD_VLM=1: the text encoder reads only their tokens. */
+    const char *mask_method = getenv("H3SPIKE_CODECOPSD_MASK");
+    codec.mask_method = !mask_method ? 0 : !strcmp(mask_method, "v2") ? 2u :
+                        !strcmp(mask_method, "v1") ? 1u : 0u;
+    codec.prune_text_encoder = (uint32_t)env_int("H3SPIKE_CODECOPSD_VLM", 0);
     if (codecopsd && getenv("H3SPIKE_CODECOPSD_MASKS")) {
         if (!read_masks(getenv("H3SPIKE_CODECOPSD_MASKS"))) return 1;
         codec.masks = g_masks;
@@ -272,8 +278,9 @@ int main(int argc, char **argv) {
         ? h3_generate_ex(ctx, prompt, &params, &codec, &codec_stats)
         : h3_generate(ctx, prompt, &params);
     if (result && codecopsd) {
-        printf("CodecOPSD: DiT %zu -> %zu rows\n",
-               codec_stats.dit_sequence_before, codec_stats.dit_sequence_after);
+        printf("CodecOPSD: DiT %zu -> %zu rows, text %zu -> %zu rows\n",
+               codec_stats.dit_sequence_before, codec_stats.dit_sequence_after,
+               codec_stats.text_rows_before, codec_stats.text_rows_after);
         for (size_t i = 0; i < codec_stats.reference_count; i++)
             printf("CodecOPSD: reference %zu keeps %zu of %zu\n",
                    codec_stats.references[i].reference_index + 1,

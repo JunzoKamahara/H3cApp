@@ -152,12 +152,96 @@ static int append_vision(h3_ids *ids, h3_text_vision_span *span,
     return 1;
 }
 
+/* CodecOPSD: the presentation with only the kept vision rows (span_keeps:
+ * per span a byte per vision token, NULL keeps the span whole; a span keeps
+ * at least its first token). Every other row stays. ids, tags and spans
+ * are rewritten in place, the 3-axis positions are those of the dense
+ * presentation at the kept rows (never recomputed), the spans' embeddings
+ * and deepstack rows are gathered into *owned (freed by the caller), and
+ * *dense_keep gets the row mask over the dense presentation. */
+static int prune_presentation(h3_ids *ids, h3_text_vision_span *spans,
+                              size_t span_count, const uint8_t *const *span_keeps,
+                              uint8_t *tags, uint32_t **positions,
+                              uint16_t **owned, uint8_t **dense_keep,
+                              char *error, size_t error_size) {
+    size_t dense = ids->count;
+    uint8_t *keep = malloc(dense);
+    if (!keep) {
+        fail(error, error_size, "out of memory pruning the presentation");
+        return 0;
+    }
+    memset(keep, 1, dense);
+    for (size_t s = 0; s < span_count; s++) {
+        if (!span_keeps[s]) continue;
+        size_t any = 0;
+        for (size_t t = 0; t < spans[s].tokens; t++) {
+            keep[spans[s].start + t] = span_keeps[s][t] ? 1 : 0;
+            any += keep[spans[s].start + t];
+        }
+        if (!any) keep[spans[s].start] = 1;
+    }
+    size_t kept = 0;
+    for (size_t r = 0; r < dense; r++) kept += keep[r];
+    uint32_t *packed = malloc(3 * kept * sizeof(*packed));
+    if (!packed) {
+        free(keep);
+        fail(error, error_size, "out of memory pruning the presentation");
+        return 0;
+    }
+    size_t row = 0;
+    for (size_t r = 0; r < dense; r++) {
+        if (!keep[r]) continue;
+        for (size_t axis = 0; axis < 3; axis++)
+            packed[axis * kept + row] = (*positions)[axis * dense + r];
+        ids->values[row] = ids->values[r];
+        tags[row] = tags[r];
+        row++;
+    }
+    /* Each span's kept rows, embeddings and deepstack features. */
+    for (size_t s = 0; s < span_count; s++) {
+        size_t width = spans[s].width ? spans[s].width : H3_VISION_OUTPUT_WIDTH;
+        size_t before = 0, tokens = 0;
+        for (size_t r = 0; r < spans[s].start; r++) before += keep[r];
+        for (size_t t = 0; t < spans[s].tokens; t++) tokens += keep[spans[s].start + t];
+        if (span_keeps[s] && tokens != spans[s].tokens) {
+            uint16_t *block = malloc(4 * tokens * width * sizeof(*block));
+            if (!block) {
+                free(keep); free(packed);
+                fail(error, error_size, "out of memory pruning the presentation");
+                return 0;
+            }
+            owned[s] = block;
+            const uint16_t *sources[4] = {spans[s].embeddings, spans[s].deepstack[0],
+                                          spans[s].deepstack[1], spans[s].deepstack[2]};
+            for (size_t part = 0; part < 4; part++) {
+                uint16_t *target = block + part * tokens * width;
+                size_t out = 0;
+                for (size_t t = 0; t < spans[s].tokens; t++)
+                    if (keep[spans[s].start + t])
+                        memcpy(target + (out++) * width, sources[part] + t * width,
+                               width * sizeof(*target));
+            }
+            spans[s].embeddings = block;
+            for (size_t layer = 0; layer < 3; layer++)
+                spans[s].deepstack[layer] = block + (layer + 1) * tokens * width;
+        }
+        spans[s].start = before;
+        spans[s].tokens = tokens;
+    }
+    ids->count = kept;
+    free(*positions);
+    *positions = packed;
+    *dense_keep = keep;
+    return 1;
+}
+
 static int encode_presentation(const char *weight_directory,
                                const char *projection_path,
                                const char *shader_source_path,
                                h3_ids *ids, h3_text_vision_span *spans,
                                const h3_vision_output *const *visions,
                                size_t span_count,
+                               const uint8_t *const *span_keeps,
                                h3_text_progress progress,
                                void *progress_opaque,
                                h3_text_embedding *output,
@@ -191,6 +275,21 @@ static int encode_presentation(const char *weight_directory,
         free(positions); free(tags);
         return 0;
     }
+    size_t dense_rows = ids->count;
+    uint8_t *dense_keep = NULL;
+    uint16_t **owned = NULL;
+    int pruned = 0;
+    for (size_t s = 0; span_keeps && s < span_count; s++) pruned |= span_keeps[s] != NULL;
+    if (pruned) {
+        owned = calloc(span_count, sizeof(*owned));
+        if (!owned || !prune_presentation(ids, spans, span_count, span_keeps,
+                                          tags, &positions, owned, &dense_keep,
+                                          error, error_size)) {
+            free(owned); free(positions); free(tags);
+            if (!owned) fail(error, error_size, "out of memory pruning the presentation");
+            return 0;
+        }
+    }
     int ok = projection_path ?
         h3_text_encode_multimodal_projected_bf16(
             weight_directory, projection_path, shader_source_path,
@@ -201,7 +300,34 @@ static int encode_presentation(const char *weight_directory,
             spans, span_count, positions, tags, progress, progress_opaque,
             output, error, error_size);
     free(positions); free(tags);
+    for (size_t s = 0; owned && s < span_count; s++) free(owned[s]);
+    free(owned);
+    if (ok && dense_keep) {
+        output->dense_keep = dense_keep;
+        output->dense_rows = dense_rows;
+    } else {
+        free(dense_keep);
+    }
     return ok;
+}
+
+/* A picture's H3-grid keep mask (h x w) on Qwen's merged grid (height x
+ * width, both spanning the picture): an output cell is kept when any input
+ * cell it overlaps is (upstream vlm_drop.py _or_resize). */
+static void or_resize(const uint8_t *keep, uint32_t h, uint32_t w,
+                      size_t height, size_t width, uint8_t *out) {
+    for (size_t y = 0; y < height; y++) {
+        size_t y0 = y * h / height, y1 = ((y + 1) * h + height - 1) / height;
+        if (y1 < y0 + 1) y1 = y0 + 1;
+        for (size_t x = 0; x < width; x++) {
+            size_t x0 = x * w / width, x1 = ((x + 1) * w + width - 1) / width;
+            if (x1 < x0 + 1) x1 = x0 + 1;
+            uint8_t any = 0;
+            for (size_t i = y0; i < y1 && !any; i++)
+                for (size_t j = x0; j < x1 && !any; j++) any = keep[i * w + j] != 0;
+            out[y * width + x] = any;
+        }
+    }
 }
 
 /* A label and its image per picture, then the prompt. label has one %zu,
@@ -291,8 +417,8 @@ static int image_edit_run(
             *prompt_tokens = ids.count - last;
         }
         ok = encode_presentation(weight_directory, projection_path,
-            shader_source_path, &ids, spans, visions, image_count, progress,
-            progress_opaque, output, error, error_size);
+            shader_source_path, &ids, spans, visions, image_count, NULL,
+            progress, progress_opaque, output, error, error_size);
     }
     free(ids.values);
     free(spans);
@@ -395,7 +521,7 @@ static int fl2va_run(const h3_tokenizer *tokenizer,
     } else if (build_fl2va(tokenizer, prompt, images, image_count, 0, &ids,
                            spans, visions, error, error_size)) {
         ok = encode_presentation(weight_directory, projection_path, shader_source_path,
-            &ids, spans, visions, image_count, progress, progress_opaque,
+            &ids, spans, visions, image_count, NULL, progress, progress_opaque,
             output, error, error_size);
     }
     free(ids.values);
@@ -616,9 +742,39 @@ static int ref2va_run(const h3_tokenizer *tokenizer,
             if (!ok && (!error || !*error))
                 fail(error, error_size, "Ref2VA prompt is empty");
         } else {
-            ok = encode_presentation(weight_directory, projection_path, shader_source_path,
-                &ids, spans, visions, span_count, progress, progress_opaque,
-                output, error, error_size);
+            /* CodecOPSD: each picture's keep mask on its span's merged
+             * grid (spans follow the references, one per picture, one per
+             * block of a video). */
+            uint8_t **keeps = calloc(span_count, sizeof(*keeps));
+            int keep_ok = keeps != NULL;
+            size_t span = 0;
+            for (size_t r = 0; keep_ok && r < reference_count; r++) {
+                const h3_reference_presentation *reference = &references[r];
+                if (reference->kind == H3_PRESENTATION_IMAGE) {
+                    if (reference->vision_keep && reference->keep_h && reference->keep_w) {
+                        size_t mh = (size_t)reference->vision->grid_h / 2;
+                        size_t mw = (size_t)reference->vision->grid_w / 2;
+                        keeps[span] = mh * mw == spans[span].tokens ?
+                            malloc(mh * mw) : NULL;
+                        if (!keeps[span]) keep_ok = 0;
+                        else or_resize(reference->vision_keep, reference->keep_h,
+                                       reference->keep_w, mh, mw, keeps[span]);
+                    }
+                    span++;
+                } else if (reference->kind == H3_PRESENTATION_VIDEO) {
+                    span += reference->vision_count;
+                }
+            }
+            if (!keep_ok || span != span_count) {
+                fail(error, error_size, "cannot map the CodecOPSD text encoder masks");
+            } else {
+                ok = encode_presentation(weight_directory, projection_path,
+                    shader_source_path, &ids, spans, visions, span_count,
+                    (const uint8_t *const *)keeps, progress, progress_opaque,
+                    output, error, error_size);
+            }
+            for (size_t k = 0; keeps && k < span_count; k++) free(keeps[k]);
+            free(keeps);
         }
     }
     free(ids.values);

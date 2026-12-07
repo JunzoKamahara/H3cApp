@@ -16,6 +16,11 @@ typedef struct {
     /* Optional DiT modality tag per presentation row: 1 for language and 0
      * for the Qwen vision span including its boundary tokens. */
     uint8_t *tags;
+    /* Set when the presentation was read with some vision rows left out
+     * (CodecOPSD): which of its dense_rows rows the embedding's rows are,
+     * one byte per dense row. NULL: every row. */
+    uint8_t *dense_keep;
+    size_t dense_rows;
 } h3_text_embedding;
 
 typedef void (*h3_text_progress)(int completed_layers, int total_layers,
