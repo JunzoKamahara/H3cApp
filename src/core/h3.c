@@ -685,7 +685,6 @@ int h3_plan_generation_ex(const h3_ctx *ctx, const char *prompt,
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
-    adjust.codecopsd = codec != NULL;
     for (size_t i = 0; codec && codec->masks && i < codec->mask_count; i++)
         adjust.dit_dropped += h3_codec_mask_dropped(&codec->masks[i]);
     if (!h3_plan_generation_adjusted(ctx, prompt, params, &adjust, &plan->plan))
@@ -726,7 +725,6 @@ static int h3_codec_actual_plan(h3_ctx *ctx, const char *prompt,
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
-    adjust.codecopsd = codec != NULL;
     for (size_t i = 0; i < codec->mask_count; i++)
         adjust.dit_dropped += h3_codec_mask_dropped(&codec->masks[i]);
     for (size_t index = 0; index < params->reference_count &&
@@ -791,7 +789,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
      * Per reference index; NULL where none. */
     int codec_native = codec && codec->mask_method;
     /* Reference videos in 17-frame clips (h3_reference_video_clips). */
-    int video_clips = h3_reference_video_clips(codec != NULL);
+    int video_clips = h3_reference_video_clips();
     uint8_t *native_dit[H3_CODECOPSD_MAX_REFERENCES] = {0};
     uint8_t *native_vlm[H3_CODECOPSD_MAX_REFERENCES] = {0};
     size_t native_tokens[H3_CODECOPSD_MAX_REFERENCES] = {0};

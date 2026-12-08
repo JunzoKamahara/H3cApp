@@ -90,7 +90,6 @@ typedef struct {
     uint64_t extra_resident_bytes;
     size_t text_dropped;
     size_t dit_dropped;
-    int codecopsd;              /* in: reference videos in 17-frame clips */
     size_t picture_tokens;      /* out */
     size_t picture_count;       /* out */
     size_t video_tokens;        /* out: the reference videos' DiT rows */

@@ -606,8 +606,7 @@ final class GenerationViewModel: ObservableObject {
             totalFrames: frames,
             ditUnits: Double(frames) * Double(sizeProfile.ditPixels) * (plan?.ditCostRatio ?? 1),
             decodeUnits: Double(frames) * Double(sizeProfile.ditPixels),
-            extraSetup: (plan?.referencePixelFrames ?? 0) * (plan?.codecopsd == nil
-                ? Self.referenceEncodeSecondsPerPixelFrame : Self.referenceClipEncodeSecondsPerPixelFrame))
+            extraSetup: (plan?.referencePixelFrames ?? 0) * Self.referenceClipEncodeSecondsPerPixelFrame)
     }
 
     /// Resident mode holds every DiT block in memory at once (h3_dit.c's
@@ -702,8 +701,8 @@ final class GenerationViewModel: ObservableObject {
     /// of a reference job's setup that earlier runs without one don't
     /// predict.
     static let referenceEncodeSecondsPerPixelFrame = 14.2e-6
-    /// With 参照を圧縮 the engine encodes a reference video in 17-frame
-    /// clips with 2D convolutions: about a quarter of the time (124 frames
+    /// The engine encodes a reference video in 17-frame clips with 2D
+    /// convolutions (H3_REFERENCE_VIDEO_CLIPS=0 brings back the one pass): about a quarter of the time (124 frames
     /// at 672x384 on a 24 GB M5, 140 s against 552 s;
     /// plans/CODECOPSD_VERIFY.ja.md §10).
     static let referenceClipEncodeSecondsPerPixelFrame = referenceEncodeSecondsPerPixelFrame * 140 / 552

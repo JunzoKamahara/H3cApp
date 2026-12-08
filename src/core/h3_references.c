@@ -250,10 +250,9 @@ int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
     return ok;
 }
 
-int h3_reference_video_clips(int codecopsd) {
+int h3_reference_video_clips(void) {
     const char *choice = h3_option("H3_REFERENCE_VIDEO_CLIPS");
-    if (choice && *choice) return *choice != '0';
-    return codecopsd != 0;
+    return !(choice && *choice == '0');
 }
 
 int h3_reference_video_fast(void) {

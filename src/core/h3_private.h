@@ -199,11 +199,11 @@ int h3_pooled_video_encode(const char *vae_path, const float *pixels,
                                   h3_video_encoder_progress progress,
                                   void *opaque, h3_video_latent *latent,
                                   char *error, size_t error_size);
-/* Reference videos in 17-frame clips (h3_video_vae_encode_clips) or in one
- * causal pass (h3_video_vae_encode, v0.13.2): clips with CodecOPSD, whose
- * masks are on that grid; H3_REFERENCE_VIDEO_CLIPS=1 or 0 chooses for any
- * request (the A/B comparison of plans/CODECOPSD_SPEC.ja.md section 6). */
-int h3_reference_video_clips(int codecopsd);
+/* Reference videos in 17-frame clips (h3_video_vae_encode_clips, as ComfyUI
+ * and CodecOPSD encode them; CodecOPSD's video masks are on that grid) or,
+ * with H3_REFERENCE_VIDEO_CLIPS=0, in one causal pass (h3_video_vae_encode,
+ * v0.13.2 and earlier). */
+int h3_reference_video_clips(void);
 /* In clips, the encoder's 2D-convolution form unless
  * H3_REFERENCE_VIDEO_EXACT=1 (a new path: no earlier result to keep). */
 int h3_reference_video_fast(void);

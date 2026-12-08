@@ -239,7 +239,7 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                     presentations[index].has_audio = 1;
                 }
             }
-            int clips = h3_reference_video_clips(adjust && adjust->codecopsd);
+            int clips = h3_reference_video_clips();
             visuals[visual_count++] = (h3_plan_visual){
                 width, height, frames,
                 clips && frames > 1 ? H3_VIDEO_ENCODER_CLIP_FRAMES : 0};

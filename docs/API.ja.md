@@ -125,7 +125,7 @@ Network.frameworkやサードパーティ製サーバーは使っていません
 | `dit_layer_order` | `"hyperflow"` | 層数が50未満のとき、どのブロックから省くか。`hyperflow`か`h3tiny`（[速度モード](TECHNICAL.ja.md#速度モード)参照）。HyperFlow H3 Flash のモデルでは`hyperflow`のみ。 |
 | `fast_attention` | `false` | `true`で[高速モード](TECHNICAL.ja.md#高速モード試験的)（詳細設定の「注意の計算」の「高速（int8）」）。使えない環境では`400`。 |
 | `sol_attention` | `false` | `true`で[Sol-Attn](TECHNICAL.ja.md#sol-attn試験的)（「注意の計算」の「Sol-Attn（疎）」）。`fast_attention`と同時には指定できない（`400`）。使えない環境では`400`。 |
-| `codecopsd` | `false` | `true`で「参照を圧縮（実験的）」。参照の画像・動画をアプリ内で解析し、動きや細かい模様の少ない部分をDiTの計算から外す（標準のテキストエンコーダでは、読む量も減らす）。参照動画は17コマずつエンコードする。追加の重みは要らない。`reference_paths`に画像か動画が必要。RefMod、`continue_from`、つなげて生成、HyperFlow、`sol_attention`、`speed_mode: "fastest"`、50未満の`dit_layers`とは`400`。動画の記録に残る（`draft.codecopsd`と、外した量の`codecopsdRun`）。 |
+| `codecopsd` | `false` | `true`で「参照を圧縮（実験的）」。参照の画像・動画をアプリ内で解析し、動きや細かい模様の少ない部分をDiTの計算から外す（標準のテキストエンコーダでは、読む量も減らす）。追加の重みは要らない。`reference_paths`に画像か動画が必要。RefMod、`continue_from`、つなげて生成、HyperFlow、`sol_attention`、`speed_mode: "fastest"`、50未満の`dit_layers`とは`400`。動画の記録に残る（`draft.codecopsd`と、外した量の`codecopsdRun`）。 |
 | `sol_tau` | `0.5` | Sol-Attnの間引きの強さ。`0.5`（やや速い）か`1.0`（速い）。 |
 | `text_encoder` | `"standard"` | `standard`（H3に付属のもの）か、`GET /api/text-encoders`の軽量のもの（`qwen3vl-4b`, `qwen3vl-4b-4layer`, `qwen3vl-2b`, `qwen3.5-9b`, `qwen3.5-9b-mlx4`）。準備が済んでいて、そのエンコーダが読めるもの（`takes_images`）だけのときに使える（ほかは理由つきの`409`）。動画の記録に残る。 |
 | `seed` | ランダム | 0〜18446744073709551615。数値か10進数の文字列（JSONの数値を倍精度で扱うクライアントでも、文字列なら大きなシードが丸められない）。 |
