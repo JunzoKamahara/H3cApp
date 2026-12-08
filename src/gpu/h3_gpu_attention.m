@@ -1307,11 +1307,21 @@ int h3_gpu_gqa_causal_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
     if (h3_option("H3_MPS_GQA") && h3_gpu_gqa_mps(
             gpu, output, query, key, value, sequence, query_heads,
             kv_heads, head_dim, scale)) return 1;
+    /* MPSGraph's attention (h3_gpu_gqa_graph_route) at every length unless
+     * H3_GQA_KERNEL=1: on the M5 at Qwen3-VL-32B's 64/8 heads it took 0.37
+     * ms against the kernels' 4.6 at 256 tokens, 3.2 against 23 at 1,024,
+     * 106 against 904 at 6,150 (in pieces, as on M1-M4: 1.0, 4.9 and 127),
+     * and its mean error from an F32 reference was 6-18% smaller
+     * (tests/test_sdpa.c --bench-gqa). The kernels give the outputs of
+     * earlier versions bit for bit; MPSGraph's differ from them by about a
+     * BF16 rounding step. */
+    const char *kernel_env = h3_option("H3_GQA_KERNEL");
+    int use_kernel = kernel_env && *kernel_env && strcmp(kernel_env, "0");
     size_t score_bytes = (size_t)sequence * sizeof(float);
     id<MTLComputePipelineState> pipeline = h3_gpu_pipeline(gpu,
                                                            @"h3_gqa_causal_bf16");
     if (!pipeline) return 0;
-    if (score_bytes + pipeline.staticThreadgroupMemoryLength >
+    if (!use_kernel || score_bytes + pipeline.staticThreadgroupMemoryLength >
         gpu.device.maxThreadgroupMemoryLength) {
         /* The custom kernel keeps one score row per threadgroup in a fixed
          * allocation sized off the device's maxThreadgroupMemoryLength, so

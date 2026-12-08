@@ -417,9 +417,7 @@ struct CreationFormView: View {
             case .ok:
                 EmptyView()
             case .tight:
-                Text(plan.textTokens > plan.textFastLimit
-                     ? String(localized: "テキストエンコーダーのトークン数が速い処理の上限（\(plan.textFastLimit)）を超えるので、遅い方法で処理します")
-                     : String(localized: "メモリに余裕がありません。スワップが起きて、かなり遅くなる見込みです"))
+                Text("メモリに余裕がありません。スワップが起きて、かなり遅くなる見込みです")
                     .foregroundStyle(palette.errorColor)
             case .tooLarge:
                 Text(plan.textTokens > plan.textTokenLimit
@@ -548,9 +546,7 @@ struct CreationFormView: View {
             case .ok:
                 EmptyView()
             case .tight:
-                Text(plan.textTokens > plan.textFastLimit
-                     ? String(localized: "テキストエンコーダーのトークン数が速い処理の上限（\(plan.textFastLimit)）を超えるので、遅い方法で処理します")
-                     : String(localized: "メモリに余裕がありません。スワップが起きて、かなり遅くなる見込みです"))
+                Text("メモリに余裕がありません。スワップが起きて、かなり遅くなる見込みです")
                     .foregroundStyle(palette.errorColor)
             case .tooLarge:
                 Text(plan.textTokens > plan.textTokenLimit

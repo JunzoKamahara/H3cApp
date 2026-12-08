@@ -2277,6 +2277,50 @@ quadratic 1.27x. 512x512 to 768x768 is 2.25x the tokens for 2.46x the
 denoise. At these sizes the time is close to linear in tokens, so a
 custom-size estimate can scale from tokens; peak memory barely moves.
 
+## 9. Qwen text encoder attention through MPSGraph (2026-12-08)
+
+Qwen's causal attention (`h3_gpu_gqa_causal_bf16`) now runs through MPSGraph
+(`h3_gpu_gqa_graph_route`: one call where full SDPA is validated, bounded
+pieces elsewhere) at every length. Until v0.13.2 the Metal kernels ran up to
+7,936 tokens and MPSGraph only past that. `H3_GQA_KERNEL=1` brings the kernels
+back; their outputs are the earlier versions' bit for bit.
+
+Per call, Qwen3-VL-32B shape (64/8 heads, D 128), M5, best of 3
+(`h3_sdpa_tests --bench-gqa`):
+
+| tokens | kernel (grouped) | MPSGraph full | MPSGraph chunked | MPSGraph explicit |
+|---:|---:|---:|---:|---:|
+| 256 | 4.6 ms | 0.37 ms | 0.98 ms | 1.8 ms |
+| 1,024 | 23 ms | 3.2 ms | 4.9 ms | 9.6 ms |
+| 3,232 | 235 ms | 27 ms | 32 ms | 83 ms |
+| 6,150 | 904 ms | 106 ms | 127 ms | 230 ms |
+| 7,900 | 1,528 ms | 172 ms | - | - |
+
+Error against an F32 CPU reference from the same BF16 inputs (max / mean):
+256 tokens kernel 0.0087 / 0.000181, MPSGraph 0.0084 / 0.000156; 1,024 tokens
+0.0080 / 0.000101 and 0.0081 / 0.000084; 2,048 tokens 0.0077 / 0.000079 and
+0.0077 / 0.000065. The two differ by one BF16 step at most (0.0156).
+MPSGraph gave the same output in 50 of 50 repeated runs
+(`h3_determinism_tests`, which now checks both).
+
+MiniMax H3 Image, 1344x768, 6 steps, seed 1 (Qwen3-VL-32B from the video
+model's `FL2VA/text_encoder`, GGUF):
+
+| request | text tokens | text, kernel | text, MPSGraph | whole run |
+|---|---:|---:|---:|---|
+| from text | 18 | 8.7 s | 9.0 s | 28 s both |
+| edit, 2 references | 3,232 | 27.9 s | 19.2 s | 183 -> 166 s |
+| edit, 6 references | 8,150 | 42.6 s (MPSGraph already) | 42.6 s | 563 s, the same image |
+| edit, 6 references, CodecOPSD (codecopsd branch) | 6,150 | 70.3 s | 31.1 s | 339 -> 308 s |
+
+- The pictures look the same; PSNR between kernel and MPSGraph 24.7 dB (2
+  references) and 23.1 dB (from text), the size of difference any change of
+  arithmetic gives. Same-seed generations of v0.13.2 are not reproduced bit
+  for bit without `H3_GQA_KERNEL=1`.
+- The memory plan counts MPSGraph's mask (full) or its pieces (chunked) at
+  every length; the "past 7936 tokens, a slower fallback" warning is gone
+  (`text_fast_limit` now reports the 16,384-token limit).
+
 ## Lower priority, noted but not planned
 
 MATLOWAI's fused model approximates Ref2VA as FL2VA + rank-1024 SVD delta so

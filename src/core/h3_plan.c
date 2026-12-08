@@ -29,11 +29,9 @@ static const double text_fixed = 4.8 * GIB;
 static const double text_per_prefetch = 1.83 * GIB;
 static const double text_per_token = 256.0 * 1024.0;
 static const double text_after_visuals = 0.5 * GIB;
-/* The GQA kernels keep their F32 score rows in a device scratch of at most
- * 256 MiB (64 heads x tokens^2 floats below that). */
-static const double text_score_rows_cap = 256.0 * 1024.0 * 1024.0;
-static const double text_score_rows_heads = 64.0;
-/* The MPSGraph fallback past H3_PLAN_TEXT_FAST_LIMIT. On an M5 with
+/* Qwen's causal attention runs through MPSGraph at every length
+ * (h3_gpu_gqa_causal_bf16; the Metal kernels of earlier versions only with
+ * H3_GQA_KERNEL=1). On an M5 with
  * macOS 26 or later (full_sdpa) it is one attention call with an explicit
  * BF16 causal mask, which took the mask and about 0.25 GiB more (7.84 GiB
  * at 9261 tokens). Elsewhere it runs in pieces (h3_gpu_gqa_chunked): head-
@@ -44,7 +42,11 @@ static const double text_score_rows_heads = 64.0;
  * inputs; this counts 1.7. */
 static const double text_fallback_extra = 0.25 * GIB;
 static const double text_fallback_chunked_per_token = 144.0 * 128.0 * 2.0;
-static const double text_fallback_chunked_fixed = 1.125 * GIB;
+static const double text_fallback_chunked_fixed = 0.125 * GIB;
+/* A piece's scores: within the 1 GiB budget, all 64 heads' F32 scores of a
+ * short sequence. */
+static const double text_fallback_chunked_scores = 1.0 * GIB;
+static const double text_score_heads = 64.0;
 
 /* Qwen's vision tower runs one image (or two-frame video block) at a
  * time: 16-pixel patches, 1152 wide, 10 hidden-sized BF16 buffers and a
@@ -168,7 +170,7 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
     plan->memory_bytes = input->memory_bytes;
     plan->text_tokens = input->text_tokens;
     plan->vision_tokens = input->vision_tokens;
-    plan->text_fast_limit = H3_PLAN_TEXT_FAST_LIMIT;
+    plan->text_fast_limit = H3_PLAN_TEXT_TOKEN_LIMIT;
     plan->text_token_limit = H3_PLAN_TEXT_TOKEN_LIMIT;
     plan->dit_tokens = input->dit_tokens;
     plan->dit_reference_tokens = input->dit_reference_tokens;
@@ -232,22 +234,18 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
         (input->full_sdpa ? 0.0 : chunked_sdpa_scores)) : 0;
 
     double text_tokens = (double)input->text_tokens;
-    double fallback = 0.0;
-    if (input->text_tokens > H3_PLAN_TEXT_FAST_LIMIT)
-        fallback = input->full_sdpa ?
-            text_tokens * text_tokens * 2.0 + text_fallback_extra :
-            text_fallback_chunked_fixed +
-                text_tokens * text_fallback_chunked_per_token;
-    double score_rows = text_tokens > H3_PLAN_TEXT_FAST_LIMIT ? 0.0 :
-        fmin(text_score_rows_cap,
-             text_score_rows_heads * text_tokens * text_tokens * 4.0);
+    double attention = input->full_sdpa ?
+        text_tokens * text_tokens * 2.0 + text_fallback_extra :
+        text_fallback_chunked_fixed +
+            fmin(text_fallback_chunked_scores,
+                 text_score_heads * text_tokens * text_tokens * 4.0) +
+            text_tokens * text_fallback_chunked_per_token;
     int depth = input->text_prefetch_depth > 1 ? input->text_prefetch_depth : 1;
     plan->text_encoder_bytes = input->light_text_encoder_bytes ?
         input->light_text_encoder_bytes :
         (uint64_t)(text_fixed +
         (depth - 1) * text_per_prefetch + text_tokens * text_per_token +
-        (input->visual_count ? text_after_visuals : 0.0) + fallback +
-        score_rows);
+        (input->visual_count ? text_after_visuals : 0.0) + attention);
 
     plan->dit_bytes = (uint64_t)(dit_fixed + (double)input->dit_resident_bytes +
         (double)input->dit_tokens *
@@ -320,12 +318,6 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
                  "The %s would need about %.1f GiB of this Mac's %.0f GiB: "
                  "expect swapping and a much slower run.",
                  plan->peak_stage, peak / GIB, ram / GIB);
-    } else if (input->text_tokens > H3_PLAN_TEXT_FAST_LIMIT) {
-        plan->verdict = H3_PLAN_TIGHT;
-        snprintf(message, size,
-                 "The references need %zu text-encoder tokens, past the %d "
-                 "its fast attention takes; a slower fallback runs instead.",
-                 input->text_tokens, H3_PLAN_TEXT_FAST_LIMIT);
     }
 }
 
