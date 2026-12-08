@@ -6,7 +6,8 @@
  * off (a second context), byte for byte. Which runs hit which cache is in
  * the log ("conditioning cache hit", "prepared DiT cache hit").
  *
- * usage: h3_codec_cache_check <model dir> <out dir> <picture>[;<picture>...]
+ * usage: h3_codec_cache_check <model dir> <out dir> <reference>[;...] [prompt]
+ * A reference is a picture, or "video:<file>" a video (without its sound).
  * Needs the released weights; not in `make test`. */
 #include "h3.h"
 #include "h3_codecopsd.h"
@@ -106,13 +107,17 @@ static int same(const char *a, const char *b) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: %s <model dir> <out dir> <picture>[;<picture>...]\n", argv[0]);
+        fprintf(stderr, "usage: %s <model dir> <out dir> <reference>[;...] [prompt]\n", argv[0]);
         return 2;
     }
     char *list = strdup(argv[3]);
-    for (char *item = strtok(list, ";"); item && g_ref_count < 8; item = strtok(NULL, ";"))
-        g_refs[g_ref_count++] = (h3_reference){.kind = H3_REFERENCE_IMAGE, .path = item};
-    const char *prompt =
+    for (char *item = strtok(list, ";"); item && g_ref_count < 8; item = strtok(NULL, ";")) {
+        int video = !strncmp(item, "video:", 6);
+        g_refs[g_ref_count++] = (h3_reference){
+            .kind = video ? H3_REFERENCE_VIDEO : H3_REFERENCE_IMAGE,
+            .path = video ? item + 6 : item};
+    }
+    const char *prompt = argc > 4 ? argv[4] :
         "The old fisherman from <Picture 1> and the elderly woman from "
         "<Picture 2> sit side by side on a wooden bench in a small harbor "
         "town and share a cup of tea.";
