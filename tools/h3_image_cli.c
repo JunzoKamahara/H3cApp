@@ -4,10 +4,12 @@
  *
  *   h3_image_cli <model dir> <prompt> <out.ppm> [WxH] [seed] [shaders.metal]
  *                [reference image | latent=<file> | short=<pixels> | plan |
- *                 init=<image> | strength=<0.05-1>]...
+ *                 init=<image> | strength=<0.05-1> | codecopsd=<1|2>[d]]...
  *
  * <model dir> holds transformer/, vae/, text_encoder/ and tokenizer/ (see
- * h3_image.h). Reference images are numbered in the order given; the prompt
+ * h3_image.h). codecopsd=1 edits with CodecOPSD native-v1 masks and text
+ * encoder pruning (2: native-v2; a trailing d prunes the DiT rows only).
+ * Reference images are numbered in the order given; the prompt
  * calls them <Picture 1>, <Picture 2>, ... latent=<file> gives the reference
  * before it its own latent (as the app saves one beside a generated image);
  * short=<pixels> is the longest short side a reference is encoded at
@@ -19,6 +21,7 @@
  * 8-bit PPM and, next to
  * it, <out>.latent.f32:
  * the normalized latent [24, H/16, W/16] as raw little-endian F32. */
+#include "h3_codecopsd.h"
 #include "h3_image.h"
 
 #include <stdio.h>
@@ -64,6 +67,9 @@ int main(int argc, char **argv) {
     const char *init_path = NULL;
     float init_strength = 0.6f;
     const char *projection = NULL, *encoder = NULL, *lora = NULL;
+    h3_codecopsd_config codec = {.struct_size = sizeof(codec),
+                                 .profile_version = H3_CODECOPSD_PROFILE_VERSION};
+    int use_codec = 0;
     for (int index = 7; index < argc; index++) {
         if (!strcmp(argv[index], "plan")) {
             plan_only = 1;
@@ -85,6 +91,10 @@ int main(int argc, char **argv) {
             projection = argv[index] + 11;
         } else if (!strncmp(argv[index], "encoder=", 8)) {
             encoder = argv[index] + 8;
+        } else if (!strncmp(argv[index], "codecopsd=", 10)) {
+            use_codec = 1;
+            codec.mask_method = (uint32_t)atoi(argv[index] + 10);
+            codec.prune_text_encoder = !strchr(argv[index] + 10, 'd');
         } else if (!strncmp(argv[index], "lora=", 5)) {
             lora = argv[index] + 5;
         } else if (reference_count == H3_IMAGE_MAX_REFERENCES) {
@@ -126,7 +136,10 @@ int main(int argc, char **argv) {
         return planned ? 0 : 1;
     }
     h3_image_result result;
-    if (!h3_image_generate(ctx, &params, &result, error, sizeof(error))) {
+    h3_codecopsd_stats stats = {.struct_size = sizeof(stats)};
+    if (!h3_image_generate_ex(ctx, &params, use_codec ? &codec : NULL, &result,
+                              use_codec ? &stats : NULL, error,
+                              sizeof(error))) {
         fprintf(stderr, "%s\n", error);
         h3_image_free(ctx);
         return 1;
@@ -142,6 +155,16 @@ int main(int argc, char **argv) {
     if (result.reference_count)
         printf("%d text rows; references %.1f s\n", result.text_rows,
                result.reference_seconds);
+    if (use_codec) {
+        for (size_t index = 0; index < stats.reference_count; index++)
+            printf("codecopsd reference %zu: DiT %zu of %zu rows\n",
+                   stats.references[index].reference_index + 1,
+                   stats.references[index].dit_kept,
+                   stats.references[index].dit_total);
+        printf("codecopsd DiT sequence %zu -> %zu, text rows %zu -> %zu\n",
+               stats.dit_sequence_before, stats.dit_sequence_after,
+               stats.text_rows_before, stats.text_rows_after);
+    }
     FILE *out = fopen(argv[3], "wb");
     size_t values = (size_t)result.width * (size_t)result.height * 3;
     int ok = out && fprintf(out, "P6\n%d %d\n255\n", result.width, result.height) > 0 &&

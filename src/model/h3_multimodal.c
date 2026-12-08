@@ -389,6 +389,8 @@ static int image_edit_run(
                         const char *prompt,
                         const h3_vision_output *images, size_t image_count,
                         const char *picture_label,
+                        const uint8_t *const *picture_keeps,
+                        const uint32_t *keep_h, const uint32_t *keep_w,
                         size_t prompt_limit, size_t *prompt_tokens,
                         h3_text_progress progress, void *progress_opaque,
                         h3_text_embedding *output,
@@ -397,7 +399,8 @@ static int image_edit_run(
     if (output) memset(output, 0, sizeof(*output));
     if (prompt_tokens) *prompt_tokens = 0;
     if (!tokenizer || !weight_directory || !shader_source_path || !prompt ||
-        !*prompt || !images || !image_count || !output) {
+        !*prompt || !images || !image_count || !output ||
+        (picture_keeps && (!keep_h || !keep_w))) {
         fail(error, error_size, "invalid image edit presentation arguments");
         return 0;
     }
@@ -416,9 +419,28 @@ static int image_edit_run(
                           spans[image_count - 1].tokens + 1;
             *prompt_tokens = ids.count - last;
         }
-        ok = encode_presentation(weight_directory, projection_path,
-            shader_source_path, &ids, spans, visions, image_count, NULL,
-            progress, progress_opaque, output, error, error_size);
+        /* CodecOPSD: each picture's keep mask on its span's merged grid. */
+        uint8_t **keeps = picture_keeps ? calloc(image_count, sizeof(*keeps))
+                                        : NULL;
+        int keep_ok = !picture_keeps || keeps;
+        for (size_t p = 0; keeps && keep_ok && p < image_count; p++) {
+            if (!picture_keeps[p] || !keep_h[p] || !keep_w[p]) continue;
+            size_t mh = (size_t)images[p].grid_h / 2;
+            size_t mw = (size_t)images[p].grid_w / 2;
+            keeps[p] = mh * mw == spans[p].tokens ? malloc(mh * mw) : NULL;
+            if (!keeps[p]) keep_ok = 0;
+            else or_resize(picture_keeps[p], keep_h[p], keep_w[p], mh, mw,
+                           keeps[p]);
+        }
+        if (!keep_ok)
+            fail(error, error_size, "cannot map the CodecOPSD text encoder masks");
+        else
+            ok = encode_presentation(weight_directory, projection_path,
+                shader_source_path, &ids, spans, visions, image_count,
+                (const uint8_t *const *)keeps, progress, progress_opaque,
+                output, error, error_size);
+        for (size_t p = 0; keeps && p < image_count; p++) free(keeps[p]);
+        free(keeps);
     }
     free(ids.values);
     free(spans);
@@ -439,9 +461,30 @@ int h3_multimodal_encode_image_edit_bf16(
                         char *error, size_t error_size) {
     return image_edit_run(tokenizer, weight_directory, NULL,
                           shader_source_path, prompt, images, image_count,
-                          picture_label, prompt_limit, prompt_tokens,
+                          picture_label, NULL, NULL, NULL, prompt_limit,
+                          prompt_tokens,
                           progress, progress_opaque, output, error,
                           error_size);
+}
+
+int h3_multimodal_encode_image_edit_masked_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        const char *picture_label,
+                        const uint8_t *const *picture_keeps,
+                        const uint32_t *keep_h, const uint32_t *keep_w,
+                        size_t prompt_limit, size_t *prompt_tokens,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size) {
+    return image_edit_run(tokenizer, weight_directory, NULL,
+                          shader_source_path, prompt, images, image_count,
+                          picture_label, picture_keeps, keep_h, keep_w,
+                          prompt_limit, prompt_tokens, progress,
+                          progress_opaque, output, error, error_size);
 }
 
 int h3_multimodal_encode_image_edit_projected_bf16(
@@ -463,7 +506,8 @@ int h3_multimodal_encode_image_edit_projected_bf16(
     }
     return image_edit_run(tokenizer, weight_directory, projection_path,
                           shader_source_path, prompt, images, image_count,
-                          picture_label, prompt_limit, prompt_tokens,
+                          picture_label, NULL, NULL, NULL, prompt_limit,
+                          prompt_tokens,
                           progress, progress_opaque, output, error,
                           error_size);
 }

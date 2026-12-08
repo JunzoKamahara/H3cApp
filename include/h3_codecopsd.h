@@ -11,6 +11,7 @@
  * the grid the masks and the released pipelines use). */
 
 #include "h3.h"
+#include "h3_image.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -96,5 +97,19 @@ h3_result *h3_generate_ex(h3_ctx *ctx, const char *prompt,
                           const h3_params *params,
                           const h3_codecopsd_config *codec,
                           h3_codecopsd_stats *stats);
+
+/* MiniMax H3 Image edits with CodecOPSD (unit 6): pruning only. The
+ * references' DiT rows the masks drop are left out of the sequence, and
+ * with prune_text_encoder the shared Qwen3-VL-32B reads only the vision
+ * tokens the text encoder masks keep. Masks are on each reference's
+ * 32-pixel grid at the size its latent is encoded at
+ * (h3_image_reference_canvas), computed from that picture with
+ * mask_method; strength must be 0 and adapter_path NULL; not P-H3-Image;
+ * text pruning not with a light text encoder. codec NULL is
+ * h3_image_generate. stats (may be NULL) is filled on success. */
+int h3_image_generate_ex(h3_image_ctx *ctx, const h3_image_params *params,
+                         const h3_codecopsd_config *codec,
+                         h3_image_result *result, h3_codecopsd_stats *stats,
+                         char *error, size_t error_size);
 
 #endif
