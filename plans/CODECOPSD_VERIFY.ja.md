@@ -388,3 +388,11 @@ A＝連続エンコード・全保持、B＝17フレーム単位・全保持、C
 - 絵：2枚・6枚とも構図・人物・物の形と色は圧縮なしとほぼ同じ（目視）。PSNRは2枚20.1 dB、6枚16.2 dB。同じ圧縮ありでQwenの注意だけを変えた2枚（下の行）の間も20.1 dBで、差の大きさは計算経路の違いと同程度。
 - 6枚・圧縮ありでテキストが遅くなったのは剪定のせいではない。Qwenの因果注意は7,936トークン以下で自前カーネル、それを超えるとMPSGraphを使う。圧縮なし（8,150）はMPSGraph、圧縮あり（6,150）は自前カーネルになり、この長さでは自前カーネルの方が遅い（同じ入力で70.3 s対31.1 s、2回とも同じ）。
 - 参照のエンコード（視覚塔とVAE）は圧縮で変わらない（2枚26 s、6枚77 s）。
+
+### アプリ・API（単位6）
+
+- 画像の編集欄に「参照を圧縮（実験的）」。初期値はオフ。参照がないとき・P-H3-Imageでは選べず、理由を表示する。
+- 記録：`ImageDraft.codecopsd`（省略＝オフ）、画像の記録に `codecopsdRun`。プレビューの見出しに保持数を表示する。
+- API：`"kind": "image"` の `codecopsd`（真偽値）。参照なし・P-H3-Imageは `400`。`GET /api/status` の `form.image.codecopsd`、`GET /api/project` の画像に `codecopsd`、capabilities の `codecopsd.image_edits`。
+- 署名なしの開発ビルド（`app_status.sh` の写し）で確認：参照なしの `codecopsd: true` は400「needs references」、文字列は400「must be true or false」。参照2枚（上の表と同じ入力、プロンプトは `<Picture n>` 表記）で117 s、DiT 7,411→4,639行、テキスト3,235→2,197行、保持数はCLIと同じ。記録に `draft.codecopsd: true` と `codecopsdRun`（native-v1、テキスト剪定あり）。絵はCLIの圧縮ありとほぼ同じ。
+- 未確認：画面上のスイッチの見た目と操作、署名・公証したアプリ（T13）。

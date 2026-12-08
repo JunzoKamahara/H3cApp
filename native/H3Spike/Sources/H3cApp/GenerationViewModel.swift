@@ -280,6 +280,8 @@ final class GenerationViewModel: ObservableObject {
     /// 参照を圧縮（実験的）, beside the references (CodecOPSD.swift): the
     /// form's switch; useCodecOPSD is whether a generation would use it.
     @Published var compressReferences = false
+    /// 参照を圧縮 on an image edit (MiniMax H3 Image).
+    @Published var compressImageReferences = false
     // The 詳細設定 dialog, opened from the composer's button.
     @Published var showingAdvancedSettings = false
     /// A sheet POST /api/window/show puts up over this window, or takes

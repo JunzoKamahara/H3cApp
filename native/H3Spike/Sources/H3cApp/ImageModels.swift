@@ -1,4 +1,5 @@
 import CryptoKit
+import H3Engine
 import Foundation
 
 // Still images (plans/IMAGE_PLAN.ja.md, phase 1): what a window makes -
@@ -262,6 +263,8 @@ struct ImageDraft: Codable, Equatable {
     /// The text encoder (TextEncoderChoice's raw value); absent: the
     /// standard one (Qwen3-VL-32B, shared from a video model).
     var textEncoder: String? = nil
+    /// 参照を圧縮 (CodecOPSD) on an edit; absent: off.
+    var codecopsd: Bool? = nil
 
     /// The image side as a new window has it.
     static let blank = ImageDraft(prompt: "", model: nil, size: ImageSizeProfile.default.rawValue,
@@ -348,6 +351,8 @@ struct ProjectImageRecord: Codable, Equatable {
     var upscaler: String? = nil
     var upscaleFactor: Double? = nil
     var upscaleStrength: Double? = nil
+    /// What 参照を圧縮 left out of an edit; absent when it was off.
+    var codecopsdRun: H3CodecOPSDRun? = nil
 
     var prompt: String? { draft?.prompt }
     var isEdit: Bool { !(references ?? []).isEmpty }

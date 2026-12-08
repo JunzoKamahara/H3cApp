@@ -395,6 +395,7 @@ struct CreationFormView: View {
                 }
             }
             .disabled(viewModel.isGenerating)
+            imageCodecopsdToggle
             if let plan = viewModel.currentImagePlan {
                 imagePlanView(plan)
             }
@@ -403,6 +404,23 @@ struct CreationFormView: View {
         .padding(H3Spacing.md)
         .background(palette.surfaceMuted)
         .clipShape(RoundedRectangle(cornerRadius: H3Radius.control))
+    }
+
+    /// 参照を圧縮（実験的）on an edit: off by default; greyed out, with the
+    /// reason, for P-H3-Image.
+    private var imageCodecopsdToggle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("参照を圧縮（実験的）", isOn: $viewModel.compressImageReferences)
+                .disabled(viewModel.isGenerating || viewModel.imageCodecopsdUnavailableReason != nil)
+                .help("参照画像を解析し、細かい模様の少ない部分を生成の計算から外します。参照が多く大きいほど速くなりますが、外した部分が参照どおりにならないことがあります。")
+            if let reason = viewModel.imageCodecopsdUnavailableReason {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.caption)
     }
 
     /// What the edit's references add (h3_image_plan), and whether it fits.

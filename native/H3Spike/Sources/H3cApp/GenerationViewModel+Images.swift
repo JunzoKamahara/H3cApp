@@ -28,6 +28,7 @@ extension GenerationViewModel {
             }
         }
         if imageTextEncoder != .standard { draft.textEncoder = imageTextEncoder.rawValue }
+        if compressImageReferences { draft.codecopsd = true }
         return draft == .blank && lastSavedProjectFile?.imageDraft == nil ? nil : draft
     }
 
@@ -40,6 +41,7 @@ extension GenerationViewModel {
         imageSeedText = draft.seed
         imageCount = draft.count.clamped(to: imageCountRange)
         imageTextEncoder = draft.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
+        compressImageReferences = draft.codecopsd ?? false
         let folder = projectURL ?? project?.url
         imageEditReferences = (draft.references ?? []).map { stored in
             folder.map { ProjectFiles.resolved(stored, in: $0) } ?? stored
@@ -392,6 +394,7 @@ extension GenerationViewModel {
         let fixedSeed = imageSeedFixed ? UInt64(imageSeedText) : nil
         let prompt = imagePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let textEncoder = imageTextEncoder
+        let codecopsd = useImageCodecOPSD
         let projectURL = project.url
         let installed = H3ImageModel.installed(at: model.path)
         let shortEdge = imageReferenceShortEdgeOverride ?? preferences.imageReferenceShortEdge
@@ -424,6 +427,7 @@ extension GenerationViewModel {
                                                references: references, referenceMaxShortEdge: Int32(shortEdge),
                                                latentPreview: self.preferences.showImageDenoisePreview)
                     textEncoder.apply(to: &params)
+                    params.codecopsd = codecopsd
                     for try await event in engine.generate(params) {
                         switch event {
                         case .progress(let phase, let completed, let total):
@@ -763,6 +767,7 @@ struct ImageStoreRequest: Sendable {
                 record.references = used
                 record.referenceSeconds = result.referenceSeconds
             }
+            record.codecopsdRun = result.codecopsd
             if let upscale {
                 record.upscaledFrom = upscale.from
                 record.upscaler = upscale.method

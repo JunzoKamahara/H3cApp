@@ -283,6 +283,9 @@ extension GenerationViewModel {
                 "mask_algorithm": "native-v1",
                 "adapter": false,
                 "needs": ["reference_paths with a picture or video"],
+                // An image edit ("kind": "image" with "references"):
+                // MiniMax H3 Image, not P-H3-Image.
+                "image_edits": true,
                 "excludes": ["refmod references", "continue_from", "chained lengths", "hyperflow",
                              "sol_attention", "speed_mode fastest", "dit_layers below 50"],
             ],

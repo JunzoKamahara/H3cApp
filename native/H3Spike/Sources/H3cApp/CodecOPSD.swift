@@ -83,6 +83,26 @@ extension GenerationViewModel {
     }
 }
 
+extension GenerationViewModel {
+    /// Why 参照を圧縮 cannot be used on the image form's edit; nil when it can.
+    /// Verified on MiniMax H3 Image with its standard and light text
+    /// encoders (plans/CODECOPSD_VERIFY.ja.md §12); not P-H3-Image.
+    var imageCodecopsdUnavailableReason: String? {
+        if imageEditReferences.isEmpty { return String(localized: "参照画像で編集するときに使えます") }
+        if imageModelIsPH3 { return String(localized: "P-H3-Imageでは使えません") }
+        return nil
+    }
+
+    /// For the API's 400.
+    var imageCodecopsdAPIBlock: String? {
+        if imageEditReferences.isEmpty { return "needs references" }
+        if imageModelIsPH3 { return "is not available for P-H3-Image" }
+        return nil
+    }
+
+    var useImageCodecOPSD: Bool { compressImageReferences && imageCodecopsdUnavailableReason == nil }
+}
+
 extension H3CodecOPSDRun {
     /// "参照を圧縮: 9,324 → 2,797" for the video's details: the visual
     /// references' DiT rows before and after.
