@@ -1320,7 +1320,8 @@ int h3_video_vae_encode_chunked(const char *weight_directory,
 int h3_video_vae_encode_clips(const char *weight_directory,
                               const char *shader_source_path,
                               const float *pixels, int frames, int height,
-                              int width, h3_video_encoder_progress progress,
+                              int width, int fast,
+                              h3_video_encoder_progress progress,
                               void *progress_opaque, h3_video_latent *output,
                               char *error, size_t error_size) {
     int chunk_frames = 0;
@@ -1333,7 +1334,7 @@ int h3_video_vae_encode_clips(const char *weight_directory,
     return encode_video(weight_directory, shader_source_path, pixels, frames,
                         height, width, chunk_frames,
                         H3_VIDEO_ENCODER_CLIP_FRAMES, progress,
-                        progress_opaque, output, 0, error, error_size);
+                        progress_opaque, output, fast, error, error_size);
 }
 
 void h3_video_latent_free(h3_video_latent *latent) {

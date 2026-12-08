@@ -255,6 +255,8 @@ static const h3_option_info options[] = {
      "Text encoder layers read ahead (default 3 on M5, 2 elsewhere)."},
     {"H3_REFERENCE_VIDEO_CLIPS", "generation", "0|1",
      "Reference videos: 1 encodes them in 17-frame clips (5n + 2 steps, as ComfyUI and CodecOPSD do), 0 in one causal pass (v0.13.2). Default: clips with CodecOPSD, else one pass."},
+    {"H3_REFERENCE_VIDEO_EXACT", "generation", "1",
+     "Reference videos in 17-frame clips: Conv3d as v0.13.2 encodes, instead of the 2D-convolution form (4.2x faster, same latent up to F32 rounding)."},
     {"H3_REUSE_MPS_COMMAND", "gpu", "0|1",
      "Reuse one MPS command buffer across graph calls."},
     {"H3_REUSE_STEPS", "dit", "<list>",

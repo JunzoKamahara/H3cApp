@@ -275,6 +275,10 @@ $(BIN)/h3_codec_cache_check: $(OBJ)/codec_cache_check.o $(CORE_OBJ) $(CCV_EXTRA_
 $(BIN)/h3_clip_encode_check: $(OBJ)/clip_encode_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
 
+# Reference video clips: 2D-convolution encoder against Conv3d (needs the weights).
+$(BIN)/h3_clip_fast_check: $(OBJ)/clip_fast_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
+	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
+
 # End-to-end same-seed check (needs the released weights; not in `make test`).
 $(BIN)/h3_repro_check: $(OBJ)/repro_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
@@ -565,7 +569,7 @@ PROGRAMS := h3_options h3_model_family_tests build_attention_cache build_vsr_cac
 	h3_seedvr2_tests h3_seedvr2_temporal_tests h3_hyperflow_tests h3_hyperflow_real_tests \
 	h3_lora_extract_tests h3_seedvr2_cli h3_tokenizer_tests h3_text_tests \
 	h3_audio_gpu_tests h3_quant_tests h3_gguf_header_tests h3_determinism_tests \
-	h3_repro_check h3_codec_cache_check h3_clip_encode_check h3_real_audio_vae_test h3_real_audio_encoder_test h3_real_video_encoder_test \
+	h3_repro_check h3_codec_cache_check h3_clip_encode_check h3_clip_fast_check h3_real_audio_vae_test h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_frame_latent_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
 	h3_real_qwen_vision_test h3_real_multimodal_text_test h3_real_ref_video_text_test h3_real_prompt_test \
 	h3_real_dit_block_test h3_real_dit_schedule_test h3_real_dit_test h3_image_dit_probe h3_image_text_embed h3_text_projection_embed h3_qwen35_embed h3_tokenize h3_text_rows_batch h3_image_vae_check h3_image_dit_check h3_image_cli h3_image_latent_reencode h3_image_reference_encode h3_semantic_dit_test \

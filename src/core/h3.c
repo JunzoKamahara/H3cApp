@@ -1072,9 +1072,11 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             videos += params->references[index].kind == H3_REFERENCE_VIDEO ||
                       params->references[index].kind == H3_REFERENCE_VIDEO_AUDIO;
         h3_key extended = {0};
-        int ok = !videos || h3_key_append(&extended, "%s|video-clips=%d",
+        int ok = !videos || h3_key_append(&extended, "%s|video-clips=%d:%s",
                                           conditioning_key,
-                                          H3_VIDEO_ENCODER_CLIP_FRAMES);
+                                          H3_VIDEO_ENCODER_CLIP_FRAMES,
+                                          h3_reference_video_fast() ?
+                                              "2d" : "conv3d");
         if (videos) {
             free(conditioning_key);
             conditioning_key = ok ? extended.text : NULL;

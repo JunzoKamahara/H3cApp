@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
         memset(&once, 0, sizeof(once));
         double t0 = now();
         int ok = part && h3_video_vae_encode_clips(vae, "h3_shaders.metal", part,
-                     count, height, width, NULL, NULL, &clips, error, sizeof(error));
+                     count, height, width, 0, NULL, NULL, &clips, error, sizeof(error));
         double t1 = now();
         ok = ok && h3_video_vae_encode(vae, "h3_shaders.metal", part, count,
                      height, width, NULL, NULL, &once, error, sizeof(error));

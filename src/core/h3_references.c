@@ -243,8 +243,9 @@ int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
                                  char *error, size_t error_size) {
     void *pool = h3_autorelease_push();
     int ok = h3_video_vae_encode_clips(vae_path, "h3_shaders.metal", pixels,
-                                       frames, height, width, progress, opaque,
-                                       latent, error, error_size);
+                                       frames, height, width,
+                                       h3_reference_video_fast(), progress,
+                                       opaque, latent, error, error_size);
     h3_autorelease_pop(pool);
     return ok;
 }
@@ -253,6 +254,11 @@ int h3_reference_video_clips(int codecopsd) {
     const char *choice = h3_option("H3_REFERENCE_VIDEO_CLIPS");
     if (choice && *choice) return *choice != '0';
     return codecopsd != 0;
+}
+
+int h3_reference_video_fast(void) {
+    const char *exact = h3_option("H3_REFERENCE_VIDEO_EXACT");
+    return !(exact && *exact == '1');
 }
 
 int h3_reference_video_latent_t(int frames, int clips) {

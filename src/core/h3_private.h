@@ -204,6 +204,9 @@ int h3_pooled_video_encode(const char *vae_path, const float *pixels,
  * masks are on that grid; H3_REFERENCE_VIDEO_CLIPS=1 or 0 chooses for any
  * request (the A/B comparison of plans/CODECOPSD_SPEC.ja.md section 6). */
 int h3_reference_video_clips(int codecopsd);
+/* In clips, the encoder's 2D-convolution form unless
+ * H3_REFERENCE_VIDEO_EXACT=1 (a new path: no earlier result to keep). */
+int h3_reference_video_fast(void);
 /* A reference video's latent steps either way. */
 int h3_reference_video_latent_t(int frames, int clips);
 int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
