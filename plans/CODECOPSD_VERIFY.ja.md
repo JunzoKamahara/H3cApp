@@ -338,3 +338,31 @@ A＝連続エンコード・全保持、B＝17フレーム単位・全保持、C
 ### 残り
 
 - 見積もりの下限は画像だけを数える。動画の分は上限のまま。
+
+## 11. 単位5：アプリ・API・記録
+
+### 実装
+
+- 採用した構成は剪定だけ（自前マスクnative-v1＋テキストエンコーダー剪定、LoRAなし）。重みを使わないので、アダプターの登録・変換キャッシュ・その掃除（§8.1、T12後半）は不要になった。
+- フォーム：参照欄に「参照を圧縮（実験的）」。初期値はオフ。検証していない組み合わせ（RefMod、続き、つなげて生成、HyperFlow、Sol-Attn、速さ「最速」、50層未満）では選べず、理由を表示する。参照の割合が8%未満なら「速くなるのはわずか」と表示する。圧縮前の見積もりだけがメモリ超過のときは止めない。
+- 記録：`draft.codecopsd`（省略＝オフ）、動画の記録に `codecopsdRun`（方式・版・テキスト剪定の有無・参照ごとの保持数・DiT行とテキスト行の前後）。「使用した設定」と動画一覧に表示し、「この設定を使う」で戻る。
+- API：`codecopsd`（真偽値）を generate・validate・draft で受ける。使えない組み合わせは400で理由を返す。validate の `memory` に上限であること（`counts`、`needs_mask`、`reference_share`、`limited_speedup`）。capabilities（`api_version` 4）に `codecopsd`。`GET /api/project` の動画に保持数。
+- 進み具合の見積もり：参照動画のエンコードを、17フレーム単位・2D形式の速さ（従来の約1/4）で見積もる。
+- 軽量テキストエンコーダーは文章からの生成専用なので、参照ありでは常に標準を使い、テキスト剪定がかかる。
+
+### 署名なしの開発ビルドでの確認（`app_status.sh` の写し、512×512・3秒、pi-H3 1.5 2ステップ、seed 7、道場の画像＋karate 22フレーム）
+
+| 要求 | 結果 |
+|---|---|
+| 圧縮なし | 213 s、ピーク7.1 GiB |
+| `codecopsd: true` | 90 s、ピーク6.9 GiB。DiT 8,550→7,193行、テキスト658→598行（画像252中190、動画1,764中529） |
+| `codecopsd`＋`sol_attention` | 400「cannot be combined with sol_attention」 |
+| 参照なしで `codecopsd` | 400「needs reference_paths」 |
+| `codecopsd: "true"`（文字列） | 400「must be true or false」 |
+| `speed_mode: "fastest"` で validate | `valid: false`、400「cannot be combined with speed_mode fastest」 |
+
+- 時間差の大半は参照動画のエンコード（圧縮なしは連続エンコード、ありは17フレーム単位の2D形式）。
+- validate は `normalized.codecopsd` を返し、フォームを変えない。draft のあと `form_revision` が変わる。
+- 再起動のあとプロジェクトを開くと、動画一覧に保持数が出る。`from_form: true` で生成すると圧縮がかかり（DiT 21,420→14,069行、5秒・124フレームの参照で267 s）、記録にも残る。
+- capabilities は `api_version` 4と `codecopsd`（`available: true`、`adapter: false`）を返した。
+- 未確認：画面上のスイッチの見た目と操作（APIでは作曲欄を開けない）。validate の `memory` は、フォームの見積もりが済む前に呼んだので `"unchecked"` だった。署名・公証したアプリでの確認（T13）。
