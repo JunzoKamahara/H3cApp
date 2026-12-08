@@ -34,14 +34,22 @@ extension GenerationViewModel {
     }
 
     func handleAPIRequest(_ request: HTTPRequest) async -> HTTPResponse {
+        if request.method == "GET", request.path == "/api/jobs" || request.path.hasPrefix("/api/jobs/") {
+            return handleJobsRequest(request)
+        }
         switch (request.method, request.path) {
         case ("GET", "/api/status"):
             return statusResponse()
+        case ("POST", "/api/validate"):
+            return handleValidateOrDraft(request, draft: false)
+        case ("POST", "/api/draft"):
+            return handleValidateOrDraft(request, draft: true)
+        case ("GET", "/api/capabilities"):
+            return capabilitiesResponse()
         case ("POST", "/api/generate"):
-            return handleGenerateRequest(request)
+            return handleGenerateWithJob(request)
         case ("POST", "/api/cancel"):
-            cancel()
-            return .json(200, ["ok": true])
+            return handleCancelRequest(request)
         case ("POST", "/api/window/show"):
             // {"panel": "advanced_settings" | "model_manager" | "none",
             //  "section"?: 詳細設定's tab - "basic", "speed", "lora" - or
@@ -678,6 +686,11 @@ extension GenerationViewModel {
         }
         var body: [String: Any] = [
             "engine_state": engineStateText,
+            // The video form's revision (POST /api/draft's
+            // "expected_form_revision").
+            "form_revision": formRevision,
+            // The API job running now (GET /api/jobs/<id>), if any.
+            "job_id": apiJobs.activeID.map { $0 as Any } ?? NSNull(),
             "device": deviceLine,
             "is_generating": isGenerating,
             // The text encoder the form uses (GET /api/text-encoders).
@@ -1372,7 +1385,7 @@ extension GenerationViewModel {
         return .file(atPath: resultURL.path, contentType: "video/mp4")
     }
 
-    private func handleGenerateRequest(_ request: HTTPRequest) -> HTTPResponse {
+    func handleGenerateRequest(_ request: HTTPRequest) -> HTTPResponse {
         guard let json = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] else {
             return .error(400, "expected a JSON object body")
         }
@@ -1431,6 +1444,29 @@ extension GenerationViewModel {
                 return .json(202, ["ok": true])
             }
         }
+        var override = SamplingOverride()
+        if let failure = applyVideoGenerateBody(json, override: &override) { return failure }
+        guard canGenerate else {
+            return .error(409, validationMessage ?? "a generation is already running")
+        }
+        guard !isChained || project != nil else {
+            return .error(400, "a chained length needs an open project (POST /api/project/new or /api/project/open)")
+        }
+        guard !isChained || count == 1 else {
+            return .error(400, "a chained length makes one video; \"count\" must be 1")
+        }
+        samplingOverride = override.renoise == nil && override.audioShift == nil ? nil : override
+        generate(count: count)
+        return .json(202, ["ok": true])
+    }
+
+    /// The part of POST /api/generate that reads a video body into the
+    /// form (and the LoRA stack), as it always has: every field set from
+    /// the body, defaults for what it leaves out. Returns the refusal, or
+    /// nil with `override` filled in. Shared with POST /api/validate and
+    /// /api/draft, which put the form back afterwards or on a refusal
+    /// (GenerationViewModel+APIForm.swift).
+    func applyVideoGenerateBody(_ json: [String: Any], override overrideOut: inout SamplingOverride) -> HTTPResponse? {
         guard let requestedPrompt = (json["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !requestedPrompt.isEmpty else {
             return .error(400, "\"prompt\" is required")
@@ -1841,19 +1877,8 @@ extension GenerationViewModel {
             }
             if number.doubleValue > 0 { override.audioShift = number.floatValue }
         }
-
-        guard canGenerate else {
-            return .error(409, validationMessage ?? "a generation is already running")
-        }
-        guard !isChained || project != nil else {
-            return .error(400, "a chained length needs an open project (POST /api/project/new or /api/project/open)")
-        }
-        guard !isChained || count == 1 else {
-            return .error(400, "a chained length makes one video; \"count\" must be 1")
-        }
-        samplingOverride = override.renoise == nil && override.audioShift == nil ? nil : override
-        generate(count: count)
-        return .json(202, ["ok": true])
+        overrideOut = override
+        return nil
     }
 }
 

@@ -427,6 +427,17 @@ final class GenerationViewModel: ObservableObject {
     /// The つなげて生成 running now: kept past a cancel, so the clips made so
     /// far are still joined.
     var chainRun: ChainRun?
+    /// True while a つなげて生成's clips are being joined after its last
+    /// clip (finishChain): the API's job is not done until then.
+    @Published var isJoiningChain = false
+    /// The API's jobs (GenerationViewModel+APIJobs.swift): their record,
+    /// and the watch on the one running now.
+    let apiJobs = APIJobStore()
+    /// The GPU lock shared with H3 Prompt Studio's local LLM (GPULease.swift).
+    let gpuLease = GPULease()
+    var gpuLeaseWatch: AnyCancellable?
+    var apiJobWatch: AnyCancellable?
+    var apiJobFinish: Task<Void, Never>?
     /// 続きを生成 on a video outside any project: continue it once
     /// プロジェクトとして保存 has moved it into the new project.
     var continueAfterSavingAsProject = false
@@ -858,6 +869,16 @@ final class GenerationViewModel: ObservableObject {
     @Published var apiServerStatus: String = String(localized: "起動しています…")
 
     init() {
+        // Hold the GPU lock (shared) while anything here uses the GPU, so
+        // the helper's LLM worker does not start meanwhile (GPULease.swift).
+        gpuLeaseWatch = Publishers.CombineLatest4($isGenerating, $isJoiningChain, $isUpscalingVideo,
+                                                  $refModExtraction.map { $0 != nil })
+            .map { $0 || $1 || $2 || $3 }
+            .removeDuplicates()
+            .sink { [weak self] busy in
+                guard let self else { return }
+                if busy { self.gpuLease.holdShared() } else { self.gpuLease.release() }
+            }
         // Sweep anything a previous run left behind (crash, force quit) -
         // generated previews are meant to be throwaway unless the user
         // explicitly exports, which copies them out.
@@ -1078,6 +1099,7 @@ final class GenerationViewModel: ObservableObject {
         guard refModExtraction == nil else {
             throw H3EngineError.refModExtractFailed(String(localized: "別のRefModを作成しています"))
         }
+        if let busy = GPULease.heldElsewhereMessage() { throw H3EngineError.refModExtractFailed(busy) }
         refModExtraction = RefModExtractionState(name: request.name, kind: request.kind)
         defer { refModExtraction = nil }
         for try await event in engine.extractRefMod(request) {
@@ -1151,6 +1173,7 @@ final class GenerationViewModel: ObservableObject {
         // Images have their own model and engine: nothing below applies.
         if generationKind == .image { return imageValidationMessage }
         guard case .ready = engineState else { return nil } // covered by engine status instead
+        if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return busy }
         // The form is set to continue the video only once it is in.
         if isImportingVideo {
             return String(localized: "動画を取り込んでいます。終わると、その続きをつくれます")

@@ -1,0 +1,285 @@
+import Combine
+import CryptoKit
+import Foundation
+
+// Jobs for the API (plans/PROMPT_PLAN.ja.md 10, H5): every generation
+// POST /api/generate accepts gets an ID, a record of what came of it and,
+// when the client sent one, its "client_request_id". The same client ID
+// with the same request returns the same job instead of a second
+// generation; the same ID with another request is refused. A job can be
+// followed (GET /api/jobs/<id>) and cancelled by its ID (POST /api/cancel
+// {"job_id"}), which cancels nothing else. The record survives a restart;
+// a job that was running when the app quit is "interrupted".
+
+struct APIJob: Codable, Equatable {
+    struct Output: Codable, Equatable {
+        var file: String
+        var path: String
+        var joinedClips: Bool
+    }
+    var id: String
+    var clientRequestID: String?
+    var requestHash: String
+    var kind: String
+    var projectPath: String?
+    /// accepted, running, completed, failed, cancelled, interrupted
+    var state: String
+    var message: String?
+    var createdAt: Date
+    var startedAt: Date?
+    var finishedAt: Date?
+    var outputs: [Output]
+    var cancelRequested: Bool
+    /// The project's files when the job was accepted (to find its own).
+    var knownFiles: [String]
+
+    var isFinished: Bool { ["completed", "failed", "cancelled", "interrupted"].contains(state) }
+
+    func json() -> [String: Any] {
+        let format = ISO8601DateFormatter()
+        var item: [String: Any] = ["job_id": id, "kind": kind, "state": state,
+                                   "created_at": format.string(from: createdAt),
+                                   "outputs": outputs.map { ["file": $0.file, "path": $0.path,
+                                                             "joined_clips": $0.joinedClips] as [String: Any] }]
+        item["client_request_id"] = clientRequestID.map { $0 as Any } ?? NSNull()
+        item["request_hash"] = requestHash
+        item["project_path"] = projectPath.map { $0 as Any } ?? NSNull()
+        item["message"] = message.map { $0 as Any } ?? NSNull()
+        item["started_at"] = startedAt.map { format.string(from: $0) as Any } ?? NSNull()
+        item["finished_at"] = finishedAt.map { format.string(from: $0) as Any } ?? NSNull()
+        item["cancel_requested"] = cancelRequested
+        // The video or image to show for it: a chain's joined video, else the last one.
+        item["result"] = (outputs.first(where: \.joinedClips) ?? outputs.last).map { $0.path as Any } ?? NSNull()
+        return item
+    }
+}
+
+/// The record of the API's jobs, newest last, the last 200 kept, in
+/// Application Support/H3cApp/api-jobs.json.
+@MainActor
+final class APIJobStore {
+    static let limit = 200
+    private(set) var jobs: [APIJob] = []
+    var activeID: String?
+    let fileURL: URL
+
+    init(fileURL: URL = URL(fileURLWithPath: h3AppSupportDirectory + "/api-jobs.json")) {
+        self.fileURL = fileURL
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let data = try? Data(contentsOf: fileURL), let saved = try? decoder.decode([APIJob].self, from: data) {
+            // Whatever was still going when the app last quit did not finish here.
+            jobs = saved.map { job in
+                guard !job.isFinished else { return job }
+                var interrupted = job
+                interrupted.state = "interrupted"
+                interrupted.message = "H3cApp quit before this job finished"
+                interrupted.finishedAt = interrupted.finishedAt ?? Date()
+                return interrupted
+            }
+        }
+    }
+
+    func save() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        if jobs.count > Self.limit { jobs.removeFirst(jobs.count - Self.limit) }
+        guard let data = try? encoder.encode(jobs) else { return }
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    func job(_ id: String) -> APIJob? { jobs.first { $0.id == id } }
+    func job(clientRequestID: String) -> APIJob? { jobs.last { $0.clientRequestID == clientRequestID } }
+
+    func add(_ job: APIJob) {
+        jobs.append(job)
+        save()
+    }
+
+    func update(_ id: String, _ change: (inout APIJob) -> Void) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        change(&jobs[index])
+        save()
+    }
+
+    /// The request without the client's ID, keys sorted: the same request
+    /// hashes the same however its keys were ordered.
+    static func requestHash(_ json: [String: Any]) -> String {
+        var body = json
+        body.removeValue(forKey: "client_request_id")
+        let data = (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
+        return SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+extension GenerationViewModel {
+    /// The file names of the project's videos or images.
+    private func projectFileNames(kind: String) -> [String] {
+        kind == "image" ? projectImages.map { $0.url.lastPathComponent }
+                        : projectVideos.map { $0.url.lastPathComponent }
+    }
+
+    /// POST /api/generate with jobs around it.
+    func handleGenerateWithJob(_ request: HTTPRequest) -> HTTPResponse {
+        guard let json = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] else {
+            return handleGenerateRequest(request)
+        }
+        var clientID: String?
+        if let value = json["client_request_id"] {
+            guard let text = value as? String, !text.isEmpty, text.count <= 128 else {
+                return .error(400, "\"client_request_id\" must be a string of 1 to 128 characters")
+            }
+            clientID = text
+        }
+        let hash = APIJobStore.requestHash(json)
+        if let clientID, let earlier = apiJobs.job(clientRequestID: clientID) {
+            guard earlier.requestHash == hash else {
+                return .error(409, "client_request_id \(clientID) was already used for a different request (job \(earlier.id))")
+            }
+            // The same request again (a retry after a lost reply): the same
+            // job, and no second generation.
+            var body = earlier.json()
+            body["ok"] = true
+            body["duplicate"] = true
+            return .json(200, body)
+        }
+        var forwarded = json
+        forwarded.removeValue(forKey: "client_request_id")
+        let kind = (json["kind"] as? String) == "image" ? "image" : "video"
+        let known = projectFileNames(kind: kind)
+        let body = (try? JSONSerialization.data(withJSONObject: forwarded)) ?? request.body
+        let response = handleGenerateRequest(HTTPRequest(method: request.method, path: request.path,
+                                                         query: request.query, headers: request.headers, body: body))
+        guard response.status == 202 else { return response }
+        let job = APIJob(id: UUID().uuidString, clientRequestID: clientID, requestHash: hash, kind: kind,
+                         projectPath: project?.url.path, state: "accepted", message: nil, createdAt: Date(),
+                         startedAt: nil, finishedAt: nil, outputs: [], cancelRequested: false, knownFiles: known)
+        apiJobs.add(job)
+        watchJob(job.id)
+        var reply = ((try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any]) ?? ["ok": true]
+        reply["job_id"] = job.id
+        reply["state"] = apiJobs.job(job.id)?.state ?? "accepted"
+        return .json(202, reply)
+    }
+
+    /// Follows the job just accepted: running while anything of it is busy
+    /// (the generation, a chain's join, an enlargement); finished once all
+    /// of that has been idle for 2 seconds (a batch starts its next video
+    /// at once, so a short idle is not the end).
+    private func watchJob(_ id: String) {
+        if let previous = apiJobs.activeID, previous != id, apiJobs.job(previous)?.isFinished == false {
+            finishJob(previous)
+        }
+        apiJobs.activeID = id
+        apiJobFinish?.cancel()
+        apiJobWatch = Publishers.CombineLatest3($isGenerating, $isJoiningChain, $isUpscalingVideo)
+            .map { $0 || $1 || $2 }
+            .removeDuplicates()
+            .sink { [weak self] busy in
+                MainActor.assumeIsolated { self?.jobBusyChanged(id, busy: busy) }
+            }
+    }
+
+    private func jobBusyChanged(_ id: String, busy: Bool) {
+        apiJobFinish?.cancel()
+        if busy {
+            apiJobs.update(id) { job in
+                if job.state == "accepted" { job.state = "running"; job.startedAt = Date() }
+            }
+            return
+        }
+        // A job not yet started gets a minute to start (generate() may wait
+        // for reference images being copied); a started one, 2 seconds.
+        let wait: UInt64 = apiJobs.job(id)?.state == "accepted" ? 60_000_000_000 : 2_000_000_000
+        apiJobFinish = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: wait)
+            guard !Task.isCancelled, let self else { return }
+            guard !self.isGenerating, !self.isJoiningChain, !self.isUpscalingVideo else { return }
+            self.finishJob(id)
+        }
+    }
+
+    private func finishJob(_ id: String) {
+        guard let job = apiJobs.job(id), !job.isFinished else { return }
+        let known = Set(job.knownFiles)
+        let sameProject = job.projectPath == project?.url.path
+        var outputs: [APIJob.Output] = []
+        if sameProject {
+            if job.kind == "image" {
+                outputs = projectImages.filter { !known.contains($0.url.lastPathComponent) }
+                    .map { .init(file: $0.url.lastPathComponent, path: $0.url.path, joinedClips: false) }
+            } else {
+                outputs = projectVideos.filter { !known.contains($0.url.lastPathComponent) }
+                    .map { .init(file: $0.url.lastPathComponent, path: $0.url.path,
+                                 joinedClips: $0.url.deletingPathExtension().lastPathComponent.contains("_joined")) }
+            }
+        }
+        let error = errorMessage
+        apiJobs.update(id) { job in
+            job.outputs = outputs
+            job.finishedAt = Date()
+            if job.cancelRequested {
+                job.state = "cancelled"
+            } else if let error {
+                job.state = "failed"
+                job.message = error
+            } else if !outputs.isEmpty {
+                job.state = "completed"
+            } else {
+                job.state = "failed"
+                job.message = sameProject ? "no new file appeared in the project"
+                                          : "the window's project changed while the job ran"
+            }
+        }
+        if apiJobs.activeID == id {
+            apiJobs.activeID = nil
+            apiJobWatch = nil
+        }
+    }
+
+    /// GET /api/jobs (newest first; ?client_request_id=... for one) and
+    /// GET /api/jobs/<id>.
+    func handleJobsRequest(_ request: HTTPRequest) -> HTTPResponse {
+        if request.path == "/api/jobs" {
+            if let clientID = request.query["client_request_id"] {
+                guard let job = apiJobs.job(clientRequestID: clientID) else {
+                    return .error(404, "no job has client_request_id \(clientID)")
+                }
+                return .json(200, job.json())
+            }
+            let limit = request.query["limit"].flatMap(Int.init).map { max(1, min($0, APIJobStore.limit)) } ?? 50
+            return .json(200, ["jobs": apiJobs.jobs.suffix(limit).reversed().map { $0.json() },
+                               "active_job": apiJobs.activeID.map { $0 as Any } ?? NSNull()])
+        }
+        let id = String(request.path.dropFirst("/api/jobs/".count))
+        guard let job = apiJobs.job(id) else { return .error(404, "no job \(id)") }
+        return .json(200, job.json())
+    }
+
+    /// POST /api/cancel: {"job_id"} cancels that job only, and only while it
+    /// is the one running; without it, whatever runs (as before).
+    func handleCancelRequest(_ request: HTTPRequest) -> HTTPResponse {
+        let json = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]) ?? [:]
+        guard let value = json["job_id"] else {
+            if let active = apiJobs.activeID, isGenerating {
+                apiJobs.update(active) { $0.cancelRequested = true }
+            }
+            cancel()
+            return .json(200, ["ok": true])
+        }
+        guard let id = value as? String, let job = apiJobs.job(id) else {
+            return .error(404, "no job \(value)")
+        }
+        guard !job.isFinished else {
+            return .error(409, "job \(id) is \(job.state); nothing was cancelled")
+        }
+        guard apiJobs.activeID == id, isGenerating else {
+            return .error(409, "job \(id) is not the one running; nothing was cancelled")
+        }
+        apiJobs.update(id) { $0.cancelRequested = true }
+        cancel()
+        return .json(200, ["ok": true, "job_id": id])
+    }
+}

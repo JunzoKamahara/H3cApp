@@ -212,7 +212,7 @@
       <p class="small muted">It was not checked with a model whose AdaLN is in the “dense” form (the official weights, for one). With a model that does not fit, an error is shown when the generation starts (<a href="#trouble">Troubleshooting</a>).</p>
 
       <h3>3. The pi-H3 files</h3>
-      <p>H3cApp does not download pi-H3. Download what you will use from <a href="https://huggingface.co/Lakonik/pi-H3/tree/main">Lakonik/pi-H3 on Hugging Face</a>. There are four; one is enough.</p>
+      <p>H3cApp does not download pi-H3. Download what you will use from <a href="https://huggingface.co/Lakonik/pi-H3/tree/main">Lakonik/pi-H3 on Hugging Face</a>. There are four (and the same four of 1.5, <a href="#v15">below</a>); one is enough.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th scope="col">Kind</th><th scope="col">Steps</th><th scope="col">File to download</th><th scope="col">Size</th></tr></thead>
@@ -228,6 +228,14 @@
         <li><strong>With the pixel head, either of two forms works.</strong> The single file whose name ends in <code>_int8_convrot.safetensors</code> (2.2 GB), or <code>diffusion_pytorch_model.safetensors</code> in the <code>pi_h3_4step_dwd_adapter</code> and <code>pi_h3_2step_dwd_adapter</code> folders (3.8 GB each, from v0.12.1). They are the same add-on model; the single file is quantized to int8. The same seed gives almost the same scene, in the same time. The single file, a smaller download, is enough.</li>
         <li><strong>Without the pixel head, download the folder, or save the file so that its folder's name can be told.</strong> Both files are named <code>diffusion_pytorch_model.safetensors</code>, so H3cApp tells them apart by the folder's name (<code>pi_h3_4step_adapter</code>) and reads the step count from it.</li>
         <li>The publishers recommend the kind with the pixel head.</li>
+      </ul>
+
+      <h3 id="v15">pi-H3 1.5 (from v0.13.2)</h3>
+      <p>On December 3, 2026, the publishers released an update, pi-H3 1.5. It comes in the same four kinds and sizes as above, with names starting <code>pi_h3_1_5_</code> (for example <code>pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors</code>, or the <code>pi_h3_1_5_2step_adapter</code> folder). You add it the same way as 1.0.</p>
+      <ul>
+        <li><strong>1.0 and 1.5 differ only in how the sampling steps are spaced.</strong> H3cApp tells 1.5 by its name (the file's name, or the folder's for the file inside a folder) and samples with 1.5's spacing. <strong>A 1.5 file that is renamed is treated as 1.0</strong>, so keep the names as they are.</li>
+        <li><strong>The same seed gives a different picture from 1.0.</strong> On an M5, five scenes (a cat, English and Japanese dialogue, ambient sound, two reference pictures) in 2 and 4 steps showed no broken picture or sound, and took the same time as 1.0. The publishers note that 1.5 can do worse than 1.0 with short prompts.</li>
+        <li><strong>The audio shift has the same default for 1.5 as for 1.0 (12, the video's).</strong> At 3, sound under 100 Hz grew, as it did with 1.0.</li>
       </ul>
     </section>
 
@@ -330,6 +338,8 @@
         <dd>The AdaLN of the MiniMax H3 model in use is not in the “curve” form. Switch to a model imported from a pruned GGUF (<a href="#need">What you need</a>).</dd>
         <dt>In v0.12.0 the list says “Can't be loaded for MiniMax-H3: /Users/…” (the rest of the reason is cut off)</dt>
         <dd>You chose the file inside the <code>pi_h3_4step_dwd_adapter</code> or <code>pi_h3_2step_dwd_adapter</code> folder. v0.12.0 cannot read that form. Update to v0.12.1, or use <code>pi_h3_4step_dwd_adapter_int8_convrot.safetensors</code>. From v0.12.1 the reason a file can't be loaded is shown to its end.</dd>
+        <dt>A pi-H3 1.5 file gives the same picture as 1.0</dt>
+        <dd>A file whose name does not start with <code>pi_h3_1_5_</code> is treated as 1.0. For the file inside a folder (<code>diffusion_pytorch_model.safetensors</code>), the folder's name must start with <code>pi_h3_1_5_</code>. Put the name back and add it again in the Model Manager.</dd>
         <dt>“only one pi-H3 adapter can be applied at a time”</dt>
         <dd>Two pi-H3 files are on. Leave one on.</dd>
         <dt>It is listed as “diffusion_pytorch_model.safetensors” or “LoRA”, with no step count</dt>
@@ -364,6 +374,7 @@
         <li><strong>The Mac</strong>: one M5 with 24 GB. Nothing was run on an M1 to M4. On a Mac other than an M5 the pixel head computes in F32, not int8 (that path was run on the M5; it is 46 dB from the int8 result).</li>
         <li><strong>What was checked</strong>: generating with each of the four files (with the pixel head, both the single file and the file in the folder), a first image, first and last images, a reference picture, a continuation, the progress picture, the three compute modes, 960×544 and 1344×768 for 5 seconds, and that a step count that does not fit is refused before the generation. The videos were looked at as sheets of frames.</li>
         <li><strong>The pixel head's computation</strong>: against a separate implementation (numpy) written from the publishers' description, it is within 1 of 255 in F32 and at 46 dB with the int8 the M5 uses.</li>
+        <li><strong>pi-H3 1.5</strong> (v0.13.2): the single files with the pixel head (2 and 4 steps), compared with 1.0 on five scenes. For the kind without the pixel head and the files inside folders, only how the name is read was checked.</li>
         <li><strong>Not checked</strong>: a model whose AdaLN is in the “dense” form, a Mac with 16 GB or less, upscaling 2x, listening to the sound against the other methods, image-quality metrics.</li>
         <li><strong>Records</strong>: the name of the add-on model that was on is kept in the video's record and in the project.</li>
       </ul>
