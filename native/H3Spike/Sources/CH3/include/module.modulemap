@@ -6,5 +6,6 @@ module CH3 {
     header "h3_latent_upscale.h"
     header "h3_lora_extract.h"
     header "h3_refmod.h"
+    header "h3_codecopsd.h"
     export *
 }

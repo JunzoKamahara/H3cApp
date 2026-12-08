@@ -817,6 +817,16 @@ extension GenerationViewModel {
                         .map { URL(fileURLWithPath: $0).lastPathComponent as Any } ?? NSNull()
                     // The project image its first frame is (an image's "asset_id").
                     if let source = record.sourceImage { item["source_image"] = source }
+                    // 参照を圧縮: the DiT rows before and after, per reference.
+                    if let run = record.codecopsdRun {
+                        item["codecopsd"] = [
+                            "dit_sequence": [run.ditSequenceBefore, run.ditSequenceAfter],
+                            "text_rows": [run.textRowsBefore, run.textRowsAfter],
+                            "references": run.references.map {
+                                ["index": $0.index, "dit_total": $0.ditTotal, "dit_kept": $0.ditKept]
+                            },
+                        ] as [String: Any]
+                    }
                     if let clips = record.joinedClips {
                         item["joined_clips"] = clips
                         item["planned_clips"] = record.chainPlannedClips as Any? ?? NSNull()
@@ -1878,6 +1888,21 @@ extension GenerationViewModel {
             if number.doubleValue > 0 { override.audioShift = number.floatValue }
         }
         overrideOut = override
+
+        // "codecopsd": true asks for 参照を圧縮（実験的）; omitted is off.
+        // After everything it depends on (references, continuation, length,
+        // attention, speed, layers) is in the form.
+        if let value = json["codecopsd"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .error(400, "\"codecopsd\" must be true or false")
+            }
+            if number.boolValue, let block = codecopsdBlock {
+                return .error(400, "\"codecopsd\" \(block.apiMessage)")
+            }
+            compressReferences = number.boolValue
+        } else {
+            compressReferences = false
+        }
         return nil
     }
 }
