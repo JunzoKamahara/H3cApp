@@ -1307,16 +1307,20 @@ int h3_gpu_gqa_causal_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
     if (h3_option("H3_MPS_GQA") && h3_gpu_gqa_mps(
             gpu, output, query, key, value, sequence, query_heads,
             kv_heads, head_dim, scale)) return 1;
-    /* MPSGraph's attention (h3_gpu_gqa_graph_route) at every length unless
-     * H3_GQA_KERNEL=1: on the M5 at Qwen3-VL-32B's 64/8 heads it took 0.37
-     * ms against the kernels' 4.6 at 256 tokens, 3.2 against 23 at 1,024,
-     * 106 against 904 at 6,150 (in pieces, as on M1-M4: 1.0, 4.9 and 127),
-     * and its mean error from an F32 reference was 6-18% smaller
-     * (tests/test_sdpa.c --bench-gqa). The kernels give the outputs of
-     * earlier versions bit for bit; MPSGraph's differ from them by about a
-     * BF16 rounding step. */
+    /* MPSGraph's attention (h3_gpu_gqa_graph_route) from
+     * H3_GQA_GRAPH_MIN_SEQUENCE tokens: on the M5 at Qwen3-VL-32B's 64/8
+     * heads it took 3.2 ms against the kernels' 23 at 1,024 tokens and 106
+     * against 904 at 6,150 (in pieces, as on M1-M4: 4.9 and 127), and its
+     * mean error from an F32 reference was 6-18% smaller
+     * (tests/test_sdpa.c --bench-gqa). In a whole text encoder it was
+     * slower below that (50 tokens: the 32B's 64 layers about 1.5 s, the
+     * 4B's 0.3 s), even with each call faster, so short prompts keep the
+     * kernels - and the outputs of earlier versions, bit for bit (MPSGraph's
+     * differ by about a BF16 rounding step). H3_GQA_KERNEL=1 takes the
+     * kernels at every length they fit, 0 MPSGraph at every length. */
     const char *kernel_env = h3_option("H3_GQA_KERNEL");
-    int use_kernel = kernel_env && *kernel_env && strcmp(kernel_env, "0");
+    int use_kernel = kernel_env && *kernel_env ?
+        strcmp(kernel_env, "0") != 0 : sequence < H3_GQA_GRAPH_MIN_SEQUENCE;
     size_t score_bytes = (size_t)sequence * sizeof(float);
     id<MTLComputePipelineState> pipeline = h3_gpu_pipeline(gpu,
                                                            @"h3_gqa_causal_bf16");

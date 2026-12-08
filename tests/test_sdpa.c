@@ -446,8 +446,8 @@ static void run_gqa_exact(h3_gpu *gpu, uint32_t S, uint32_t QH, uint32_t KH,
     }
     unsetenv("H3_GQA_ROWS");
     unsetenv("H3_GQA_GROUP");
-    /* Without H3_GQA_KERNEL: the graph route, as h3_gpu_gqa_causal_graph_bf16. */
-    unsetenv("H3_GQA_KERNEL");
+    /* H3_GQA_KERNEL=0: the graph route, as h3_gpu_gqa_causal_graph_bf16. */
+    setenv("H3_GQA_KERNEL", "0", 1);
     int ok = h3_gpu_begin(gpu) &&
              h3_gpu_gqa_causal_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale) &&
              h3_gpu_submit(gpu) && h3_gpu_tensor_read_bf16(to, first, q_count) &&
@@ -461,6 +461,7 @@ static void run_gqa_exact(h3_gpu *gpu, uint32_t S, uint32_t QH, uint32_t KH,
         CHECK(differing == 0, "GQA default route S=%u: %zu values differ from "
               "the graph route", S, differing);
     }
+    unsetenv("H3_GQA_KERNEL");
     free(first); free(rows); free(qb); free(kb); free(vb);
     h3_gpu_tensor_free(tq); h3_gpu_tensor_free(tk);
     h3_gpu_tensor_free(tv); h3_gpu_tensor_free(to);
@@ -677,20 +678,23 @@ static void bench_gqa(h3_gpu *gpu, uint32_t S, int reps) {
     }
     h3_gpu_tensor *to = h3_gpu_tensor_new_bf16(gpu, q_count);
     if (!tq || !tk || !tv || !to) { fprintf(stderr, "allocation failed\n"); exit(1); }
-    struct { const char *name, *rows, *group, *mps; int graph; } routes[] = {
-        {"default", NULL, NULL, NULL},
-        {"grouped", "64", "1", NULL},
-        {"per-head", "64", "0", NULL},
-        {"original", "0", NULL, NULL},
-        {"mpsgraph", NULL, NULL, "1"},
-        {"route", NULL, NULL, NULL, 1},
+    /* kernel: H3_GQA_KERNEL=1, the Metal kernels of v0.13.2. */
+    struct { const char *name, *rows, *group, *mps; int graph, kernel; } routes[] = {
+        {"default", NULL, NULL, NULL, 0, 0},
+        {"kernel", NULL, NULL, NULL, 0, 1},
+        {"grouped", "64", "1", NULL, 0, 1},
+        {"per-head", "64", "0", NULL, 0, 1},
+        {"original", "0", NULL, NULL, 0, 1},
+        {"mpsgraph", NULL, NULL, "1", 0, 0},
+        {"route", NULL, NULL, NULL, 1, 0},
     };
     float *first = NULL;
     for (size_t r = 0; r < sizeof(routes) / sizeof(*routes); r++) {
         if (routes[r].rows) setenv("H3_GQA_ROWS", routes[r].rows, 1); else unsetenv("H3_GQA_ROWS");
         if (routes[r].group) setenv("H3_GQA_GROUP", routes[r].group, 1); else unsetenv("H3_GQA_GROUP");
         if (routes[r].mps) setenv("H3_MPS_GQA", routes[r].mps, 1); else unsetenv("H3_MPS_GQA");
-        double best = INFINITY;
+        if (routes[r].kernel) setenv("H3_GQA_KERNEL", "1", 1); else unsetenv("H3_GQA_KERNEL");
+        double best = INFINITY, first_call = 0.0;
         int ok = 1;
         for (int i = 0; i < reps && ok; i++) {
             double start = now_seconds();
@@ -700,6 +704,7 @@ static void bench_gqa(h3_gpu *gpu, uint32_t S, int reps) {
                   h3_gpu_gqa_causal_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale)) &&
                  h3_gpu_submit(gpu);
             double elapsed = now_seconds() - start;
+            if (!i) first_call = elapsed;
             if (ok && elapsed < best) best = elapsed;
         }
         if (!ok) {
@@ -718,11 +723,12 @@ static void bench_gqa(h3_gpu *gpu, uint32_t S, int reps) {
             diff = compare(rows, first, q_count).max_abs;
             free(rows);
         }
-        printf("bench-gqa S=%u %-8s %8.2f ms  max diff %.5f\n", S, routes[r].name,
-               best * 1000.0, diff);
+        printf("bench-gqa S=%u %-8s %8.2f ms (first call %.2f ms)  max diff %.5f\n",
+               S, routes[r].name, best * 1000.0, first_call * 1000.0, diff);
         fflush(stdout);
     }
     unsetenv("H3_GQA_ROWS"); unsetenv("H3_GQA_GROUP"); unsetenv("H3_MPS_GQA");
+    unsetenv("H3_GQA_KERNEL");
     free(first);
     free(ref);
     h3_gpu_tensor_free(tq); h3_gpu_tensor_free(tk);

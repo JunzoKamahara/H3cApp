@@ -29,9 +29,9 @@ static const double text_fixed = 4.8 * GIB;
 static const double text_per_prefetch = 1.83 * GIB;
 static const double text_per_token = 256.0 * 1024.0;
 static const double text_after_visuals = 0.5 * GIB;
-/* Qwen's causal attention runs through MPSGraph at every length
- * (h3_gpu_gqa_causal_bf16; the Metal kernels of earlier versions only with
- * H3_GQA_KERNEL=1). On an M5 with
+/* Qwen's causal attention runs through MPSGraph from
+ * H3_PLAN_TEXT_GRAPH_MIN_TOKENS (h3_gpu_gqa_causal_bf16; the Metal kernels
+ * below it). On an M5 with
  * macOS 26 or later (full_sdpa) it is one attention call with an explicit
  * BF16 causal mask, which took the mask and about 0.25 GiB more (7.84 GiB
  * at 9261 tokens). Elsewhere it runs in pieces (h3_gpu_gqa_chunked): head-
@@ -234,7 +234,10 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
         (input->full_sdpa ? 0.0 : chunked_sdpa_scores)) : 0;
 
     double text_tokens = (double)input->text_tokens;
-    double attention = input->full_sdpa ?
+    /* Below 256 tokens the Metal kernels run: their F32 score rows. */
+    double attention = input->text_tokens < H3_PLAN_TEXT_GRAPH_MIN_TOKENS ?
+        text_score_heads * text_tokens * text_tokens * 4.0 :
+        input->full_sdpa ?
         text_tokens * text_tokens * 2.0 + text_fallback_extra :
         text_fallback_chunked_fixed +
             fmin(text_fallback_chunked_scores,

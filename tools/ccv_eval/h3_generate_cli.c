@@ -150,14 +150,25 @@ int main(int argc, char **argv) {
         params.references = &reference;
         params.reference_count = 1;
     }
-    /* Several reference images: H3SPIKE_REF_IMAGES=<file>;<file>;... */
+    /* Several references: H3SPIKE_REF_IMAGES=<file>;<file>;... in order;
+     * "video:<file>" is a video, "video+audio:<file>" a video with its
+     * own sound. */
     static h3_reference references[8];
     if (getenv("H3SPIKE_REF_IMAGES") && *getenv("H3SPIKE_REF_IMAGES")) {
         char *list = strdup(getenv("H3SPIKE_REF_IMAGES"));
         size_t count = 0;
         for (char *item = strtok(list, ";"); item && count < 8;
              item = strtok(NULL, ";")) {
+            memset(&references[count], 0, sizeof(references[count]));
             references[count].kind = H3_REFERENCE_IMAGE;
+            if (!strncmp(item, "video:", 6)) {
+                references[count].kind = H3_REFERENCE_VIDEO;
+                item += 6;
+            } else if (!strncmp(item, "video+audio:", 12)) {
+                references[count].kind = H3_REFERENCE_VIDEO;
+                references[count].include_embedded_audio = 1;
+                item += 12;
+            }
             references[count++].path = item;   /* list is kept alive for the run */
         }
         params.references = references;

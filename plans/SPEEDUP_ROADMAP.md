@@ -2279,11 +2279,13 @@ custom-size estimate can scale from tokens; peak memory barely moves.
 
 ## 9. Qwen text encoder attention through MPSGraph (2026-12-08)
 
-Qwen's causal attention (`h3_gpu_gqa_causal_bf16`) now runs through MPSGraph
+Qwen's causal attention (`h3_gpu_gqa_causal_bf16`) runs through MPSGraph
 (`h3_gpu_gqa_graph_route`: one call where full SDPA is validated, bounded
-pieces elsewhere) at every length. Until v0.13.2 the Metal kernels ran up to
-7,936 tokens and MPSGraph only past that. `H3_GQA_KERNEL=1` brings the kernels
-back; their outputs are the earlier versions' bit for bit.
+pieces elsewhere) from 256 tokens (`H3_GQA_GRAPH_MIN_SEQUENCE`); below that the
+Metal kernels run, so short prompts give v0.13.2's outputs bit for bit. Until
+v0.13.2 the kernels ran up to 7,936 tokens and MPSGraph only past that.
+`H3_GQA_KERNEL=1` keeps the kernels at every length they fit, `0` MPSGraph at
+every length.
 
 Per call, Qwen3-VL-32B shape (64/8 heads, D 128), M5, best of 3
 (`h3_sdpa_tests --bench-gqa`):
@@ -2317,9 +2319,35 @@ model's `FL2VA/text_encoder`, GGUF):
   references) and 23.1 dB (from text), the size of difference any change of
   arithmetic gives. Same-seed generations of v0.13.2 are not reproduced bit
   for bit without `H3_GQA_KERNEL=1`.
-- The memory plan counts MPSGraph's mask (full) or its pieces (chunked) at
-  every length; the "past 7936 tokens, a slower fallback" warning is gone
+- The memory plan counts the kernels' score rows below 256 tokens and
+  MPSGraph's mask (full) or its pieces (chunked) from 256; the "past 7936 tokens, a slower fallback" warning is gone
   (`text_fast_limit` now reports the 16,384-token limit).
+
+Why 256: in the whole encoder MPSGraph costs a fixed amount per layer, so it
+loses on short prompts although it wins per call. Text-encoder time, 256x256
+from text, mean of 2-3 runs, kernel -> MPSGraph at every length (`H3_GQA_KERNEL=0`):
+
+| tokens | Qwen3-VL-32B | Qwen3-VL-4B (light) | Qwen3-VL-2B (light) |
+|---:|---|---|---|
+| 50 | 7.4 -> 9.1 s | 1.23 -> 1.53 s | 0.60 -> 0.67 s |
+| 134 | 8.2 -> 7.9 s | - | - |
+| 218 | 8.1 -> 8.2 s | - | - |
+| 428 | 10.1 -> 8.8 s | 1.73 -> 1.20 s | 0.63 -> 0.60 s |
+| 932 | 11.6 -> 10.4 s | - | - |
+| 1,898 | 15.8 -> 12.6 s | 4.63 -> 1.90 s | 1.93 -> 0.90 s |
+
+With the 256 switch, 50-token prompts (32B, 4B, 2B) and a 93-token video
+prompt give the same files as `H3_GQA_KERNEL=1`.
+
+MiniMax H3 video, 672x384, 124 frames, pi-H3 1.5 two steps:
+
+| request | text tokens | text, kernel | text, new | whole run |
+|---|---:|---:|---:|---|
+| from text | 93 | 6.0 s | 6.5 s (kernels; same latent) | 68.0 / 68.9 s |
+| picture + video with sound (Ref2VA) | 1,183 | 8.4 s | 7.2 s | 404 -> 394 s, PSNR 29.3 dB |
+
+Light encoder pictures (467 tokens) against the kernels: PSNR 4B 21.2, 4B
+4-layer 16.2, 2B 21.0 dB; they look the same.
 
 ## Lower priority, noted but not planned
 

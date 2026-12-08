@@ -561,7 +561,7 @@ typedef struct {
     size_t vision_tokens;     /* of text_tokens: from reference images/videos */
     /* Past text_token_limit the encoder refuses (after any reference
      * video has already been encoded). text_fast_limit is the same number:
-     * every length takes the same attention (until v0.13.2, 7936 was the
+     * no length falls back to slower attention (until v0.13.2, 7936 was the
      * longest its fast kernel took and a slower fallback ran past it). */
     size_t text_fast_limit;
     size_t text_token_limit;

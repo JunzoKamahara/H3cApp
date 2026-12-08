@@ -174,7 +174,7 @@ static const h3_option_info options[] = {
     {"H3_GQA_GROUP", "text", "0",
      "With H3_GQA_KERNEL=1: grouped-query attention without the 8-heads-per-group kernel."},
     {"H3_GQA_KERNEL", "text", "0|1",
-     "1: the text encoder's causal attention through the Metal kernels of v0.13.2 and earlier (same outputs bit for bit, several times slower) instead of MPSGraph."},
+     "The text encoder's causal attention: 1 the Metal kernels of v0.13.2 at every length they fit (its outputs bit for bit, several times slower on long sequences), 0 MPSGraph at every length; unset: the kernels below 256 tokens, MPSGraph from 256."},
     {"H3_GQA_ROWS", "text", "<n>",
      "With H3_GQA_KERNEL=1: the shortest sequence the bounded causal attention kernel is used for (0 turns it off)."},
     {"H3_HYPERFLOW_MPSGRAPH", "dit", "set",

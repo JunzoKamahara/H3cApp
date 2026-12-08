@@ -73,6 +73,8 @@ uint64_t h3_plan_light_text_encoder_bytes(int qwen35, uint64_t weight_bytes,
 /* Qwen's causal attention (MPSGraph) refuses sequences whose mask would
  * pass 512 MiB (h3_gpu_attention.m). */
 #define H3_PLAN_TEXT_TOKEN_LIMIT 16384
+/* From this many tokens it runs through MPSGraph (H3_GQA_GRAPH_MIN_SEQUENCE). */
+#define H3_PLAN_TEXT_GRAPH_MIN_TOKENS 256
 
 void h3_plan_compute(const h3_plan_input *input, h3_plan *plan);
 
