@@ -365,7 +365,7 @@ A＝連続エンコード・全保持、B＝17フレーム単位・全保持、C
 - validate は `normalized.codecopsd` を返し、フォームを変えない。draft のあと `form_revision` が変わる。
 - 再起動のあとプロジェクトを開くと、動画一覧に保持数が出る。`from_form: true` で生成すると圧縮がかかり（DiT 21,420→14,069行、5秒・124フレームの参照で267 s）、記録にも残る。
 - capabilities は `api_version` 4と `codecopsd`（`available: true`、`adapter: false`）を返した。
-- 未確認：画面上のスイッチの見た目と操作（APIでは作曲欄を開けない）。validate の `memory` は、フォームの見積もりが済む前に呼んだので `"unchecked"` だった。署名・公証したアプリでの確認（T13）。
+- 未確認：画面上のスイッチの見た目と操作（APIでは作曲欄を開けない）。validate の `memory` は、フォームの見積もりが済む前に呼んだので `"unchecked"` だった。署名・公証したアプリでの確認は§14（T13）。
 
 ## 12. 単位6：H3-Imageの参照編集
 
@@ -395,7 +395,7 @@ A＝連続エンコード・全保持、B＝17フレーム単位・全保持、C
 - 記録：`ImageDraft.codecopsd`（省略＝オフ）、画像の記録に `codecopsdRun`。プレビューの見出しに保持数を表示する。
 - API：`"kind": "image"` の `codecopsd`（真偽値）。参照なし・P-H3-Imageは `400`。`GET /api/status` の `form.image.codecopsd`、`GET /api/project` の画像に `codecopsd`、capabilities の `codecopsd.image_edits`。
 - 署名なしの開発ビルド（`app_status.sh` の写し）で確認：参照なしの `codecopsd: true` は400「needs references」、文字列は400「must be true or false」。参照2枚（上の表と同じ入力、プロンプトは `<Picture n>` 表記）で117 s、DiT 7,411→4,639行、テキスト3,235→2,197行、保持数はCLIと同じ。記録に `draft.codecopsd: true` と `codecopsdRun`（native-v1、テキスト剪定あり）。絵はCLIの圧縮ありとほぼ同じ。
-- 未確認：画面上のスイッチの見た目と操作、署名・公証したアプリ（T13）。
+- 未確認：画面上のスイッチの見た目と操作。署名・公証したアプリは§14（T13）。
 
 ## 13. 参照動画の既定を17フレーム単位に
 
@@ -403,3 +403,32 @@ A＝連続エンコード・全保持、B＝17フレーム単位・全保持、C
 - 効果は§10のAとBの比較（124フレームで合計739 s→347 s、56フレームで396 s→192 s、22フレームで220 s→121 s、ピーク8.7 GB→8.1 GB）。同じシードの結果はv0.13.2と変わる。
 - 進み具合の見積もりは、参照動画のエンコードを常にクリップの速さで数える。API説明から「圧縮時は17コマずつ」の記述を外した。
 - 確認：スイッチなしの生成（karate 22フレーム、seed 7）は、`H3_REFERENCE_VIDEO_CLIPS=1` のBと最終latentが1バイトも違わなかった（122.7 s）。
+
+## 14. T13：署名・公証したアプリ
+
+コミット 6c98895 を `package_app.sh`（Developer ID 署名、hardened runtime、公証・staple）で組んだ。版の表示は0.13.2（48）のまま。
+
+### 中身
+
+| 項目 | 結果 |
+|---|---|
+| Gatekeeper（`spctl -a -t exec`） | accepted、Notarized Developer ID。stapleの検証も通る |
+| 署名 | Developer ID Application（VEHTH38HA5）、runtime、entitlementsなし |
+| リンク先（`otool -L`） | システムのフレームワークと `/usr/lib` だけ。v0.13.2（48）の公開版と同じ一覧 |
+| 同梱ファイル | v0.13.2と同じ一覧。実行ファイル・Mach-Oは本体の1つだけ |
+| 本体の文字列 | ffmpeg・x264・x265・libav・`/opt/homebrew`・`/usr/local/bin` を含まない |
+| ソース（v0.13.2からの差分を含む全体） | `popen`・`posix_spawn`・`NSTask`・`Process()`・`dlopen` を使わない |
+
+### 生成（署名アプリをその場で実行）
+
+設定を本物と分けるため、同じバンドルの bundle id だけを `dev.kamahara.h3c-app.t13` に変え、同じ Developer ID と runtime で署名し直したもの（公証は元のバンドルだけ）を、バンドルの中の実行ファイルのまま `app_status.sh` の写しから起動した（`PATH=/usr/bin:/bin:/usr/sbin:/sbin`、作業用のホーム）。このMacにはHomebrewのffmpegがあるが、アプリはそれを見えない状態で動かした。
+
+| 要求（API） | 結果 |
+|---|---|
+| 動画、pi-H3 1.5、512×512・3秒、道場の画像＋karate 22フレーム、圧縮なし | 115.5 s（開発ビルドの§11は連続エンコードで212 s。§13の既定変更による）、ピーク6.72 GiB |
+| 同、参照を圧縮 | 91.1 s、DiT 8,550→7,193行、テキスト658→598行。最終latentは§11の開発ビルドと同じ（SHA-256先頭 `84aadd1e34e45e38`） |
+| 画像編集、1344×768、参照2枚、参照を圧縮 | 113.5 s、DiT 7,411→4,639行、テキスト3,235→2,197行。画素は§12の開発ビルドと同じ（PSNR inf、PNGのメタデータだけ違う） |
+
+- 17分の実行中、0.5秒ごとに見た子プロセスは0。30秒ごとに見た読み込み済みのライブラリ37件はすべて `/System`・`/usr/lib` のもの。画像・動画の解析はアプリ内で終わる。
+- 実行後、作業用の設定ドメインは消した。
+- 未確認：画面からの生成（UI）、外部エンコーダが入っていないMac。
