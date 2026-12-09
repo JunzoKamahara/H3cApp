@@ -654,6 +654,8 @@ private struct SettingsDetailView: View {
             }
         }
         .padding(H3Spacing.lg)
-        .frame(minWidth: 360)
+        // A fixed width: the summary's prompt line would otherwise set the
+        // popover's width and push it past the window's edges.
+        .frame(width: 440)
     }
 }
