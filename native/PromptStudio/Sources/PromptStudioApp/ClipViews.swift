@@ -95,6 +95,11 @@ struct ClipProjectEditor: View {
                     Spacer()
                     Text("書き手: \(model.writerDescription)").font(.caption).foregroundStyle(.secondary)
                 }
+                MethodPicker(method: Binding(get: { project.writingMethod }, set: { value in
+                    guard var current = model.clipProject(id) else { return }
+                    current.method = value
+                    model.updateClip(current)
+                }))
                 if let summary = project.summaryJa, !summary.isEmpty { Text(summary).font(.callout) }
                 if let raw = project.lastRawReply {
                     DisclosureGroup("読めなかった返事（そのまま）") {

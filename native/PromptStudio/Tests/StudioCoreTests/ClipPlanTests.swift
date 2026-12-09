@@ -238,3 +238,33 @@ final class ClipPlanTests: XCTestCase {
         XCTAssertEqual(loaded.projects.first?.jobs?.count, 1)
     }
 }
+
+final class ClipPlanMethodTests: XCTestCase {
+    func testPlanTemplateFollowsTheMethod() async {
+        XCTAssertEqual(ClipPlanner.template(for: .official).hash, ClipPlanner.template.hash)
+        XCTAssertFalse(ClipPlanner.template.systemText.contains("Writing style: concise"))
+        let ryko = ClipPlanner.template(for: .ryko)
+        XCTAssertEqual(ryko.id, "clip-plan-ryko")
+        XCTAssertTrue(ryko.systemText.contains("## Writing style: concise"))
+        XCTAssertTrue(ryko.systemText.hasSuffix(ClipPlanner.template.systemText.components(separatedBy: "## How to reply").last!))
+
+        var project = ClipProject(story: "雪だるまが夕日を見る", targetSeconds: 10)
+        XCTAssertEqual(project.writingMethod, .official)
+        project.method = .ryko
+        let writer = ScriptedWriter([ClipPlanTests.goodPlan])
+        _ = await ClipPlanner.plan(project, provider: writer, sampling: .qwenDefault)
+        XCTAssertEqual(writer.requests.first?.messages.first?.content, ryko.systemText)
+    }
+
+    func testRykoPlanWarnsAboutNegatives() throws {
+        guard case .success(var plan) = ClipPlanner.parse(ClipPlanTests.goodPlan) else { return XCTFail() }
+        // "Forest ambience, no music." is the official way's sound.
+        XCTAssertTrue(ClipPlanner.check(plan, story: "", targetSeconds: 10, method: .ryko).contains("negative_phrasing"))
+        plan.bible.sound = "Forest ambience."
+        XCTAssertFalse(ClipPlanner.check(plan, story: "", targetSeconds: 10, method: .ryko).contains("negative_phrasing"))
+        var negative = plan
+        negative.clips[0].prompt = "The snowman does not move."
+        XCTAssertTrue(ClipPlanner.check(negative, story: "", targetSeconds: 10, method: .ryko).contains("negative_phrasing"))
+        XCTAssertFalse(ClipPlanner.check(negative, story: "", targetSeconds: 10).contains("negative_phrasing"))
+    }
+}

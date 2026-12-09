@@ -48,6 +48,16 @@ public enum Templates {
         return PromptTemplate(id: "video-context-ir-short", version: "1", systemText: text, keys: videoKeys)
     }()
 
+    /// The same instruction with the concise style after Ryko's notes
+    /// (video_ryko.md, written for this app) before the reply rule.
+    public static let videoRyko: PromptTemplate = {
+        let base = resource("video_short_instruction")
+        let addendum = resource("video_addendum")
+        let style = resource("video_ryko")
+        let text = trimTrailing(base) + "\n\n" + trimTrailing(addendum) + "\n\n" + style + jsonRule(videoKeys)
+        return PromptTemplate(id: "video-context-ir-short-ryko", version: "1", systemText: text, keys: videoKeys)
+    }()
+
     /// Image and translate-only: version 2 of tools/prompt_h1/templates (the
     /// better of three measured with the 4B, plans/PROMPT_PLAN.ja.md A.12).
     public static let image: PromptTemplate = {
@@ -62,7 +72,8 @@ public enum Templates {
 
     public static func template(for item: PromptItem) -> PromptTemplate {
         if item.level == .translateOnly { return translation }
-        return item.kind == .video ? video : image
+        guard item.kind == .video else { return image }
+        return item.writingMethod == .ryko ? videoRyko : video
     }
 
     /// The user message (enhance.user_text for video).

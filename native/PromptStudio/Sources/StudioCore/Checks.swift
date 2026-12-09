@@ -205,6 +205,33 @@ public enum VideoChecks {
     }
 }
 
+/// The concise style's own warnings (after Ryko's notes): words about what
+/// should not happen, which the model cannot follow, and shots longer than
+/// the style asks. Spoken lines and quoted text are not looked at.
+public enum RykoChecks {
+    static let negative = /(?i)\b(no|not|never|without|don't|doesn't|isn't|aren't|won't|cannot|can't|nobody|nothing|neither|nor)\b/
+    /// About three sentences of plain description; a provisional limit.
+    public static let wordsPerShot = 70
+
+    static func prose(_ text: String) -> String {
+        text.replacing(VideoChecks.spokenPattern, with: "").replacing(VideoChecks.quotedEnglish, with: "")
+    }
+
+    public static func negativePhrasing(_ texts: [String]) -> Bool {
+        texts.contains { prose($0).firstMatch(of: negative) != nil }
+    }
+
+    public static func video(_ fields: VideoFields) -> [String] {
+        var failed: [String] = []
+        if negativePhrasing([fields.description, fields.soundscape]) { failed.append("negative_phrasing") }
+        let shots = VideoChecks.shotCount(fields.description)
+        let words = prose(fields.description).replacing(VideoChecks.cutPattern, with: "")
+            .replacing(VideoChecks.shotPattern, with: "").split(whereSeparator: \.isWhitespace).count
+        if words > wordsPerShot * shots { failed.append("too_long_for_concise") }
+        return failed
+    }
+}
+
 /// The checks of an image prompt: quoted text kept, English prose, a known
 /// aspect ratio, a Japanese summary.
 public enum ImageChecks {

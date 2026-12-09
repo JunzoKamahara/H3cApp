@@ -154,6 +154,7 @@ public enum Enhancer {
             text = VideoChecks.assemble(f, mode: item.mode, seconds: item.seconds)
             failed = VideoChecks.check(f, mode: item.mode, level: item.level,
                                        seconds: item.seconds, quoted: quoted)
+                + (item.writingMethod == .ryko ? RykoChecks.video(f) : [])
         }
         return PromptCandidate(level: item.level, templateID: template.id,
                                templateHash: template.hash, writer: record, fields: fields,
