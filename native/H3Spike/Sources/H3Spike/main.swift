@@ -184,7 +184,7 @@ if ProcessInfo.processInfo.environment["H3SPIKE_PLAN"] == "1" {
     }
     let verdicts = ["ok", "tight", "too large"]
     print("Plan: \(verdicts[Int(plan.verdict)])")
-    print("  text encoder: \(plan.text_tokens) tokens (\(plan.vision_tokens) from images/video; fast up to \(plan.text_fast_limit), limit \(plan.text_token_limit))")
+    print("  text encoder: \(plan.text_tokens) tokens (\(plan.vision_tokens) from images/video; limit \(plan.text_token_limit))")
     print("  DiT: \(plan.dit_tokens) tokens (\(plan.dit_generated_tokens) generated, \(plan.dit_reference_tokens) from references), cost x" + String(format: "%.2f", plan.dit_cost_ratio))
     if plan.reference_video_frames > 0 {
         print("  reference video: \(plan.reference_video_frames) frames at \(plan.reference_video_width)x\(plan.reference_video_height), VAE chunk \(plan.reference_video_chunk_frames)")

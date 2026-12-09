@@ -54,7 +54,7 @@ int main(void) {
           "nothing decoded to video (a still image), no video decoder stage");
     check(plan.peak_bytes >= plan.dit_bytes &&
           plan.peak_bytes >= plan.text_encoder_bytes, "peak is the largest");
-    check(plan.text_fast_limit == H3_PLAN_TEXT_FAST_LIMIT &&
+    check(plan.text_fast_limit == H3_PLAN_TEXT_TOKEN_LIMIT &&
           plan.text_token_limit == H3_PLAN_TEXT_TOKEN_LIMIT, "limits reported");
 
     /* The text encoder's hard limit, on both sides. */
@@ -67,17 +67,13 @@ int main(void) {
     check(plan.verdict == H3_PLAN_TOO_LARGE && strstr(plan.message, "16384"),
           "one past the text limit is refused, naming it");
 
-    /* Past the fast kernel: at least a warning, on a big Mac too. */
-    plan = run(256ull << 30, H3_PLAN_TEXT_FAST_LIMIT, 7800, 30000, 20000,
-               9000, NULL, 0);
-    check(plan.verdict == H3_PLAN_OK, "up to the fast limit on a big Mac");
-    plan = run(256ull << 30, H3_PLAN_TEXT_FAST_LIMIT + 1, 7800, 30000, 20000,
-               9000, NULL, 0);
-    check(plan.verdict == H3_PLAN_TIGHT && strstr(plan.message, "fallback"),
-          "one past the fast limit warns about the fallback");
-    check(plan.text_encoder_bytes > run(256ull << 30, H3_PLAN_TEXT_FAST_LIMIT,
+    /* One attention at every length: no warning for the length alone on a
+     * big Mac (v0.13.2 warned past 7936), and its mask grows with it. */
+    plan = run(256ull << 30, 9000, 7800, 30000, 20000, 9000, NULL, 0);
+    check(plan.verdict == H3_PLAN_OK, "9000 text tokens on a big Mac are OK");
+    check(plan.text_encoder_bytes > run(256ull << 30, 7936,
           7800, 30000, 20000, 9000, NULL, 0).text_encoder_bytes,
-          "the fallback costs memory");
+          "a longer sequence costs more memory");
     {
         /* Off the one-call path the fallback runs in pieces, so a
          * 16000-token sequence fits 24 GB there too, and costs more than
@@ -91,8 +87,8 @@ int main(void) {
         uint64_t pieces_bytes = chunked.text_encoder_bytes;
         input.full_sdpa = 1;
         h3_plan_compute(&input, &chunked);
-        check(chunked.verdict == H3_PLAN_TIGHT,
-              "measured fallback at 16000 tokens only warns");
+        check(chunked.verdict != H3_PLAN_TOO_LARGE,
+              "the one call at 16000 tokens is not refused on 24 GB");
         check(pieces_bytes > chunked.text_encoder_bytes,
               "the pieces are counted above the one call's mask");
     }

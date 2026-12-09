@@ -1,6 +1,8 @@
 /* Repeat-run determinism check for the Metal kernels that reduce into a
- * threadgroup array and then reuse it (h3_gqa_causal_bf16,
- * h3_vae_encoder_group_norm_silu_f32). A missing barrier between the
+ * threadgroup array and then reuse it (h3_gqa_causal_bf16, which
+ * h3_gpu_gqa_causal_bf16 runs with H3_GQA_KERNEL=1,
+ * h3_vae_encoder_group_norm_silu_f32), and for the text encoder's causal
+ * attention as it runs by default (MPSGraph). A missing barrier between the
  * broadcast read of reductions[0] and the next write made the same inputs
  * intermittently give different outputs, which showed up as same-seed
  * videos differing. Every run must match the first one bit for bit.
@@ -86,7 +88,7 @@ static float *random_f32(size_t count, float offset, float scale) {
 }
 
 /* Returns the number of runs that differed from the first. */
-static int check_gqa(int iterations) {
+static int check_gqa(int iterations, const char *route) {
     size_t query_count = (size_t)GQA_SEQUENCE * GQA_QUERY_HEADS * GQA_HEAD_DIM;
     size_t kv_count = (size_t)GQA_SEQUENCE * GQA_KV_HEADS * GQA_HEAD_DIM;
     uint16_t *query_values = random_bf16(query_count, 2.0f);
@@ -119,8 +121,8 @@ static int check_gqa(int iterations) {
             differing++;
         }
     }
-    printf("determinism causal GQA       %d runs, %d differing\n", iterations,
-           differing);
+    printf("determinism causal GQA %-7s %d runs, %d differing\n", route,
+           iterations, differing);
     h3_gpu_tensor_free(query);
     h3_gpu_tensor_free(key);
     h3_gpu_tensor_free(value);
@@ -188,7 +190,11 @@ int main(int argc, char **argv) {
     char error[512];
     gpu = h3_gpu_create(shaders, error, sizeof(error));
     if (!gpu) die(error);
-    int differing = check_gqa(iterations) + check_group_norm(iterations);
+    setenv("H3_GQA_KERNEL", "1", 1);
+    int differing = check_gqa(iterations, "kernel");
+    unsetenv("H3_GQA_KERNEL");
+    differing += check_gqa(iterations, "MPSGraph");
+    differing += check_group_norm(iterations);
     h3_gpu_free(gpu);
     if (differing) die("repeated runs on identical inputs gave different output");
     return 0;

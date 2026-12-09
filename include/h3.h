@@ -559,9 +559,10 @@ typedef struct {
     /* The Qwen text encoder's sequence: prompt, labels and image tokens. */
     size_t text_tokens;
     size_t vision_tokens;     /* of text_tokens: from reference images/videos */
-    /* Its fast attention kernel takes up to text_fast_limit tokens; past
-     * that a slower fallback runs, and past text_token_limit the encoder
-     * refuses (after any reference video has already been encoded). */
+    /* Past text_token_limit the encoder refuses (after any reference
+     * video has already been encoded). text_fast_limit is the same number:
+     * no length falls back to slower attention (until v0.13.2, 7936 was the
+     * longest its fast kernel took and a slower fallback ran past it). */
     size_t text_fast_limit;
     size_t text_token_limit;
     /* The DiT's sequence, attended to on every evaluated step. */

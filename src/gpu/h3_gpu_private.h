@@ -171,6 +171,9 @@ typedef struct {
 /* Shortest sequences the device-memory GQA kernels take; below them the
  * threadgroup-memory kernel is as fast (measured, see h3_gpu_gqa_rows). */
 enum { H3_GQA_GROUP_MIN_SEQUENCE = 64, H3_GQA_ROWS_MIN_SEQUENCE = 2048 };
+/* Qwen's causal attention runs through MPSGraph from this many tokens and
+ * through the Metal kernels below it (h3_gpu_gqa_causal_bf16). */
+enum { H3_GQA_GRAPH_MIN_SEQUENCE = 256 };
 
 static const uint64_t H3_GQA_ROWS_SCRATCH_BYTES = 256ull << 20;
 

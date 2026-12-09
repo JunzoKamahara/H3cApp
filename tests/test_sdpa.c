@@ -4,6 +4,7 @@
  *                                   reference, row- and head-major layouts,
  *                                   tails, f32 and bf16; exits 1 on failure
  *   ./h3_sdpa_tests --probe-gqa S   Qwen's causal GQA (64/8 heads, D 128)
+ *   ./h3_sdpa_tests --bench-gqa S... h3_gpu_gqa_causal_bf16's routes timed
  *                                   at S tokens through the route long
  *                                   reference prompts take: chunked,
  *                                   explicit, then one call, with memory
@@ -356,11 +357,15 @@ static void run_gqa(h3_gpu *gpu, uint32_t S, uint32_t QH, uint32_t KH,
         uint32_t plan_rows = S;
         h3_gpu_gqa_chunk_plan(gpu, S, QH, KH, &plan_rows);
         h3_gpu_stats before; h3_gpu_get_stats(gpu, &before);
+        /* The kernel of earlier versions: h3_gpu_gqa_causal_bf16 takes
+         * the graph route unless H3_GQA_KERNEL=1. */
+        if (kernel) setenv("H3_GQA_KERNEL", "1", 1);
         int ok = h3_gpu_begin(gpu);
         if (ok) ok = kernel ?
             h3_gpu_gqa_causal_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale) :
             h3_gpu_gqa_causal_graph_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale);
         if (ok) ok = h3_gpu_submit(gpu);
+        unsetenv("H3_GQA_KERNEL");
         CHECK(ok, "GQA %s S=%u: %s", cases[c].name, S, h3_gpu_error(gpu));
         if (ok) {
             h3_gpu_stats after; h3_gpu_get_stats(gpu, &after);
@@ -422,6 +427,7 @@ static void run_gqa_exact(h3_gpu *gpu, uint32_t S, uint32_t QH, uint32_t KH,
         {"device rows, per head", "1", "0"},
     };
     uint16_t *first = malloc(q_count * 2), *rows = malloc(q_count * 2);
+    setenv("H3_GQA_KERNEL", "1", 1);
     for (size_t p = 0; p < sizeof(paths) / sizeof(*paths); p++) {
         setenv("H3_GQA_ROWS", paths[p][1], 1);
         setenv("H3_GQA_GROUP", paths[p][2], 1);
@@ -440,6 +446,22 @@ static void run_gqa_exact(h3_gpu *gpu, uint32_t S, uint32_t QH, uint32_t KH,
     }
     unsetenv("H3_GQA_ROWS");
     unsetenv("H3_GQA_GROUP");
+    /* H3_GQA_KERNEL=0: the graph route, as h3_gpu_gqa_causal_graph_bf16. */
+    setenv("H3_GQA_KERNEL", "0", 1);
+    int ok = h3_gpu_begin(gpu) &&
+             h3_gpu_gqa_causal_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale) &&
+             h3_gpu_submit(gpu) && h3_gpu_tensor_read_bf16(to, first, q_count) &&
+             h3_gpu_begin(gpu) &&
+             h3_gpu_gqa_causal_graph_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale) &&
+             h3_gpu_submit(gpu) && h3_gpu_tensor_read_bf16(to, rows, q_count);
+    CHECK(ok, "GQA default route S=%u: %s", S, h3_gpu_error(gpu));
+    if (ok) {
+        size_t differing = 0;
+        for (size_t i = 0; i < q_count; i++) differing += rows[i] != first[i];
+        CHECK(differing == 0, "GQA default route S=%u: %zu values differ from "
+              "the graph route", S, differing);
+    }
+    unsetenv("H3_GQA_KERNEL");
     free(first); free(rows); free(qb); free(kb); free(vb);
     h3_gpu_tensor_free(tq); h3_gpu_tensor_free(tk);
     h3_gpu_tensor_free(tv); h3_gpu_tensor_free(to);
@@ -617,6 +639,102 @@ static void probe_gqa(h3_gpu *gpu, uint32_t S, uint32_t QH, uint32_t KH,
     h3_gpu_tensor_free(tv); h3_gpu_tensor_free(to);
 }
 
+/* h3_gpu_gqa_causal_bf16 at Qwen's shape (64/8 heads, D 128) through each
+ * of its routes at length S: the route it takes by default, the grouped
+ * device-memory kernel, the original kernel (H3_GQA_ROWS=0, where it fits)
+ * and MPSGraph (H3_MPS_GQA=1). Best of reps calls, each one command
+ * buffer; the largest difference from the default route's output. */
+static void bench_gqa(h3_gpu *gpu, uint32_t S, int reps) {
+    const uint32_t QH = 64, KH = 8, D = 128;
+    size_t q_count = (size_t)S * QH * D, kv_count = (size_t)S * KH * D;
+    float scale = 1.0f / sqrtf((float)D);
+    /* An f32 reference from the BF16 inputs when it is quick enough. */
+    int check = S <= 2048;
+    float *fq = check ? malloc(q_count * sizeof(float)) : NULL;
+    float *fk = check ? malloc(kv_count * sizeof(float)) : NULL;
+    float *fv = check ? malloc(kv_count * sizeof(float)) : NULL;
+    uint16_t *data = malloc(q_count * 2);
+    for (size_t i = 0; i < q_count; i++) {
+        data[i] = f32_to_bf16(rng_normal() * 0.7f);
+        if (fq) fq[i] = bf16_to_f32(data[i]);
+    }
+    h3_gpu_tensor *tq = h3_gpu_tensor_from_bf16(gpu, data, q_count);
+    for (size_t i = 0; i < kv_count; i++) {
+        data[i] = f32_to_bf16(rng_normal() * 0.7f);
+        if (fk) fk[i] = bf16_to_f32(data[i]);
+    }
+    h3_gpu_tensor *tk = h3_gpu_tensor_from_bf16(gpu, data, kv_count);
+    for (size_t i = 0; i < kv_count; i++) {
+        data[i] = f32_to_bf16(rng_normal());
+        if (fv) fv[i] = bf16_to_f32(data[i]);
+    }
+    h3_gpu_tensor *tv = h3_gpu_tensor_from_bf16(gpu, data, kv_count);
+    free(data);
+    float *ref = NULL;
+    if (check) {
+        ref = malloc(q_count * sizeof(float));
+        reference_gqa(fq, fk, fv, S, QH, KH, D, scale, ref);
+        free(fq); free(fk); free(fv);
+    }
+    h3_gpu_tensor *to = h3_gpu_tensor_new_bf16(gpu, q_count);
+    if (!tq || !tk || !tv || !to) { fprintf(stderr, "allocation failed\n"); exit(1); }
+    /* kernel: H3_GQA_KERNEL=1, the Metal kernels of v0.13.2. */
+    struct { const char *name, *rows, *group, *mps; int graph, kernel; } routes[] = {
+        {"default", NULL, NULL, NULL, 0, 0},
+        {"kernel", NULL, NULL, NULL, 0, 1},
+        {"grouped", "64", "1", NULL, 0, 1},
+        {"per-head", "64", "0", NULL, 0, 1},
+        {"original", "0", NULL, NULL, 0, 1},
+        {"mpsgraph", NULL, NULL, "1", 0, 0},
+        {"route", NULL, NULL, NULL, 1, 0},
+    };
+    float *first = NULL;
+    for (size_t r = 0; r < sizeof(routes) / sizeof(*routes); r++) {
+        if (routes[r].rows) setenv("H3_GQA_ROWS", routes[r].rows, 1); else unsetenv("H3_GQA_ROWS");
+        if (routes[r].group) setenv("H3_GQA_GROUP", routes[r].group, 1); else unsetenv("H3_GQA_GROUP");
+        if (routes[r].mps) setenv("H3_MPS_GQA", routes[r].mps, 1); else unsetenv("H3_MPS_GQA");
+        if (routes[r].kernel) setenv("H3_GQA_KERNEL", "1", 1); else unsetenv("H3_GQA_KERNEL");
+        double best = INFINITY, first_call = 0.0;
+        int ok = 1;
+        for (int i = 0; i < reps && ok; i++) {
+            double start = now_seconds();
+            ok = h3_gpu_begin(gpu) &&
+                 (routes[r].graph ?
+                  h3_gpu_gqa_causal_graph_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale) :
+                  h3_gpu_gqa_causal_bf16(gpu, to, tq, tk, tv, S, QH, KH, D, scale)) &&
+                 h3_gpu_submit(gpu);
+            double elapsed = now_seconds() - start;
+            if (!i) first_call = elapsed;
+            if (ok && elapsed < best) best = elapsed;
+        }
+        if (!ok) {
+            printf("bench-gqa S=%u %-8s n/a (%s)\n", S, routes[r].name, h3_gpu_error(gpu));
+            continue;
+        }
+        float *rows = read_output(gpu, to, q_count, 1, 0, S, QH, D);
+        double diff = 0.0;
+        if (ref) {
+            error_stats e = compare(rows, ref, q_count);
+            printf("bench-gqa S=%u %-8s vs f32: max %.5f mean %.7f\n", S,
+                   routes[r].name, e.max_abs, e.mean_abs);
+        }
+        if (!first) first = rows;
+        else {
+            diff = compare(rows, first, q_count).max_abs;
+            free(rows);
+        }
+        printf("bench-gqa S=%u %-8s %8.2f ms (first call %.2f ms)  max diff %.5f\n",
+               S, routes[r].name, best * 1000.0, first_call * 1000.0, diff);
+        fflush(stdout);
+    }
+    unsetenv("H3_GQA_ROWS"); unsetenv("H3_GQA_GROUP"); unsetenv("H3_MPS_GQA");
+    unsetenv("H3_GQA_KERNEL");
+    free(first);
+    free(ref);
+    h3_gpu_tensor_free(tq); h3_gpu_tensor_free(tk);
+    h3_gpu_tensor_free(tv); h3_gpu_tensor_free(to);
+}
+
 /* The fused BF16 MLP a range of rows at a time (h3_gpu_mlp_rows_bf16)
  * against the same MLP on all rows at once and against f32 on the CPU:
  * fc2(silu(a) * b), a and b the halves of fc1(x). A row of zeros and a row
@@ -777,6 +895,11 @@ int main(int argc, char **argv) {
                   argc > 4 ? (uint32_t)atoi(argv[4]) : 8,
                   argc > 5 ? (uint32_t)atoi(argv[5]) : 128,
                   argc > 6 ? atoi(argv[6]) : 3);
+        h3_gpu_free(gpu);
+        return 0;
+    }
+    if (argc >= 3 && !strcmp(argv[1], "--bench-gqa")) {
+        for (int i = 2; i < argc; i++) bench_gqa(gpu, (uint32_t)atoi(argv[i]), 3);
         h3_gpu_free(gpu);
         return 0;
     }
