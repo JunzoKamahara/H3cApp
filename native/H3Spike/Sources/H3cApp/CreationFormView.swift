@@ -410,7 +410,10 @@ struct CreationFormView: View {
     /// reason, for P-H3-Image.
     private var imageCodecopsdToggle: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Toggle("参照を圧縮（実験的）", isOn: $viewModel.compressImageReferences)
+            // Shown off while it cannot be used, as on the video form.
+            Toggle("参照を圧縮（実験的）", isOn: Binding(
+                get: { viewModel.useImageCodecOPSD },
+                set: { viewModel.compressImageReferences = $0 }))
                 .disabled(viewModel.isGenerating || viewModel.imageCodecopsdUnavailableReason != nil)
                 .help("参照画像を解析し、細かい模様の少ない部分を生成の計算から外します。参照が多く大きいほど速くなりますが、外した部分が参照どおりにならないことがあります。")
             if let reason = viewModel.imageCodecopsdUnavailableReason {
@@ -554,7 +557,11 @@ struct CreationFormView: View {
     /// with the reason, where it was not verified.
     private var codecopsdToggle: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Toggle("参照を圧縮（実験的）", isOn: $viewModel.compressReferences)
+            // Shown off while it cannot be used: the stored choice comes
+            // back when the form allows it again.
+            Toggle("参照を圧縮（実験的）", isOn: Binding(
+                get: { viewModel.useCodecOPSD },
+                set: { viewModel.compressReferences = $0 }))
                 .disabled(viewModel.codecopsdUnavailableReason != nil)
                 .help("参照の画像・動画を解析し、動きや細かい模様の少ない部分を生成の計算から外します。参照動画が長いほど速くなりますが、外した部分（動かない背景など）が参照どおりにならないことがあります。")
             Group {
