@@ -649,6 +649,26 @@ void h3_rng_seed(h3_rng *rng, uint64_t seed) {
     (void)h3_rng_u32(rng);
 }
 
+/* Advance the generator as if h3_rng_u32 had been called `steps` times
+ * (the LCG's jump-ahead: state_n = A * state + C, built by squaring). Any
+ * spare normal is dropped: call it between pairs of normals. */
+void h3_rng_advance(h3_rng *rng, uint64_t steps) {
+    uint64_t multiplier = UINT64_C(6364136223846793005);
+    uint64_t increment = rng->increment;
+    uint64_t total_multiplier = 1, total_increment = 0;
+    while (steps) {
+        if (steps & 1u) {
+            total_multiplier *= multiplier;
+            total_increment = total_increment * multiplier + increment;
+        }
+        increment = (multiplier + 1u) * increment;
+        multiplier *= multiplier;
+        steps >>= 1u;
+    }
+    rng->state = total_multiplier * rng->state + total_increment;
+    rng->has_spare = 0;
+}
+
 float h3_rng_normal(h3_rng *rng) {
     if (rng->has_spare) {
         rng->has_spare = 0;
@@ -661,6 +681,16 @@ float h3_rng_normal(h3_rng *rng) {
     rng->spare = (float)(radius * sin(angle));
     rng->has_spare = 1;
     return (float)(radius * cos(angle));
+}
+
+/* The seeded condition augmentation (t = 0.999) of `count` values with
+ * the next draws of rng. The one place the expression lives, so the dense
+ * pass (h3_augment_conditions) and the kept-rows pass
+ * (h3_codec_augment_kept_rows) round alike. */
+void h3_augment_draws(float *values, size_t count, h3_rng *rng) {
+    for (size_t index = 0; index < count; index++)
+        values[index] = 0.999f * values[index] +
+                        0.001f * h3_rng_normal(rng);
 }
 
 void h3_rng_fill_normal(h3_rng *rng, float *values, size_t count) {

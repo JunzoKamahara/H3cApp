@@ -15,6 +15,7 @@ typedef struct {
     int width;
     int height;
     int frames;        /* 1 for an image */
+    int clip_frames;   /* 17: encoded in clips of that many, else 0 */
 } h3_plan_visual;
 
 typedef struct {
@@ -77,6 +78,26 @@ uint64_t h3_plan_light_text_encoder_bytes(int qwen35, uint64_t weight_bytes,
 #define H3_PLAN_TEXT_TOKEN_LIMIT 16384
 
 void h3_plan_compute(const h3_plan_input *input, h3_plan *plan);
+
+/* h3_plan_generation with CodecOPSD's changes to the counts (h3.c,
+ * h3_plan_generation_ex): extra_resident_bytes beside the DiT's blocks,
+ * text_dropped vision rows left out of the text encoder's sequence (and
+ * so of the DiT's), dit_dropped reference rows left out of the DiT's.
+ * Sets picture_tokens (one per 32-pixel patch, the same in the text
+ * encoder's sequence and the DiT's) and picture_count, the picture
+ * references' totals. NULL: h3_plan_generation. */
+typedef struct {
+    uint64_t extra_resident_bytes;
+    size_t text_dropped;
+    size_t dit_dropped;
+    size_t picture_tokens;      /* out */
+    size_t picture_count;       /* out */
+    size_t video_tokens;        /* out: the reference videos' DiT rows */
+} h3_plan_adjust;
+
+int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
+                                const h3_params *params,
+                                h3_plan_adjust *adjust, h3_plan *plan);
 
 /* DiT compute of a sequence relative to one of `base` tokens. */
 double h3_plan_dit_cost_ratio(size_t tokens, size_t base);

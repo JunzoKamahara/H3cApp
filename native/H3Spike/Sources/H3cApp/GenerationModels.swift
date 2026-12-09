@@ -517,6 +517,11 @@ struct ResolvedResult {
     var modelFamily: String? = nil
     /// The light text encoder it was made with (ProjectDraft.textEncoder).
     var textEncoder: String? = nil
+    /// 参照を圧縮: what it left out (ProjectVideoRecord.codecopsdRun); nil
+    /// when it was off. requestedCodecOPSD: on in the form (draft.codecopsd),
+    /// also for a record from before the run statistics.
+    var codecopsd: H3CodecOPSDRun? = nil
+    var requestedCodecOPSD = false
 
     var seedDecimalString: String { String(seed) }
 
@@ -609,6 +614,11 @@ struct ResolvedResult {
         }
         if !references.isEmpty {
             lines.append(String(localized: "参照: \(references.joined(separator: ", "))"))
+        }
+        if let codecopsd {
+            lines.append(codecopsd.summary)
+        } else if requestedCodecOPSD {
+            lines.append(String(localized: "参照を圧縮"))
         }
         if let joinedClipCount {
             let clip = chainClipFrames.flatMap(ChainClipLength.init(rawValue:))?.label

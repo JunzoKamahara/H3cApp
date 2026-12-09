@@ -74,6 +74,7 @@ struct PreviewPane: View {
             if let record = image.record {
                 parts.append("\(record.width)×\(record.height)")
                 if let source = record.importedFrom { parts.append(String(localized: "取り込んだ画像: \(source)")) }
+                if let run = record.codecopsdRun { parts.append(run.summary) }
             }
             return parts.joined(separator: summarySeparator)
         }
@@ -653,6 +654,8 @@ private struct SettingsDetailView: View {
             }
         }
         .padding(H3Spacing.lg)
-        .frame(minWidth: 360)
+        // A fixed width: the summary's prompt line would otherwise set the
+        // popover's width and push it past the window's edges.
+        .frame(width: 440)
     }
 }

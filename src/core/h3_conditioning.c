@@ -8,6 +8,16 @@ void h3_conditioning_cache_clear(h3_ctx *ctx) {
     free(ctx->conditioning_video_rows);
     free(ctx->conditioning_audio_rows);
     free(ctx->conditioning_references);
+    free(ctx->conditioning_dense_keep);
+    ctx->conditioning_dense_keep = NULL;
+    ctx->conditioning_dense_rows = 0;
+    for (int index = 0; index < 16; index++) {
+        free(ctx->conditioning_codec_dit[index]);
+        free(ctx->conditioning_codec_vlm[index]);
+        ctx->conditioning_codec_dit[index] = NULL;
+        ctx->conditioning_codec_vlm[index] = NULL;
+        ctx->conditioning_codec_tokens[index] = 0;
+    }
     ctx->conditioning_key = NULL;
     ctx->conditioning_values = NULL;
     ctx->conditioning_tags = NULL;
@@ -510,7 +520,10 @@ static int h3_text_embedding_copy(h3_text_embedding *destination,
     destination->values = malloc(elements * sizeof(*destination->values));
     if (source->tags)
         destination->tags = malloc(source->tokens * sizeof(*destination->tags));
-    if (!destination->values || (source->tags && !destination->tags)) {
+    if (source->dense_keep)
+        destination->dense_keep = malloc(source->dense_rows);
+    if (!destination->values || (source->tags && !destination->tags) ||
+        (source->dense_keep && !destination->dense_keep)) {
         h3_text_embedding_free(destination);
         return 0;
     }
@@ -519,6 +532,10 @@ static int h3_text_embedding_copy(h3_text_embedding *destination,
     if (source->tags)
         memcpy(destination->tags, source->tags,
                source->tokens * sizeof(*destination->tags));
+    if (source->dense_keep) {
+        memcpy(destination->dense_keep, source->dense_keep, source->dense_rows);
+        destination->dense_rows = source->dense_rows;
+    }
     destination->tokens = source->tokens;
     destination->width = source->width;
     destination->gpu_stats = source->gpu_stats;
@@ -565,6 +582,8 @@ int h3_conditioning_cache_store(
     ctx->conditioning_width = copy.width;
     ctx->conditioning_values = copy.values;
     ctx->conditioning_tags = copy.tags;
+    ctx->conditioning_dense_keep = copy.dense_keep;
+    ctx->conditioning_dense_rows = copy.dense_rows;
     ctx->conditioning_video_rows = video_copy;
     ctx->conditioning_video_elements = video_elements;
     ctx->conditioning_audio_rows = audio_copy;
@@ -583,7 +602,8 @@ int h3_conditioning_cache_load(
         int *conditioned) {
     h3_text_embedding source = {
         ctx->conditioning_tokens, ctx->conditioning_width,
-        ctx->conditioning_values, {0}, ctx->conditioning_tags};
+        ctx->conditioning_values, {0}, ctx->conditioning_tags,
+        ctx->conditioning_dense_keep, ctx->conditioning_dense_rows};
     if (!h3_text_embedding_copy(text, &source)) return 0;
     *video = NULL;
     *audio = NULL;
@@ -617,12 +637,44 @@ int h3_conditioning_cache_load(
     return 1;
 }
 
+int h3_conditioning_cache_store_codec(h3_ctx *ctx, uint8_t *const *dit,
+                                      uint8_t *const *vlm,
+                                      const size_t *tokens, size_t count) {
+    if (!ctx->conditioning_key || count > 16) return 0;
+    for (size_t index = 0; index < count; index++) {
+        if (!dit[index]) continue;
+        uint8_t *d = malloc(tokens[index]), *v = malloc(tokens[index]);
+        if (!d || !v) { free(d); free(v); return 0; }
+        memcpy(d, dit[index], tokens[index]);
+        memcpy(v, vlm[index], tokens[index]);
+        ctx->conditioning_codec_dit[index] = d;
+        ctx->conditioning_codec_vlm[index] = v;
+        ctx->conditioning_codec_tokens[index] = tokens[index];
+    }
+    return 1;
+}
+
+int h3_conditioning_cache_load_codec(const h3_ctx *ctx, uint8_t **dit,
+                                     uint8_t **vlm, size_t *tokens,
+                                     size_t count) {
+    if (count > 16) return 0;
+    for (size_t index = 0; index < count; index++) {
+        size_t n = ctx->conditioning_codec_tokens[index];
+        if (!ctx->conditioning_codec_dit[index]) continue;
+        dit[index] = malloc(n);
+        vlm[index] = malloc(n);
+        if (!dit[index] || !vlm[index]) return 0;   /* the caller frees */
+        memcpy(dit[index], ctx->conditioning_codec_dit[index], n);
+        memcpy(vlm[index], ctx->conditioning_codec_vlm[index], n);
+        tokens[index] = n;
+    }
+    return 1;
+}
+
 static void h3_augment_span(float *values, size_t count, uint64_t seed) {
     h3_rng rng;
     h3_rng_seed(&rng, seed);
-    for (size_t index = 0; index < count; index++)
-        values[index] = 0.999f * values[index] +
-                        0.001f * h3_rng_normal(&rng);
+    h3_augment_draws(values, count, &rng);
 }
 
 int h3_augment_conditions(const h3_params *params, int ref2va,

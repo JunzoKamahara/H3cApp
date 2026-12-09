@@ -141,6 +141,15 @@ int h3_conditioning_cache_load(
         float **audio, size_t *audio_elements,
         h3_layout_ref **references, size_t *reference_count,
         int *conditioned);
+/* The CodecOPSD masks made with the conditioning just stored (after
+ * h3_conditioning_cache_store), and back on a hit. Per reference index,
+ * count <= 16; NULL where none. */
+int h3_conditioning_cache_store_codec(h3_ctx *ctx, uint8_t *const *dit,
+                                      uint8_t *const *vlm,
+                                      const size_t *tokens, size_t count);
+int h3_conditioning_cache_load_codec(const h3_ctx *ctx, uint8_t **dit,
+                                     uint8_t **vlm, size_t *tokens,
+                                     size_t count);
 int h3_augment_conditions(const h3_params *params, int ref2va,
                                  int render_width, int render_height,
                                  const h3_layout_ref *references,
@@ -190,6 +199,21 @@ int h3_pooled_video_encode(const char *vae_path, const float *pixels,
                                   h3_video_encoder_progress progress,
                                   void *opaque, h3_video_latent *latent,
                                   char *error, size_t error_size);
+/* Reference videos in 17-frame clips (h3_video_vae_encode_clips, as ComfyUI
+ * and CodecOPSD encode them; CodecOPSD's video masks are on that grid) or,
+ * with H3_REFERENCE_VIDEO_CLIPS=0, in one causal pass (h3_video_vae_encode,
+ * v0.13.2 and earlier). */
+int h3_reference_video_clips(void);
+/* In clips, the encoder's 2D-convolution form unless
+ * H3_REFERENCE_VIDEO_EXACT=1 (a new path: no earlier result to keep). */
+int h3_reference_video_fast(void);
+/* A reference video's latent steps either way. */
+int h3_reference_video_latent_t(int frames, int clips);
+int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
+                                 int frames, int height, int width,
+                                 h3_video_encoder_progress progress,
+                                 void *opaque, h3_video_latent *latent,
+                                 char *error, size_t error_size);
 /* A frame's own latent in place of encoding its image (h3_params.
  * first_frame_latent): reads "latent" F32 [24, latent_h, latent_w] of the
  * H3 VAE's normalized latent space into values. Returns 0 with the reason

@@ -63,6 +63,24 @@ int h3_multimodal_encode_image_edit_bf16(
                         h3_text_embedding *output,
                         char *error, size_t error_size);
 
+/* The same with CodecOPSD's text encoder masks: picture_keeps[p] (NULL
+ * keeps the picture whole) is keep_h[p] x keep_w[p] bytes on the picture's
+ * 32-pixel grid, mapped onto Qwen's merged grid (a cell is kept when any
+ * cell it overlaps is). The output then has dense_keep / dense_rows. */
+int h3_multimodal_encode_image_edit_masked_bf16(
+                        const h3_tokenizer *tokenizer,
+                        const char *weight_directory,
+                        const char *shader_source_path,
+                        const char *prompt,
+                        const h3_vision_output *images, size_t image_count,
+                        const char *picture_label,
+                        const uint8_t *const *picture_keeps,
+                        const uint32_t *keep_h, const uint32_t *keep_w,
+                        size_t prompt_limit, size_t *prompt_tokens,
+                        h3_text_progress progress, void *progress_opaque,
+                        h3_text_embedding *output,
+                        char *error, size_t error_size);
+
 /* The same through a light text encoder (h3_text_projection.h): a small
  * Qwen3-VL in weight_directory, whose vision tower read the images, and
  * the projection to H3's rows. */
@@ -107,6 +125,14 @@ typedef struct {
     const h3_vision_output *vision;
     size_t vision_count;
     const double *timestamps;
+    /* CodecOPSD (plans/CODECOPSD_SPEC.ja.md §5.1): a picture's text
+     * encoder keep mask on its H3 token grid (keep_h x keep_w, one byte
+     * per token), a video's one such mask per two-frame block
+     * (vision_count x keep_h x keep_w); the language model then reads only
+     * the vision tokens of Qwen's merged grid that overlap a kept token.
+     * NULL: every token. */
+    const uint8_t *vision_keep;
+    uint32_t keep_h, keep_w;
 } h3_reference_presentation;
 
 /* Construct Ref2VA labels in exact request order, including pending audio

@@ -49,6 +49,10 @@ public struct H3ImageParams: Sendable {
     public var textEncoderDirectory: String?
     public var textEncoderLoRA: String?
     public var textEncoderLoRAStrength: Float = 1
+    /// CodecOPSD (experimental): leave the references' flat 32-pixel
+    /// patches out of the DiT and, with the 32B, out of the text encoder
+    /// (MiniMax H3 Image edits only; native-v1 masks, no LoRA).
+    public var codecopsd = false
 
     public init(prompt: String, width: Int32, height: Int32, seed: UInt64,
                 references: [H3ImageReference] = [], referenceMaxShortEdge: Int32 = 0,
@@ -94,6 +98,23 @@ public struct H3ImageResult: Sendable {
     /// tower and the VAE encoder took for them.
     public let references: [H3ImageReferenceUse]
     public let referenceSeconds: Double
+    /// What CodecOPSD left out; nil when it was off.
+    public var codecopsd: H3CodecOPSDRun? = nil
+}
+
+extension H3ImageParams {
+    /// The engine's settings for `codecopsd`, as for a video: native-v1
+    /// masks, no LoRA, text-encoder pruning with the 32B only.
+    var codecopsdConfig: h3_codecopsd_config? {
+        guard codecopsd, !references.isEmpty else { return nil }
+        var config = h3_codecopsd_config()
+        config.struct_size = UInt32(MemoryLayout<h3_codecopsd_config>.size)
+        config.profile_version = H3_CODECOPSD_PROFILE_VERSION
+        config.strength = 0
+        config.mask_method = 1
+        config.prune_text_encoder = textProjection == nil ? 1 : 0
+        return config
+    }
 }
 
 public enum H3ImageEvent: Sendable {
@@ -311,13 +332,20 @@ public final class H3ImageEngine: @unchecked Sendable {
                     let initPath = params.initImagePath.flatMap { strdup($0) }
                     defer { free(initPath) }
                     cParams.init_image_path = UnsafePointer(initPath)
+                    var codecStats = h3_codecopsd_stats()
+                    codecStats.struct_size = UInt32(MemoryLayout<h3_codecopsd_stats>.size)
+                    let codecConfig = params.codecopsdConfig
                     let ok = params.prompt.withCString { prompt -> Bool in
                         cParams.prompt = prompt
                         return Self.withReferences(params) { references, count -> Bool in
                             cParams.references = references
                             cParams.reference_count = count
                             return Self.withTextEncoder(params, &cParams) {
-                                h3_image_generate(ctx, &$0, &result, &error, error.count) != 0
+                                guard var codec = codecConfig else {
+                                    return h3_image_generate(ctx, &$0, &result, &error, error.count) != 0
+                                }
+                                return h3_image_generate_ex(ctx, &$0, &codec, &result, &codecStats,
+                                                            &error, error.count) != 0
                             }
                         }
                     }
@@ -333,7 +361,7 @@ public final class H3ImageEngine: @unchecked Sendable {
                         let uses = (0 ..< Int(result.reference_count)).map {
                             H3ImageReferenceUse(width: Int(widths[$0]), height: Int(heights[$0]), fromLatent: fromLatent[$0] != 0)
                         }
-                        let image = H3ImageResult(
+                        var image = H3ImageResult(
                             width: Int(result.width), height: Int(result.height),
                             rgb: Data(bytes: result.rgb, count: pixels),
                             latent: Array(UnsafeBufferPointer(start: result.latent, count: latentCount)),
@@ -344,6 +372,12 @@ public final class H3ImageEngine: @unchecked Sendable {
                             decodeSeconds: result.decode_seconds,
                             references: uses, referenceSeconds: result.reference_seconds)
                         h3_image_result_free(&result)
+                        if let codec = codecConfig {
+                            image.codecopsd = H3CodecOPSDRun(codecStats, config: codec)
+                            NSLog("h3: CodecOPSD - DiT %d -> %d rows, text %d -> %d rows",
+                                  Int(codecStats.dit_sequence_before), Int(codecStats.dit_sequence_after),
+                                  Int(codecStats.text_rows_before), Int(codecStats.text_rows_after))
+                        }
                         NSLog("h3: image generation finished - references %.1f s, text %.1f s, denoise %.1f s, decode %.1f s",
                               image.referenceSeconds, image.textSeconds, image.denoiseSeconds, image.decodeSeconds)
                         continuation.yield(.finished(image))

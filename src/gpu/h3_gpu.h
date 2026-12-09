@@ -308,6 +308,17 @@ int h3_gpu_gather_rows_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                             const h3_gpu_tensor *input,
                             const h3_gpu_tensor *index, uint32_t rows,
                             uint32_t width);
+/* CodecOPSD reference rows (h3_codec_rows_bf16 in the shaders): source
+ * [rows, width] to (add = 0) or onto (add = 1) the rows index[r] of
+ * destination, which holds `sequence` rows laid out as layout 0 row-major
+ * [*, width], 1 the interleaved QKV projection [*, heads, 3, head_dim]
+ * (source = its part 0/1/2), or 2 head-major [heads, sequence, head_dim]. */
+int h3_gpu_codec_rows_bf16(h3_gpu *gpu, h3_gpu_tensor *destination,
+                           const h3_gpu_tensor *source,
+                           const h3_gpu_tensor *index, uint32_t rows,
+                           uint32_t width, uint32_t layout, int add,
+                           uint32_t heads, uint32_t head_dim, uint32_t part,
+                           uint32_t sequence);
 int h3_gpu_scatter_rows_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                              const h3_gpu_tensor *input,
                              const h3_gpu_tensor *index, uint32_t rows,

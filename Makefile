@@ -24,7 +24,7 @@ LIB_C := h3.c h3_image.c h3_conditioning.c h3_text_rows.c h3_params.c h3_referen
 	h3_dit_schedule.c h3_dit.c h3_dit_weights.c h3_dit_setup.c h3_dit_block.c h3_dit_fbc_log.c h3_lora.c h3_hyperflow.c h3_model_family.c \
 	h3_video_vae.c h3_video_encoder.c h3_audio_vae.c h3_image_vae.c h3_pixel_head.c \
 	h3_vision_encoder.c h3_multimodal.c h3_attention_cache.c h3_adaln_curve.c \
-	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c
+	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c h3_codec_layout.c h3_codec_mask.c h3_codec_lora.c h3_dit_codec.c
 LIB_M := h3_metal.m h3_gpu.m h3_gpu_attention.m h3_gpu_conv.m h3_gpu_linear.m h3_gpu_blocks.m h3_tokenizer.m h3_av_writer.m h3_av_reader.m
 UPSCALE_C := h3_vsr_chunk.c h3_vsr_window.c h3_vsr_weights.c h3_vsr_reae.c h3_vsr_wan.c h3_vsr.c \
 	h3_latent_upscale.c h3_seedvr2.c h3_seedvr2_vae.c h3_seedvr2_video.c
@@ -154,6 +154,28 @@ $(BIN)/h3_generate_cli: $(OBJ)/h3_generate_cli.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) \
 $(BIN)/h3_tests: $(OBJ)/test_h3.o $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
+# CodecOPSD host pieces (layout compaction, the 17-frame clip grid, the
+# kept-row augmentation): no GPU, no weights. plans/CODECOPSD_SPEC.ja.md.
+$(BIN)/h3_codecopsd_tests: $(OBJ)/test_codecopsd.o $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+# The reference-row kernel and, with H3_CODECOPSD_TEST_LORA=<adapter>, the
+# uploaded CodecOPSD factors against the file (GPU).
+$(BIN)/h3_codecopsd_gpu_tests: $(OBJ)/test_codecopsd_gpu.o $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+# CodecOPSD picture masks of image files (tools/codec_mask_probe.c).
+$(BIN)/h3_codec_mask_probe: $(OBJ)/codec_mask_probe.o $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+# CodecOPSD masks of a reference video (tools/codec_video_mask_probe.c).
+$(BIN)/h3_codec_video_mask_probe: $(OBJ)/codec_video_mask_probe.o $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+# h3_plan_generation_ex for a request (T09).
+$(BIN)/h3_codec_plan_probe: $(OBJ)/codec_plan_probe.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
+	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
+
 # One-step VSR host geometry (chunk protocol, window layout, RoPE): no GPU,
 # no weights, always run. See plans/UPSCALE_PLAN.md §9.
 $(BIN)/h3_vsr_tests: $(OBJ)/test_vsr.o $(OBJ)/h3_vsr_chunk.o $(OBJ)/h3_vsr_window.o
@@ -252,6 +274,18 @@ $(BIN)/h3_gguf_header_tests: $(OBJ)/test_gguf.o $(OBJ)/h3_gguf.o $(OBJ)/h3_safet
 
 $(BIN)/h3_determinism_tests: $(OBJ)/test_determinism.o $(LIB_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
+
+# CodecOPSD with the generation cache (T07; needs the released weights).
+$(BIN)/h3_codec_cache_check: $(OBJ)/codec_cache_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
+	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
+
+# Reference videos in 17-frame clips (T06; needs the released weights).
+$(BIN)/h3_clip_encode_check: $(OBJ)/clip_encode_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
+	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
+
+# Reference video clips: 2D-convolution encoder against Conv3d (needs the weights).
+$(BIN)/h3_clip_fast_check: $(OBJ)/clip_fast_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
+	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
 
 # End-to-end same-seed check (needs the released weights; not in `make test`).
 $(BIN)/h3_repro_check: $(OBJ)/repro_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
@@ -391,7 +425,7 @@ $(BIN)/h3_vsr_run: $(OBJ)/vsr_run.o $(LIB_OBJ)
 $(BIN)/h3_semantic_vae_test: $(OBJ)/test_semantic_vae.o $(LIB_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
-test: h3_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_extract_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_real_vsr_test h3_gguf_header_tests h3_quant_tests h3_metal_tests h3_bf16_tests h3_tokenizer_tests h3_text_tests \
+test: h3_tests h3_codecopsd_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_extract_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_real_vsr_test h3_gguf_header_tests h3_quant_tests h3_metal_tests h3_bf16_tests h3_tokenizer_tests h3_text_tests \
 	h3_audio_gpu_tests h3_determinism_tests h3_real_audio_vae_test \
 	h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_model_family_tests h3_frame_latent_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
@@ -399,6 +433,7 @@ test: h3_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_
 	h3_real_ref_video_text_test h3_hyperflow_tests h3_hyperflow_real_tests
 
 	$(BIN)/h3_tests
+	$(BIN)/h3_codecopsd_tests
 	$(BIN)/h3_hyperflow_tests
 	$(BIN)/h3_hyperflow_real_tests
 	$(BIN)/h3_sdpa_tests
@@ -536,13 +571,13 @@ $(OBJ)/h3_gpu_ccv_attention.o: h3_gpu_ccv_attention.mm | $(OBJ)
 # Every program can be asked for by its bare name (make h3_tests).
 PROGRAMS := h3_llm h3_llm_worker h3_options h3_model_family_tests build_attention_cache build_vsr_cache h3_latent_upscale build_adaln_curve \
 	h3_adaln_curve_check h3_weight_compare h3_gguf_tool h3_generate_cli \
-	h3_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests \
+	h3_tests h3_codecopsd_tests h3_codecopsd_gpu_tests h3_codec_mask_probe h3_codec_video_mask_probe h3_codec_plan_probe h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests \
 	h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_bench_tapconv \
 	h3_metal_tests h3_renoise_tests h3_bf16_tests h3_sdpa_tests \
 	h3_seedvr2_tests h3_seedvr2_temporal_tests h3_hyperflow_tests h3_hyperflow_real_tests \
 	h3_lora_extract_tests h3_seedvr2_cli h3_tokenizer_tests h3_text_tests \
 	h3_audio_gpu_tests h3_quant_tests h3_gguf_header_tests h3_determinism_tests \
-	h3_repro_check h3_real_audio_vae_test h3_real_audio_encoder_test h3_real_video_encoder_test \
+	h3_repro_check h3_codec_cache_check h3_clip_encode_check h3_clip_fast_check h3_real_audio_vae_test h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_frame_latent_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
 	h3_real_qwen_vision_test h3_real_multimodal_text_test h3_real_ref_video_text_test h3_real_prompt_test \
 	h3_real_dit_block_test h3_real_dit_schedule_test h3_real_dit_test h3_image_dit_probe h3_image_text_embed h3_text_projection_embed h3_qwen35_embed h3_tokenize h3_text_rows_batch h3_image_vae_check h3_image_dit_check h3_image_cli h3_image_latent_reencode h3_image_reference_encode h3_semantic_dit_test \

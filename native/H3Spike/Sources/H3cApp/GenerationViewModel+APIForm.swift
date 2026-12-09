@@ -32,6 +32,7 @@ struct GenerateFormSnapshot {
     let ditLayerOrder: DitLayerOrder
     let fastAttention: Bool
     let textEncoder: TextEncoderChoice
+    let compressReferences: Bool
     let solAttention: Bool
     let solStrength: SolStrength
     let seedFixed: Bool
@@ -59,7 +60,8 @@ extension GenerationViewModel {
             chainClipLength: chainClipLength, clipPrompts: clipPrompts, clipReferences: clipReferences,
             customClips: customClips, computeMode: computeMode, speedMode: speedMode,
             denoiseReuse: denoiseReuse, ditLayers: ditLayers, ditLayerOrder: ditLayerOrder,
-            fastAttention: fastAttention, textEncoder: textEncoder, solAttention: solAttention,
+            fastAttention: fastAttention, textEncoder: textEncoder,
+            compressReferences: compressReferences, solAttention: solAttention,
             solStrength: solStrength, seedFixed: seedFixed, seedText: seedText,
             creationMethod: creationMethod, imageInputMode: imageInputMode,
             firstFramePath: firstFramePath, lastFramePath: lastFramePath, referenceImages: referenceImages,
@@ -92,6 +94,7 @@ extension GenerationViewModel {
         ditLayerOrder = saved.ditLayerOrder
         fastAttention = saved.fastAttention
         textEncoder = saved.textEncoder
+        compressReferences = saved.compressReferences
         solAttention = saved.solAttention
         solStrength = saved.solStrength
         seedFixed = saved.seedFixed
@@ -196,7 +199,18 @@ extension GenerationViewModel {
         if count > 1 && project == nil { problems.append("\"count\" above 1 needs an open project") }
         var memory: Any = "unchecked"
         if let plan = currentGenerationPlan {
-            memory = ["verdict": "\(plan.verdict)", "peak_bytes": plan.peakBytes, "memory_bytes": plan.memoryBytes]
+            var entry: [String: Any] = ["verdict": "\(plan.verdict)", "peak_bytes": plan.peakBytes,
+                                        "memory_bytes": plan.memoryBytes]
+            // 参照を圧縮: the masks are not known yet, so these are the
+            // uncompressed counts; needs_mask: too large as they are, but
+            // the engine decides once the masks are in.
+            if let codec = plan.codecopsd {
+                entry["counts"] = "upper_bound"
+                entry["needs_mask"] = codec.needsMask
+                entry["reference_share"] = codec.pictureShare
+                entry["limited_speedup"] = codec.limitedSpeedup
+            }
+            memory = entry
         }
         let normalized = formJSON()
 
@@ -241,7 +255,7 @@ extension GenerationViewModel {
              "has_standard_text_encoder": modelHasOwnTextEncoder]
         } ?? NSNull()
         return .json(200, [
-            "api_version": 3,
+            "api_version": 4,
             "app_version": Self.appVersion,
             "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev",
             "endpoints": ["GET /api/capabilities", "POST /api/validate", "POST /api/draft",
@@ -261,6 +275,20 @@ extension GenerationViewModel {
             "video_model": videoModel,
             "image_model": imageModel,
             "text_encoders": encoders,
+            // "codecopsd": true (参照を圧縮, experimental): in-process masks
+            // of the reference pictures and videos, no adapter weights.
+            "codecopsd": [
+                "available": modelFamily == .h3,
+                "profile_version": Int(H3CodecOPSDProfile.version),
+                "mask_algorithm": "native-v1",
+                "adapter": false,
+                "needs": ["reference_paths with a picture or video"],
+                // An image edit ("kind": "image" with "references"):
+                // MiniMax H3 Image, not P-H3-Image.
+                "image_edits": true,
+                "excludes": ["refmod references", "continue_from", "chained lengths", "hyperflow",
+                             "sol_attention", "speed_mode fastest", "dit_layers below 50"],
+            ],
         ])
     }
 }

@@ -277,6 +277,11 @@ final class GenerationViewModel: ObservableObject {
     /// 詳細設定's テキストエンコーダ: H3's own, or a light one (text to
     /// video only; TextEncoderSetup.swift).
     @Published var textEncoder = TextEncoderChoice.standard
+    /// 参照を圧縮（実験的）, beside the references (CodecOPSD.swift): the
+    /// form's switch; useCodecOPSD is whether a generation would use it.
+    @Published var compressReferences = false
+    /// 参照を圧縮 on an image edit (MiniMax H3 Image).
+    @Published var compressImageReferences = false
     // The 詳細設定 dialog, opened from the composer's button.
     @Published var showingAdvancedSettings = false
     /// A sheet POST /api/window/show puts up over this window, or takes
@@ -601,7 +606,7 @@ final class GenerationViewModel: ObservableObject {
             totalFrames: frames,
             ditUnits: Double(frames) * Double(sizeProfile.ditPixels) * (plan?.ditCostRatio ?? 1),
             decodeUnits: Double(frames) * Double(sizeProfile.ditPixels),
-            extraSetup: (plan?.referencePixelFrames ?? 0) * Self.referenceEncodeSecondsPerPixelFrame)
+            extraSetup: (plan?.referencePixelFrames ?? 0) * Self.referenceClipEncodeSecondsPerPixelFrame)
     }
 
     /// Resident mode holds every DiT block in memory at once (h3_dit.c's
@@ -644,7 +649,7 @@ final class GenerationViewModel: ObservableObject {
         return (["\(ObjectIdentifier(engine).hashValue)", prompt, "\(params.width)x\(params.height)", "\(params.renderWidth)x\(params.renderHeight)",
                  "\(params.frames)", "\(params.ssdStreaming)", params.attentionCachePath ?? "",
                  params.continueLatentPath ?? "",
-                 "\(params.continueFrames)"] + references).joined(separator: "\n")
+                 "\(params.continueFrames)", "\(params.codecopsd)"] + references).joined(separator: "\n")
     }
 
     /// The plan while it still describes the form, else nil.
@@ -669,6 +674,7 @@ final class GenerationViewModel: ObservableObject {
         params.attentionCachePath = effectiveComputeMode == .attentionCache ? currentAttentionCachePath : nil
         params.continueLatentPath = continuation?.latentURL.path
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
+        params.codecopsd = useCodecOPSD
         return params
     }
 
@@ -695,6 +701,11 @@ final class GenerationViewModel: ObservableObject {
     /// of a reference job's setup that earlier runs without one don't
     /// predict.
     static let referenceEncodeSecondsPerPixelFrame = 14.2e-6
+    /// The engine encodes a reference video in 17-frame clips with 2D
+    /// convolutions (H3_REFERENCE_VIDEO_CLIPS=0 brings back the one pass): about a quarter of the time (124 frames
+    /// at 672x384 on a 24 GB M5, 140 s against 552 s;
+    /// plans/CODECOPSD_VERIFY.ja.md §10).
+    static let referenceClipEncodeSecondsPerPixelFrame = referenceEncodeSecondsPerPixelFrame * 140 / 552
 
     // MARK: Attention cache build - separate from generation job state,
     // same invariant as engine/job/result: none of these overwrite each
@@ -1207,7 +1218,9 @@ final class GenerationViewModel: ObservableObject {
         }
         if let continuationValidationMessage { return continuationValidationMessage }
         if let textEncoderValidationMessage { return textEncoderValidationMessage }
-        if let plan = currentGenerationPlan, plan.verdict == .tooLarge {
+        // With 参照を圧縮 the engine may find, once it has read the
+        // references, that the masks bring a too-large plan in.
+        if let plan = currentGenerationPlan, plan.verdict == .tooLarge, plan.codecopsd?.needsMask != true {
             return plan.textTokens > plan.textTokenLimit
                 ? String(localized: "参照が多すぎて生成できません。参照動画を短くするか、参照の数を減らしてください")
                 : String(localized: "このMacのメモリでは生成できない大きさです。参照動画を短くするか、サイズや秒数を下げてください")
@@ -1481,6 +1494,7 @@ final class GenerationViewModel: ObservableObject {
         params.continueLatentPath = continuation?.latentURL.path
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
         textEncoder.apply(to: &params)
+        params.codecopsd = useCodecOPSD
         params.latentPreviewEvery = denoisePreviewActive
             ? DenoisePreviewRenderer.interval(steps: Int(params.steps), reuse: effectiveDenoiseReuse) : 0
 
@@ -1511,6 +1525,7 @@ final class GenerationViewModel: ObservableObject {
         draft.fastAttention = params.fastAttention
         draft.solTau = params.solTau
         draft.textEncoder = textEncoder == .standard ? nil : textEncoder.rawValue
+        draft.codecopsd = params.codecopsd ? true : nil
         if isHyperFlow {
             // What actually ran: the form keeps its own values for when a
             // plain H3 model is used again.
@@ -1716,7 +1731,8 @@ final class GenerationViewModel: ObservableObject {
             audioSigmaShift: request.sampling.audioShift > 0 ? Double(request.sampling.audioShift) : nil,
             soundLateness: request.soundLateness,
             latentSoundLateness: request.soundLateness,
-            sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)))
+            sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)),
+            codecopsdRun: result.codecopsd)
         GenerationMetadata.tag(url, record: record)
         if let projectURL = request.projectURL {
             if let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,
@@ -1775,7 +1791,9 @@ final class GenerationViewModel: ObservableObject {
             continuedFrom: request.draft.continueFrom.map { URL(fileURLWithPath: $0).lastPathComponent },
             continueFrames: request.draft.continueFrames ?? continuationFrames,
             modelFamily: request.draft.modelFamily,
-            textEncoder: request.draft.textEncoder)
+            textEncoder: request.draft.textEncoder,
+            codecopsd: result.codecopsd,
+            requestedCodecOPSD: request.params.codecopsd)
         loadActualDuration(for: url)
     }
 
@@ -2020,6 +2038,7 @@ final class GenerationViewModel: ObservableObject {
         solAttention = result.solTau != nil && fastAttentionAvailable
         if let tau = result.solTau { solStrength = SolStrength(tau: tau) }
         textEncoder = result.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
+        compressReferences = result.requestedCodecOPSD
         // The used seed stays in the field either way, so switching to
         // 固定する later reproduces that run.
         seedText = result.seedDecimalString

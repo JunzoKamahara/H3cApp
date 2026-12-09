@@ -198,14 +198,17 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
         plan->reference_pixel_frames += pixel_frames;
         int chunk = 0;
         uint64_t encode;
-        if (visual->frames > 1 && h3_video_encoder_plan(
-                visual->frames, visual->height, visual->width, budget, &chunk) &&
+        /* In clips, one clip at a time goes through the encoder. */
+        int encoded = visual->clip_frames && visual->frames > visual->clip_frames ?
+                      visual->clip_frames : visual->frames;
+        if (encoded > 1 && h3_video_encoder_plan(
+                encoded, visual->height, visual->width, budget, &chunk) &&
             chunk)
             encode = h3_video_encoder_chunked_peak_bytes(
                 chunk, visual->height, visual->width);
         else
             encode = h3_video_encoder_peak_bytes(
-                visual->frames, visual->height, visual->width);
+                encoded, visual->height, visual->width);
         if ((double)encode > largest_encode) largest_encode = (double)encode;
         if (visual->frames > 1 && pixel_frames > largest_video) {
             largest_video = pixel_frames;

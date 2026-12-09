@@ -160,8 +160,10 @@ const char *h3_segment_name(h3_segment_kind kind);
 
 void h3_rng_seed(h3_rng *rng, uint64_t seed);
 uint32_t h3_rng_u32(h3_rng *rng);
+void h3_rng_advance(h3_rng *rng, uint64_t steps);
 float h3_rng_normal(h3_rng *rng);
 void h3_rng_fill_normal(h3_rng *rng, float *values, size_t count);
+void h3_augment_draws(float *values, size_t count, h3_rng *rng);
 
 /* Resize interleaved RGB24 frames with Accelerate/vImage high-quality
  * resampling. The caller owns *output. Identity geometry still returns an

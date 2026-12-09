@@ -585,6 +585,7 @@ void h3_text_embedding_free(h3_text_embedding *embedding) {
     if (!embedding) return;
     free(embedding->values);
     free(embedding->tags);
+    free(embedding->dense_keep);
     memset(embedding, 0, sizeof(*embedding));
 }
 

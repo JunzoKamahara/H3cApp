@@ -13,6 +13,8 @@
 #include <string.h>
 #include <sys/sysctl.h>
 #include <time.h>
+#include <libproc.h>
+#include <unistd.h>
 
 enum {
     RGB_CHANNELS = 3,
@@ -845,6 +847,110 @@ static float *encode_tile(encoder_context *encoder, const float *pixels,
     return latent;
 }
 
+/* One tile as the released Ref2VA pipelines encode a reference video
+ * (ComfyUI's MiniMaxH3VideoVAE.encode, upstream CodecOPSD): clips of
+ * clip_frames frames, each from a fresh causal history, the last filled up
+ * to clip_frames with copies of its final frame. A clip of n frames keeps
+ * (n + 3) / 4 steps - for 17n + 5 frames that is 5n + 2, the count the
+ * generated video has and h3_layout_build's 1, 4, 4, 4, 4 frames per step
+ * assume. Every clip has one shape, so one set of graphs and one work area
+ * serve them all; chunk_frames splits a clip over time as in encode_tile
+ * when a whole clip does not fit. */
+static float *encode_tile_clips(encoder_context *encoder, const float *pixels,
+                                int frames, int height, int width,
+                                int clip_frames, int chunk_frames,
+                                int *latent_time, char *error,
+                                size_t error_size) {
+    int latents = 0;
+    for (int first = 0; first < frames; first += clip_frames) {
+        int count = frames - first < clip_frames ? frames - first : clip_frames;
+        latents += h3_video_encoder_latent_t(count);
+    }
+    size_t plane = (size_t)(height / SPATIAL_RATIO) * (width / SPATIAL_RATIO);
+    size_t area = (size_t)height * width;
+    float *latent = malloc((size_t)LATENT_CHANNELS * latents * plane *
+                           sizeof(*latent));
+    float *clip = malloc((size_t)RGB_CHANNELS * clip_frames * area *
+                         sizeof(*clip));
+    if (!latent || !clip) {
+        free(latent);
+        free(clip);
+        fail(error, error_size, "out of memory encoding a reference video in clips");
+        return NULL;
+    }
+    /* H3_ENCODER_CLIP_TRACE=1: the footprint and the GPU's bytes after each
+     * clip, to see that the work area is reused (one clip's worth, not one
+     * per clip). */
+    const char *trace = h3_option("H3_ENCODER_CLIP_TRACE");
+    int tracing = trace && *trace == '1';
+    /* A video of one clip has no shape to share: it is encoded as it is
+     * (5 frames: 24 s instead of 78 s at 672x384; the same steps, bit for
+     * bit, as filled - the encoder is causal). */
+    if (frames < clip_frames) clip_frames = frames;
+    int ok = 1, filled = 0;
+    for (int first = 0; ok && first < frames; first += clip_frames) {
+        int count = frames - first < clip_frames ? frames - first : clip_frames;
+        for (int channel = 0; channel < RGB_CHANNELS; channel++) {
+            float *target = clip + (size_t)channel * clip_frames * area;
+            memcpy(target, pixels + ((size_t)channel * frames + first) * area,
+                   (size_t)count * area * sizeof(*clip));
+            for (int extra = count; extra < clip_frames; extra++)
+                memcpy(target + (size_t)extra * area,
+                       target + (size_t)(count - 1) * area,
+                       area * sizeof(*clip));
+        }
+        reset_history(encoder);
+        int steps = 0;
+        float *part = encode_tile(encoder, clip, clip_frames, height, width,
+                                  chunk_frames, &steps, error, error_size);
+        ok = part != NULL;
+        int keep = h3_video_encoder_latent_t(count);
+        if (ok && (steps != h3_video_encoder_latent_t(clip_frames) ||
+                   keep > steps || filled + keep > latents)) {
+            fail(error, error_size, "reference video clip at frame %d gave %d "
+                 "latent steps", first, steps);
+            ok = 0;
+        }
+        if (ok) {
+            for (int channel = 0; channel < LATENT_CHANNELS; channel++)
+                memcpy(latent + ((size_t)channel * latents + filled) * plane,
+                       part + (size_t)channel * steps * plane,
+                       (size_t)keep * plane * sizeof(*latent));
+            filled += keep;
+        }
+        free(part);
+        if (tracing && ok) {
+            struct rusage_info_v4 usage;
+            h3_gpu_stats stats;
+            memset(&stats, 0, sizeof(stats));
+            h3_gpu_get_stats(encoder->gpu, &stats);
+            int got = proc_pid_rusage(getpid(), RUSAGE_INFO_V4,
+                                      (rusage_info_t *)&usage) == 0;
+            fprintf(stderr, "h3 encoder clip: %dx%d tile, frames %d-%d, steps "
+                    "%d-%d, footprint %.2f GiB, GPU live %.2f GiB (peak %.2f), "
+                    "%llu tensors\n", width, height, first, first + count - 1,
+                    filled - keep, filled - 1,
+                    got ? (double)usage.ri_phys_footprint / 1073741824.0 : 0.0,
+                    (double)stats.live_bytes / 1073741824.0,
+                    (double)stats.peak_live_bytes / 1073741824.0,
+                    (unsigned long long)stats.tensor_allocations);
+        }
+    }
+    reset_history(encoder);
+    free(clip);
+    if (ok && filled != latents) {
+        fail(error, error_size, "reference video clips gave %d of %d latent steps",
+             filled, latents);
+        ok = 0;
+    }
+    if (!ok) {
+        free(latent);
+        return NULL;
+    }
+    *latent_time = latents;
+    return latent;
+}
+
 static void tile_axis_free(tile_axis *axis) {
     if (!axis) return;
     free(axis->starts);
@@ -989,7 +1095,7 @@ static int stitch_latents(float **tiles, int latent_time,
 static int encode_video(const char *weight_directory,
                         const char *shader_source_path,
                         const float *pixels, int frames, int height, int width,
-                        int chunk_frames,
+                        int chunk_frames, int clip_frames,
                         h3_video_encoder_progress progress, void *progress_opaque,
                         h3_video_latent *output, int fast,
                         char *error, size_t error_size) {
@@ -998,7 +1104,8 @@ static int encode_video(const char *weight_directory,
     if (!weight_directory || !*weight_directory || !shader_source_path ||
         !*shader_source_path || !pixels || !output || frames < 1 || height < 32 ||
         width < 32 || height % SPATIAL_RATIO || width % SPATIAL_RATIO ||
-        chunk_frames < 0 || chunk_frames % 4) {
+        chunk_frames < 0 || chunk_frames % 4 || clip_frames < 0 ||
+        (clip_frames && (clip_frames < 5 || clip_frames % 4 != 1))) {
         fail(error, error_size, "invalid visual encoder arguments");
         return 0;
     }
@@ -1041,9 +1148,12 @@ static int encode_video(const char *weight_directory,
                 pixels, frames, height, width, y_axis.starts[y], x_axis.starts[x],
                 y_axis.length, x_axis.length, error, error_size);
             int current_time = 0;
-            if (tile) tiles[completed] = encode_tile(
+            if (tile) tiles[completed] = clip_frames ? encode_tile_clips(
                 &encoder, tile, frames, y_axis.length, x_axis.length,
-                chunk_frames, &current_time, error, error_size);
+                clip_frames, chunk_frames, &current_time, error, error_size) :
+                encode_tile(&encoder, tile, frames, y_axis.length,
+                            x_axis.length, chunk_frames, &current_time,
+                            error, error_size);
             free(tile);
             ok = tiles[completed] != NULL &&
                  (!latent_time || latent_time == current_time);
@@ -1058,9 +1168,9 @@ static int encode_video(const char *weight_directory,
         profile_charge(&encoder, PROFILE_STITCH);
         double total = profile_now() - started, counted = 0;
         fprintf(stderr, "h3 encoder profile: %dx%d, %d frames, %d tiles, "
-                "chunks of %d frames, %s, %.2f s\n", width, height, frames,
-                tile_count, chunk_frames, encoder.fast ? "2D convs" : "Conv3d",
-                total);
+                "clips of %d, chunks of %d frames, %s, %.2f s\n", width,
+                height, frames, tile_count, clip_frames, chunk_frames,
+                encoder.fast ? "2D convs" : "Conv3d", total);
         for (int index = 0; index < PROFILE_COUNT; index++) {
             counted += profile_seconds[index];
             fprintf(stderr, "  %-16s %7.2f s  %5.1f%%\n", profile_names[index],
@@ -1169,8 +1279,8 @@ static int encode_planned(const char *weight_directory,
                                &chunk_frames))
         chunk_frames = 0;   /* encode_video reports the bad arguments */
     return encode_video(weight_directory, shader_source_path, pixels, frames,
-                        height, width, chunk_frames, progress, progress_opaque,
-                        output, fast, error, error_size);
+                        height, width, chunk_frames, 0, progress,
+                        progress_opaque, output, fast, error, error_size);
 }
 
 int h3_video_vae_encode(const char *weight_directory,
@@ -1203,8 +1313,28 @@ int h3_video_vae_encode_chunked(const char *weight_directory,
                                 void *progress_opaque, h3_video_latent *output,
                                 char *error, size_t error_size) {
     return encode_video(weight_directory, shader_source_path, pixels, frames,
-                        height, width, chunk_frames, progress, progress_opaque,
-                        output, fast, error, error_size);
+                        height, width, chunk_frames, 0, progress,
+                        progress_opaque, output, fast, error, error_size);
+}
+
+int h3_video_vae_encode_clips(const char *weight_directory,
+                              const char *shader_source_path,
+                              const float *pixels, int frames, int height,
+                              int width, int fast,
+                              h3_video_encoder_progress progress,
+                              void *progress_opaque, h3_video_latent *output,
+                              char *error, size_t error_size) {
+    int chunk_frames = 0;
+    int clip = frames < H3_VIDEO_ENCODER_CLIP_FRAMES ? frames :
+               H3_VIDEO_ENCODER_CLIP_FRAMES;
+    if (!h3_video_encoder_plan(clip, height, width,
+                               h3_video_encoder_default_budget(),
+                               &chunk_frames))
+        chunk_frames = 0;
+    return encode_video(weight_directory, shader_source_path, pixels, frames,
+                        height, width, chunk_frames,
+                        H3_VIDEO_ENCODER_CLIP_FRAMES, progress,
+                        progress_opaque, output, fast, error, error_size);
 }
 
 void h3_video_latent_free(h3_video_latent *latent) {

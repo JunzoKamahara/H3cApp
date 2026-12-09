@@ -88,6 +88,8 @@ public struct H3GenerationPlan: Sendable, Equatable {
     public let peakStage: String
     /// The engine's English explanation; empty when the verdict is ok.
     public let message: String
+    /// With CodecOPSD: the dense plan above is an upper bound.
+    public var codecopsd: H3CodecOPSDPlan? = nil
 }
 
 extension H3GenerationPlan {
@@ -130,6 +132,30 @@ public struct H3GenerationResult: Sendable {
     // Both 0 on the standard path.
     public let ccvAttentionCalls: Int
     public let ccvAttentionDirectCalls: Int
+    /// What CodecOPSD left out; nil when it was off.
+    public var codecopsd: H3CodecOPSDRun? = nil
+}
+
+extension H3CodecOPSDRun {
+    init(_ stats: h3_codecopsd_stats, config: h3_codecopsd_config) {
+        var references: [Reference] = []
+        withUnsafeBytes(of: stats.references) { raw in
+            let all = raw.bindMemory(to: h3_codecopsd_reference_stats.self)
+            for entry in all.prefix(min(Int(stats.reference_count), all.count)) {
+                references.append(Reference(index: Int(entry.reference_index),
+                                            ditTotal: Int(entry.dit_total),
+                                            ditKept: Int(entry.dit_kept)))
+            }
+        }
+        self.init(profileVersion: Int(config.profile_version),
+                  maskAlgorithm: "native-v1",
+                  textEncoderPruned: config.prune_text_encoder != 0,
+                  references: references,
+                  ditSequenceBefore: Int(stats.dit_sequence_before),
+                  ditSequenceAfter: Int(stats.dit_sequence_after),
+                  textRowsBefore: Int(stats.text_rows_before),
+                  textRowsAfter: Int(stats.text_rows_after))
+    }
 }
 
 public enum H3ReferenceKind: Sendable, Equatable {
@@ -330,7 +356,69 @@ public struct H3GenerationParams: Sendable {
     public var textEncoderDirectory: String?
     public var textEncoderLoRA: String?
     public var textEncoderLoRAStrength: Float = 1
+    /// CodecOPSD ("compress references", experimental): leave out the
+    /// reference rows the in-process analysis of the pictures and videos
+    /// finds redundant (native-v1 masks), and with H3's own text encoder
+    /// show it only the kept vision tokens. No adapter weights.
+    public var codecopsd = false
     public init() {}
+}
+
+/// The CodecOPSD settings version this engine speaks
+/// (H3_CODECOPSD_PROFILE_VERSION), for the API's capabilities.
+public enum H3CodecOPSDProfile {
+    public static let version = UInt32(H3_CODECOPSD_PROFILE_VERSION)
+}
+
+/// What a CodecOPSD run left out (h3_codecopsd_stats), for the project
+/// record. References in input order, visual ones only.
+public struct H3CodecOPSDRun: Sendable, Equatable, Codable {
+    public struct Reference: Sendable, Equatable, Codable {
+        /// Index into the request's references (0-based, all kinds).
+        public let index: Int
+        public let ditTotal: Int
+        public let ditKept: Int
+    }
+    public var schemaVersion = 1
+    public let profileVersion: Int
+    /// "native-v1".
+    public let maskAlgorithm: String
+    /// The text encoder read only the kept vision tokens (H3's own text
+    /// encoder; a light one reads them all).
+    public let textEncoderPruned: Bool
+    public let references: [Reference]
+    public let ditSequenceBefore: Int
+    public let ditSequenceAfter: Int
+    public let textRowsBefore: Int
+    public let textRowsAfter: Int
+}
+
+/// h3_plan_generation_ex's answer beside the dense plan: the masks are not
+/// known before the references are read.
+public struct H3CodecOPSDPlan: Sendable, Equatable {
+    /// The dense plan is too large but the masks could bring it in: the
+    /// engine reads the references and decides then.
+    public let needsMask: Bool
+    /// The visual references are under 8% of the DiT's rows: little or no
+    /// speed-up.
+    public let limitedSpeedup: Bool
+    /// The picture and video rows' share of the DiT's sequence.
+    public let pictureShare: Double
+}
+
+extension H3GenerationParams {
+    /// The engine's settings for `codecopsd`: native-v1 masks, no LoRA,
+    /// text-encoder pruning with H3's own text encoder only.
+    var codecopsdConfig: h3_codecopsd_config? {
+        guard codecopsd else { return nil }
+        var config = h3_codecopsd_config()
+        config.struct_size = UInt32(MemoryLayout<h3_codecopsd_config>.size)
+        config.profile_version = H3_CODECOPSD_PROFILE_VERSION
+        config.strength = 0
+        config.mask_method = 1
+        config.prune_text_encoder = textProjection == nil ? 1 : 0
+        return config
+    }
 }
 
 /* Matches align_frames() in gui/server.py, itself matching h3_align_frame_count
@@ -631,6 +719,7 @@ public final class H3Engine: @unchecked Sendable {
         cParams.plan_attention_cache = params.attentionCachePath != nil ? 1 : -1
         cParams.continue_frames = params.continueFrames
         var plan = h3_plan()
+        var codecopsdPlan: H3CodecOPSDPlan?
         let planned: Int32 = withReferenceArray(params.references) { refBuffer in
             promptText.withCString { promptC in
                 withOptionalCString(params.firstFrame) { firstFrameC in
@@ -642,7 +731,18 @@ public final class H3Engine: @unchecked Sendable {
                             cParams.references = refBuffer.baseAddress
                             cParams.reference_count = refBuffer.count
                             return withTextEncoder(params, &cParams) { cParams in
-                                h3_plan_generation(ctx, promptC, &cParams, &plan)
+                                guard var codec = params.codecopsdConfig else {
+                                    return h3_plan_generation(ctx, promptC, &cParams, &plan)
+                                }
+                                var codecPlan = h3_codecopsd_plan()
+                                codecPlan.struct_size = UInt32(MemoryLayout<h3_codecopsd_plan>.size)
+                                let planned = h3_plan_generation_ex(ctx, promptC, &cParams, &codec, &codecPlan)
+                                plan = codecPlan.plan
+                                codecopsdPlan = H3CodecOPSDPlan(
+                                    needsMask: codecPlan.needs_mask != 0,
+                                    limitedSpeedup: codecPlan.limited_speedup != 0,
+                                    pictureShare: codecPlan.picture_share)
+                                return planned
                             }
                         }
                     }
@@ -650,7 +750,9 @@ public final class H3Engine: @unchecked Sendable {
             }
         }
         guard planned != 0 else { return nil }
-        return H3GenerationPlan(plan)
+        var answer = H3GenerationPlan(plan)
+        answer.codecopsd = codecopsdPlan
+        return answer
     }
 
     public func generate(prompt: String, outputPath: String,
@@ -788,6 +890,7 @@ public final class H3Engine: @unchecked Sendable {
                 }
                 cParams.callback_opaque = bridgeHandle.toOpaque()
 
+                var codecStats = h3_codecopsd_stats()
                 let result: UnsafeMutablePointer<h3_result>? = withLoRAArray(params.loras) { loraBuffer in
                     withReferenceArray(params.references) { refBuffer in
                         outputPath.withCString { outputPathC in
@@ -817,7 +920,11 @@ public final class H3Engine: @unchecked Sendable {
                                         cParams.loras = loraBuffer.baseAddress
                                         cParams.lora_count = loraBuffer.count
                                         return withTextEncoder(params, &cParams) { cParams in
-                                            h3_generate(ctx, promptC, &cParams)
+                                            guard var codec = params.codecopsdConfig else {
+                                                return h3_generate(ctx, promptC, &cParams)
+                                            }
+                                            codecStats.struct_size = UInt32(MemoryLayout<h3_codecopsd_stats>.size)
+                                            return h3_generate_ex(ctx, promptC, &cParams, &codec, &codecStats)
                                         }
                                     }
                                     }
@@ -834,7 +941,7 @@ public final class H3Engine: @unchecked Sendable {
                 }
 
                 if let result {
-                    let genResult = H3GenerationResult(
+                    var genResult = H3GenerationResult(
                         frames: Int(result.pointee.frames),
                         fps: Int(result.pointee.fps),
                         seed: result.pointee.seed,
@@ -842,6 +949,12 @@ public final class H3Engine: @unchecked Sendable {
                         ccvAttentionCalls: Int(result.pointee.ccv_attention_calls),
                         ccvAttentionDirectCalls: Int(result.pointee.ccv_attention_direct_calls)
                     )
+                    if let codec = params.codecopsdConfig {
+                        genResult.codecopsd = H3CodecOPSDRun(codecStats, config: codec)
+                        NSLog("h3: CodecOPSD - DiT %d -> %d rows, text %d -> %d rows",
+                              Int(codecStats.dit_sequence_before), Int(codecStats.dit_sequence_after),
+                              Int(codecStats.text_rows_before), Int(codecStats.text_rows_after))
+                    }
                     h3_result_free(result)
                     let path = genResult.ccvAttentionCalls == 0 ? "standard" :
                         genResult.ccvAttentionDirectCalls == genResult.ccvAttentionCalls ?

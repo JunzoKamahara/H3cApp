@@ -27,6 +27,15 @@ struct h3_ctx {
     h3_layout_ref *conditioning_references;
     size_t conditioning_reference_count;
     int conditioning_present;
+    /* With a pruned text encoder (CodecOPSD): which dense presentation
+     * rows the cached text rows are. */
+    uint8_t *conditioning_dense_keep;
+    size_t conditioning_dense_rows;
+    /* CodecOPSD masks computed with the cached conditioning, per reference
+     * index (NULL where none): DiT and text-encoder keep, one byte a token. */
+    uint8_t *conditioning_codec_dit[16];
+    uint8_t *conditioning_codec_vlm[16];
+    size_t conditioning_codec_tokens[16];
     char *dit_key;
     struct h3_dit *dit;
     /* Token refiner output / AdaLN schedule (H3_CACHE_REFINED_TEXT,

@@ -116,6 +116,9 @@ struct ProjectDraft: Codable, Equatable {
     /// DitLayerOrder.storedValue: nil for HyperFlow's order (and in drafts
     /// from before the choice).
     var ditLayerOrder: String? = nil
+    /// 参照を圧縮（実験的）: true when it was on. Absent otherwise and in
+    /// drafts from before it.
+    var codecopsd: Bool? = nil
 
     /// The draft with every path in customClips passed through `map`.
     func mappingClipPaths(_ map: (String) -> String) -> ProjectDraft {
@@ -210,6 +213,9 @@ struct ProjectVideoRecord: Codable {
     /// The project image its first frame is (ProjectImageRecord.assetID),
     /// when the video was made from one.
     var sourceImage: String? = nil
+    /// 参照を圧縮: what it left out (H3CodecOPSDRun; draft.codecopsd says
+    /// it was asked for). Absent when it was off.
+    var codecopsdRun: H3CodecOPSDRun? = nil
 }
 
 struct OpenProject: Equatable {
@@ -763,7 +769,8 @@ extension GenerationViewModel {
             customClips: customClips.isEmpty ? nil : customClips,
             solTau: solAttention ? solStrength.tau : nil,
             textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue,
-            ditLayerOrder: ditLayerOrder.storedValue)
+            ditLayerOrder: ditLayerOrder.storedValue,
+            codecopsd: compressReferences ? true : nil)
     }
 
     /// Puts a draft into the form. Relative paths resolve against
@@ -811,6 +818,7 @@ extension GenerationViewModel {
         solAttention = draft.solTau != nil && fastAttentionAvailable
         if let tau = draft.solTau { solStrength = SolStrength(tau: tau) }
         textEncoder = draft.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
+        compressReferences = draft.codecopsd ?? false
         seedText = draft.seed
         seedFixed = draft.seedFixed
         let missing = draft.loras.filter { library.loraEntry(forPath: $0.path) == nil }.map(\.path)
@@ -1585,7 +1593,9 @@ extension ResolvedResult {
             clipReferences: (draft.chained ?? false) ? draft.clipReferences : nil,
             customClips: (draft.chained ?? false) && (draft.chainCustom ?? false) ? draft.customClips : nil,
             modelFamily: draft.modelFamily,
-            textEncoder: draft.textEncoder)
+            textEncoder: draft.textEncoder,
+            codecopsd: record.codecopsdRun,
+            requestedCodecOPSD: draft.codecopsd ?? false)
     }
 }
 

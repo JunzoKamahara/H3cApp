@@ -395,6 +395,7 @@ struct CreationFormView: View {
                 }
             }
             .disabled(viewModel.isGenerating)
+            imageCodecopsdToggle
             if let plan = viewModel.currentImagePlan {
                 imagePlanView(plan)
             }
@@ -403,6 +404,26 @@ struct CreationFormView: View {
         .padding(H3Spacing.md)
         .background(palette.surfaceMuted)
         .clipShape(RoundedRectangle(cornerRadius: H3Radius.control))
+    }
+
+    /// 参照を圧縮（実験的）on an edit: off by default; greyed out, with the
+    /// reason, for P-H3-Image.
+    private var imageCodecopsdToggle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // Shown off while it cannot be used, as on the video form.
+            Toggle("参照を圧縮（実験的）", isOn: Binding(
+                get: { viewModel.useImageCodecOPSD },
+                set: { viewModel.compressImageReferences = $0 }))
+                .disabled(viewModel.isGenerating || viewModel.imageCodecopsdUnavailableReason != nil)
+                .help("参照画像を解析し、細かい模様の少ない部分を生成の計算から外します。参照が多く大きいほど速くなりますが、外した部分が参照どおりにならないことがあります。")
+            if let reason = viewModel.imageCodecopsdUnavailableReason {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.caption)
     }
 
     /// What the edit's references add (h3_image_plan), and whether it fits.
@@ -519,6 +540,7 @@ struct CreationFormView: View {
                             .font(.caption)
                             .help("参照の画像を1つのRefModにまとめます（1枚ずつ符号化して並べる、ComfyUI-MiniMaxH3Modの「stack」と同じ形）。同じキャラクターを何枚か写した画像に向きます。")
                     }
+                    codecopsdToggle
                     if let plan = viewModel.currentGenerationPlan {
                         referencePlanView(plan)
                     }
@@ -529,6 +551,30 @@ struct CreationFormView: View {
         .padding(H3Spacing.md)
         .background(palette.surfaceMuted)
         .clipShape(RoundedRectangle(cornerRadius: H3Radius.control))
+    }
+
+    /// 参照を圧縮（実験的）(CodecOPSD.swift): off by default; greyed out,
+    /// with the reason, where it was not verified.
+    private var codecopsdToggle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // Shown off while it cannot be used: the stored choice comes
+            // back when the form allows it again.
+            Toggle("参照を圧縮（実験的）", isOn: Binding(
+                get: { viewModel.useCodecOPSD },
+                set: { viewModel.compressReferences = $0 }))
+                .disabled(viewModel.codecopsdUnavailableReason != nil)
+                .help("参照の画像・動画を解析し、動きや細かい模様の少ない部分を生成の計算から外します。参照動画が長いほど速くなりますが、外した部分（動かない背景など）が参照どおりにならないことがあります。")
+            Group {
+                if let reason = viewModel.codecopsdUnavailableReason {
+                    Text(reason)
+                } else if let note = viewModel.codecopsdNote {
+                    Text(note)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(palette.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// What the references add (h3_plan_generation), and whether it fits.
@@ -551,6 +597,9 @@ struct CreationFormView: View {
                 Text(plan.textTokens > plan.textFastLimit
                      ? String(localized: "テキストエンコーダーのトークン数が速い処理の上限（\(plan.textFastLimit)）を超えるので、遅い方法で処理します")
                      : String(localized: "メモリに余裕がありません。スワップが起きて、かなり遅くなる見込みです"))
+                    .foregroundStyle(palette.errorColor)
+            case .tooLarge where plan.codecopsd?.needsMask == true:
+                Text("圧縮しない場合の見積もりではメモリが足りません。参照を読んで圧縮の量が決まってから判断します")
                     .foregroundStyle(palette.errorColor)
             case .tooLarge:
                 Text(plan.textTokens > plan.textTokenLimit

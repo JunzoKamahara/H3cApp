@@ -840,6 +840,7 @@ struct ProjectVideosSheet: View {
         } else if draft.fastAttention {
             parts.append(AttentionMethod.fast.label)
         }
+        if draft.codecopsd == true { parts.append(String(localized: "参照を圧縮")) }
         parts.append(String(localized: "シード \(record.seed)"))
         parts.append(record.joinedClips != nil
                      ? String(localized: "生成時間 合計\(formatElapsed(record.generationSeconds))")

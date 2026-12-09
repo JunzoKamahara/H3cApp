@@ -1348,6 +1348,7 @@ static void trace_activation_arena(const h3_dit *dit) {
 
 void h3_dit_free(h3_dit *dit) {
     if (!dit) return;
+    h3_dit_codec_free(dit);
     trace_activation_arena(dit);
     h3_dit_fbc_log_write(dit);
     h3_dit_fbc_log_free(dit->fbc_log);

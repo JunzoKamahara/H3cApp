@@ -730,6 +730,7 @@ extension GenerationViewModel {
                           // worked it out (null until then, and without
                           // references).
                           "references": imageEditReferences,
+                          "codecopsd": compressImageReferences,
                           "plan": currentImagePlan.map { plan -> Any in
                               ["verdict": plan.verdict == .ok ? "ok" : plan.verdict == .tight ? "tight" : "too_large",
                                "text_tokens": plan.textTokens, "vision_tokens": plan.visionTokens,
@@ -804,6 +805,16 @@ extension GenerationViewModel {
                              "used_latent": reference.usedLatent ?? false]
                         }
                     }
+                    // 参照を圧縮: the DiT rows before and after, per reference.
+                    if let run = record.codecopsdRun {
+                        item["codecopsd"] = [
+                            "dit_sequence": [run.ditSequenceBefore, run.ditSequenceAfter],
+                            "text_rows": [run.textRowsBefore, run.textRowsAfter],
+                            "references": run.references.map {
+                                ["index": $0.index, "dit_total": $0.ditTotal, "dit_kept": $0.ditKept]
+                            },
+                        ] as [String: Any]
+                    }
                 }
                 return item
             },
@@ -817,6 +828,16 @@ extension GenerationViewModel {
                         .map { URL(fileURLWithPath: $0).lastPathComponent as Any } ?? NSNull()
                     // The project image its first frame is (an image's "asset_id").
                     if let source = record.sourceImage { item["source_image"] = source }
+                    // 参照を圧縮: the DiT rows before and after, per reference.
+                    if let run = record.codecopsdRun {
+                        item["codecopsd"] = [
+                            "dit_sequence": [run.ditSequenceBefore, run.ditSequenceAfter],
+                            "text_rows": [run.textRowsBefore, run.textRowsAfter],
+                            "references": run.references.map {
+                                ["index": $0.index, "dit_total": $0.ditTotal, "dit_kept": $0.ditKept]
+                            },
+                        ] as [String: Any]
+                    }
                     if let clips = record.joinedClips {
                         item["joined_clips"] = clips
                         item["planned_clips"] = record.chainPlannedClips as Any? ?? NSNull()
@@ -830,7 +851,7 @@ extension GenerationViewModel {
 
     /// POST /api/generate {"kind": "image", "prompt", "image_size"?, "seed"?,
     /// "count"?, "references"?, "reference_short_edge"?,
-    /// "reference_latents"?}: images with the active image model, into the
+    /// "reference_latents"?, "text_encoder"?, "codecopsd"?}: images with the active image model, into the
     /// open project (an untitled one is started when none is open).
     /// "image_size" is "<width>x<height>" (multiples of 32) or a preset name
     /// ("square-standard", "landscape-large", ...); default the form's.
@@ -841,7 +862,7 @@ extension GenerationViewModel {
     /// order. Without it the image is made from the prompt alone.
     private func handleImageGenerateRequest(_ json: [String: Any]) -> HTTPResponse {
         let known: Set<String> = ["kind", "prompt", "image_size", "seed", "count", "references",
-                                  "reference_short_edge", "reference_latents", "text_encoder"]
+                                  "reference_short_edge", "reference_latents", "text_encoder", "codecopsd"]
         let extra = Set(json.keys).subtracting(known)
         guard extra.isEmpty else {
             return .error(400, "an image request takes \(known.sorted().joined(separator: ", ")); not \(extra.sorted().joined(separator: ", "))")
@@ -918,6 +939,13 @@ extension GenerationViewModel {
             }
             referenceLatents = number.boolValue
         }
+        var codecopsd = false
+        if let value = json["codecopsd"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .error(400, "\"codecopsd\" must be true or false")
+            }
+            codecopsd = number.boolValue
+        }
         generationKind = .image
         imagePrompt = requestedPrompt
         imageSizeProfile = size
@@ -933,6 +961,10 @@ extension GenerationViewModel {
         if let seed { imageSeedText = String(seed) }
         imageCount = count
         imageTextEncoder = textEncoderChoice
+        compressImageReferences = codecopsd
+        if codecopsd, let reason = imageCodecopsdAPIBlock {
+            return .error(400, "\"codecopsd\" \(reason)")
+        }
         guard canGenerateImage else {
             return .error(409, imageValidationMessage ?? "a generation is already running")
         }
@@ -1878,6 +1910,21 @@ extension GenerationViewModel {
             if number.doubleValue > 0 { override.audioShift = number.floatValue }
         }
         overrideOut = override
+
+        // "codecopsd": true asks for 参照を圧縮（実験的）; omitted is off.
+        // After everything it depends on (references, continuation, length,
+        // attention, speed, layers) is in the form.
+        if let value = json["codecopsd"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .error(400, "\"codecopsd\" must be true or false")
+            }
+            if number.boolValue, let block = codecopsdBlock {
+                return .error(400, "\"codecopsd\" \(block.apiMessage)")
+            }
+            compressReferences = number.boolValue
+        } else {
+            compressReferences = false
+        }
         return nil
     }
 }

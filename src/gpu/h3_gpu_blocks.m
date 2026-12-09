@@ -594,6 +594,33 @@ int h3_gpu_scatter_rows_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
         });
 }
 
+int h3_gpu_codec_rows_bf16(h3_gpu *opaque, h3_gpu_tensor *destination,
+                           const h3_gpu_tensor *source,
+                           const h3_gpu_tensor *index, uint32_t rows,
+                           uint32_t width, uint32_t layout, int add,
+                           uint32_t heads, uint32_t head_dim, uint32_t part,
+                           uint32_t sequence) {
+    H3GPU *gpu = GPU(opaque);
+    size_t reach = layout == 1u ? (size_t)sequence * 3u * width :
+                   (size_t)sequence * width;
+    if (!rows || !width || layout > 2u || part > 2u ||
+        (layout && (!head_dim || heads * head_dim != width)) ||
+        !h3_gpu_require_bf16(gpu, source, (size_t)rows * width, @"CodecOPSD rows input") ||
+        !h3_gpu_require_elements(gpu, index, rows, @"CodecOPSD rows index") ||
+        TENSOR(index).dtype != H3_GPU_U32 ||
+        !h3_gpu_require_bf16(gpu, destination, reach, @"CodecOPSD rows output")) return 0;
+    struct {
+        uint32_t rows, width, layout, add, heads, head_dim, part, sequence;
+    } args = {rows, width, layout, add ? 1u : 0u, heads, head_dim, part, sequence};
+    return h3_gpu_dispatch_2d(gpu, @"h3_codec_rows_bf16", width, rows,
+        ^(id<MTLComputeCommandEncoder> encoder) {
+            [encoder setBuffer:TENSOR(source).buffer offset:0 atIndex:0];
+            [encoder setBuffer:TENSOR(index).buffer offset:0 atIndex:1];
+            [encoder setBuffer:TENSOR(destination).buffer offset:0 atIndex:2];
+            [encoder setBytes:&args length:sizeof(args) atIndex:3];
+        });
+}
+
 int h3_gpu_scale_add_f32(h3_gpu *opaque, h3_gpu_tensor *output,
                          const h3_gpu_tensor *residual,
                          const h3_gpu_tensor *branch,
