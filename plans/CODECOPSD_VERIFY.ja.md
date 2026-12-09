@@ -445,6 +445,23 @@ A＝連続エンコード・全保持、B＝17フレーム単位・全保持、C
 | そのまま「画像をつくる」 | 114.4 s。行数はAPIと同じ。画素もAPIの実行と同じ（PSNR inf）。見出しに「参照を圧縮（3,168 → 1,434）」 |
 | 画像の参照をすべて取り除く | スイッチは出ない |
 
-- 動画の「使用した設定」のポップオーバーは、背景で撮った画面では窓の左端からはみ出して切れていた（前面の表示では確かめていない）。
-- 画面からの実行では子プロセスの記録が取れなかった（監視スクリプトが、言語の引数付きで起動したアプリを見つけられなかった）。API実行の17分間の記録は上のとおり。
+- 動画の「使用した設定」のポップオーバーは、窓（幅1180）より広く（左端−57〜1237）、背景で撮った画面では両端が切れた。幅は内容（長いプロンプトの行）で決まり、CodecOPSD以前からの作り。前面の表示では確かめていない。
+- 日本語での画面からの実行では子プロセスの記録が取れなかった（監視スクリプトが、言語の引数付きで起動したアプリを見つけられなかった。直した）。
+
+### 英語表示（同じ署名アプリ、`-AppleLanguages (en)`）
+
+| 画面 | 表示 |
+|---|---|
+| 動画の参照欄 | 「Compress references (experimental)」と、その下の見積もり（The reference video's first 22 frames are used, at 672×384 ／ Tokens the references add: 2,016 (about 1.5 times the computation without them) ／ Text encoder: 658 tokens (limit 16,384) ／ Memory needed: about 8.0 GB (this Mac has 24 GB)）。折り返しや切れはない |
+| Sol-Attnを入れたフォーム | 灰色で「Not available with Sol-Attn」 |
+| DiT 40層 | 灰色で「Not available when skipping layers」 |
+| 記録した動画を「Back to the Form」に相当する `/api/project/restore` で戻す | スイッチがオンで戻る |
+| 画面から「Generate」 | 101.6 s、DiT 8,550→7,193行 |
+| 「Settings Used...」 | 最後の行に「Compressed references (2,016 → 719)」 |
+| 画像のプレビュー見出し | 「Compressed references (3,168 → 1,434)」 |
+| 画像の「Edit This Image」 | 編集欄に参照1枚と「Compress references (experimental)」、見積もり（Tokens the references add: 3,584 … ／ Memory needed: about 6.0 GB …） |
+
+- 窓の題名は「無題のプロジェクト — H3cApp」のまま（日本語の実行で作ったプロジェクトの名前）。
+- 3分半の実行中、子プロセスは0、読み込み済みのライブラリ41件はすべてシステムのもの。
+- 速さ「最速」の理由表示は、`/api/draft` の `speed_mode` がフォームに入らず確かめられなかった。
 - 未確認：外部エンコーダが入っていないMac。
