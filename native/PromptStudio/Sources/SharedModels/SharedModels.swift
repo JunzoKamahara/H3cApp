@@ -11,7 +11,7 @@ public struct PinnedModel: Sendable, Identifiable {
         public let bytes: Int64
         public let sha256: String
     }
-    public let id: String          // H3cApp's component id
+    public let id: String          // H3cApp's text-encoder id (GET /api/text-encoders), for text_encoder_setup
     public let label: String
     public let repo: String
     public let revision: String
@@ -26,7 +26,7 @@ public struct PinnedModel: Sendable, Identifiable {
 /// and the helper never reads them.
 public enum PinnedModels {
     public static let qwen3vl4b = PinnedModel(
-        id: "qwen3vl4b", label: "Qwen3-VL-4B-Instruct", repo: "Qwen/Qwen3-VL-4B-Instruct",
+        id: "qwen3vl-4b", label: "Qwen3-VL-4B-Instruct", repo: "Qwen/Qwen3-VL-4B-Instruct",
         revision: "ebb281ec70b05090aa6165b016eac8ec08e71b17", files: [
             .init(path: "config.json", bytes: 1505, sha256: "edac7703329133edfc53e46ac0081835144c99d7eebf28b71c732694d435224d"),
             .init(path: "model-00001-of-00002.safetensors", bytes: 4967229296, sha256: "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9"),
@@ -36,7 +36,7 @@ public enum PinnedModels {
             .init(path: "tokenizer_config.json", bytes: 10868, sha256: "c2da771801886ad9ae98181793ffd3dfb7f1af30f6f7c6a4e15d7dbba52e2399"),
         ])
     public static let qwen3vl2b = PinnedModel(
-        id: "qwen3vl2b", label: "Qwen3-VL-2B-Instruct", repo: "Qwen/Qwen3-VL-2B-Instruct",
+        id: "qwen3vl-2b", label: "Qwen3-VL-2B-Instruct", repo: "Qwen/Qwen3-VL-2B-Instruct",
         revision: "89644892e4d85e24eaac8bacfd4f463576704203", files: [
             .init(path: "config.json", bytes: 1505, sha256: "bec4b3d446efa05807365c9e1cec03ac590836879d02f3a6da879971154bdd3b"),
             .init(path: "model.safetensors", bytes: 4255140312, sha256: "7de1838c87a5349b016c26a1c3f7d2bc400a3d485f95ef39a7059ffd734977a0"),

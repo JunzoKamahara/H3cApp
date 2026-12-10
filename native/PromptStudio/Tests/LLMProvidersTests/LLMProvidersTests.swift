@@ -65,13 +65,19 @@ final class SharedModelsTests: XCTestCase {
 
     /// H3_SHARED_MODELS: a folder holding Qwen3-VL-4B-Instruct and
     /// Qwen3-VL-2B-Instruct as H3cApp keeps them.
+    /// The ids go to H3cApp's POST /api/window/show (text_encoder_setup), which
+    /// takes only its own light text encoders' ids.
+    func testModelIDsAreH3cAppTextEncoderIDs() {
+        XCTAssertEqual(PinnedModels.all.map(\.id), [TargetEncoder.qwen3vl4b.rawValue, TargetEncoder.qwen3vl2b.rawValue])
+    }
+
     func testRealFolders() throws {
         guard let path = ProcessInfo.processInfo.environment["H3_SHARED_MODELS"] else {
             throw XCTSkip("H3_SHARED_MODELS is not set")
         }
         let found = SharedModelResolver.scan(extraFolders: [URL(fileURLWithPath: path)])
         let ready = found.filter { $0.isReady && $0.source != "H3cApp" }.map(\.model.id)
-        XCTAssertEqual(Set(ready), ["qwen3vl4b", "qwen3vl2b"])
+        XCTAssertEqual(Set(ready), ["qwen3vl-4b", "qwen3vl-2b"])
     }
 }
 
