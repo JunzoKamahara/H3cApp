@@ -1686,7 +1686,7 @@
 "このテキストエンコーダは準備済みです。" = "This text encoder is already set up.";
 "どれを選ぶか迷ったら（モデルの選び方）" = "Not sure which to choose? (Choosing a model)";
 "モデルの選び方" = "Choosing a Model";
-"H3 Prompt Studio のローカルの LLM が GPU を使っています。LLM を終了してから始めてください" = "H3 Prompt Studio's local LLM is using the GPU. Quit the LLM, then start again";
+"H3cApp Prompt Helper のローカルの LLM が GPU を使っています。LLM を終了してから始めてください" = "H3cApp Prompt Helper's local LLM is using the GPU. Quit the LLM, then start again";
 "参照画像・動画で作るときに使えます" = "Available when making a video from reference pictures or videos";
 "RefModの参照とは一緒に使えません" = "Not available with RefMod references";
 "画像か動画の参照があるときに使えます" = "Available when there is a picture or video reference";

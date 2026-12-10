@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "H3 Prompt Studio.app" (plans/PROMPT_PLAN.ja.md H6): the helper,
+# Builds "H3cApp Prompt Helper.app" (plans/PROMPT_PLAN.ja.md H6): the helper,
 # its templates, and the local LLM worker (tools/h3_llm_worker.c) with the
 # Metal source it compiles at run time. No Python and no outside inference
 # runtime: the worker is built from this repository's C and Metal code.
@@ -8,8 +8,8 @@
 #   CCV_DIR=…/ccv-mfa ./package_app.sh
 #
 # Everything is built outside this (synced) folder, in
-# H3PS_BUILD_DIR (default ~/H3cApp-models/prompt-studio-build); the app is
-# "$H3PS_BUILD_DIR/H3 Prompt Studio.app". Signing and notarization are
+# H3PS_BUILD_DIR (default ~/H3cApp-models/prompt-helper-build); the app is
+# "$H3PS_BUILD_DIR/H3cApp Prompt Helper.app". Signing and notarization are
 # opt-in, with the same variables as H3cApp:
 #   H3C_SIGN_IDENTITY   "Developer ID Application: NAME (TEAMID)"
 #   H3C_NOTARY_PROFILE  keychain profile from `notarytool store-credentials`
@@ -18,7 +18,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 : "${CCV_DIR:?set CCV_DIR to the ccv-mfa checkout, as for H3cApp}"
-work="${H3PS_BUILD_DIR:-$HOME/H3cApp-models/prompt-studio-build}"
+work="${H3PS_BUILD_DIR:-$HOME/H3cApp-models/prompt-helper-build}"
 mkdir -p "$work"
 
 echo "Building the worker..."
@@ -28,7 +28,7 @@ echo "Building the app..."
 swift build -c release --package-path "$script_dir" --scratch-path "$work/swift" >/dev/null
 bin="$(swift build -c release --package-path "$script_dir" --scratch-path "$work/swift" --show-bin-path)"
 
-app="$work/H3 Prompt Studio.app"
+app="$work/H3cApp Prompt Helper.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/PromptStudio" "$app/Contents/MacOS/PromptStudio"
@@ -39,6 +39,7 @@ cp "$work/c/bin/h3_shaders.metal" "$app/Contents/Resources/h3_shaders.metal"
 # Bundle.module looks in Contents/Resources first.
 cp -R "$bin/PromptStudio_StudioCore.bundle" "$app/Contents/Resources/"
 cp "$script_dir/Packaging/Info.plist" "$app/Contents/Info.plist"
+cp "$script_dir/Packaging/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp "$repo_root/LICENSE" "$app/Contents/Resources/LICENSE"
 cp "$repo_root/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 echo "Packaged $app"
@@ -53,7 +54,7 @@ if [ -n "${H3C_SIGN_IDENTITY:-}" ]; then
     echo "Signed $app"
 
     if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then
-        zip_path="$work/H3PromptStudio.zip"
+        zip_path="$work/H3cAppPromptHelper.zip"
         rm -f "$zip_path"
         ditto -c -k --keepParent "$app" "$zip_path"
         echo "Submitting for notarization (profile: $H3C_NOTARY_PROFILE)..."

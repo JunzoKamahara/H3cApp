@@ -3,7 +3,7 @@ import H3Engine
 import Foundation
 
 // POST /api/validate, POST /api/draft and GET /api/capabilities: for a
-// helper (H3 Prompt Studio, plans/PROMPT_PLAN.ja.md 10, H4) to check a
+// helper (H3cApp Prompt Helper, plans/PROMPT_PLAN.ja.md 10, H4) to check a
 // video request before sending it, to put one into the form without
 // generating, and to learn what this app and its models can be asked for.
 // Both read the body with the same code as POST /api/generate

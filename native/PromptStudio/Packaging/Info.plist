@@ -5,15 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ja</string>
 	<key>CFBundleDisplayName</key>
-	<string>H3 Prompt Studio</string>
+	<string>H3cApp Prompt Helper</string>
 	<key>CFBundleExecutable</key>
 	<string>PromptStudio</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.kamahara.h3-prompt-studio</string>
+	<string>dev.kamahara.h3c-app.prompt-helper</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>H3 Prompt Studio</string>
+	<string>H3cApp Prompt Helper</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

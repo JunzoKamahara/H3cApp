@@ -438,7 +438,7 @@ final class GenerationViewModel: ObservableObject {
     /// The API's jobs (GenerationViewModel+APIJobs.swift): their record,
     /// and the watch on the one running now.
     let apiJobs = APIJobStore()
-    /// The GPU lock shared with H3 Prompt Studio's local LLM (GPULease.swift).
+    /// The GPU lock shared with H3cApp Prompt Helper's local LLM (GPULease.swift).
     let gpuLease = GPULease()
     var gpuLeaseWatch: AnyCancellable?
     var apiJobWatch: AnyCancellable?

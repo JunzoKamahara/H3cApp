@@ -426,3 +426,24 @@ that project is included; the format and arithmetic were reimplemented
 from its definitions so that files are interchangeable. The ready-made
 RefMods published for it (for example on Hugging Face) come under their
 own licenses, which the app does not check.
+
+## H3cApp Prompt Helper (a separate app; no weights bundled)
+
+H3cApp Prompt Helper (`native/PromptStudio`) writes prompts for H3cApp with a
+local LLM: Qwen/Qwen3-VL-4B-Instruct or Qwen3-VL-2B-Instruct, the same
+files H3cApp downloads for its light text encoders (see above, Apache
+License 2.0). It reads them where H3cApp keeps them, checks them against
+H3cApp's record, and does not change them; it downloads nothing and accepts
+no license on the user's behalf. Its worker (`tools/h3_llm_worker.c`) runs
+them with this repository's own C/Metal code, with no outside inference
+runtime.
+
+The instructions it gives the LLM (`Sources/StudioCore/Resources`) were
+written for this app. They follow the prompt format MiniMax publishes for
+H3 (the three fields, shot and cut marks, speaker and dialogue marks), but
+no text of MiniMax's guides is included. The optional concise style
+(`video_ryko.md`, `clip_plan_ryko.md`) was written after the ideas in
+Ryko's notes on prompting H3 (`mdkberry/comfyui_workflows`,
+`ryko-prompting-method.md`, no license file); none of their text is
+included. Videos made from its prompts remain subject to MiniMax H3's
+license.

@@ -21,7 +21,7 @@ enum WriterKind: String, CaseIterable, Identifiable {
 
 /// The OpenAI-compatible server's key, in the Keychain only (9.4).
 enum Keychain {
-    static let service = "H3 Prompt Studio"
+    static let service = "H3cApp Prompt Helper"
 
     static func read(_ account: String) -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -94,7 +94,7 @@ final class AppModel: ObservableObject {
     private var saveTasks: [UUID: Task<Void, Never>] = [:]
     private var idleStop: Task<Void, Never>?
 
-    /// The worker inside the app bundle (H3 Prompt Studio.app/Contents/MacOS).
+    /// The worker inside the app bundle (H3cApp Prompt Helper.app/Contents/MacOS).
     nonisolated static var bundledWorkerPath: String? {
         let path = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/h3_llm_worker").path
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
@@ -153,8 +153,8 @@ final class AppModel: ObservableObject {
         temperature = defaults.object(forKey: "temperature") as? Double ?? Sampling.qwenDefault.temperature
         h3Port = defaults.object(forKey: "h3Port") as? Int ?? 8420
         projectDirectory = defaults.string(forKey: "projectDirectory") ??
-            (NSHomeDirectory() + "/Documents/H3 Prompt Studio")
-        projectName = defaults.string(forKey: "projectName") ?? "H3 Prompt Studio"
+            (NSHomeDirectory() + "/Documents/H3cApp Prompt Helper")
+        projectName = defaults.string(forKey: "projectName") ?? "H3cApp Prompt Helper"
         reload()
         Task { await refreshModels(); await refreshH3() }
     }

@@ -14,7 +14,7 @@ struct PromptStudioApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("H3 Prompt Studio") {
+        WindowGroup("H3cApp Prompt Helper") {
             ContentView().environmentObject(model)
                 .frame(minWidth: 900, minHeight: 600)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
@@ -422,7 +422,7 @@ struct SettingsView: View {
                 TextField("API のポート", value: $model.h3Port, format: .number)
                 TextField("生成先のプロジェクトを置くフォルダ", text: $model.projectDirectory)
                 TextField("生成先のプロジェクトの名前", text: $model.projectName)
-                Text("H3 Prompt Studio はこのプロジェクトだけに生成します。いつものプロジェクトは使いません。").font(.caption).foregroundStyle(.secondary)
+                Text("H3cApp Prompt Helper はこのプロジェクトだけに生成します。いつものプロジェクトは使いません。").font(.caption).foregroundStyle(.secondary)
             }
             if model.writerKind == .openAI {
                 Section("OpenAI 互換のサーバー") {

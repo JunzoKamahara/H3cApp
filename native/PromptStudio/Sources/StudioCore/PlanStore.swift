@@ -25,10 +25,10 @@ public final class PlanStore: @unchecked Sendable {
         }
     }
 
-    /// ~/Library/Application Support/H3 Prompt Studio/Prompts by default.
+    /// ~/Library/Application Support/H3cApp Prompt Helper/Prompts by default.
     public static var defaultFolder: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent("H3 Prompt Studio", isDirectory: true)
+        return support.appendingPathComponent("H3cApp Prompt Helper", isDirectory: true)
             .appendingPathComponent("Prompts", isDirectory: true)
     }
 

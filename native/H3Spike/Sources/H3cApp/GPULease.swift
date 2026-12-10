@@ -1,7 +1,7 @@
 import Foundation
 
 // The GPU shared with another process (plans/PROMPT_PLAN.ja.md 9.2 and 10,
-// H6): H3 Prompt Studio's local LLM (tools/h3_llm_worker.c) and this app
+// H6): H3cApp Prompt Helper's local LLM (tools/h3_llm_worker.c) and this app
 // both lock one file, Application Support/H3cApp/gpu.lock, with flock(2).
 // The worker holds it exclusively from before it loads its weights until
 // it exits; this app holds it shared while it generates, joins clips,
@@ -48,7 +48,7 @@ final class GPULease {
             flock(fd, LOCK_UN)
             return nil
         }
-        return String(localized: "H3 Prompt Studio のローカルの LLM が GPU を使っています。LLM を終了してから始めてください")
+        return String(localized: "H3cApp Prompt Helper のローカルの LLM が GPU を使っています。LLM を終了してから始めてください")
     }
 
     private static func open() -> Int32 {
