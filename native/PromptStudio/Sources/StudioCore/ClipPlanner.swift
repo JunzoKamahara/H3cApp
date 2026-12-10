@@ -222,6 +222,10 @@ public enum ClipPlanner {
         failed += castWarnings(plan.bible.cast, clips: plan.clips)
         if !plan.unknownNames.isEmpty { failed.append("unknown_character_in_clip") }
         if plan.bible.cast.isEmpty && !plan.bible.characters.isEmpty { failed.append("characters_not_listed") }
+        // Looks go with every clip of the character; a voice there makes them talk in clips without a line.
+        if plan.bible.cast.contains(where: { $0.looks.firstMatch(of: /(?i)\bvoices?\b/) != nil }) {
+            failed.append("voice_in_looks")
+        }
         if method == .ryko && RykoChecks.negativePhrasing(plan.clips.map(\.prompt) + plan.bible.cast.map(\.looks)
                                                           + [plan.bible.style, plan.bible.sound]) {
             failed.append("negative_phrasing")

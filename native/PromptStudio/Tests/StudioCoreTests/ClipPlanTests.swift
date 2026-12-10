@@ -267,4 +267,13 @@ final class ClipPlanMethodTests: XCTestCase {
         XCTAssertTrue(ClipPlanner.check(negative, story: "", targetSeconds: 10, method: .ryko).contains("negative_phrasing"))
         XCTAssertFalse(ClipPlanner.check(negative, story: "", targetSeconds: 10).contains("negative_phrasing"))
     }
+
+    func testVoiceInLooksWarns() throws {
+        var plan = try ClipPlanner.parse(ClipPlanTests.castPlan).get()
+        XCTAssertFalse(ClipPlanner.check(plan, story: "", targetSeconds: 10).contains("voice_in_looks"))
+        guard !plan.bible.cast.isEmpty else { return XCTFail("goodPlan needs a cast") }
+        plan.bible.cast[0].looks += " With a bright, clear voice."
+        XCTAssertTrue(ClipPlanner.check(plan, story: "", targetSeconds: 10).contains("voice_in_looks"))
+        XCTAssertTrue(ClipPlanner.check(plan, story: "", targetSeconds: 10, method: .ryko).contains("voice_in_looks"))
+    }
 }

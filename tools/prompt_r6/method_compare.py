@@ -9,10 +9,10 @@ and compares the two ways in text.
     python3 tools/prompt_r6/method_compare.py write --writer claude
     python3 tools/prompt_r6/method_compare.py write --writer 4b   # the native worker; takes the GPU lock
     python3 tools/prompt_r6/method_compare.py write --writer 2b
-    python3 tools/prompt_r6/method_compare.py compare             # table and ryko/compare.json
+    python3 tools/prompt_r6/method_compare.py compare             # table and ryko2/compare.json
     python3 tools/prompt_r6/method_compare.py run --writer claude # cut frames and joined videos, as A.24
 
-Output goes to ~/H3cApp-models/prompt-r6/ryko/ (not into Git). Standard library only.
+Output goes to ~/H3cApp-models/prompt-r6/ryko2/ (not into Git). Standard library only.
 """
 import argparse
 import json
@@ -27,11 +27,14 @@ import cast_compare as v8  # noqa: E402  (sets clip_compare up for v8)
 cc = v8.cc
 plan_eval = v8.plan_eval
 OFFICIAL_BASE = cc.BASE                      # .../prompt-r6/v8
-cc.BASE = os.path.join(os.path.dirname(OFFICIAL_BASE), "ryko")
+# ryko/ holds A.26-A.27 (the first clip_plan_ryko.md, voice in the looks);
+# ryko2/ the second (A.28: a voice only in a clip with a spoken line).
+cc.BASE = os.path.join(os.path.dirname(OFFICIAL_BASE), "ryko2")
 RESOURCES = os.path.join(HERE, "..", "..", "native", "PromptStudio", "Sources", "StudioCore", "Resources")
 
 # Claude's plans, written in the session (2026-12-10) by the v8 instruction
-# with clip_plan_ryko.md.
+# with clip_plan_ryko.md; the second version moved the teacher's voice from her
+# looks into the clip where she speaks (s1 and s3 have no spoken line).
 CLAUDE = {
     "s1": {
         "style": "Live-action, soft whites and cool blues with the red of the scarf, a gentle wide-angle lens.",
@@ -58,7 +61,7 @@ CLAUDE = {
         "style": "Live-action, warm natural colors, a steady 35mm lens.",
         "characters": [
             {"name": "teacher", "looks": "A woman teacher in her thirties with shoulder-length black hair and a beige "
-                                         "cardigan over a white blouse, with a bright, clear voice."},
+                                         "cardigan over a white blouse."},
             {"name": "students", "looks": "Students of about ten in white shirts and navy school uniforms."},
             {"name": "boy and girl", "looks": "A boy and a girl of about ten in white shirts and navy uniforms, with "
                                               "black and red school backpacks."}],
@@ -69,7 +72,7 @@ CLAUDE = {
              "prompt": "In the classroom in afternoon window light, a medium side shot: the teacher writes \"明日は遠足\" "
                        "in large white chalk letters on the green chalkboard, the chalk tapping and scratching."},
             {"title": "振り返って話す", "seconds": 4, "connection": "continuation", "characters": ["teacher"],
-             "prompt": "The teacher says <d>[Japanese] 忘れ物しないようにね</d> as she turns from the board to the class, "
+             "prompt": "The teacher, in a bright, clear voice, says <d>[Japanese] 忘れ物しないようにね</d> as she turns from the board to the class, "
                        "smiling, the camera pushing in a little on her face."},
             {"title": "喜ぶ生徒", "seconds": 3, "connection": "continuation", "characters": ["students"],
              "prompt": "At their desks the students raise their hands and cheer, as the camera pans across the room."},
@@ -129,6 +132,8 @@ def warnings(plan, story):
         [plan_eval.text_of(plan["style"]), plan_eval.text_of(plan["sound"])]
     if any(NEGATIVE.search(prose(t)) for t in texts):
         failed.append("negative_phrasing")
+    if any(re.search(r"(?i)\bvoices?\b", m["looks"]) for m in plan["cast"]):
+        failed.append("voice_in_looks")
     return failed
 
 
