@@ -138,6 +138,13 @@ struct ItemEditor: View {
                         ForEach(TargetEncoder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.frame(width: 340)
                 }
+                if item.kind == .video && item.level != .original && item.level != .translateOnly {
+                    MethodPicker(method: Binding(get: { item.writingMethod }, set: { value in
+                        guard var current = model.binding(for: id) else { return }
+                        current.method = value
+                        model.update(current)
+                    }))
+                }
                 Text("依頼文（原文。拡張しても変わりません）").font(.headline)
                 TextEditor(text: field(\.original))
                     .font(.body).frame(minHeight: 70).border(.quaternary)
@@ -184,6 +191,10 @@ struct CandidateView: View {
                 Text(candidate.createdAt.formatted(date: .omitted, time: .standard)).font(.caption)
                 Text(candidate.level.rawValue).font(.caption).padding(.horizontal, 4)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 3))
+                if candidate.templateID.hasSuffix("-ryko") {
+                    Text(PromptMethod.ryko.label).font(.caption).padding(.horizontal, 4)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 3))
+                }
                 if let writer = candidate.writer {
                     Text("\(writer.model)").font(.caption).foregroundStyle(.secondary)
                 }
@@ -434,6 +445,23 @@ struct SettingsView: View {
         case .incomplete(let files): return "そろっていません（\(files.count)）"
         case .recordMismatch(let reason): return reason
         case .ready: return "準備済み"
+        }
+    }
+}
+
+/// The way a video prompt or a clip plan is written (PromptMethod).
+struct MethodPicker: View {
+    @Binding var method: PromptMethod
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Picker("書き方", selection: $method) {
+                ForEach(PromptMethod.allCases, id: \.self) { Text($0.label).tag($0) }
+            }.pickerStyle(.segmented).frame(width: 280)
+            Text(method == .ryko
+                 ? "公式と同じ形のまま、短く書きます。人物は初めに一文で、台詞はショットの頭に、してほしくないことは書きません（Ryko のメモによる）"
+                 : "公式の手引きの形のとおりに書きます")
+                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 }

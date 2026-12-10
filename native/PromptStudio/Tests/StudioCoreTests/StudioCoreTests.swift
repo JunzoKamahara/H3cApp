@@ -257,3 +257,66 @@ final class PythonParityTests: XCTestCase {
         XCTAssertEqual(differing, [], "\(differing.count) of \(compared) differ")
     }
 }
+
+final class RykoMethodTests: XCTestCase {
+    func testOfficialStaysAndRykoAddsItsStyle() {
+        var item = PromptItem(kind: .video, original: "猫が歩く", level: .standard)
+        XCTAssertEqual(item.writingMethod, .official)
+        XCTAssertEqual(Templates.template(for: item).hash, Templates.video.hash)
+        item.method = .ryko
+        let ryko = Templates.template(for: item)
+        XCTAssertEqual(ryko.id, "video-context-ir-short-ryko")
+        XCTAssertEqual(ryko.keys, Templates.videoKeys)
+        XCTAssertTrue(ryko.systemText.hasPrefix(Templates.trimTrailing(Templates.resource("video_short_instruction"))))
+        XCTAssertTrue(ryko.systemText.contains("# Writing style: concise"))
+        XCTAssertTrue(ryko.systemText.hasSuffix(Templates.jsonRule(Templates.videoKeys)))
+        // Images and translation have one way.
+        item.kind = .image
+        XCTAssertEqual(Templates.template(for: item).id, "image-caption")
+        item.kind = .video
+        item.level = .translateOnly
+        XCTAssertEqual(Templates.template(for: item).id, "translate")
+    }
+
+    func testOlderItemWithoutMethodReadsAsOfficial() throws {
+        let item = PromptItem(original: "x")
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as! [String: Any]
+        XCTAssertNil(json["method"])
+        json.removeValue(forKey: "method")
+        let decoded = try JSONDecoder().decode(PromptItem.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(decoded.writingMethod, .official)
+    }
+
+    func testRykoCandidateGetsItsWarnings() async {
+        var item = PromptItem(kind: .video, mode: .t2va, seconds: 6,
+                              original: "古い喫茶店の看板に「珈琲 月光」と書かれている", level: .standard)
+        item.method = .ryko
+        let negative = goodVideo.replacingOccurrences(of: "The camera remains static.", with: "The camera does not move.")
+        let candidate = await Enhancer.candidate(for: item, provider: ScriptedWriter([negative]), sampling: .qwenDefault)
+        XCTAssertEqual(candidate.failedChecks, ["negative_phrasing"])
+        XCTAssertEqual(candidate.templateID, "video-context-ir-short-ryko")
+        let good = await Enhancer.candidate(for: item, provider: ScriptedWriter([goodVideo]), sampling: .qwenDefault)
+        XCTAssertEqual(good.failedChecks, [])
+        // The official way does not warn about it.
+        item.method = .official
+        let official = await Enhancer.candidate(for: item, provider: ScriptedWriter([negative]), sampling: .qwenDefault)
+        XCTAssertEqual(official.failedChecks, [])
+    }
+
+    func testRykoChecks() {
+        func fields(_ description: String, _ soundscape: String = "Rain.") -> VideoFields {
+            VideoFields(description: description, soundscape: soundscape, music: "N/A", summaryJa: "猫")
+        }
+        XCTAssertEqual(RykoChecks.video(fields("[Shot 1] A cat walks.")), [])
+        XCTAssertEqual(RykoChecks.video(fields("[Shot 1] A cat walks without a sound.")), ["negative_phrasing"])
+        XCTAssertEqual(RykoChecks.video(fields("[Shot 1] A cat walks.", "There is no wind.")), ["negative_phrasing"])
+        // Spoken lines and quoted text are the user's words.
+        XCTAssertEqual(RykoChecks.video(fields("[Shot 1] She (S1) says, <d>[English] No, not now.</d> A sign reads \"NO PARKING\".")), [])
+        XCTAssertFalse(RykoChecks.negativePhrasing(["A knot", "Nothingness"]))
+        let long = "[Shot 1] " + Array(repeating: "word", count: 71).joined(separator: " ")
+        XCTAssertEqual(RykoChecks.video(fields(long)), ["too_long_for_concise"])
+        let two = "[Shot 1] " + Array(repeating: "word", count: 60).joined(separator: " ")
+            + " [Shot 2] At 00:03.000, " + Array(repeating: "word", count: 60).joined(separator: " ")
+        XCTAssertEqual(RykoChecks.video(fields(two)), [])
+    }
+}

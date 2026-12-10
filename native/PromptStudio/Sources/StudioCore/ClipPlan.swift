@@ -112,6 +112,8 @@ public struct ClipProject: Codable, Identifiable, Equatable, Sendable {
     public var commonPrompt: String
     public var clips: [ClipSpec]
     public var targetEncoder: TargetEncoder
+    /// How the plan is written; nil in older files (the official way).
+    public var method: PromptMethod?
     public var profile: GenerationProfile?
     public var summaryJa: String?
     /// The writer's last plan reply as it came, when it could not be read.
@@ -134,6 +136,8 @@ public struct ClipProject: Codable, Identifiable, Equatable, Sendable {
         self.createdAt = Date()
         self.updatedAt = createdAt
     }
+
+    public var writingMethod: PromptMethod { method ?? .official }
 
     /// The looks of the characters seen in this clip, in the cast's order.
     public func castText(for clip: ClipSpec) -> String {

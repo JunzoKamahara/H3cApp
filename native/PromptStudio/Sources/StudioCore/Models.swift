@@ -28,6 +28,22 @@ public enum EnhanceLevel: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// How the writer writes a video prompt or a clip plan: as the official
+/// guide describes the format, or in the concise style of Ryko's notes on
+/// prompting H3 (the same format and fields, fewer words, positive
+/// phrasing, each person introduced once, a spoken line at the start of its
+/// shot). Images and plain translation have one way only.
+public enum PromptMethod: String, Codable, CaseIterable, Sendable {
+    case official, ryko
+
+    public var label: String {
+        switch self {
+        case .official: return "公式ガイド"
+        case .ryko: return "Ryko 方式"
+        }
+    }
+}
+
 /// The text encoder H3cApp will read the prompt with (`text_encoder` of its
 /// API, 2.7). It decides how dialogue is written (7.4) and which requests
 /// are possible; the writer is chosen apart from it (1.2, item 9).
@@ -197,6 +213,8 @@ public struct PromptItem: Codable, Identifiable, Equatable, Sendable {
     public var original: String
     public var level: EnhanceLevel
     public var targetEncoder: TargetEncoder
+    /// How a video prompt is written; nil in older files (the official way).
+    public var method: PromptMethod?
     public var candidates: [PromptCandidate]
     public var accepted: AcceptedPrompt?
     /// The settings for H3cApp and what was sent (H2); nil in older files.
@@ -222,6 +240,8 @@ public struct PromptItem: Codable, Identifiable, Equatable, Sendable {
         self.createdAt = Date()
         self.updatedAt = self.createdAt
     }
+
+    public var writingMethod: PromptMethod { method ?? .official }
 
     /// What goes to H3cApp: the accepted text as the target encoder should
     /// read it. Kana dialogue for Qwen3.5-9B is not written yet (H2); until

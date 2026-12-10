@@ -10,16 +10,26 @@ public enum ClipPlanner {
     /// looks only in front of the clips that show them.
     public static let keys = ["style", "characters", "setting", "sound", "clips", "summary_ja"]
 
-    public static let template: PromptTemplate = {
-        let text = Templates.resource("clip_plan_instruction") + """
+    public static let template: PromptTemplate = makeTemplate(.official)
+    /// The same plan with the concise style after Ryko's notes (clip_plan_ryko.md).
+    public static let rykoTemplate: PromptTemplate = makeTemplate(.ryko)
+
+    public static func template(for method: PromptMethod) -> PromptTemplate {
+        method == .ryko ? rykoTemplate : template
+    }
+
+    static func makeTemplate(_ method: PromptMethod) -> PromptTemplate {
+        let style = method == .ryko ? Templates.resource("clip_plan_ryko") : ""
+        let text = Templates.resource("clip_plan_instruction") + style + """
 
         ## How to reply
 
         Reply with one JSON object and nothing else: no Markdown fence, no text before or after it. It has exactly these six keys: "style", "setting", "sound" and "summary_ja", each a string; "characters", a list of objects with the keys "name" and "looks"; and "clips", a list of objects with the keys "title", "seconds", "connection", "characters" (a list of names) and "prompt".
 
         """
-        return PromptTemplate(id: "clip-plan", version: "8", systemText: text, keys: keys)
-    }()
+        return PromptTemplate(id: method == .ryko ? "clip-plan-ryko" : "clip-plan", version: "8",
+                              systemText: text, keys: keys)
+    }
 
     public static func userText(_ project: ClipProject) -> String {
         "target length: \(project.targetSeconds) seconds\n\nThe user's story:\n\(project.story)"
@@ -187,7 +197,8 @@ public enum ClipPlanner {
 
     /// The plan's warnings (shown, not blocking): length, number of clips,
     /// English prose, the user's quoted text kept.
-    public static func check(_ plan: Plan, story: String, targetSeconds: Int) -> [String] {
+    public static func check(_ plan: Plan, story: String, targetSeconds: Int,
+                             method: PromptMethod = .official) -> [String] {
         var failed: [String] = []
         if !(2...6).contains(plan.clips.count) { failed.append("clip_count") }
         let total = ClipMath.totalSeconds(plan.clips)
@@ -211,6 +222,14 @@ public enum ClipPlanner {
         failed += castWarnings(plan.bible.cast, clips: plan.clips)
         if !plan.unknownNames.isEmpty { failed.append("unknown_character_in_clip") }
         if plan.bible.cast.isEmpty && !plan.bible.characters.isEmpty { failed.append("characters_not_listed") }
+        // Looks go with every clip of the character; a voice there makes them talk in clips without a line.
+        if plan.bible.cast.contains(where: { $0.looks.firstMatch(of: /(?i)\bvoices?\b/) != nil }) {
+            failed.append("voice_in_looks")
+        }
+        if method == .ryko && RykoChecks.negativePhrasing(plan.clips.map(\.prompt) + plan.bible.cast.map(\.looks)
+                                                          + [plan.bible.style, plan.bible.sound]) {
+            failed.append("negative_phrasing")
+        }
         return failed
     }
 
@@ -243,7 +262,8 @@ public enum ClipPlanner {
         let record = WriterRecord(provider: provider.record.provider, model: provider.record.model,
                                   revision: provider.record.revision, temperature: sampling.temperature,
                                   topP: sampling.topP, topK: sampling.topK, seed: sampling.seed)
-        var messages = [LLMMessage(.system, template.systemText), LLMMessage(.user, userText(project))]
+        var messages = [LLMMessage(.system, template(for: project.writingMethod).systemText),
+                        LLMMessage(.user, userText(project))]
         let began = Date()
         var raw = ""
         var parsed: Result<Plan, Failure> = .failure(.notJSON)
@@ -268,7 +288,8 @@ public enum ClipPlanner {
         }
         switch parsed {
         case .success(let plan):
-            return Outcome(plan: plan, failedChecks: check(plan, story: project.story, targetSeconds: project.targetSeconds),
+            return Outcome(plan: plan, failedChecks: check(plan, story: project.story, targetSeconds: project.targetSeconds,
+                                                             method: project.writingMethod),
                            rawReply: nil, error: nil, writer: record, seconds: Date().timeIntervalSince(began))
         case .failure(let failure):
             return Outcome(plan: nil, failedChecks: [failure.rawValue], rawReply: raw,
