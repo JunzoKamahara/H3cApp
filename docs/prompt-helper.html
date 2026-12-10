@@ -63,6 +63,7 @@
           <li><a href="#clips">クリップの制作プラン</a></li>
           <li><a href="#method">書き方：公式ガイドとRyko方式</a></li>
           <li><a href="#memory">メモリとGPU</a></li>
+          <li><a href="#server">OpenAI 互換のサーバーを使う</a></li>
           <li><a href="#notes">注意とライセンス</a></li>
         </ol>
       </nav>
@@ -155,12 +156,25 @@
       </ul>
     </section>
 
+    <section class="section section-narrow" id="server" aria-labelledby="server-title">
+      <h2 id="server-title">OpenAI 互換のサーバーを使う</h2>
+      <p>ローカルのQwen3-VLの代わりに、OpenAI互換のAPI（<code>/v1/chat/completions</code>）を持つサーバーに書かせることもできます。同じMacやほかのMacのllama-server・vLLM・MLXのサーバー、OpenAIなどです。<strong>このときは、依頼文と指示がそのサーバーに送られます。</strong></p>
+      <ol class="steps">
+        <li>アプリのメニューの「<span class="ui">設定…</span>」を開き、「<span class="ui">書き手（LLM）</span>」の「<span class="ui">使うもの</span>」で「<span class="ui">OpenAI 互換のサーバー</span>」を選びます。下に「<span class="ui">OpenAI 互換のサーバー</span>」の欄が出ます。</li>
+        <li>「<span class="ui">URL</span>」に、<code>/v1</code> を付けないサーバーのURLを入れます（アプリが <code>/v1/chat/completions</code> を足します）。例：同じMacのサーバーなら <code>http://127.0.0.1:8080</code>、ほかのMacなら <code>http://192.168.1.20:8080</code>、OpenAIなら <code>https://api.openai.com</code>。</li>
+        <li>「<span class="ui">モデル名</span>」に、そのサーバーでのモデルの名前を入れます（空のままでは書けません）。</li>
+        <li>鍵が要るサーバーでは、「<span class="ui">鍵（キーチェーンに保存）</span>」に入れて<strong>Returnキーを押します</strong>。押したときに、macOSのキーチェーンに保存されます（設定のファイルには書きません）。鍵はURLとモデル名の組ごとに保存されるので、どちらかを変えたら入れ直します。</li>
+        <li>「<span class="ui">依頼文をこのサーバーに送ることに同意します</span>」をオンにします。オフのままでは書きません。</li>
+      </ol>
+      <p>書き手の欄には「OpenAI 互換: モデル名 @ サーバー名」と出ます。送るのは、依頼文と指示、temperature・top_p・max_tokens・seedです。サーバーやモデルによっては、これらの値を受け付けずにエラーになることがあります。1回の待ち時間は最大600秒です。この方式は0.1.0ではまだ十分に試していません（確かめたのはローカルのQwen3-VL-4Bです）。</p>
+    </section>
+
     <section class="section section-narrow" id="notes" aria-labelledby="notes-title">
       <h2 id="notes-title">注意とライセンス</h2>
       <ul>
         <li>初版で、試験的です。画面は日本語だけです。画像を読ませる拡張と、Qwen3.5-9Bでの書き手はまだありません。</li>
         <li>H3cApp v0.13.3では、GPUを使っているときの知らせが、まだ前の仮の名前（H3 Prompt Studio）で出ます。</li>
-        <li>設定の「<span class="ui">OpenAI 互換のサーバー</span>」を選ぶと、依頼文と指示をそのサーバーに送ります（同意のチェックが要ります）。既定のローカルでは、文章はMacの外に出ません。</li>
+        <li>「<a href="#server">OpenAI 互換のサーバー</a>」を選ぶと、依頼文と指示をそのサーバーに送ります（同意のチェックが要ります）。既定のローカルでは、文章はMacの外に出ません。</li>
         <li>Qwen3-VLはApache License 2.0です。できた動画には、これまでどおりMiniMax H3のライセンスが適用されます。くわしくは<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES</a>と<a href="faq.html#license">ライセンスの要点</a>をご覧ください。</li>
       </ul>
     </section>

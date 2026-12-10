@@ -63,6 +63,7 @@
           <li><a href="#clips">Plans for clips</a></li>
           <li><a href="#method">Writing style: the official guide or Ryko's way</a></li>
           <li><a href="#memory">Memory and the GPU</a></li>
+          <li><a href="#server">Using an OpenAI-compatible server</a></li>
           <li><a href="#notes">Notes and licenses</a></li>
         </ol>
       </nav>
@@ -155,12 +156,25 @@
       </ul>
     </section>
 
+    <section class="section section-narrow" id="server" aria-labelledby="server-title">
+      <h2 id="server-title">Using an OpenAI-compatible server</h2>
+      <p>Instead of the local Qwen3-VL, a server with an OpenAI-compatible API (<code>/v1/chat/completions</code>) can do the writing: llama-server, vLLM or an MLX server on this Mac or another, or OpenAI. <strong>Your requests and the instructions are then sent to that server.</strong></p>
+      <ol class="steps">
+        <li>Open the settings ("設定…" in the app menu) and, under "書き手（LLM）" (writer), set "使うもの" (use) to "OpenAI 互換のサーバー" (OpenAI-compatible server). A section of the same name appears below.</li>
+        <li>In "URL", enter the server's address without <code>/v1</code> (the app adds <code>/v1/chat/completions</code>). For example <code>http://127.0.0.1:8080</code> for a server on this Mac, <code>http://192.168.1.20:8080</code> for another Mac, or <code>https://api.openai.com</code> for OpenAI.</li>
+        <li>In "モデル名" (model name), enter the model's name on that server; it cannot be left empty.</li>
+        <li>If the server needs a key, type it in "鍵（キーチェーンに保存）" (key, kept in the Keychain) and <strong>press Return</strong>: that is when it is saved to the macOS Keychain (never to the settings file). A key is kept for one URL and model name together, so enter it again if you change either.</li>
+        <li>Turn on "依頼文をこのサーバーに送ることに同意します" (I agree to send my requests to this server). Without it, nothing is written.</li>
+      </ol>
+      <p>The writer then shows as "OpenAI 互換: model @ server". What is sent: the request and the instructions, with temperature, top_p, max_tokens and seed; some servers or models may refuse one of these values with an error. Each answer is waited for up to 600 seconds. This way of writing has not been tested much in 0.1.0 (what was checked is the local Qwen3-VL-4B).</p>
+    </section>
+
     <section class="section section-narrow" id="notes" aria-labelledby="notes-title">
       <h2 id="notes-title">Notes and licenses</h2>
       <ul>
         <li>This is a first, experimental version, with Japanese screens only. It cannot yet read pictures while writing, and Qwen3.5-9B cannot yet be the writer.</li>
         <li>In H3cApp v0.13.3, the message shown while the helper uses the GPU still carries the helper's earlier working name (H3 Prompt Studio).</li>
-        <li>If you choose an "OpenAI 互換のサーバー" (OpenAI-compatible server) in the settings, your requests and the instructions are sent to that server (you have to agree first). With the default local writer, the text never leaves your Mac.</li>
+        <li>If you choose <a href="#server">an OpenAI-compatible server</a>, your requests and the instructions are sent to that server (you have to agree first). With the default local writer, the text never leaves your Mac.</li>
         <li>Qwen3-VL is under the Apache License 2.0. Videos remain under MiniMax H3's license, as before. See <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES</a> and <a href="faq.html#license">the license notes</a>.</li>
       </ul>
     </section>
