@@ -66,6 +66,12 @@ def reply_rule(version):
                 'before or after it. It has exactly these seven keys: "style", "characters", "setting", "sound", '
                 '"common_prompt" and "summary_ja", each a string, and "clips", a list of objects with the keys '
                 '"title", "seconds", "connection" and "prompt".\n')
+    if version == "v8":
+        return ('\n## How to reply\n\nReply with one JSON object and nothing else: no Markdown fence, no text '
+                'before or after it. It has exactly these six keys: "style", "setting", "sound" and "summary_ja", '
+                'each a string; "characters", a list of objects with the keys "name" and "looks"; and "clips", a '
+                'list of objects with the keys "title", "seconds", "connection", "characters" (a list of names) '
+                'and "prompt".\n')
     return ('\n## How to reply\n\nReply with one JSON object and nothing else: no Markdown fence, no text '
             'before or after it. It has exactly these six keys: "style", "characters", "setting", "sound" and '
             '"summary_ja", each a string, and "clips", a list of objects with the keys "title", "seconds", '

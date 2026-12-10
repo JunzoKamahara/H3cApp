@@ -129,7 +129,9 @@ public final class ClipStore: @unchecked Sendable {
             throw PlanStore.StoreError.newerSchema(project.schemaVersion)
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try PlanStore.encoder.encode(project).write(to: url(for: project.id), options: .atomic)
+        var current = project
+        current.schemaVersion = ClipProject.currentSchemaVersion
+        try PlanStore.encoder.encode(current).write(to: url(for: project.id), options: .atomic)
     }
 
     public func delete(_ id: UUID) throws {

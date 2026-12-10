@@ -31,6 +31,37 @@ struct ClipProjectEditor: View {
                 })
     }
 
+    static let commonWarningText = [
+        "action_in_common": "共通のプロンプトに動きやカメラの語があります。動きは各クリップに書きます",
+        "place_in_common": "共通のプロンプトに場所の語があります。場所は各クリップに書きます",
+        "time_in_common": "共通のプロンプトに時刻か天気の語があります。話の途中で変わるなら、各クリップに書きます",
+    ]
+
+    /// A character's name or looks; the clips that show them change.
+    private func castField(_ memberID: UUID, _ keyPath: WritableKeyPath<ClipCharacter, String>) -> Binding<String> {
+        Binding(get: { model.clipProject(id)?.bible.cast.first { $0.id == memberID }?[keyPath: keyPath] ?? "" },
+                set: { value in
+                    guard var project = model.clipProject(id),
+                          let index = project.bible.cast.firstIndex(where: { $0.id == memberID }) else { return }
+                    project.bible.cast[index][keyPath: keyPath] = value
+                    for clip in project.clips.indices where project.clips[clip].cast.contains(memberID) {
+                        project.clips[clip].stale = true
+                    }
+                    model.updateClip(project)
+                })
+    }
+
+    private func removeCharacter(_ memberID: UUID) {
+        guard var project = model.clipProject(id) else { return }
+        project.bible.cast.removeAll { $0.id == memberID }
+        for clip in project.clips.indices where project.clips[clip].cast.contains(memberID) {
+            project.clips[clip].cast.removeAll { $0 == memberID }
+            project.clips[clip].stale = true
+        }
+        if project.bible.cast.isEmpty { project.commonPrompt = ClipPlanner.assembleCommon(project.bible) }
+        model.updateClip(project)
+    }
+
     private func move(_ clipID: UUID, by offset: Int) {
         guard var project = model.clipProject(id), let index = project.clips.firstIndex(where: { $0.id == clipID }) else { return }
         let target = index + offset
@@ -74,11 +105,36 @@ struct ClipProjectEditor: View {
                 Text("設定").font(.headline)
                 Grid(alignment: .leading) {
                     GridRow { Text("画風"); TextField("", text: field(\.bible.style, staleAll: true)) }
+                    if !project.bible.characters.isEmpty || project.bible.cast.isEmpty {
+                        GridRow {
+                            Text("人物（全クリップ）").bold()
+                            VStack(alignment: .leading, spacing: 2) {
+                                TextField("", text: field(\.bible.characters, staleAll: true))
+                                Text(project.bible.cast.isEmpty
+                                     ? "以前のプランの形です。どのクリップにも入ります。下の「人物を足す」で一人ずつにすると、出るクリップだけに入ります"
+                                     : "どのクリップにも入ります。一人ずつの欄に移すと、出るクリップだけに入ります")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    ForEach(project.bible.cast) { member in
+                        GridRow {
+                            TextField("名前", text: castField(member.id, \.name)).bold().frame(width: 120)
+                            HStack {
+                                TextField("見た目", text: castField(member.id, \.looks))
+                                Button { removeCharacter(member.id) } label: { Image(systemName: "trash") }
+                            }
+                        }
+                    }
                     GridRow {
-                        Text("人物").bold()
+                        Text("")
                         VStack(alignment: .leading, spacing: 2) {
-                            TextField("", text: field(\.bible.characters, staleAll: true))
-                            Text("ストーリーで指定した人物の特徴（動物の頭、面、色、数など）が残っているか確かめてください")
+                            Button("人物を足す") {
+                                guard var current = model.clipProject(id) else { return }
+                                current.bible.cast.append(ClipCharacter())
+                                model.updateClip(current)
+                            }.font(.caption)
+                            Text("名前はクリップのプロンプトで呼ぶ英語（snowman など）。見た目は、そのクリップに出る人物の分だけ、クリップのプロンプトの前に入ります。ストーリーで指定した特徴（動物の頭、面、色、数など）が残っているか確かめてください")
                                 .font(.caption2).foregroundStyle(.secondary)
                         }
                     }
@@ -86,7 +142,8 @@ struct ClipProjectEditor: View {
                     GridRow { Text("音"); TextField("", text: field(\.bible.sound, staleAll: true)) }
                 }.font(.callout)
                 HStack {
-                    Text("共通のプロンプト（どのクリップにも先に入る。画風と人物の見た目だけ）").font(.headline)
+                    Text(project.bible.cast.isEmpty ? "共通のプロンプト（どのクリップにも先に入る。画風と人物の見た目だけ）"
+                                                    : "共通のプロンプト（どのクリップにも先に入る。画風だけ）").font(.headline)
                     Spacer()
                     Button("設定から組み立て直す") {
                         guard var current = model.clipProject(id) else { return }
@@ -96,9 +153,7 @@ struct ClipProjectEditor: View {
                     }.font(.caption)
                 }
                 ForEach(ClipPlanner.commonWarnings(project.commonPrompt, setting: project.bible.setting), id: \.self) { warning in
-                    Text(warning == "action_in_common" ? "共通のプロンプトに動きやカメラの語があります。動きは各クリップに書きます"
-                                                       : "共通のプロンプトに場所の語があります。場所は各クリップに書きます")
-                        .font(.caption).foregroundStyle(.orange)
+                    Text(Self.commonWarningText[warning] ?? warning).font(.caption).foregroundStyle(.orange)
                 }
                 TextEditor(text: field(\.commonPrompt, staleAll: true)).frame(minHeight: 60).border(.quaternary)
                     .font(.system(.body, design: .monospaced))
@@ -116,7 +171,8 @@ struct ClipProjectEditor: View {
                     }
                 }
                 ForEach(Array(project.clips.enumerated()), id: \.element.id) { index, clip in
-                    ClipRow(projectID: id, clip: clip, index: index, sentPrompt: project.sentPrompt(for: clip),
+                    ClipRow(projectID: id, clip: clip, index: index, cast: project.bible.cast,
+                            sentPrompt: project.sentPrompt(for: clip),
                             field: { clipField(clip.id, $0) }, moveUp: { move(clip.id, by: -1) },
                             moveDown: { move(clip.id, by: 1) },
                             remove: {
@@ -224,6 +280,7 @@ struct ClipRow: View {
     let projectID: UUID
     let clip: ClipSpec
     let index: Int
+    let cast: [ClipCharacter]
     let sentPrompt: String
     let field: (WritableKeyPath<ClipSpec, String>) -> Binding<String>
     let moveUp: () -> Void
@@ -231,12 +288,13 @@ struct ClipRow: View {
     let remove: () -> Void
     @State private var showSent = false
 
-    init(projectID: UUID, clip: ClipSpec, index: Int, sentPrompt: String,
+    init(projectID: UUID, clip: ClipSpec, index: Int, cast: [ClipCharacter], sentPrompt: String,
          field: @escaping (WritableKeyPath<ClipSpec, String>) -> Binding<String>,
          moveUp: @escaping () -> Void, moveDown: @escaping () -> Void, remove: @escaping () -> Void) {
         self.projectID = projectID
         self.clip = clip
         self.index = index
+        self.cast = cast
         self.sentPrompt = sentPrompt
         self.field = field
         self.moveUp = moveUp
@@ -280,9 +338,30 @@ struct ClipRow: View {
                     Button("画像を選ぶ…") { model.chooseFirstFrame(projectID, clip: clip.id) }.font(.caption)
                 }
             }
+            if !cast.isEmpty {
+                HStack {
+                    Text("出る人物:").font(.caption)
+                    ForEach(cast) { member in
+                        Toggle(member.name.isEmpty ? "（名前なし）" : member.name, isOn: Binding(
+                            get: { clip.cast.contains(member.id) },
+                            set: { on in update { spec in
+                                spec.cast.removeAll { $0 == member.id }
+                                // Kept in the cast's order.
+                                if on { spec.cast = cast.map(\.id).filter { spec.cast.contains($0) || $0 == member.id } }
+                            } }))
+                        .toggleStyle(.checkbox).font(.caption)
+                    }
+                }
+                let unlisted = ClipPlanner.unlisted(cast, in: clip)
+                if !unlisted.isEmpty {
+                    Text("プロンプトに \(unlisted.map(\.name).joined(separator: "・")) が出てきますが、出る人物に入っていません（見た目が入りません）")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            }
             TextEditor(text: field(\.prompt)).frame(minHeight: 44).border(.quaternary)
                 .font(.system(.callout, design: .monospaced))
-            DisclosureGroup("H3cApp が読むプロンプト（共通＋このクリップ）", isExpanded: $showSent) {
+            DisclosureGroup(cast.isEmpty ? "H3cApp が読むプロンプト（共通＋このクリップ）"
+                                         : "H3cApp が読むプロンプト（共通＋出る人物＋このクリップ）", isExpanded: $showSent) {
                 Text(sentPrompt).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.font(.caption)
