@@ -10,6 +10,7 @@ and compares the two ways in text.
     python3 tools/prompt_r6/method_compare.py write --writer 4b   # the native worker; takes the GPU lock
     python3 tools/prompt_r6/method_compare.py write --writer 2b
     python3 tools/prompt_r6/method_compare.py compare             # table and ryko/compare.json
+    python3 tools/prompt_r6/method_compare.py run --writer claude # cut frames and joined videos, as A.24
 
 Output goes to ~/H3cApp-models/prompt-r6/ryko/ (not into Git). Standard library only.
 """
@@ -201,9 +202,17 @@ def main():
     write.add_argument("--writer", choices=cc.WRITERS, required=True)
     write.add_argument("--redo", action="store_true")
     sub.add_parser("compare")
+    run = sub.add_parser("run")
+    run.add_argument("--writer", choices=cc.WRITERS, required=True)
+    run.add_argument("--port", type=int, default=8420)
+    run.add_argument("--redo", action="store_true")
+    run.add_argument("--keep-going", action="store_true")
     args = parser.parse_args()
     if args.command == "write":
         cc.command_write(args)
+    elif args.command == "run":
+        cc.WRITERS = [args.writer]
+        cc.command_run(args)
     else:
         command_compare()
 
