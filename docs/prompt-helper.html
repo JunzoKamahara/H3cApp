@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ja" data-alt-href="en/prompt-helper.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="assets/js/lang.js"></script>
+  <title>H3cApp Prompt Helper（プロンプトを書く手伝い） — H3cApp</title>
+  <meta name="description" content="H3cApp Prompt Helperは、日本語の短い依頼文を、MiniMax H3が読むプロンプトの形に書き直す別のアプリです。H3cAppと共有するQwen3-VLを、このMacの中だけで動かします。">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/prompt-helper.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/prompt-helper.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/prompt-helper.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/prompt-helper.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="H3cApp Prompt Helper（プロンプトを書く手伝い） — H3cApp">
+  <meta property="og:description" content="日本語の依頼文から、MiniMax H3の形のプロンプトとクリップの制作プランを、このMacの中で書きます。">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/prompt-helper.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/helper-prompt.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="サイト内">
+        <ul>
+          <li><a href="./#examples">生成例</a></li>
+          <li><a href="./#requirements">動作条件</a></li>
+          <li><a href="getting-started.html">はじめ方</a></li>
+          <li><a href="guide.html">使い方</a></li>
+          <li><a href="image.html">静止画</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">困ったとき</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="en/prompt-helper.html?lang=en" hreflang="en" lang="en">English</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1><img src="assets/images/helper-icon-128.png" alt="" width="64" height="64" style="vertical-align: middle; margin-right: 0.4em;">H3cApp Prompt Helper（プロンプトを書く手伝い）</h1>
+      <p>日本語の短い依頼文を、MiniMax H3が読むプロンプトの形に書き直す、H3cAppとは別の小さなアプリです（初版0.1.0、試験的）。文章を書くのは、H3cAppの軽量テキストエンコーダと同じQwen3-VL-4B（または2B）で、このMacの中だけで動きます。</p>
+      <p>
+        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/prompt-helper-v0.1.0/H3cApp-Prompt-Helper-0.1.0.dmg">H3cApp Prompt Helper 0.1.0 をダウンロード</a>
+      </p>
+      <p class="small muted">DMG 約3.2MB・Apple の公証済み。画面は日本語だけです。</p>
+      <nav class="toc" aria-label="このページの目次">
+        <p>このページの内容</p>
+        <ol>
+          <li><a href="#what">できること</a></li>
+          <li><a href="#requirements">必要なもの</a></li>
+          <li><a href="#install">入れ方と最初の設定</a></li>
+          <li><a href="#prompt">1本のプロンプトを書く</a></li>
+          <li><a href="#clips">クリップの制作プラン</a></li>
+          <li><a href="#method">書き方：公式ガイドとRyko方式</a></li>
+          <li><a href="#memory">メモリとGPU</a></li>
+          <li><a href="#notes">注意とライセンス</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">できること</h2>
+      <ul>
+        <li><strong>動画のプロンプト</strong>：依頼文から、MiniMax H3の手引きの形（場面・音・音楽の3つの欄、ショットとカットの印、台詞の印）のプロンプトを書きます。文章から・最初の画像から・最初と最後の画像からの3つに対応し、書き足す量は「Minimal」「Standard」「Creative」から選べます。「英訳だけ」と「原文のまま」も選べます。</li>
+        <li><strong>静止画のプロンプト</strong>：MiniMax H3 Image向けの説明文を書きます。</li>
+        <li><strong>クリップの制作プラン</strong>：短いストーリーから、15秒ほどの動画を何本かのクリップに分けた計画（画風・人物・舞台・音と、クリップごとの文、続きかカットか）を書きます。</li>
+        <li><strong>検査</strong>：書いた文が形どおりか、台詞が原文のままか、長さが合うかなどを確かめ、合わないところを表示します。</li>
+        <li><strong>H3cAppへ送る</strong>：H3cAppのフォームに入れる、H3cAppで生成する（ヘルパー専用のプロジェクトに作ります）、ストーリーボードとして書き出す、のどれかで使えます。</li>
+      </ul>
+      <p>依頼文（原文）はそのまま残り、拡張案は何度でも作り直せます。採用した版は手で直せます。</p>
+    </section>
+
+    <section class="section section-narrow" id="requirements" aria-labelledby="requirements-title">
+      <h2 id="requirements-title">必要なもの</h2>
+      <div class="table-wrap">
+        <table>
+          <tbody>
+            <tr><th scope="row">Mac</th><td>Appleシリコン、macOS 15以降。試したのはM5・メモリ24GBです。</td></tr>
+            <tr><th scope="row">H3cApp</th><td>v0.13.3以降。全体設定（⌥⌘,）の「<span class="ui">API</span>」タブで「<span class="ui">APIを使う</span>」をオンにします。</td></tr>
+            <tr><th scope="row">文章を書くモデル</th><td>H3cAppの軽量テキストエンコーダの「<span class="ui">Qwen3-VL-4B＋行列</span>」（約9.2GB、おすすめ）か「<span class="ui">Qwen3-VL-2B＋行列</span>」（約4.6GB）。H3cAppでダウンロードしたものを、ヘルパーは読むだけで使います（<a href="settings.html#text-encoder">軽量のテキストエンコーダ</a>）。</td></tr>
+            <tr><th scope="row">ネットワーク</th><td>モデルを用意したあとは要りません。ヘルパーはダウンロードをせず、話すのはこのMacのH3cAppのAPIだけです。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">入れ方と最初の設定</h2>
+      <ol class="steps">
+        <li>上のボタンからDMGをダウンロードして開き、「<span class="ui">H3cApp Prompt Helper</span>」を「Applications」へドラッグします。</li>
+        <li>H3cAppを起動し、「<span class="ui">APIを使う</span>」をオンにします。</li>
+        <li>ヘルパーを起動し、アプリのメニューの「<span class="ui">設定…</span>」を開きます。「<span class="ui">モデル</span>」に「Qwen3-VL-4B-Instruct — 準備済み」が出ていれば準備は終わりです。</li>
+        <li>まだ無いときは、設定の下の「<span class="ui">H3cApp で準備する</span>」を押すと、H3cAppの準備の画面が開きます（ライセンスへの同意とダウンロードは、H3cAppの画面で自分で行います）。終わったら「<span class="ui">探し直す</span>」を押します。</li>
+      </ol>
+    </section>
+
+    <section class="section section-narrow" id="prompt" aria-labelledby="prompt-title">
+      <h2 id="prompt-title">1本のプロンプトを書く</h2>
+      <figure class="shot">
+        <img src="assets/images/helper-prompt.jpg" width="1352" height="776" loading="lazy" alt="H3cApp Prompt Helperの「プロンプト」の画面。上に題名「商店街の自転車」、種類「動画」、始まり「文章から」、長さ5秒、レベル「Standard」、生成のテキストエンコーダ「standard」、書き方「公式ガイド」と「Ryko方式」の切り替え。依頼文の欄に「雨上がりの夕方の商店街を、自転車の女の子が走り抜ける。振り返って「また明日ね」と手を振る。」。その下に「拡張案を作成」ボタンと「書き手: ローカル: Qwen3-VL-4B-Instruct」。拡張案には、Qwen3-VL-4B-Instructで31.1秒、「検査を通過」の印、日本語の要約と、integrated_multimodal_description・overall_soundscape・non_diegetic_musicの3つの欄の英文。下に「採用した版（手で直せます）」。">
+        <figcaption>依頼文から拡張案を書いたところ（0.1.0の実画面、Qwen3-VL-4B、M5・24GB）。台詞は <code>&lt;d&gt;[Japanese] また明日ね&lt;/d&gt;</code> と原文のまま入り、検査を通りました。</figcaption>
+      </figure>
+      <ol class="steps">
+        <li>左上の「＋」で新しいプロンプトを作り、種類・始まり・長さ・レベルを選びます。「<span class="ui">生成のテキストエンコーダ</span>」は、H3cAppで生成するときに使うものに合わせます（台詞の書き方が変わります）。</li>
+        <li>依頼文を日本語で書き、「<span class="ui">拡張案を作成</span>」を押します。4Bで1件20〜30秒ほどです。</li>
+        <li>拡張案の「<span class="ui">採用</span>」を押すと、「採用した版」に入ります。必要なら手で直します。</li>
+        <li>下の「<span class="ui">H3cApp で生成</span>」で、「<span class="ui">H3cApp のフォームに入れる</span>」か「<span class="ui">送る内容を確かめて生成…</span>」を選びます。生成は、ヘルパー専用のプロジェクト（設定で場所と名前を変えられます）に作られ、いつものプロジェクトは使いません。</li>
+      </ol>
+      <figure class="shot">
+        <img src="assets/images/helper-generate.jpg" width="1352" height="776" loading="lazy" alt="同じプロンプトの下の部分。拡張案、採用した版、送る版（standard向け）の英文が並び、「送る版をコピー」「JSON を出力…」ボタン。その下の「H3cApp で生成」に、動画モデル「MiniMax-H3 GGUF」、大きさ「custom-672x384」、ステップ20、「シードを固定」、「送る内容を確かめて生成…」「H3cApp のフォームに入れる」ボタン。いちばん下に、生成が終わった動画のファイル名と「Finder で表示」ボタン。">
+        <figcaption>H3cAppで生成したあと（672×384・5秒・20ステップで411秒）。できた動画は「<span class="ui">Finder で表示</span>」で開けます。</figcaption>
+      </figure>
+    </section>
+
+    <section class="section section-narrow" id="clips" aria-labelledby="clips-title">
+      <h2 id="clips-title">クリップの制作プラン</h2>
+      <figure class="shot">
+        <img src="assets/images/helper-clips.jpg" width="1352" height="776" loading="lazy" alt="「クリップの制作プラン」の画面。ストーリーの欄に雪だるまの話、目標の長さ15秒、「プランを作り直す」ボタン、書き方の切り替え。日本語の要約の下に「設定」として、画風、人物（snowman と children、それぞれの見た目）、「人物を足す」ボタン、舞台、音の欄。その下に共通のプロンプトと、クリップ1「Snowman Awakens」5秒、出る人物のチェック（snowmanだけ）、クリップの英文。">
+        <figcaption>ストーリーから書いたプラン（3本・約15秒）。人物ごとに見た目を書き、各クリップには出る人物の見た目だけが入ります。</figcaption>
+      </figure>
+      <ul>
+        <li>左上の切り替えで「<span class="ui">クリップの制作プラン</span>」にし、「＋」で作ります。ストーリーと目標の長さを書いて「<span class="ui">プランを作る</span>」を押すと、設定とクリップが入ります。</li>
+        <li>画風・人物・舞台・音はどれも手で直せます。直したら「<span class="ui">設定から組み立て直す</span>」で各クリップに反映します。クリップは足す・消す・並べ替える・続きかカットかを変える、ができます。</li>
+        <li>使い方は3つです：「<span class="ui">H3cApp のフォームに入れる</span>」（H3cAppのカスタムクリップになります）、「<span class="ui">ストーリーボードとして書き出す…</span>」（H3cAppのカスタムクリップの画面で読み込めます）、「<span class="ui">つなげて生成…</span>」（H3cAppでつなげて生成します）。</li>
+        <li>軽量のテキストエンコーダはつなげて生成に使えないので、選んだときはクリップを別々の動画として作ります。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="method" aria-labelledby="method-title">
+      <h2 id="method-title">書き方：公式ガイドとRyko方式</h2>
+      <p>動画のプロンプトとクリップの制作プランでは、「<span class="ui">書き方</span>」を2つから選べます。どちらも、MiniMax H3が読む形（3つの欄、ショット・カット・台詞の印）は同じで、文の書きぶりだけが変わります。</p>
+      <ul>
+        <li><strong>公式ガイド</strong>（既定）：MiniMaxの手引きの形のとおりに書きます。</li>
+        <li><strong>Ryko方式</strong>：短く書きます。人物は一度だけ見た目で紹介し、台詞をショットの頭に置き、否定（「〜しない」）を書かず、具体的な動きを書きます。Rykoさんの実践のメモ（<a href="https://github.com/mdkberry/comfyui_workflows">mdkberry/comfyui_workflows</a>）の考え方をもとに、このアプリのために書いた指示です（メモの文章は入っていません）。</li>
+      </ul>
+      <p>同じ3つのストーリーで比べたところ、送る文は2〜3割短くなり、強い書き手（Claude）では絵の質は同じでした。一方、4Bと2Bでは台詞のクリップを落としたり、頼んでいない見た目を書き足したりすることがありました。<strong>4B・2Bでは、まず公式ガイドをおすすめします。</strong></p>
+    </section>
+
+    <section class="section section-narrow" id="memory" aria-labelledby="memory-title">
+      <h2 id="memory-title">メモリとGPU</h2>
+      <ul>
+        <li>文章を書くとき、ヘルパーはローカルのLLM（<code>h3_llm_worker</code>）を起動します。4Bで約8.5GiBを使います。5分使わなければ自動で終了します（設定で0〜60分。0は終了しない）。「<span class="ui">ローカルの LLM を終了</span>」ですぐに止めることもできます。</li>
+        <li>H3cAppとヘルパーは、GPUを順番に使います。H3cAppが生成している間、ヘルパーは「H3cApp が GPU を使っています」と言って書きません。ヘルパーのLLMが動いている間、H3cApp（v0.13.3以降）は生成を始めません。ヘルパーから生成するときは、LLMを止めてから送ります。</li>
+        <li>M5・24GBで、4Bで書く→LLMを止める→生成する、を3回続けて失敗はありませんでした。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="notes" aria-labelledby="notes-title">
+      <h2 id="notes-title">注意とライセンス</h2>
+      <ul>
+        <li>初版で、試験的です。画面は日本語だけです。画像を読ませる拡張と、Qwen3.5-9Bでの書き手はまだありません。</li>
+        <li>H3cApp v0.13.3では、GPUを使っているときの知らせが、まだ前の仮の名前（H3 Prompt Studio）で出ます。</li>
+        <li>設定の「<span class="ui">OpenAI 互換のサーバー</span>」を選ぶと、依頼文と指示をそのサーバーに送ります（同意のチェックが要ります）。既定のローカルでは、文章はMacの外に出ません。</li>
+        <li>Qwen3-VLはApache License 2.0です。できた動画には、これまでどおりMiniMax H3のライセンスが適用されます。くわしくは<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES</a>と<a href="faq.html#license">ライセンスの要点</a>をご覧ください。</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">不具合の報告（Issues）</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.ja.md">README</a></li>
+        <li><a href="faq.html#license">ライセンス</a></li>
+        <li><a href="en/prompt-helper.html?lang=en" hreflang="en" lang="en">English</a></li>
+      </ul>
+      <p>H3cApp：大阪成蹊大学データサイエンス学部 鎌原淳三／Junzo Kamahara</p>
+      <p class="small muted">H3cAppは、Salvatore Sanfilippo氏（antirez）による<a href="https://github.com/antirez/h3.c">h3.c</a>をもとにしたmacOSアプリです（MIT License）。動画の生成にはMiniMaxの動画生成モデル<a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>を使っています。モデルにはMiniMax H3独自のライセンス（MiniMax H3 Community License）が適用されます。</p>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

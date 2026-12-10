@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en" data-alt-href="../prompt-helper.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="../assets/js/lang.js"></script>
+  <title>H3cApp Prompt Helper (help writing prompts) — H3cApp</title>
+  <meta name="description" content="H3cApp Prompt Helper is a separate app that rewrites a short request into a prompt in the form MiniMax H3 reads. It runs the Qwen3-VL it shares with H3cApp on this Mac only.">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/en/prompt-helper.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/prompt-helper.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/prompt-helper.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/prompt-helper.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="H3cApp Prompt Helper (help writing prompts) — H3cApp">
+  <meta property="og:description" content="Prompts in MiniMax H3's form, and plans for clips, written from a short request on this Mac.">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/en/prompt-helper.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/helper-prompt.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="../assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="../assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="./#examples">Examples</a></li>
+          <li><a href="./#requirements">Requirements</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="guide.html">Guide</a></li>
+          <li><a href="image.html">Images</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">Troubleshooting</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="../prompt-helper.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1><img src="../assets/images/helper-icon-128.png" alt="" width="64" height="64" style="vertical-align: middle; margin-right: 0.4em;">H3cApp Prompt Helper (help writing prompts)</h1>
+      <p>A small app, separate from H3cApp, that rewrites a short request into a prompt in the form MiniMax H3 reads (first version 0.1.0, experimental). The writing is done by Qwen3-VL-4B (or 2B), the same model as H3cApp's light text encoder, on this Mac only.</p>
+      <p>
+        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/prompt-helper-v0.1.0/H3cApp-Prompt-Helper-0.1.0.dmg">Download H3cApp Prompt Helper 0.1.0</a>
+      </p>
+      <p class="small muted">DMG of about 3.2 MB, notarized by Apple. <strong>The app's screens are in Japanese only.</strong> Requests can be written in Japanese or English.</p>
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#what">What it does</a></li>
+          <li><a href="#requirements">What you need</a></li>
+          <li><a href="#install">Installing and first settings</a></li>
+          <li><a href="#prompt">Writing one prompt</a></li>
+          <li><a href="#clips">Plans for clips</a></li>
+          <li><a href="#method">Writing style: the official guide or Ryko's way</a></li>
+          <li><a href="#memory">Memory and the GPU</a></li>
+          <li><a href="#notes">Notes and licenses</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">What it does</h2>
+      <ul>
+        <li><strong>Video prompts</strong>: from a request, it writes a prompt in the form of MiniMax H3's guide (three fields for the scene, the sound and the music, with the marks for shots, cuts and dialogue). It covers video from text, from a first image, and from a first and last image; how much it adds is "Minimal", "Standard" or "Creative". It can also only translate into English, or keep the request as it is.</li>
+        <li><strong>Image prompts</strong>: descriptions for MiniMax H3 Image.</li>
+        <li><strong>Plans for clips</strong>: from a short story, a plan that splits a video of about 15 seconds into a few clips (the style, the characters, the place and the sound, and each clip's text, continued or cut).</li>
+        <li><strong>Checks</strong>: whether the text has the right form, whether spoken lines are kept word for word, whether the length fits, and so on; what does not fit is shown.</li>
+        <li><strong>Sending to H3cApp</strong>: put it in H3cApp's form, generate in H3cApp (into a project of the helper's own), or export a storyboard.</li>
+      </ul>
+      <p>Your request stays as you wrote it; you can write new candidates as often as you like, and edit the one you adopt by hand.</p>
+    </section>
+
+    <section class="section section-narrow" id="requirements" aria-labelledby="requirements-title">
+      <h2 id="requirements-title">What you need</h2>
+      <div class="table-wrap">
+        <table>
+          <tbody>
+            <tr><th scope="row">Mac</th><td>Apple silicon, macOS 15 or later. Tested on an M5 with 24 GB of memory.</td></tr>
+            <tr><th scope="row">H3cApp</th><td>v0.13.3 or later, with "Use the API" turned on (General Settings…, ⌥⌘,, the "API" tab).</td></tr>
+            <tr><th scope="row">The writing model</th><td>H3cApp's light text encoder "Qwen3-VL-4B + key" (about 9.2 GB, recommended) or "Qwen3-VL-2B + key" (about 4.6 GB). The helper only reads what H3cApp downloaded (<a href="settings.html#text-encoder">light text encoders</a>).</td></tr>
+            <tr><th scope="row">Network</th><td>Not needed once the model is ready. The helper downloads nothing and talks only to H3cApp's API on this Mac.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Installing and first settings</h2>
+      <ol class="steps">
+        <li>Download the DMG with the button above, open it and drag "H3cApp Prompt Helper" to Applications.</li>
+        <li>Start H3cApp and turn on "Use the API".</li>
+        <li>Start the helper and open its settings ("設定…" in the app menu). If "モデル" (model) shows "Qwen3-VL-4B-Instruct — 準備済み" (ready), you are set.</li>
+        <li>If not, press "H3cApp で準備する" (prepare in H3cApp) at the bottom of the settings: H3cApp opens its setup for that model, where you accept the license and download it yourself. Then press "探し直す" (look again).</li>
+      </ol>
+    </section>
+
+    <section class="section section-narrow" id="prompt" aria-labelledby="prompt-title">
+      <h2 id="prompt-title">Writing one prompt</h2>
+      <figure class="shot">
+        <img src="../assets/images/helper-prompt.jpg" width="1352" height="776" loading="lazy" alt="The helper's prompt screen, in Japanese. At the top, the title, the kind (video), the start (from text), the length (5 seconds), the level (Standard), the text encoder for generating (standard), and the writing style switch (official guide or Ryko's way). The request field holds a Japanese request about a girl on a bicycle in a shopping street after rain who looks back and says 'see you tomorrow'. Below, the button that writes candidates and the writer, Qwen3-VL-4B-Instruct. The candidate took 31.1 seconds and passed the checks; it shows a Japanese summary and the three English fields integrated_multimodal_description, overall_soundscape and non_diegetic_music. Below that, the adopted version.">
+        <figcaption>Candidates written from a request (version 0.1.0 as it is, Qwen3-VL-4B, M5 with 24 GB). The spoken line went in word for word as <code>&lt;d&gt;[Japanese] また明日ね&lt;/d&gt;</code>, and the checks passed.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li>Make a new prompt with "＋" at the top left and choose the kind, the start, the length and the level. Set "生成のテキストエンコーダ" (text encoder for generating) to the one H3cApp will use: it changes how dialogue is written.</li>
+        <li>Write the request and press "拡張案を作成" (write candidates). With the 4B, one takes about 20 to 30 seconds.</li>
+        <li>Press "採用" (adopt) on a candidate; it goes into the adopted version, which you can edit.</li>
+        <li>Under "H3cApp で生成" (generate in H3cApp), choose "H3cApp のフォームに入れる" (put in H3cApp's form) or "送る内容を確かめて生成…" (check and generate). Videos go into the helper's own project (its folder and name are in the settings), never your usual project.</li>
+      </ol>
+      <figure class="shot">
+        <img src="../assets/images/helper-generate.jpg" width="1352" height="776" loading="lazy" alt="The lower part of the same prompt: the candidate, the adopted version and the version sent (for the standard encoder), with buttons to copy it and to export JSON. Below, the generate-in-H3cApp section with the video model MiniMax-H3 GGUF, size custom-672x384, 20 steps, a fixed-seed checkbox, and the buttons to check and generate and to put it in H3cApp's form. At the bottom, the finished video's file name and a button that shows it in the Finder.">
+        <figcaption>After generating in H3cApp (672×384, 5 seconds, 20 steps: 411 seconds). "Finder で表示" shows the video in the Finder.</figcaption>
+      </figure>
+    </section>
+
+    <section class="section section-narrow" id="clips" aria-labelledby="clips-title">
+      <h2 id="clips-title">Plans for clips</h2>
+      <figure class="shot">
+        <img src="../assets/images/helper-clips.jpg" width="1352" height="776" loading="lazy" alt="The plan screen, in Japanese. The story field holds a Japanese story about a snowman; the target length is 15 seconds, with a button to write the plan again and the writing style switch. Under a Japanese summary, the settings: the style, the characters (snowman and children, each with how they look), a button to add a character, the place and the sound. Below, the common prompt and clip 1, 'Snowman Awakens', 5 seconds, with only the snowman ticked as appearing, and the clip's English text.">
+        <figcaption>A plan written from a story (three clips, about 15 seconds). Each character's looks are written once, and each clip gets only the looks of the characters in it.</figcaption>
+      </figure>
+      <ul>
+        <li>Switch the sidebar to "クリップの制作プラン" (plans for clips) and make one with "＋". Write the story and the target length and press "プランを作る" (write the plan); the settings and the clips fill in.</li>
+        <li>The style, the characters, the place and the sound can all be edited; "設定から組み立て直す" (rebuild from the settings) applies them to every clip. Clips can be added, removed, reordered, and set to continue or cut.</li>
+        <li>Three ways to use a plan: put it in H3cApp's form (as H3cApp's custom clips), export a storyboard (H3cApp's custom clips screen reads it), or generate it joined in H3cApp.</li>
+        <li>Light text encoders cannot be used for joined generation; with one chosen, the clips are made as separate videos.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="method" aria-labelledby="method-title">
+      <h2 id="method-title">Writing style: the official guide or Ryko's way</h2>
+      <p>For video prompts and plans you can choose "書き方" (writing style). Both keep the form MiniMax H3 reads (the three fields, the shot, cut and dialogue marks); only the way the text is written changes.</p>
+      <ul>
+        <li><strong>Official guide</strong> (the default): written in the form of MiniMax's guide.</li>
+        <li><strong>Ryko's way</strong>: concise. Each character is introduced once by their looks, a spoken line comes first in its shot, nothing is written in the negative ("does not…"), and actions are concrete. The instruction was written for this app after the ideas in Ryko's notes (<a href="https://github.com/mdkberry/comfyui_workflows">mdkberry/comfyui_workflows</a>); none of their text is included.</li>
+      </ul>
+      <p>On the same three stories, Ryko's way made the text sent 20 to 30% shorter, and with a strong writer (Claude) the videos were as good. The 4B and the 2B, though, sometimes dropped the clip with the spoken line or added looks nobody asked for. <strong>With the 4B or the 2B, start with the official guide.</strong></p>
+    </section>
+
+    <section class="section section-narrow" id="memory" aria-labelledby="memory-title">
+      <h2 id="memory-title">Memory and the GPU</h2>
+      <ul>
+        <li>To write, the helper starts a local LLM (<code>h3_llm_worker</code>), which uses about 8.5 GiB with the 4B. It quits after 5 minutes unused (0 to 60 minutes in the settings; 0 keeps it running), or at once with "ローカルの LLM を終了" (quit the local LLM).</li>
+        <li>H3cApp and the helper take turns on the GPU. While H3cApp generates, the helper says H3cApp is using the GPU and does not write; while the helper's LLM runs, H3cApp (v0.13.3 or later) does not start a generation. When the helper sends a generation, it stops its LLM first.</li>
+        <li>On an M5 with 24 GB, writing with the 4B, stopping the LLM and generating ran three times in a row without a failure.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="notes" aria-labelledby="notes-title">
+      <h2 id="notes-title">Notes and licenses</h2>
+      <ul>
+        <li>This is a first, experimental version, with Japanese screens only. It cannot yet read pictures while writing, and Qwen3.5-9B cannot yet be the writer.</li>
+        <li>In H3cApp v0.13.3, the message shown while the helper uses the GPU still carries the helper's earlier working name (H3 Prompt Studio).</li>
+        <li>If you choose an "OpenAI 互換のサーバー" (OpenAI-compatible server) in the settings, your requests and the instructions are sent to that server (you have to agree first). With the default local writer, the text never leaves your Mac.</li>
+        <li>Qwen3-VL is under the Apache License 2.0. Videos remain under MiniMax H3's license, as before. See <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES</a> and <a href="faq.html#license">the license notes</a>.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">Report a problem (Issues)</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.md">README</a></li>
+        <li><a href="faq.html#license">License</a></li>
+        <li><a href="../prompt-helper.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+      </ul>
+      <p>H3cApp by Junzo Kamahara, Faculty of Data Science, Osaka Seikei University</p>
+      <p class="small muted">H3cApp is a macOS app based on <a href="https://github.com/antirez/h3.c">h3.c</a> by Salvatore Sanfilippo (antirez) (MIT License). Videos are generated with <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>, a video generation model by MiniMax, which comes under its own license, the MiniMax H3 Community License.</p>
+    </div>
+  </footer>
+  <script src="../assets/js/main.js" defer></script>
+</body>
+</html>
