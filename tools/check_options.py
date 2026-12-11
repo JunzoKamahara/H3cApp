@@ -11,7 +11,7 @@ for path in sorted(glob.glob("src/**/*", recursive=True)):
     if not path.endswith((".c", ".m", ".mm", ".h")) or path.endswith("h3_options.c"):
         continue
     text = open(path).read()
-    for name in re.findall(r'h3_option\("(H3_[A-Z0-9_]+)"\)', text):
+    for name in re.findall(r'h3_(?:diagnostic_)?option\("(H3_[A-Z0-9_]+)"\)', text):
         read.setdefault(name, path)
     raw += [(path, name) for name in re.findall(r'getenv\("(H3_[A-Z0-9_]+)"\)', text)]
 problems = []

@@ -1,5 +1,6 @@
 /* One forward pass of the DiT: token reduction, a block (attention, MLP, AdaLN in their BF16, int8 and factored forms) and the pass over all blocks. Split out of h3_dit.c. */
 #include "h3_dit_private.h"
+#include <time.h>
 static int enter_token_reduction(h3_dit *dit, char *error,
                                  size_t error_size) {
     h3_gpu_tensor *original = dit->token_original_in_qkv ?
@@ -460,7 +461,7 @@ static int dump_final_video(h3_dit *dit, const char *prefix, int step,
     return ok;
 }
 
-static int run_block(h3_dit *dit, unsigned index, int step,
+static int run_block_inner(h3_dit *dit, unsigned index, int step,
                      h3_dit_block *weight,
                      int attention_adaln_ready,
                      int attention_input_quantized,
@@ -468,6 +469,13 @@ static int run_block(h3_dit *dit, unsigned index, int step,
                      int *next_attention_adaln_ready,
                      int *next_attention_input_quantized,
                      char *error, size_t error_size) {
+    extern int h3_dit_op_time_block, h3_dit_op_time_step;
+    h3_dit_op_time_block = (int)index; h3_dit_op_time_step = step;
+    /* Diagnostic (DIAGNOSTICS=1 builds): drain once at block start so the first
+     * operation's time does not include the previous block. */
+    if (h3_diagnostic_option("H3_OP_TIME"))
+        if (!h3_dit_gpu_op(dit, 1, error, error_size, "op-time block start"))
+            return 0;
     const h3_gpu_tensor *modulation = h3_dit_schedule_block(dit->schedule,
                                                             index);
     h3_gpu_tensor *row_map = dit->token_reduction_active ?
@@ -594,17 +602,44 @@ static int run_block(h3_dit *dit, unsigned index, int step,
         const char *first_text = h3_option("H3_SOL_FIRST_BLOCK");
         unsigned first = first_text ? (unsigned)atoi(first_text) : 2u;
         ccv_sol = index >= first;
+        /* Prototype: the blocks before Sol (kept exact, no sparse
+         * approximation) on ccv's dense int8 Direct kernel instead of
+         * MPSGraph SDPA. H3_SOL_DENSE_BACKEND=mps (default) or ccv_direct. */
+        const char *dense = h3_option("H3_SOL_DENSE_BACKEND");
+        if (!ccv_sol && dense && !strcmp(dense, "ccv_direct")) {
+            ccv_direct = 1; ccv_int8 = 1;
+        }
     }
     if (ccv_sol) {
         const char *tau_text = h3_option("H3_SOL_TAU");
         float tau = dit->sol_tau > 0.0f ? dit->sol_tau
                   : tau_text ? (float)atof(tau_text) : 0.5f;
+        /* In: whether head-major output may be written; out: what was. */
+        int sol_head_major = head_major_attention_output &&
+            !h3_option("H3_SOL_BRIDGE");
+        /* Diagnostic (DIAGNOSTICS=1 builds): H3_SOL_TIME=1 drains the GPU around each
+         * Sol call and prints its wall time. Slows the run down. */
+        int sol_time = h3_diagnostic_option("H3_SOL_TIME") != NULL;
+        struct timespec sol_t0 = {0}, sol_t1 = {0};
+        if (sol_time) {
+            OP(h3_gpu_submit(dit->gpu), "Sol timing flush");
+            OP(h3_gpu_begin(dit->gpu), "Sol timing begin");
+            clock_gettime(CLOCK_MONOTONIC, &sol_t0);
+        }
         OP(h3_gpu_ccv_sol_attention_bf16(
             dit->gpu, dit->attention_heads, dit->query, dit->key, dit->value,
             rows, HEADS, HEAD_DIM, 1.0f / sqrtf((float)HEAD_DIM),
-            dit->video_target_start, tau),
+            dit->video_target_start, tau, &sol_head_major),
            "DiT ccv Sol attention");
-        head_major_attention_output = 0;
+        if (sol_time) {
+            OP(h3_gpu_submit(dit->gpu), "Sol timing submit");
+            OP(h3_gpu_begin(dit->gpu), "Sol timing resume");
+            clock_gettime(CLOCK_MONOTONIC, &sol_t1);
+            fprintf(stderr, "h3 sol-time block=%u step=%d ms=%.1f\n", index, step,
+                    (double)(sol_t1.tv_sec - sol_t0.tv_sec) * 1e3 +
+                    (double)(sol_t1.tv_nsec - sol_t0.tv_nsec) / 1e6);
+        }
+        head_major_attention_output = sol_head_major;
     } else if (ccv_int8 || ccv_fp16) {
         /* In: whether head-major output may be written (direct mode only,
          * and only when the projection below can take it). Out: what the
@@ -836,6 +871,20 @@ static int run_block(h3_dit *dit, unsigned index, int step,
  * rounded, and at least one after the one before. An exponent above 1
  * computes the early steps closer together and reuses more of the late
  * ones; the first and last steps are computed either way. */
+static int run_block(h3_dit *dit, unsigned index, int step,
+                     h3_dit_block *weight,
+                     int attention_adaln_ready,
+                     int attention_input_quantized,
+                     int fuse_next_attention, unsigned next_index,
+                     int *next_attention_adaln_ready,
+                     int *next_attention_input_quantized,
+                     char *error, size_t error_size) {
+    extern int h3_dit_op_time_block;
+    int ok = run_block_inner(dit, index, step, weight, attention_adaln_ready, attention_input_quantized, fuse_next_attention, next_index, next_attention_adaln_ready, next_attention_input_quantized, error, error_size);
+    h3_dit_op_time_block = -1;
+    return ok;
+}
+
 static int core_reuse_curve_computes(int steps, unsigned interval,
                                      double exponent, int step) {
     int computed = (steps - 1) / (int)interval + 1 +

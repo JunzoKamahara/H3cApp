@@ -1,0 +1,242 @@
+--- a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp
++++ b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp
+@@ -16,6 +16,7 @@
+   // Only the first 40 bytes are Metal's Params; backend selection is host-only.
+   constexpr size_t metal_params_size = offsetof(ccv_nnc_mfa_sol_attention_params_t, use_neural_accelerators);
+   static_assert(metal_params_size == 40 && offsetof(ccv_nnc_mfa_sol_attention_params_t, query_block_size) == 32, "Sol Metal parameter layout");
++  CCV_NNC_MFA_PRECONDITION(params.bf16_io <= 2 && (!params.bf16_io || params.use_neural_accelerators));
+   if (params.use_neural_accelerators) {
+     const uint32_t J = (params.T + params.block_size - 1) / params.block_size, NH = params.N * params.H;
+     const uint32_t QJ = (params.T + params.query_block_size - 1) / params.query_block_size;
+@@ -42,7 +43,7 @@
+       // KC/VC entries; PrepareSummaries initializes its own padded KCI/VCH tail.
+       if (stage == Stage::Pool && params.block_size == 64)
+         continue;
+-      const NAInt8SolAttentionDescriptor descriptor = { stage, params.block_size, params.N, params.T, params.H, params.query_block_size };
++      const NAInt8SolAttentionDescriptor descriptor = { stage, params.block_size, params.N, params.T, params.H, params.query_block_size, params.bf16_io };
+       auto value = context->kernel_cache.findKernel<NAInt8SolAttentionKernel, NAInt8SolAttentionDescriptor, NAInt8SolAttentionKernelDescriptor>(descriptor, context->device.get(), DeviceProperties());
+       auto encoder = command_batch->startCommand();
+       encoder->setComputePipelineState(value->pipeline.get());
+--- a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp
++++ b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp
+@@ -8,6 +8,9 @@
+   uint32_t local_block_radius;
+   // Host-only selection; the Metal scalar parameter prefix ends above.
+   uint32_t use_neural_accelerators;
++  // Host-only: 0 = Q/K/V/O FP16; 1 = BF16; 2 = BF16 rounded as through FP16
++  // (the FP16 bridge's results bit for bit). Neural accelerator path only.
++  uint32_t bf16_io;
+ } ccv_nnc_mfa_sol_attention_params_t;
+ 
+ #ifdef __cplusplus
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp
+@@ -4,7 +4,7 @@
+ 
+ bool NAInt8SolAttentionDescriptor::operator==(const NAInt8SolAttentionDescriptor& rhs) const
+ {
+-  return stage == rhs.stage && blockSize == rhs.blockSize && N == rhs.N && T == rhs.T && H == rhs.H && queryBlockSize == rhs.queryBlockSize;
++  return stage == rhs.stage && blockSize == rhs.blockSize && N == rhs.N && T == rhs.T && H == rhs.H && queryBlockSize == rhs.queryBlockSize && ioMode == rhs.ioMode;
+ }
+ 
+ size_t std::hash<NAInt8SolAttentionDescriptor>::operator()(const NAInt8SolAttentionDescriptor& d) const noexcept
+@@ -12,12 +12,12 @@
+   size_t hash = uint32_t(d.stage);
+   for (uint32_t dimension : { d.blockSize, d.N, d.T, d.H, d.queryBlockSize })
+     hash = hash * 31 + dimension;
+-  return hash;
++  return hash * 4 + d.ioMode;
+ }
+ 
+ std::pair<NAInt8SolAttentionKernelDescriptor, PipelineValue<NAInt8SolAttentionKernel>*> NAInt8SolAttentionDescriptor::findKernel(MTL::Device* const device, const DeviceProperties&, NS::Array*, MTL::BinaryArchive*, const std::string&, std::unordered_map<NAInt8SolAttentionKernelDescriptor, std::unique_ptr<NAInt8SolAttentionKernel>>* cache) const noexcept
+ {
+-  const NAInt8SolAttentionKernelDescriptor key = { blockSize };
++  const NAInt8SolAttentionKernelDescriptor key = { blockSize, ioMode };
+   auto& kernel = (*cache)[key];
+   if (!kernel)
+     kernel = std::make_unique<NAInt8SolAttentionKernel>(key, device);
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp
+@@ -11,11 +11,12 @@
+ // Only source-generation properties belong in the library cache key.
+ struct NAInt8SolAttentionKernelDescriptor {
+   uint32_t blockSize = 64;
+-  bool operator==(const NAInt8SolAttentionKernelDescriptor& rhs) const { return blockSize == rhs.blockSize; }
++  uint32_t ioMode = 0; // 0 FP16, 1 BF16, 2 BF16 with the FP16 bridge's rounding
++  bool operator==(const NAInt8SolAttentionKernelDescriptor& rhs) const { return blockSize == rhs.blockSize && ioMode == rhs.ioMode; }
+ };
+ 
+ template<> struct std::hash<NAInt8SolAttentionKernelDescriptor> {
+-  size_t operator()(const NAInt8SolAttentionKernelDescriptor& d) const noexcept { return d.blockSize; }
++  size_t operator()(const NAInt8SolAttentionKernelDescriptor& d) const noexcept { return d.blockSize * 4 + d.ioMode; }
+ };
+ 
+ enum class NAInt8SolAttentionStage : uint32_t {
+@@ -27,6 +28,7 @@
+ struct NAInt8SolAttentionDescriptor {
+   NAInt8SolAttentionStage stage;
+   uint32_t blockSize, N, T, H, queryBlockSize;
++  uint32_t ioMode;
+ 
+   bool operator==(const NAInt8SolAttentionDescriptor& rhs) const;
+   std::pair<NAInt8SolAttentionKernelDescriptor, PipelineValue<NAInt8SolAttentionKernel>*> findKernel(MTL::Device* const device, const DeviceProperties&, NS::Array*, MTL::BinaryArchive*, const std::string&, std::unordered_map<NAInt8SolAttentionKernelDescriptor, std::unique_ptr<NAInt8SolAttentionKernel>>* cache) const noexcept;
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp
+@@ -8,6 +8,7 @@
+     MTL::Device *const device)
+ {
+   blockSize = descriptor.blockSize;
++  ioMode = descriptor.ioMode;
+   source = createSource();
+ 
+   // Metal 4.0 APIs (metal_tensor, MetalPerformancePrimitives) are used;
+@@ -56,6 +57,11 @@
+ std::string NAInt8SolAttentionKernel::createSource() const noexcept {
+   CodeWriter source;
+   source.SetValue("BLOCK_SIZE", std::to_string(blockSize));
++  source.SetValue("IO", ioMode ? "bfloat" : "half");
++  source.SetValue("IO4", ioMode ? "packed_bfloat4" : "packed_half4");
++  // Mode 2 (legacy rounding): BF16 in/out, but values pass through FP16 as
++  // the FP16 bridge did (BF16 -> FP16 on load, FP32 -> FP16 -> BF16 on store).
++  source.SetValue("LEGACY", ioMode == 2 ? "1" : "0");
+   createConstants(source);
+   createMortonUtilities(source);
+   createVMean(source);
+@@ -78,6 +84,31 @@
+ #include <MetalPerformancePrimitives/MPPTensorOpsMatMul2d.h>
+ using namespace metal;
+ using namespace mpp::tensor_ops;
++// Q/K/V/O element type: FP16, or BF16 (H3 Sol Direct).
++typedef {{IO}} sol_io_t;
++typedef {{IO4}} sol_io4_t;
++#define SOL_LEGACY_ROUNDING {{LEGACY}}
++inline float SOL_LD(sol_io_t x) {
++#if SOL_LEGACY_ROUNDING
++  return static_cast<float>(static_cast<half>(static_cast<float>(x)));
++#else
++  return static_cast<float>(x);
++#endif
++}
++inline float4 SOL_LD4(sol_io4_t x) {
++#if SOL_LEGACY_ROUNDING
++  return static_cast<float4>(static_cast<half4>(static_cast<float4>(x)));
++#else
++  return static_cast<float4>(x);
++#endif
++}
++inline sol_io_t SOL_ST(float v) {
++#if SOL_LEGACY_ROUNDING
++  return static_cast<sol_io_t>(static_cast<float>(static_cast<half>(v)));
++#else
++  return static_cast<sol_io_t>(v);
++#endif
++}
+ constant uint SOL_N [[function_constant(0)]];
+ constant uint SOL_T [[function_constant(1)]];
+ constant uint SOL_H [[function_constant(2)]];
+@@ -155,7 +186,7 @@
+ 
+ void NAInt8SolAttentionKernel::createVMean(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_v_mean(device const packed_half4* V [[buffer(2)]], device float4* mean [[buffer(15)]],
++kernel void sol_v_mean(device const sol_io4_t* V [[buffer(2)]], device float4* mean [[buffer(15)]],
+   uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+   uint3 group [[threadgroup_position_in_grid]]) {
+   const uint threads = SOL_T <= 20480 ? 256 : 128;
+@@ -177,7 +208,7 @@
+     const uint row = tid / tile + part * rows_per_part;
+     float4 sum = 0;
+     for (uint t = row; t < SOL_T; t += threads)
+-      sum += float4(V[((ulong(n) * SOL_T + t) * SOL_H + h) * 32 + vec_dim]);
++      sum += SOL_LD4(V[((ulong(n) * SOL_T + t) * SOL_H + h) * 32 + vec_dim]);
+     partials[(tid % tile) * threads + row] = sum;
+   }
+   threadgroup_barrier(mem_flags::mem_threadgroup);
+@@ -204,8 +235,8 @@
+ 
+ void NAInt8SolAttentionKernel::createQuantize(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_quantize(device const half* Q [[buffer(0)]], device const half* K [[buffer(1)]],
+-  device const half* V [[buffer(2)]], device int8_t* QI [[buffer(9)]], device int8_t* KI [[buffer(10)]],
++kernel void sol_quantize(device const sol_io_t* Q [[buffer(0)]], device const sol_io_t* K [[buffer(1)]],
++  device const sol_io_t* V [[buffer(2)]], device int8_t* QI [[buffer(9)]], device int8_t* KI [[buffer(10)]],
+   device int8_t* VI [[buffer(11)]], device float* QS [[buffer(12)]], device float* KS [[buffer(13)]],
+   device float* VS [[buffer(14)]], device const float* mean [[buffer(15)]], constant Params& p [[buffer(21)]],
+   device float* QC [[buffer(4)]], device half* KC [[buffer(5)]], device float* VC [[buffer(6)]],
+@@ -223,12 +254,12 @@
+   const float average = mean[nh * 128 + tid];
+   for (uint r = 0; r < 64 && j * 64 + r < SOL_T; ++r) {
+     const ulong index = ((ulong(n) * SOL_T + j * 64 + r) * SOL_H + h) * 128 + tid;
+-    qm[r / 16] = max(qm[r / 16], abs(float(Q[index])));
+-    km = max(km, abs(float(K[index]))); vm = max(vm, abs(float(V[index]) - average));
++    qm[r / 16] = max(qm[r / 16], abs(SOL_LD(Q[index])));
++    km = max(km, abs(SOL_LD(K[index]))); vm = max(vm, abs(SOL_LD(V[index]) - average));
+ )";
+   if (blockSize == 64) {
+     source += R"(
+-    qsum[r / SOL_QB] += float(Q[index]); ksum += float(K[index]); vsum += float(V[index]);
++    qsum[r / SOL_QB] += SOL_LD(Q[index]); ksum += SOL_LD(K[index]); vsum += SOL_LD(V[index]);
+ )";
+   }
+   source += R"(
+@@ -267,9 +298,9 @@
+     // Preserve token/head order in INT8 scratch; only the sequence tail is padded.
+     const ulong dst = ((ulong(n) * TP + t) * SOL_H + h) * 128 + tid;
+     const ulong src = ((ulong(n) * SOL_T + t) * SOL_H + h) * 128 + tid;
+-    QI[dst] = t < SOL_T ? int8_t(clamp(rint(float(Q[src]) * inverse_scales[r / 16]), -127.0f, 127.0f)) : 0;
+-    KI[dst] = t < SOL_T ? int8_t(clamp(rint(float(K[src]) * inverse_scales[4]), -127.0f, 127.0f)) : 0;
+-    VI[dst] = t < SOL_T ? int8_t(clamp(rint((float(V[src]) - average) * inverse_scales[5]), -127.0f, 127.0f)) : 0;
++    QI[dst] = t < SOL_T ? int8_t(clamp(rint(SOL_LD(Q[src]) * inverse_scales[r / 16]), -127.0f, 127.0f)) : 0;
++    KI[dst] = t < SOL_T ? int8_t(clamp(rint(SOL_LD(K[src]) * inverse_scales[4]), -127.0f, 127.0f)) : 0;
++    VI[dst] = t < SOL_T ? int8_t(clamp(rint((SOL_LD(V[src]) - average) * inverse_scales[5]), -127.0f, 127.0f)) : 0;
+   }
+ }
+ )";
+@@ -277,8 +308,8 @@
+ 
+ void NAInt8SolAttentionKernel::createPool(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_pool(device const half* Q [[buffer(0)]],
+-  device const half* K [[buffer(1)]], device const half* V [[buffer(2)]],
++kernel void sol_pool(device const sol_io_t* Q [[buffer(0)]],
++  device const sol_io_t* K [[buffer(1)]], device const sol_io_t* V [[buffer(2)]],
+   device float* QC [[buffer(4)]], device half* KC [[buffer(5)]],
+   device float* VC [[buffer(6)]], constant Params& p [[buffer(21)]],
+   device const float* mean [[buffer(15)]],
+@@ -298,7 +329,7 @@
+   float q[4] = {0, 0, 0, 0}; float k = 0, v = 0;
+   for (uint t = j * {{BLOCK_SIZE}}; t < j * {{BLOCK_SIZE}} + count; ++t) {
+     const ulong index = ((ulong(n) * SOL_T + t) * SOL_H + h) * 128 + d;
+-    q[(t - j * {{BLOCK_SIZE}}) / SOL_QB] += float(Q[index]); k += float(K[index]); v += float(V[index]);
++    q[(t - j * {{BLOCK_SIZE}}) / SOL_QB] += SOL_LD(Q[index]); k += SOL_LD(K[index]); v += SOL_LD(V[index]);
+   }
+   for (uint part = 0; part < {{BLOCK_SIZE}} / SOL_QB; ++part) {
+     const uint qb = j * {{BLOCK_SIZE}} / SOL_QB + part;
+@@ -414,7 +445,7 @@
+ 
+ void NAInt8SolAttentionKernel::createAttention(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_attention(device half* O_buf [[buffer(3)]],
++kernel void sol_attention(device sol_io_t* O_buf [[buffer(3)]],
+   device const uchar* routes [[buffer(8)]],
+   device int8_t* QI_buf [[buffer(9)]], device int8_t* KI_buf [[buffer(10)]], device int8_t* VI_buf [[buffer(11)]],
+   device const float* QS [[buffer(12)]], device const float* KS [[buffer(13)]], device const float* VS [[buffer(14)]],
+@@ -497,7 +528,7 @@
+     source.SetValue("SLICE", std::to_string(slice));
+     source.SetValue("CHANNEL", std::to_string(slice * 32));
+     source += R"(
+-      O_buf[index + {{CHANNEL}}] = half(O{{SLICE}}[i] * reciprocal
++      O_buf[index + {{CHANNEL}}] = SOL_ST(O{{SLICE}}[i] * reciprocal
+         + V_mean[nh * 128 + idx[0] + {{CHANNEL}}]);
+ )";
+   }
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp
+@@ -20,6 +20,7 @@
+ 
+ private:
+   uint32_t blockSize;
++  uint32_t ioMode;
+ 
+   std::string createSource() const noexcept;
+   void createConstants(CodeWriter& source) const noexcept;
