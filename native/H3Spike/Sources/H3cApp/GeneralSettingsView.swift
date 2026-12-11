@@ -7,12 +7,14 @@ let generalSettingsWindowID = "general-settings"
 /// per window), one tab each - 生成 for what every generation does, 保存画質
 /// for how videos are saved, API for its addresses and token and whether
 /// other devices may use it, チュートリアル for whether tours of new
-/// features start by themselves.
+/// features start by themselves, アップデート for checking for new versions
+/// (AppUpdater.swift).
 struct GeneralSettingsView: View {
-    @AppStorage("H3cApp.generalSettingsTab") private var tab = Tab.generation
+    static let tabKey = "H3cApp.generalSettingsTab"
+    @AppStorage(GeneralSettingsView.tabKey) private var tab = Tab.generation
 
     enum Tab: String {
-        case generation, video, api, tutorials
+        case generation, video, api, tutorials, updates
     }
 
     var body: some View {
@@ -29,8 +31,11 @@ struct GeneralSettingsView: View {
             TutorialSettingsTab()
                 .tabItem { Label("チュートリアル", systemImage: "lightbulb") }
                 .tag(Tab.tutorials)
+            UpdateSettingsTab()
+                .tabItem { Label("アップデート", systemImage: "arrow.down.circle") }
+                .tag(Tab.updates)
         }
-        .frame(width: 560)
+        .frame(width: 640)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

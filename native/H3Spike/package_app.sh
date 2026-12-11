@@ -54,6 +54,58 @@ if [ -n "${CCV_DIR:-}" ]; then
     cp "$CCV_DIR/COPYING" "$app_bundle/Contents/Resources/ccv-COPYING.txt"
 fi
 
+# Sparkle, for app updates (AppUpdater.swift; docs/plans/
+# CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md 6.5-6.6). ditto keeps the
+# framework's symlinks. H3cApp is not sandboxed, so Sparkle's XPC services
+# are not used: they are left out, and with them Downloader.xpc's
+# entitlements. Anything else in the framework that this list does not
+# expect stops the build (a new Sparkle version is checked by hand first).
+sparkle="$app_bundle/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$app_bundle/Contents/Frameworks"
+ditto "$scratch_dir/release/Sparkle.framework" "$sparkle"
+rm -rf "$sparkle/XPCServices" "$sparkle/Versions/B/XPCServices"
+sparkle_fail() {
+    echo "Sparkle.framework: $1" >&2
+    exit 1
+}
+sparkle_version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$sparkle/Versions/B/Resources/Info.plist")
+[ "$sparkle_version" = 2.10.1 ] || sparkle_fail "version $sparkle_version, expected 2.10.1"
+[ "$(readlink "$sparkle/Versions/Current")" = B ] || sparkle_fail "Versions/Current is not B"
+[ "$(cd "$sparkle/Versions/B" && LC_ALL=C ls | tr '\n' ' ')" = "Autoupdate Headers Modules PrivateHeaders Resources Sparkle Updater.app _CodeSignature " ] \
+    || sparkle_fail "unexpected contents of Versions/B"
+[ "$(cd "$sparkle" && LC_ALL=C ls | tr '\n' ' ')" = "Autoupdate Headers Modules PrivateHeaders Resources Sparkle Updater.app Versions " ] \
+    || sparkle_fail "unexpected top level"
+for name in Autoupdate Headers Modules PrivateHeaders Resources Sparkle Updater.app; do
+    [ "$(readlink "$sparkle/$name")" = "Versions/Current/$name" ] || sparkle_fail "$name is not a symlink into Versions/Current"
+done
+otool -l "$app_bundle/Contents/MacOS/H3cApp" | grep -q "path @executable_path/../Frameworks " \
+    || { echo "H3cApp has no @executable_path/../Frameworks rpath" >&2; exit 1; }
+
+# The update feed's public key, and for test builds another feed and bundle
+# id (so their settings and skipped builds stay apart from the real app's):
+#   H3C_SPARKLE_PUBLIC_KEY  the EdDSA public key (generate_keys -p); without
+#                           it the app never checks for updates (dev builds)
+#   H3C_SPARKLE_FEED_URL    a test feed instead of Info.plist's SUFeedURL
+#   H3C_BUNDLE_ID           a test bundle id instead of dev.kamahara.h3c-app
+plist="$app_bundle/Contents/Info.plist"
+if [ -n "${H3C_SPARKLE_PUBLIC_KEY:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $H3C_SPARKLE_PUBLIC_KEY" "$plist"
+fi
+if [ -n "${H3C_SPARKLE_FEED_URL:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :SUFeedURL $H3C_SPARKLE_FEED_URL" "$plist"
+fi
+if [ -n "${H3C_BUNDLE_ID:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $H3C_BUNDLE_ID" "$plist"
+fi
+# A notarized build is a release: it must carry the key, the real feed and
+# the real bundle id.
+if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then
+    if [ -z "${H3C_SPARKLE_PUBLIC_KEY:-}" ] || [ -n "${H3C_SPARKLE_FEED_URL:-}" ] || [ -n "${H3C_BUNDLE_ID:-}" ]; then
+        echo "A release (H3C_NOTARY_PROFILE) needs H3C_SPARKLE_PUBLIC_KEY and neither H3C_SPARKLE_FEED_URL nor H3C_BUNDLE_ID" >&2
+        exit 1
+    fi
+fi
+
 echo "Packaged $app_bundle"
 
 # Signing/notarization are opt-in via env vars so the plain dev build above
@@ -62,10 +114,27 @@ echo "Packaged $app_bundle"
 #   H3C_NOTARY_PROFILE  keychain profile from `notarytool store-credentials` - required to notarize
 if [ -n "${H3C_SIGN_IDENTITY:-}" ]; then
     echo "Signing with identity: $H3C_SIGN_IDENTITY"
-    codesign --force --deep --options runtime \
-        --sign "$H3C_SIGN_IDENTITY" \
-        "$app_bundle"
+    # Inside out, each with the hardened runtime and a secure timestamp
+    # (none for an ad hoc "-" test signature): Sparkle's helpers, the
+    # framework, then the app. Not --deep, which would sign the helpers
+    # with the app's settings. None of them gets entitlements.
+    timestamp=--timestamp
+    [ "$H3C_SIGN_IDENTITY" = - ] && timestamp=--timestamp=none
+    signed_targets="$sparkle/Versions/B/Autoupdate $sparkle/Versions/B/Updater.app $sparkle $app_bundle"
+    for target in $signed_targets; do
+        codesign --force --options runtime "$timestamp" --sign "$H3C_SIGN_IDENTITY" "$target"
+    done
     codesign --verify --deep --strict --verbose=2 "$app_bundle"
+    app_team=$(codesign -dv "$app_bundle" 2>&1 | awk -F= '$1 == "TeamIdentifier" { print $2 }')
+    for target in $signed_targets; do
+        details=$(codesign -dv "$target" 2>&1)
+        team=$(printf '%s\n' "$details" | awk -F= '$1 == "TeamIdentifier" { print $2 }')
+        [ "$team" = "$app_team" ] || { echo "$target: team $team, app $app_team" >&2; exit 1; }
+        printf '%s\n' "$details" | grep -q '^CodeDirectory.*flags=0x[0-9a-f]*(.*runtime' \
+            || { echo "$target: no hardened runtime" >&2; exit 1; }
+        [ -z "$(codesign -d --entitlements - --xml "$target" 2>/dev/null)" ] \
+            || { echo "$target: unexpected entitlements" >&2; exit 1; }
+    done
     echo "Signed $app_bundle"
 
     if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then

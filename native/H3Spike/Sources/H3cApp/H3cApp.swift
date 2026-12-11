@@ -28,6 +28,10 @@ struct H3cApp: App {
         // last stopped (SharedTextEncoder): finished, or put back.
         Task.detached(priority: .utility) { SharedTextEncoder.finishInterruptedSwitches() }
         _ = AppModels.shared
+        // App updates (AppUpdater.swift): one updater for the app; it
+        // checks only when asked, or on its schedule once the user has
+        // turned automatic checks on.
+        AppUpdater.shared.start()
     }
 
     var body: some Scene {
@@ -41,6 +45,7 @@ struct H3cApp: App {
         }
         .commands {
             AboutCommand()
+            UpdateCommands()
             GeneralSettingsCommand()
             ProjectCommands()
             VideoCommands()
@@ -59,6 +64,12 @@ struct H3cApp: App {
 
         Window("全体設定", id: generalSettingsWindowID) {
             GeneralSettingsView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
+        Window("アップデート", id: updateWindowID) {
+            UpdateView(session: AppUpdater.shared.session)
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)

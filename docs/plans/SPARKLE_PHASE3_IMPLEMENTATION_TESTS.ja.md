@@ -96,7 +96,31 @@ syspolicy_check distribution "$app"
 python3 -m unittest discover -s tools/release -p 'test_*.py' -v
 ```
 
-現段階では配布側の14テスト（XMLが10件、検査環境が4件）が通過。Mac実機でのSparkle組み込み、署名済みA→B更新、U3の実際の再提示、U4の署名拒否、U8のGatekeeper検査が次の実装・検証の対象。既存の `native/H3Spike/package_app.sh`、`make_dmg.sh` と公開中の配布物は今回のコミットの変更対象外である。公開を伴わない試験版で第3段階を通し、第4段階で配布手順と制作中の保護を接続する。
+配布側の14テスト（XMLが10件、検査環境が4件）が通過。`macos_release_environment.sh --record` はmacOS 27.0（26A428）・Xcode 27.2（27B52）のMacでも通った。
+
+### アプリへの組み込み（2026年12月11日、ブランチ `sparkle-update`）
+
+| 実装 | 内容 |
+|---|---|
+| `Package.swift` | Sparkle 2.10.1を `exact` で固定し、H3cAppターゲットだけにリンク。rpathに `@executable_path/../Frameworks` を加えた。解決版は `Package.resolved`。 |
+| `UpdatePolicy.swift` | 表示レベルの判定（§2の表）と、1回の決定に1回だけ応答する `UpdateDecision`。Sparkleに依存しない。 |
+| `AppUpdater.swift` | アプリ単位の `SPUUpdater` と `SPUUserDriver`、更新ウィンドウ、「アップデートを確認…」、全体設定の「アップデート」タブ。公開鍵とhttpsのフィードがないビルドは更新器を起動せず、「このビルドではアップデートを確認できません」と表示する。 |
+| `Packaging/Info.plist` | `SUFeedURL`、自動確認・自動インストールの無効、署名済みフィードの必須化、展開前の検証、署名失敗後の救済表示なし。 |
+| `package_app.sh` | Sparkle.frameworkを `ditto` で同梱し、版・中身・シンボリックリンク・rpathが想定と違えば停止。XPCサービスは同梱しない（非サンドボックスのため使わない）。署名は `Autoupdate`→`Updater.app`→framework→アプリの順で、Team ID・hardened runtime・entitlementsなしを照合。公開鍵は `H3C_SPARKLE_PUBLIC_KEY`、試験用のフィードとbundle IDは `H3C_SPARKLE_FEED_URL`・`H3C_BUNDLE_ID` で入れる。公証するビルドは公開鍵がないか試験用の指定があれば停止する。 |
+
+確かめたこと：
+- XCTest `UpdatePolicyTests` 12件が通過。
+- ad hoc署名（`H3C_SIGN_IDENTITY=-`）で署名・照合まで通過。
+- 公証指定で公開鍵がない場合は停止。
+- 試験用bundle IDの未署名ビルドが起動し、日英でメニュー・更新ウィンドウ・全体設定のタブが表示された。全体設定はタブが5つになって幅560では全タブがツールバーの「»」に隠れたため、640に広げた。
+
+ad hoc署名とhardened runtimeを組み合わせると、Team IDがないためSparkle.frameworkを読み込めず起動時に終了した。画面の試験は未署名のビルドで行い、更新の試験（U3・U4・U6）はDeveloper IDで署名した試験用bundle IDのビルドで行う。
+
+残りの作業：
+- EdDSA鍵の生成と保管、試験用の署名済みフィード
+- 署名済みA→Bの実更新、U3・U4・U7・U8
+- 作業中の保護（§6.4、第4段階）。現状は作業中でも「更新する」を受け付ける。
+- DMGの配布検査とappcastの生成・公開
 
 ### Sparkle 2.10.1のソースで確かめたこと（2026年12月11日）
 
