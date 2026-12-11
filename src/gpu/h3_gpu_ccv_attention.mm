@@ -327,9 +327,14 @@ int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
      * path's layout) described as N = heads, H = 1, which is exactly
      * [N, T, H, 128] with H = 1; every Sol stage works per (n, h), so the
      * result is the same as the row-major call, written head-major, BF16
-     * in and out (ccv-sol-bf16-io.patch). No FP16 copies. */
+     * in and out (ccv-sol-bf16-io.patch). No FP16 copies.
+     * bf16_io = 2 (default) rounds loads and stores through FP16 inside the
+     * kernels, as the FP16 bridge's casts did, so the output is the bridge's
+     * bit for bit; H3_SOL_DIRECT_ROUNDING=rne gives single BF16 rounding. */
     if (head_major && want_head_major_output) {
-        params.N = heads; params.H = 1; params.bf16_io = 1;
+        const char *rounding = h3_option("H3_SOL_DIRECT_ROUNDING");
+        params.N = heads; params.H = 1;
+        params.bf16_io = rounding && strcmp(rounding, "rne") == 0 ? 1 : 2;
         auto batch = ccv_nnc_start_command_batch_from_command_buffer(
             (mtl_command_buffer_t *)raw_command_buffer, /*commit_on_finish=*/0);
         mtl_buffer_t *tensors[10] = {
