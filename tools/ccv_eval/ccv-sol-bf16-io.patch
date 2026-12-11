@@ -1,0 +1,169 @@
+--- a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp
++++ b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp
+@@ -16,6 +16,7 @@
+   // Only the first 40 bytes are Metal's Params; backend selection is host-only.
+   constexpr size_t metal_params_size = offsetof(ccv_nnc_mfa_sol_attention_params_t, use_neural_accelerators);
+   static_assert(metal_params_size == 40 && offsetof(ccv_nnc_mfa_sol_attention_params_t, query_block_size) == 32, "Sol Metal parameter layout");
++  CCV_NNC_MFA_PRECONDITION(!params.bf16_io || params.use_neural_accelerators);
+   if (params.use_neural_accelerators) {
+     const uint32_t J = (params.T + params.block_size - 1) / params.block_size, NH = params.N * params.H;
+     const uint32_t QJ = (params.T + params.query_block_size - 1) / params.query_block_size;
+@@ -42,7 +43,7 @@
+       // KC/VC entries; PrepareSummaries initializes its own padded KCI/VCH tail.
+       if (stage == Stage::Pool && params.block_size == 64)
+         continue;
+-      const NAInt8SolAttentionDescriptor descriptor = { stage, params.block_size, params.N, params.T, params.H, params.query_block_size };
++      const NAInt8SolAttentionDescriptor descriptor = { stage, params.block_size, params.N, params.T, params.H, params.query_block_size, params.bf16_io != 0 };
+       auto value = context->kernel_cache.findKernel<NAInt8SolAttentionKernel, NAInt8SolAttentionDescriptor, NAInt8SolAttentionKernelDescriptor>(descriptor, context->device.get(), DeviceProperties());
+       auto encoder = command_batch->startCommand();
+       encoder->setComputePipelineState(value->pipeline.get());
+--- a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp
++++ b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp
+@@ -8,6 +8,8 @@
+   uint32_t local_block_radius;
+   // Host-only selection; the Metal scalar parameter prefix ends above.
+   uint32_t use_neural_accelerators;
++  // Host-only: Q/K/V/O are BF16 instead of FP16 (neural accelerator path only).
++  uint32_t bf16_io;
+ } ccv_nnc_mfa_sol_attention_params_t;
+ 
+ #ifdef __cplusplus
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp
+@@ -4,7 +4,7 @@
+ 
+ bool NAInt8SolAttentionDescriptor::operator==(const NAInt8SolAttentionDescriptor& rhs) const
+ {
+-  return stage == rhs.stage && blockSize == rhs.blockSize && N == rhs.N && T == rhs.T && H == rhs.H && queryBlockSize == rhs.queryBlockSize;
++  return stage == rhs.stage && blockSize == rhs.blockSize && N == rhs.N && T == rhs.T && H == rhs.H && queryBlockSize == rhs.queryBlockSize && bf16IO == rhs.bf16IO;
+ }
+ 
+ size_t std::hash<NAInt8SolAttentionDescriptor>::operator()(const NAInt8SolAttentionDescriptor& d) const noexcept
+@@ -12,12 +12,12 @@
+   size_t hash = uint32_t(d.stage);
+   for (uint32_t dimension : { d.blockSize, d.N, d.T, d.H, d.queryBlockSize })
+     hash = hash * 31 + dimension;
+-  return hash;
++  return hash * 2 + d.bf16IO;
+ }
+ 
+ std::pair<NAInt8SolAttentionKernelDescriptor, PipelineValue<NAInt8SolAttentionKernel>*> NAInt8SolAttentionDescriptor::findKernel(MTL::Device* const device, const DeviceProperties&, NS::Array*, MTL::BinaryArchive*, const std::string&, std::unordered_map<NAInt8SolAttentionKernelDescriptor, std::unique_ptr<NAInt8SolAttentionKernel>>* cache) const noexcept
+ {
+-  const NAInt8SolAttentionKernelDescriptor key = { blockSize };
++  const NAInt8SolAttentionKernelDescriptor key = { blockSize, bf16IO };
+   auto& kernel = (*cache)[key];
+   if (!kernel)
+     kernel = std::make_unique<NAInt8SolAttentionKernel>(key, device);
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp
+@@ -11,11 +11,12 @@
+ // Only source-generation properties belong in the library cache key.
+ struct NAInt8SolAttentionKernelDescriptor {
+   uint32_t blockSize = 64;
+-  bool operator==(const NAInt8SolAttentionKernelDescriptor& rhs) const { return blockSize == rhs.blockSize; }
++  bool bf16IO = false;
++  bool operator==(const NAInt8SolAttentionKernelDescriptor& rhs) const { return blockSize == rhs.blockSize && bf16IO == rhs.bf16IO; }
+ };
+ 
+ template<> struct std::hash<NAInt8SolAttentionKernelDescriptor> {
+-  size_t operator()(const NAInt8SolAttentionKernelDescriptor& d) const noexcept { return d.blockSize; }
++  size_t operator()(const NAInt8SolAttentionKernelDescriptor& d) const noexcept { return d.blockSize * 2 + d.bf16IO; }
+ };
+ 
+ enum class NAInt8SolAttentionStage : uint32_t {
+@@ -27,6 +28,7 @@
+ struct NAInt8SolAttentionDescriptor {
+   NAInt8SolAttentionStage stage;
+   uint32_t blockSize, N, T, H, queryBlockSize;
++  bool bf16IO;
+ 
+   bool operator==(const NAInt8SolAttentionDescriptor& rhs) const;
+   std::pair<NAInt8SolAttentionKernelDescriptor, PipelineValue<NAInt8SolAttentionKernel>*> findKernel(MTL::Device* const device, const DeviceProperties&, NS::Array*, MTL::BinaryArchive*, const std::string&, std::unordered_map<NAInt8SolAttentionKernelDescriptor, std::unique_ptr<NAInt8SolAttentionKernel>>* cache) const noexcept;
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp
+@@ -8,6 +8,7 @@
+     MTL::Device *const device)
+ {
+   blockSize = descriptor.blockSize;
++  bf16IO = descriptor.bf16IO;
+   source = createSource();
+ 
+   // Metal 4.0 APIs (metal_tensor, MetalPerformancePrimitives) are used;
+@@ -56,6 +57,8 @@
+ std::string NAInt8SolAttentionKernel::createSource() const noexcept {
+   CodeWriter source;
+   source.SetValue("BLOCK_SIZE", std::to_string(blockSize));
++  source.SetValue("IO", bf16IO ? "bfloat" : "half");
++  source.SetValue("IO4", bf16IO ? "packed_bfloat4" : "packed_half4");
+   createConstants(source);
+   createMortonUtilities(source);
+   createVMean(source);
+@@ -78,6 +81,9 @@
+ #include <MetalPerformancePrimitives/MPPTensorOpsMatMul2d.h>
+ using namespace metal;
+ using namespace mpp::tensor_ops;
++// Q/K/V/O element type: FP16, or BF16 (H3 Sol Direct).
++typedef {{IO}} sol_io_t;
++typedef {{IO4}} sol_io4_t;
+ constant uint SOL_N [[function_constant(0)]];
+ constant uint SOL_T [[function_constant(1)]];
+ constant uint SOL_H [[function_constant(2)]];
+@@ -155,7 +161,7 @@
+ 
+ void NAInt8SolAttentionKernel::createVMean(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_v_mean(device const packed_half4* V [[buffer(2)]], device float4* mean [[buffer(15)]],
++kernel void sol_v_mean(device const sol_io4_t* V [[buffer(2)]], device float4* mean [[buffer(15)]],
+   uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+   uint3 group [[threadgroup_position_in_grid]]) {
+   const uint threads = SOL_T <= 20480 ? 256 : 128;
+@@ -204,8 +210,8 @@
+ 
+ void NAInt8SolAttentionKernel::createQuantize(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_quantize(device const half* Q [[buffer(0)]], device const half* K [[buffer(1)]],
+-  device const half* V [[buffer(2)]], device int8_t* QI [[buffer(9)]], device int8_t* KI [[buffer(10)]],
++kernel void sol_quantize(device const sol_io_t* Q [[buffer(0)]], device const sol_io_t* K [[buffer(1)]],
++  device const sol_io_t* V [[buffer(2)]], device int8_t* QI [[buffer(9)]], device int8_t* KI [[buffer(10)]],
+   device int8_t* VI [[buffer(11)]], device float* QS [[buffer(12)]], device float* KS [[buffer(13)]],
+   device float* VS [[buffer(14)]], device const float* mean [[buffer(15)]], constant Params& p [[buffer(21)]],
+   device float* QC [[buffer(4)]], device half* KC [[buffer(5)]], device float* VC [[buffer(6)]],
+@@ -277,8 +283,8 @@
+ 
+ void NAInt8SolAttentionKernel::createPool(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_pool(device const half* Q [[buffer(0)]],
+-  device const half* K [[buffer(1)]], device const half* V [[buffer(2)]],
++kernel void sol_pool(device const sol_io_t* Q [[buffer(0)]],
++  device const sol_io_t* K [[buffer(1)]], device const sol_io_t* V [[buffer(2)]],
+   device float* QC [[buffer(4)]], device half* KC [[buffer(5)]],
+   device float* VC [[buffer(6)]], constant Params& p [[buffer(21)]],
+   device const float* mean [[buffer(15)]],
+@@ -414,7 +420,7 @@
+ 
+ void NAInt8SolAttentionKernel::createAttention(CodeWriter& source) const noexcept {
+   source += R"(
+-kernel void sol_attention(device half* O_buf [[buffer(3)]],
++kernel void sol_attention(device sol_io_t* O_buf [[buffer(3)]],
+   device const uchar* routes [[buffer(8)]],
+   device int8_t* QI_buf [[buffer(9)]], device int8_t* KI_buf [[buffer(10)]], device int8_t* VI_buf [[buffer(11)]],
+   device const float* QS [[buffer(12)]], device const float* KS [[buffer(13)]], device const float* VS [[buffer(14)]],
+@@ -497,7 +503,7 @@
+     source.SetValue("SLICE", std::to_string(slice));
+     source.SetValue("CHANNEL", std::to_string(slice * 32));
+     source += R"(
+-      O_buf[index + {{CHANNEL}}] = half(O{{SLICE}}[i] * reciprocal
++      O_buf[index + {{CHANNEL}}] = sol_io_t(O{{SLICE}}[i] * reciprocal
+         + V_mean[nh * 128 + idx[0] + {{CHANNEL}}]);
+ )";
+   }
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp
+@@ -20,6 +20,7 @@
+ 
+ private:
+   uint32_t blockSize;
++  bool bf16IO;
+ 
+   std::string createSource() const noexcept;
+   void createConstants(CodeWriter& source) const noexcept;

@@ -759,15 +759,17 @@ int h3_gpu_ccv_sol_attention_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
                                   const h3_gpu_tensor *value,
                                   uint32_t rows, uint32_t heads,
                                   uint32_t head_dim, float scale,
-                                  uint32_t exact_rows, float tau) {
+                                  uint32_t exact_rows, float tau,
+                                  int *head_major_output) {
     if (!h3_gpu_ccv_sol_attention_impl) {
+        if (head_major_output) *head_major_output = 0;
         h3_gpu_set_error(GPU(opaque), @"ccv Sol attention not compiled into "
                          "this binary (build with CCV_DIR set)");
         return 0;
     }
     return h3_gpu_ccv_sol_attention_impl(opaque, output, query, key, value,
                                          rows, heads, head_dim, scale,
-                                         exact_rows, tau);
+                                         exact_rows, tau, head_major_output);
 }
 
 static h3_gpu_ccv_release_scratch_fn h3_gpu_ccv_release_scratch_impl = NULL;

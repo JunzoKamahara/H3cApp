@@ -23,7 +23,16 @@ git checkout 6a611be1aab6470ae279115ae4eaf7e01bc87135
 git apply /path/to/h3c-app/tools/ccv_eval/ccv-sol-metal27-addrspace.patch
 git apply /path/to/h3c-app/tools/ccv_eval/ccv-na-int8-bf16-lse-store.patch
 git apply /path/to/h3c-app/tools/ccv_eval/ccv-na-attention-msl4-options.patch
+git apply /path/to/h3c-app/tools/ccv_eval/ccv-sol-bf16-io.patch
 ```
+
+The fourth patch (experimental, branch sol-direct) adds a host-only
+`bf16_io` flag to `ccv_nnc_mfa_sol_attention_params_t`: the neural
+accelerator Sol kernels then read Q/K/V and write O as `bfloat` instead of
+`half` (a compile-time choice, part of the kernel cache key). The internal
+int8 scratch and the math are unchanged. The engine uses it for Sol
+Direct: head-major BF16 Q/K/V passed as `N = heads, H = 1`, so no FP16
+copies are made.
 
 The third patch makes `NAInt8AttentionKernel`, `NAAttentionKernel` and
 (since 2026-11-25, for Sol-Attn in the app) `NAInt8SolAttentionKernel`

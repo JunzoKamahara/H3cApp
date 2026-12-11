@@ -599,12 +599,15 @@ static int run_block(h3_dit *dit, unsigned index, int step,
         const char *tau_text = h3_option("H3_SOL_TAU");
         float tau = dit->sol_tau > 0.0f ? dit->sol_tau
                   : tau_text ? (float)atof(tau_text) : 0.5f;
+        /* In: whether head-major output may be written; out: what was. */
+        int sol_head_major = head_major_attention_output &&
+            !h3_option("H3_SOL_BRIDGE");
         OP(h3_gpu_ccv_sol_attention_bf16(
             dit->gpu, dit->attention_heads, dit->query, dit->key, dit->value,
             rows, HEADS, HEAD_DIM, 1.0f / sqrtf((float)HEAD_DIM),
-            dit->video_target_start, tau),
+            dit->video_target_start, tau, &sol_head_major),
            "DiT ccv Sol attention");
-        head_major_attention_output = 0;
+        head_major_attention_output = sol_head_major;
     } else if (ccv_int8 || ccv_fp16) {
         /* In: whether head-major output may be written (direct mode only,
          * and only when the projection below can take it). Out: what the

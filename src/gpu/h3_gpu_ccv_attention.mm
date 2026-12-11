@@ -283,7 +283,10 @@ int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                            const h3_gpu_tensor *key,
                            const h3_gpu_tensor *value, uint32_t rows,
                            uint32_t heads, uint32_t head_dim, float scale,
-                           uint32_t exact_rows, float tau) {
+                           uint32_t exact_rows, float tau,
+                           int *head_major_output) {
+    int want_head_major_output = head_major_output && *head_major_output;
+    if (head_major_output) *head_major_output = 0;
     id<MTLDevice> device = (__bridge id<MTLDevice>)h3_gpu_raw_device(gpu);
     if (!device) {
         h3_gpu_report_error(gpu, "ccv Sol: no Metal device");
@@ -312,6 +315,39 @@ int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                             "device lacks neural matrix accelerators");
         return 0;
     }
+    ccv_nnc_mfa_sol_attention_params_t params = {};
+    params.T = rows;
+    params.block_size = 64; params.query_block_size = 64;
+    params.approximation_start = exact_rows;
+    params.approximation_end = rows;
+    params.scale = scale; params.tau = tau;
+    params.local_block_radius = 1;
+    params.use_neural_accelerators = 1;
+    /* Sol Direct: head-major BF16 Q/K/V ([heads, rows, 128], the int8 QKV
+     * path's layout) described as N = heads, H = 1, which is exactly
+     * [N, T, H, 128] with H = 1; every Sol stage works per (n, h), so the
+     * result is the same as the row-major call, written head-major, BF16
+     * in and out (ccv-sol-bf16-io.patch). No FP16 copies. */
+    if (head_major && want_head_major_output) {
+        params.N = heads; params.H = 1; params.bf16_io = 1;
+        auto batch = ccv_nnc_start_command_batch_from_command_buffer(
+            (mtl_command_buffer_t *)raw_command_buffer, /*commit_on_finish=*/0);
+        mtl_buffer_t *tensors[10] = {
+            (mtl_buffer_t *)h3_gpu_raw_buffer(query),
+            (mtl_buffer_t *)h3_gpu_raw_buffer(key),
+            (mtl_buffer_t *)h3_gpu_raw_buffer(value),
+            (mtl_buffer_t *)h3_gpu_raw_buffer(output),
+        };
+        size_t offsets[10] = {};
+        ccv_nnc_mfa_encode_sol_attention(g_state.context, params, batch,
+                                         tensors, offsets);
+        ccv_nnc_finish_command_batch(batch);
+        memlog_after_encode(device, rows, heads, head_dim, head_major, 1, 1);
+        *head_major_output = 1;
+        h3_gpu_set_head_major_sdpa_inputs(gpu, 0);
+        h3_gpu_note_ccv_attention_dispatch(gpu, 1);
+        return 1;
+    }
     size_t count = (size_t)rows * heads * head_dim;
     if (!ensure_scratch(device, count)) {
         h3_gpu_report_error(gpu, "ccv Sol: scratch buffer allocation failed");
@@ -328,14 +364,7 @@ int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                                     head_major))
         return 0;
 
-    ccv_nnc_mfa_sol_attention_params_t params = {};
-    params.N = 1; params.T = rows; params.H = heads;
-    params.block_size = 64; params.query_block_size = 64;
-    params.approximation_start = exact_rows;
-    params.approximation_end = rows;
-    params.scale = scale; params.tau = tau;
-    params.local_block_radius = 1;
-    params.use_neural_accelerators = 1;
+    params.N = 1; params.H = heads;
     auto batch = ccv_nnc_start_command_batch_from_command_buffer(
         (mtl_command_buffer_t *)raw_command_buffer, /*commit_on_finish=*/0);
     mtl_buffer_t *tensors[10] = {
