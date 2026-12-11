@@ -1,5 +1,6 @@
 /* One forward pass of the DiT: token reduction, a block (attention, MLP, AdaLN in their BF16, int8 and factored forms) and the pass over all blocks. Split out of h3_dit.c. */
 #include "h3_dit_private.h"
+#include <time.h>
 static int enter_token_reduction(h3_dit *dit, char *error,
                                  size_t error_size) {
     h3_gpu_tensor *original = dit->token_original_in_qkv ?
@@ -602,11 +603,28 @@ static int run_block(h3_dit *dit, unsigned index, int step,
         /* In: whether head-major output may be written; out: what was. */
         int sol_head_major = head_major_attention_output &&
             !h3_option("H3_SOL_BRIDGE");
+        /* Diagnostic (prototype): H3_SOL_TIME=1 drains the GPU around each
+         * Sol call and prints its wall time. Slows the run down. */
+        int sol_time = h3_option("H3_SOL_TIME") != NULL;
+        struct timespec sol_t0 = {0}, sol_t1 = {0};
+        if (sol_time) {
+            OP(h3_gpu_submit(dit->gpu), "Sol timing flush");
+            OP(h3_gpu_begin(dit->gpu), "Sol timing begin");
+            clock_gettime(CLOCK_MONOTONIC, &sol_t0);
+        }
         OP(h3_gpu_ccv_sol_attention_bf16(
             dit->gpu, dit->attention_heads, dit->query, dit->key, dit->value,
             rows, HEADS, HEAD_DIM, 1.0f / sqrtf((float)HEAD_DIM),
             dit->video_target_start, tau, &sol_head_major),
            "DiT ccv Sol attention");
+        if (sol_time) {
+            OP(h3_gpu_submit(dit->gpu), "Sol timing submit");
+            OP(h3_gpu_begin(dit->gpu), "Sol timing resume");
+            clock_gettime(CLOCK_MONOTONIC, &sol_t1);
+            fprintf(stderr, "h3 sol-time block=%u step=%d ms=%.1f\n", index, step,
+                    (double)(sol_t1.tv_sec - sol_t0.tv_sec) * 1e3 +
+                    (double)(sol_t1.tv_nsec - sol_t0.tv_nsec) / 1e6);
+        }
         head_major_attention_output = sol_head_major;
     } else if (ccv_int8 || ccv_fp16) {
         /* In: whether head-major output may be written (direct mode only,
