@@ -87,6 +87,8 @@ otool -l "$app_bundle/Contents/MacOS/H3cApp" | grep -q "path @executable_path/..
 #                           it the app never checks for updates (dev builds)
 #   H3C_SPARKLE_FEED_URL    a test feed instead of Info.plist's SUFeedURL
 #   H3C_BUNDLE_ID           a test bundle id instead of dev.kamahara.h3c-app
+#   H3C_VERSION, H3C_BUILD_NUMBER
+#                           a test version and build (an update from A to B)
 plist="$app_bundle/Contents/Info.plist"
 if [ -n "${H3C_SPARKLE_PUBLIC_KEY:-}" ]; then
     /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $H3C_SPARKLE_PUBLIC_KEY" "$plist"
@@ -97,11 +99,17 @@ fi
 if [ -n "${H3C_BUNDLE_ID:-}" ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $H3C_BUNDLE_ID" "$plist"
 fi
+if [ -n "${H3C_VERSION:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $H3C_VERSION" "$plist"
+fi
+if [ -n "${H3C_BUILD_NUMBER:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $H3C_BUILD_NUMBER" "$plist"
+fi
 # A notarized build is a release: it must carry the key, the real feed and
 # the real bundle id.
 if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then
-    if [ -z "${H3C_SPARKLE_PUBLIC_KEY:-}" ] || [ -n "${H3C_SPARKLE_FEED_URL:-}" ] || [ -n "${H3C_BUNDLE_ID:-}" ]; then
-        echo "A release (H3C_NOTARY_PROFILE) needs H3C_SPARKLE_PUBLIC_KEY and neither H3C_SPARKLE_FEED_URL nor H3C_BUNDLE_ID" >&2
+    if [ -z "${H3C_SPARKLE_PUBLIC_KEY:-}" ] || [ -n "${H3C_SPARKLE_FEED_URL:-}${H3C_BUNDLE_ID:-}${H3C_VERSION:-}${H3C_BUILD_NUMBER:-}" ]; then
+        echo "A release (H3C_NOTARY_PROFILE) needs H3C_SPARKLE_PUBLIC_KEY and none of the test settings (H3C_SPARKLE_FEED_URL, H3C_BUNDLE_ID, H3C_VERSION, H3C_BUILD_NUMBER)" >&2
         exit 1
     fi
 fi

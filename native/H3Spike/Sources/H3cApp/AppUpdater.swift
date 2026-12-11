@@ -20,7 +20,8 @@ let updateWindowID = "app-update"
 final class AppUpdater: ObservableObject {
     static let shared = AppUpdater()
 
-    /// The bundle names an https feed and carries the public key that
+    /// The bundle names an https feed (or a test feed on this Mac) and
+    /// carries the public key that
     /// package_app.sh writes in. A development build without them never
     /// starts the updater.
     let isConfigured: Bool
@@ -37,7 +38,10 @@ final class AppUpdater: ObservableObject {
         let info = Bundle.main.infoDictionary ?? [:]
         let key = (info["SUPublicEDKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let feed = (info["SUFeedURL"] as? String).flatMap(URL.init(string:))
-        isConfigured = !key.isEmpty && feed?.scheme == "https"
+        // http only for a test feed on this Mac (package_app.sh's
+        // H3C_SPARKLE_FEED_URL); the feed is signed either way.
+        let loopback = feed?.scheme == "http" && ["127.0.0.1", "localhost"].contains(feed?.host ?? "")
+        isConfigured = !key.isEmpty && (feed?.scheme == "https" || loopback)
     }
 
     /// Once, at launch (H3cApp.init).
@@ -394,7 +398,13 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
         guard let attributed = try? NSAttributedString(data: data, options: options, documentAttributes: nil) else {
             return nil
         }
-        let text = attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A list comes out as "\t•\tItem" lines: keep the bullet, drop the
+        // tab stops that indented every item as if nested.
+        let text = attributed.string
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\t", with: " ") }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }
 }

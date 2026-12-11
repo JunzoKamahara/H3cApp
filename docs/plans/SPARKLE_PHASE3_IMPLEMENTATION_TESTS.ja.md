@@ -116,11 +116,36 @@ python3 -m unittest discover -s tools/release -p 'test_*.py' -v
 
 ad hoc署名とhardened runtimeを組み合わせると、Team IDがないためSparkle.frameworkを読み込めず起動時に終了した。画面の試験は未署名のビルドで行い、更新の試験（U3・U4・U6）はDeveloper IDで署名した試験用bundle IDのビルドで行う。
 
+### 署名鍵
+
+Sparkleの `generate_keys` で2本作り、秘密鍵はリリース担当のMacのログインキーチェーンに置いた（2026年12月11日）。
+
+| 用途 | キーチェーンのアカウント | 公開鍵（`SUPublicEDKey`） |
+|---|---|---|
+| 配布 | `dev.kamahara.h3c-app` | `pD+zdbg0EevPjt69Ii1Y3kwyvmtdgJMM3IUxplNsqsc=` |
+| 試験（bundle ID `dev.kamahara.h3c-app.updtest`） | `dev.kamahara.h3c-app.updtest` | `orfYeEKpJqy/uxG3PwtJoS6LIZR4NeT5nY01BnFUNDg=` |
+
+### 署名済みA→Bの試験（2026年12月11日）
+
+試験用bundle ID・試験鍵・`http://127.0.0.1:8431` の署名済みフィードで、Developer ID署名（公証なし）のA（0.99.0、ビルド9001）とB（0.99.1、ビルド9002、`security`・境界9002・日英の説明）を作った。Bはzip。フィードは `check_appcast.py --initial` を通してから `sign_update` で署名した。
+
+| 確かめたこと | 結果 |
+|---|---|
+| 自動確認オフでの起動 | Aは起動時にフィードを取得しない。 |
+| 手動確認 | 「重要なセキュリティ更新があります」、日本語の説明（`xml:lang` による選択）、リリースノートを表示。 |
+| スキップの二次確認 | 「重要なセキュリティ更新をスキップしますか？」と影響・再表示の方法を表示。「更新の案内に戻る」で元の案内に戻り、スキップは記録されない。 |
+| 取得と検証 | 「更新する」でzipを取得し、EdDSA検証と展開を通って「インストールの準備ができました」。 |
+| 終了時のインストール | 「あとで」→終了で、同じ場所のアプリがBに置き換わった。Developer ID署名（Team ID `VEHTH38HA5`）は有効、再起動はしない。 |
+| Bでの手動確認 | 「お使いのH3cAppは最新です」と「自動確認の設定…」。リンクは全体設定のアップデートタブを開き、自動確認はオフのまま。Sparkleの設定に自動確認の値は書かれていない。 |
+
+未確認：
+- 背景で操作したため、二次確認での Esc と既定ボタンの強調。
+- 「インストールして再起動」の経路。再起動したアプリは隔離した設定（`CFFIXED_USER_HOME`）を引き継がず実際のApplication Supportを読むため、試験用アカウントかVMで行う。
+
 残りの作業：
-- EdDSA鍵の生成と保管、試験用の署名済みフィード
-- 署名済みA→Bの実更新、U3・U4・U7・U8
+- U3（境界をまたぐ累積更新とビルド単位のスキップ）、U4（未知の重要度、XML・DMGの改変、別鍵）、U6（DMG経由と失敗系）、U7、U8
 - 作業中の保護（§6.4、第4段階）。現状は作業中でも「更新する」を受け付ける。
-- DMGの配布検査とappcastの生成・公開
+- DMGの配布検査、本番フィード（`docs/appcast.xml`）の生成・公開手順、配布鍵のバックアップ
 
 ### Sparkle 2.10.1のソースで確かめたこと（2026年12月11日）
 
