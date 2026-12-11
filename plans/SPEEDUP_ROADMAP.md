@@ -2349,6 +2349,60 @@ MiniMax H3 video, 672x384, 124 frames, pi-H3 1.5 two steps:
 Light encoder pictures (467 tokens) against the kernels: PSNR 4B 21.2, 4B
 4-layer 16.2, 2B 21.0 dB; they look the same.
 
+## 10. int8 MLP FC2 at 768x1344 (2026-12-11): stopped, the current kernel stays
+
+FC2 of the int8 MLP: 37,731 rows x 14,336 -> 5,376, activation quantized in
+groups of 1,024 (14 scales per row), M5. The current kernel is
+`h3_linear_int8_grouped_local_nax_r128x64` (128x64 tiles, K steps of 512).
+About 320-345 ms per block call, 17-18 TOPS; FC1 + SwiGLU runs at ~29 TOPS.
+
+Existing kernels on the same data (MLP time minus a 256-column run, scaled;
+error against a CPU double reference on 64 rows, plain / with outlier channels):
+
+| kernel | FC2 | TOPS | rel. L2 error |
+|---|---:|---:|---|
+| grouped, local scales, 128x64 (current) | 315-328 ms | 17.7-18.5 | 1.98% / 4.93% |
+| grouped, local scales, 128x128 | 410-501 ms | 11.6-14.2 | the same |
+| grouped, threadgroup scales | 344-347 ms | 16.7-16.9 | the same |
+| one scale per row, full K | 363-372 ms | 15.6-16.0 | 3.00% / 14.1% |
+
+The generic kernel (one scale per row, 128x128) by K, N 5,376, GPU timestamps,
+median of 7: K 5,376 74 ms (29.6 TOPS), 7,168 102 ms (28.6), 10,240 151 ms
+(27.6), 14,336 361 ms (16.1). The fall comes between 10,240 and 13,312 and
+does not depend on the row stride. Split in two pieces of K it takes 277 ms.
+
+Experimental kernels on branch `fc2-speed` (1de70b4, not merged) that keep the
+groups of 1,024 and their arithmetic, over a range of scale groups, FP32
+partial sums between the pieces kept in the `activated` buffer (no extra
+memory):
+
+| variant | FC2 | TOPS |
+|---|---:|---:|
+| current kernel | 335 ms | 17.3 |
+| 128x64, K in 2 pieces | 326 ms | 17.8 |
+| 128x64, 1 piece | 354 ms | 16.4 |
+| 128x64, one accumulator for a whole piece (wrong results, timing only) | 329 ms | 17.7 |
+| 128x128, K step 256/512/1,024, 1 or 2 pieces | 365-390 ms | 14.9-15.9 |
+| 128x128, the generic kernel's loop + a drain per group | 560-610 ms | 9.4-10.4 |
+| the same with 16 SIMD groups | 720-950 ms | 6.1-8.1 |
+
+These kernels give 99.99% of the current kernel's output values, not all of
+them; not chased.
+
+- Measured: halving K gains 3% at 128x64. The 128x64 tile stays near 18 TOPS
+  at any K. 128x128 reaches 29 TOPS only in the generic kernel (one int32
+  accumulator, one scale per row); with grouped scales it is the slowest form.
+- Not measured (hypothesis): the 128x128 grouped forms carry 64 FP32 running
+  totals per thread next to the int32 accumulator (both held in registers,
+  spread over the threads, not in threadgroup memory), and register pressure
+  or spilling lowers occupancy. The fall of the generic kernel past K ~10,000
+  is likewise thought to be cache capacity, not shown.
+- Not adopted: 2 scale groups of 7,168 would let each half run like the
+  generic kernel (estimated ~277 ms, ~5 s or 2% of a generation), but changes
+  results (error between 4.9% and 14.1% with outliers) and would need a new
+  quality check. The cost is not worth the gain; the groups of 1,024 and the
+  128x64 kernel stay.
+
 ## Lower priority, noted but not planned
 
 MATLOWAI's fused model approximates Ref2VA as FL2VA + rank-1024 SVD delta so
