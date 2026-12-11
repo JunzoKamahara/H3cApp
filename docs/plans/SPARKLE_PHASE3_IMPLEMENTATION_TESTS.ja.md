@@ -1,0 +1,108 @@
+# H3cApp　第3段階　Sparkle更新の実装・試験設計
+
+基準は [制作設定ガイドとSparkle更新の仕様 §6–8](CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md) の確定版（`453ef00`）。作業ブランチは `feature/sparkle-appcast-check`。制作ガイドの実装と独立して進める。
+
+今回実装したのは、配布前に累積セキュリティ情報を検査するコードと、Macの配布検査環境を記録・照合するコードである。次に組み込むSwift側の責務・入力例と、署名したアプリで初めて判定できる合格条件を以下に示す。
+
+## 1　配布時に更新の重要度を確定する
+
+通常の新機能を加えた版でも、利用者が以前のセキュリティ修正をまだ導入していれば、その旨を通知する。たとえばビルド49で修正し、50では機能だけを追加した場合、50の配布データは `severity=normal`、`securityFixedInBuild=49`。48から更新する人にはセキュリティの案内、すでに49の人には通常の案内が出る。以下の番号・版名はすべて独立した試験用データであり、実リリースの修正内容や次のビルド番号を示さない。
+
+| 配布前に検査するもの | 公開を止める例 |
+|---|---|
+| ビルド番号と重要度 | ビルド番号の重複、符号・小数点・先頭ゼロ・UInt64の上限超過。重要度の欠落・重複・未知値。 |
+| 新たなセキュリティ修正 | `security` で修正ビルドが自ビルドと異なる。通常版が自ビルドを新たな修正境界にする。 |
+| 後続版への引き継ぎ | 直前に公開した安定版に境界49があり、新しい通常版で境界が消える、48に戻る、根拠なく50に進む。配信一覧から49を取り除いても前回の公開記録で検出する。 |
+| 修正の影響説明 | 境界がある項目で、日本語または英語の説明が空・欠落、同一言語が重複。複数の修正をまたぐ人にも説明が通じるかはリリース担当者が確認する。 |
+| スキップと公開済み項目 | `sparkle:criticalUpdate` など一版ずつのスキップと衝突する指定。同じビルドの重要度・修正情報・表示版・配布物URL・長さ・署名を変更する再公開。 |
+
+検査コードは [check_appcast.py](../tools/release/check_appcast.py)。Sparkle名前空間のURIと `h3c` 固定接頭辞の独自要素を読む。前回公開分は、公開時に照合・保存した最終XMLを入力する。編集中のフィードから前回分を作り直すと、境界を消した事故を発見できない。日英の通常リリースノート、配布物の実バイト数・暗号署名・公証は後続の配布検査で確かめる。
+
+```sh
+# 初回公開時。初回だけは比較対象となるフィードが存在しない。
+python3 tools/release/check_appcast.py candidate.xml --initial
+
+# 2回目以降。末尾の引数は、ある利用者に見える重要度を調べるときだけ指定する。
+python3 tools/release/check_appcast.py candidate.xml --previous last-published.xml --installed-build 48
+```
+
+終了コード0が合格、1がポリシーまたはファイルのエラー、2が引数エラー。各項目の並び順・表示版の文字列には依存しない。全量の配布物への `enclosure` を持つ安定版フィードが対象。検査成功後のXMLにSparkleのツールで署名し、公開先から取得した内容が署名済みの最終バイト列と一致することを検証する。配布担当者の作業に使うPythonはアプリに同梱しない。
+
+## 2　アプリ内の判定と操作を実装する
+
+| 実装先 | 責務と試験で観測する値 |
+|---|---|
+| `native/H3Spike/Package.swift`、`H3cApp.swift` | H3cAppターゲットにSparkle 2.10.1を固定。アプリごとに1個の `SPUUpdater` とユーザードライバを保持する。ウィンドウをすべて閉じてもメニューから手動確認できる。 |
+| `GeneralSettingsView.swift` とバンドルのInfo.plist | 既定は `SUEnableAutomaticChecks=NO`、`SUAllowsAutomaticUpdates=NO`。全体設定のトグルから本人が変更したときだけ `automaticallyChecksForUpdates` に書く。初回からの起動回数と手動確認が同意を変えないことをU7で観測する。 |
+| フィードから表示用の値への変換 | 検証済みの `SUAppcastItem.propertiesDictionary` から重要度・境界・ローカライズ済み説明を取り出す。2.10.1で日英それぞれの実フィードを読み、カスタム要素のキー・値の型・言語選択を記録して変換テストに使う。 |
+| 重要度を決めるSwift関数 | 入力はインストール済みと候補のビルド、配布側の重要度、修正境界、説明。候補が新しい場合に、表示レベル、確認の要否、説明文を返す。UIと切り離して既存の `H3cAppTests` から直接呼ぶ。 |
+| `SPUUserDriver` の更新画面 | セキュリティと重要度不明の場合だけ、スキップ選択後に二次確認。戻る・Escは元の案内に戻り、コールバックを保留する。確定時は応答を取り出して消費し、一度だけ `.skip`。案内で「あとで」は `.dismiss`。スキップの記憶と手動確認での再提示はSparkleが担う。 |
+
+署名設定は `SURequireSignedFeed=YES`、`SUVerifyUpdateBeforeExtraction=YES`、`SUSignedFeedFailureExpirationInterval=0`。試験版には専用のbundle ID、公開鍵、フィードを使う。全体設定、スキップ履歴、制作物の読み書きは試験用のアカウントまたはVMに隔離する。
+
+### XCTest用の入力と期待値
+
+「再確認あり」は、その版をスキップしようとしたときの動作。通常の更新確認時や「あとで」には挟まない。
+
+| 現在→候補 | 署名検証後のメタデータ | 表示 | スキップ再確認 |
+|---|---|---|---|
+| 48→49 | security、境界49、日英の説明あり | 重要なセキュリティ更新と影響説明 | あり |
+| 48→50 / 49→50 | normal、境界49 | 順にセキュリティ / 通常 | あり / なし |
+| 48→50 / 49→50 | important、境界49 | 順にセキュリティ / 重要な修正 | あり / なし |
+| 50→51 | normal、修正境界なし、表示版は50と同じ。過去にセキュリティ修正がない独立フィード | 通常の新しいビルド | なし |
+| 48→50 | 未知・欠落の重要度、または数値にできない境界・候補を超える境界 | 「更新の重要度を確認できません」 | あり |
+| 48→49 | security、境界49、説明だけ欠落 | セキュリティ、汎用の影響案内 | あり |
+| 50→50、51→50 | 同じビルド、または過去のビルド | 更新候補なし | 対象外 |
+
+二次確認では、戻る→再度スキップ→確定を続けて操作し、応答の列が最後の `[.skip]` だけになることをテストする。確定のダブルクリック、確認を閉じた直後に元の案内で「あとで」を選ぶ経路も試す。後者の応答は `[.dismiss]`。署名検証に失敗したXMLからは重要度を解釈しない。
+
+## 3　U3・U4を署名したMacアプリで通す
+
+| 試験 | 配布物・操作 | 合格条件 |
+|---|---|---|
+| U3　修正を一版飛ばす | A=48、B=49（修正）、C=50（通常、境界49）。AでBをスキップして再起動し、自動確認、手動確認、Cの追加後の自動確認を順に行う。別の環境ではBからCを確認する。 | AからBの自動再通知は消え、手動で再表示される。AにはCがセキュリティとして現れ、BにはCが通常として現れる。BとCを同じ表示版にしても結果は同じ。 |
+| U4　署名は正しいが意味が不明 | 試験専用フィードで未知重要度・不正な境界を各1件作り、それぞれ正規の試験鍵で署名する。これらは公開前チェッカーの負例にもする。 | チェッカーは公開を止める。アプリで試験フィードを読むと「重要度不明」と再確認を表示し、最終的にスキップできる。説明だけが欠落したセキュリティ版は汎用文言になる。 |
+| U4　XML改変／別鍵 | 有効なフィードを署名した後にXML本文を1か所変更する。別の試験では同じ有効な内容を試験アプリと対応しない鍵で署名する。 | フィードの検証が失敗し、更新候補の案内に進まない。いずれもインストール済みビルドとプロジェクトを維持する。 |
+| U4　DMGの改変 | 有効な署名済みXMLをそのままにし、配信する試験DMGだけ同じ長さで内容を変える。 | 更新の案内は表示できる。取得した配布物の検証が失敗し、置換・再起動しない。再度、正規の配布物から更新できる。 |
+
+試験フィードは切り替えごとに取得記録を残す。U3は実際にSparkleが選んだ候補ビルド・表示レベル・スキップ応答回数を記録する。U4ではフィード検証と配布物検証のどちらで失敗したか、再起動前後の実ビルド、試験用プロジェクトの再読込結果を記録する。ダウンロードと再起動の成功も署名済みA→Bで一度通してから、異常系を評価する。
+
+## 4　配布検査を実行するMacを固定する
+
+[macos_release_environment.sh](../tools/release/macos_release_environment.sh) は、macOSの製品版・OSビルド番号・CPUアーキテクチャ・SDK版・有効なXcodeの版とビルド番号を出力する。単体のCommand Line Toolsを選んでいる場合は、そのパッケージの版を記録する。`syspolicy_check` の所在を確認し、実際のツールパスは標準エラーへ記録する。OSビルドも照合対象なので、Xcodeの版が同じでもOS更新を検知できる。
+
+```sh
+# 最初の1回。実際に配布に使うmacOS 15以降のMacで採取し、内容をレビューして保管する。
+sh tools/release/macos_release_environment.sh --record > reviewed-release-mac.txt
+
+# 各配布検査。ログを残し、環境不一致や検査失敗で処理を止める。
+set -e
+sh tools/release/macos_release_environment.sh --expect reviewed-release-mac.txt > environment.log 2>&1
+xcrun stapler validate "$dmg"
+spctl -a -t open -vvv --context context:primary-signature "$dmg"
+# $app は最終DMGを読み取り専用マウントし、検査場所へコピーした .app を指す。
+codesign --verify --deep --strict --verbose=2 "$app"
+xcrun stapler validate "$app"
+syspolicy_check distribution "$app"
+```
+
+実際の配布Macの版は採取時に決める。環境を更新する際は新旧の記録を比較し、既知の正常な配布物と検査に失敗する試験コピーの両方で結果を確認してから基準を更新する。毎回の自動上書きは照合を無効にする。配布ジョブでは上記各コマンドの標準出力・標準エラー、終了状態、検査対象のビルドとDMGのSHA-256をまとめて保存する。環境の一致は署名・公証・Gatekeeper検査に先立つ条件である。
+
+## 5　実行済みの範囲と引き継ぎ
+
+リポジトリ直下で次を実行できる。必要なのはPython 3の標準ライブラリとPOSIXシェル。環境照合の単体試験はOSコマンドの出力を固定データに置き換える。
+
+```sh
+python3 -m unittest discover -s tools/release -p 'test_*.py' -v
+```
+
+現段階では配布側の14テスト（XMLが10件、検査環境が4件）が通過。Mac実機でのSparkle組み込み、署名済みA→B更新、U3の実際の再提示、U4の署名拒否、U8のGatekeeper検査が次の実装・検証の対象。既存の `native/H3Spike/package_app.sh`、`make_dmg.sh` と公開中の配布物は今回のコミットの変更対象外である。公開を伴わない試験版で第3段階を通し、第4段階で配布手順と制作中の保護を接続する。
+
+本書とコードは確定版仕様と同じ履歴から取得できる。添付のGit bundleは `a79e70b` を含む既存のH3cAppクローンで次のように取り込める。
+
+```sh
+git fetch /path/to/H3cApp_Sparkle_Phase3.bundle refs/heads/feature/sparkle-appcast-check:refs/heads/feature/sparkle-appcast-check
+git switch feature/sparkle-appcast-check
+```
+
+確認資料　[Sparkleの設定値](https://sparkle-project.org/documentation/customization/) · [更新UIの応答](https://sparkle-project.org/documentation/api-reference/Protocols/SPUUserDriver.html) · [フィードの署名と公開](https://sparkle-project.org/documentation/publishing/) · [Appleによる配布形式別の検査](https://developer.apple.com/forums/thread/130560)
