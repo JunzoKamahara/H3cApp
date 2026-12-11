@@ -461,7 +461,7 @@ static int dump_final_video(h3_dit *dit, const char *prefix, int step,
     return ok;
 }
 
-static int run_block(h3_dit *dit, unsigned index, int step,
+static int run_block_inner(h3_dit *dit, unsigned index, int step,
                      h3_dit_block *weight,
                      int attention_adaln_ready,
                      int attention_input_quantized,
@@ -871,6 +871,20 @@ static int run_block(h3_dit *dit, unsigned index, int step,
  * rounded, and at least one after the one before. An exponent above 1
  * computes the early steps closer together and reuses more of the late
  * ones; the first and last steps are computed either way. */
+static int run_block(h3_dit *dit, unsigned index, int step,
+                     h3_dit_block *weight,
+                     int attention_adaln_ready,
+                     int attention_input_quantized,
+                     int fuse_next_attention, unsigned next_index,
+                     int *next_attention_adaln_ready,
+                     int *next_attention_input_quantized,
+                     char *error, size_t error_size) {
+    extern int h3_dit_op_time_block;
+    int ok = run_block_inner(dit, index, step, weight, attention_adaln_ready, attention_input_quantized, fuse_next_attention, next_index, next_attention_adaln_ready, next_attention_input_quantized, error, error_size);
+    h3_dit_op_time_block = -1;
+    return ok;
+}
+
 static int core_reuse_curve_computes(int steps, unsigned interval,
                                      double exponent, int step) {
     int computed = (steps - 1) / (int)interval + 1 +
