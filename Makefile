@@ -9,6 +9,14 @@ MACOSX_MIN ?= 15.0
 MINOS_FLAG := -mmacosx-version-min=$(MACOSX_MIN)
 CFLAGS := -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow \
 	-Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE $(MINOS_FLAG)
+# `make DIAGNOSTICS=1 ...` builds the diagnostics that drain the GPU
+# (H3_OP_TIME, H3_SOL_TIME; h3_options.h) into build-diag, so they never
+# reach build/libh3.a, which the app links.
+DIAGNOSTICS ?= 0
+ifeq ($(DIAGNOSTICS),1)
+CFLAGS += -DH3_ENABLE_DIAGNOSTICS=1
+BUILD ?= build-diag
+endif
 OBJCFLAGS := $(CFLAGS) -fobjc-arc
 FRAMEWORKS := -framework Foundation -framework Metal \
 	-framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph \

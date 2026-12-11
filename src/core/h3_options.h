@@ -19,6 +19,16 @@ static inline const char *h3_option(const char *name) {
     return getenv(name);
 }
 
+/* Diagnostics that drain the GPU (H3_OP_TIME, H3_SOL_TIME) exist only in
+ * builds made with `make DIAGNOSTICS=1` (into build-diag, -O3 like the
+ * rest); everywhere else, the app's libh3.a included, they read as unset
+ * and the code behind them compiles away. */
+#ifndef H3_ENABLE_DIAGNOSTICS
+#define H3_ENABLE_DIAGNOSTICS 0
+#endif
+#define h3_diagnostic_option(name) \
+    (H3_ENABLE_DIAGNOSTICS ? h3_option(name) : (const char *)NULL)
+
 typedef struct {
     const char *name;
     const char *area;    /* what part of the engine it belongs to */

@@ -471,9 +471,9 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
                      char *error, size_t error_size) {
     extern int h3_dit_op_time_block, h3_dit_op_time_step;
     h3_dit_op_time_block = (int)index; h3_dit_op_time_step = step;
-    /* Diagnostic (prototype): drain once at block start so the first
+    /* Diagnostic (DIAGNOSTICS=1 builds): drain once at block start so the first
      * operation's time does not include the previous block. */
-    if (h3_option("H3_OP_TIME"))
+    if (h3_diagnostic_option("H3_OP_TIME"))
         if (!h3_dit_gpu_op(dit, 1, error, error_size, "op-time block start"))
             return 0;
     const h3_gpu_tensor *modulation = h3_dit_schedule_block(dit->schedule,
@@ -617,9 +617,9 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
         /* In: whether head-major output may be written; out: what was. */
         int sol_head_major = head_major_attention_output &&
             !h3_option("H3_SOL_BRIDGE");
-        /* Diagnostic (prototype): H3_SOL_TIME=1 drains the GPU around each
+        /* Diagnostic (DIAGNOSTICS=1 builds): H3_SOL_TIME=1 drains the GPU around each
          * Sol call and prints its wall time. Slows the run down. */
-        int sol_time = h3_option("H3_SOL_TIME") != NULL;
+        int sol_time = h3_diagnostic_option("H3_SOL_TIME") != NULL;
         struct timespec sol_t0 = {0}, sol_t1 = {0};
         if (sol_time) {
             OP(h3_gpu_submit(dit->gpu), "Sol timing flush");

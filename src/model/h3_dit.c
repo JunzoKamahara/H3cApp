@@ -21,13 +21,13 @@ unsigned h3_dit_command_block_interval(const h3_dit *dit) {
     return dit->active_block_count == H3_DIT_BLOCKS ? 30u : 0u;
 }
 
-/* Diagnostic (prototype): H3_OP_TIME=1 drains the GPU after every DiT block
+/* Diagnostic (DIAGNOSTICS=1 builds): H3_OP_TIME=1 drains the GPU after every DiT block
  * operation and prints the wall time since the previous one, so each line
  * is one operation's GPU time (plus launch). Slows the run down. */
 int h3_dit_op_time_block = -1, h3_dit_op_time_step = -1;
 static int op_time_enabled(void) {
     static int enabled = -1;
-    if (enabled < 0) enabled = h3_option("H3_OP_TIME") != NULL;
+    if (enabled < 0) enabled = h3_diagnostic_option("H3_OP_TIME") != NULL;
     return enabled;
 }
 static double op_time_now(void) {
