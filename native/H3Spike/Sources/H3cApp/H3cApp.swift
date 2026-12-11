@@ -46,6 +46,7 @@ struct H3cApp: App {
         .commands {
             AboutCommand()
             UpdateCommands()
+            CreationGuideCommands()
             GeneralSettingsCommand()
             ProjectCommands()
             VideoCommands()
@@ -64,6 +65,12 @@ struct H3cApp: App {
 
         Window("全体設定", id: generalSettingsWindowID) {
             GeneralSettingsView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
+        Window("制作設定ガイド", id: creationGuideWindowID) {
+            CreationGuideView()
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)
