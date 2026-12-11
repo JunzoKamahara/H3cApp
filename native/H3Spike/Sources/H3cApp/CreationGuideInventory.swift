@@ -47,6 +47,8 @@ struct InstalledInventory: Equatable {
     var piH3Older: String?
     /// The P-H3-Image install (either form), by its listed name.
     var stillImageModel: String?
+    /// Its entry, for applying it: the one in use when it is one.
+    var stillImageEntry: H3ModelEntry?
 
     static let empty = InstalledInventory()
 
@@ -62,7 +64,8 @@ struct InstalledInventory: Equatable {
 
     /// Reads the library's entries. Header reads only; call off the main thread.
     static func read(models entries: [H3ModelEntry], activeModel: UUID?, loras: [LoRAEntry],
-                     imageModels: [H3ModelEntry], lightComponents: [TextEncoderComponent]) -> InstalledInventory {
+                     imageModels: [H3ModelEntry], activeImageModel: UUID? = nil,
+                     lightComponents: [TextEncoderComponent]) -> InstalledInventory {
         var inventory = InstalledInventory()
         let fm = FileManager.default
         for entry in entries where fm.fileExists(atPath: entry.path) {
@@ -99,10 +102,9 @@ struct InstalledInventory: Equatable {
         }
         inventory.piH3Adapter = twoStep.first { $0.path.lowercased().contains("pi_h3_1_5") }?.name
         if inventory.piH3Adapter == nil { inventory.piH3Older = twoStep.first?.name }
-        inventory.stillImageModel = imageModels.first { entry in
-            guard let installed = H3ImageModel.installed(at: entry.path) else { return false }
-            return installed.kind == .ph3
-        }?.name
+        let ph3 = imageModels.filter { H3ImageModel.installed(at: $0.path)?.kind == .ph3 }
+        inventory.stillImageEntry = ph3.first { $0.id == activeImageModel } ?? ph3.first
+        inventory.stillImageModel = inventory.stillImageEntry?.name
         return inventory
     }
 

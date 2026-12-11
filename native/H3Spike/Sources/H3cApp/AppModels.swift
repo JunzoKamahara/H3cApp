@@ -18,6 +18,10 @@ final class AppModels {
 
     private struct WeakModel {
         weak var model: GenerationViewModel?
+        /// New with each acquire, gone at release: the primary model shown
+        /// again in a new window is a new session (制作設定ガイド's target).
+        var session = UUID()
+        weak var window: NSWindow?
     }
 
     private init() {
@@ -68,6 +72,21 @@ final class AppModels {
         shown[ObjectIdentifier(model)]?.model != nil
     }
 
+    /// The window session showing `model`, nil once it closed.
+    func session(of model: GenerationViewModel) -> UUID? {
+        guard let entry = shown[ObjectIdentifier(model)], entry.model === model else { return nil }
+        return entry.session
+    }
+
+    func noteWindow(_ window: NSWindow, for model: GenerationViewModel) {
+        shown[ObjectIdentifier(model)]?.window = window
+    }
+
+    func window(of model: GenerationViewModel) -> NSWindow? {
+        guard let entry = shown[ObjectIdentifier(model)], entry.model === model else { return nil }
+        return entry.window
+    }
+
     func refreshAPIStatus() {
         for model in shown.values.compactMap(\.model) {
             model.apiServerStatus = APIHost.shared.status(for: model)
@@ -92,7 +111,8 @@ struct WindowRoot: View {
 
     var body: some View {
         ContentView(viewModel: slot.model, fresh: slot.fresh)
-            .background(WindowCloseObserver { AppModels.shared.release(slot.model) })
+            .background(WindowCloseObserver(onWindow: { AppModels.shared.noteWindow($0, for: slot.model) },
+                                            onClose: { AppModels.shared.release(slot.model) }))
             .modifier(FullScreenToolbarAutoHide())
     }
 }

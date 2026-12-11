@@ -442,11 +442,16 @@ enum CreationPresetPlanner {
 }
 
 struct CreationGuideCommands: Commands {
+    @FocusedObject private var viewModel: GenerationViewModel?
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button("制作設定ガイド…") { openWindow(id: creationGuideWindowID) }
+            Button("制作設定ガイド…") {
+                // The window in front is where the setup goes.
+                CreationGuideTarget.shared.open(from: viewModel)
+                openWindow(id: creationGuideWindowID)
+            }
         }
     }
 }

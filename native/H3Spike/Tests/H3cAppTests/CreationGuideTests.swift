@@ -157,3 +157,44 @@ final class CreationGuideHandRegisteredTests: XCTestCase {
         XCTAssertEqual(plan.videoModel, "Hybrid")
     }
 }
+
+final class CreationGuideApplyTests: XCTestCase {
+    private let a = UUID(), b = UUID()
+    private func entry(_ id: UUID) -> H3ModelEntry {
+        H3ModelEntry(id: id, name: "P-H3-Image", path: "/tmp/ph3", addedThroughAPI: false, kind: GenerationKind.image.rawValue)
+    }
+
+    func testProposalIsTheImageSideWithTheStandardEncoder() {
+        let now = ImageSetupState(kind: .video, imageModelID: a, encoder: .qwen3vl4bFourLayer)
+        let p = ImageSetupProposal.make(from: now, entry: entry(b))
+        XCTAssertEqual(p.proposed, ImageSetupState(kind: .image, imageModelID: b, encoder: .standard))
+        XCTAssertEqual(p.before, now)
+    }
+
+    /// What applying changes is what screen ② showed as changing.
+    func testReconcileChangesOnlyWhatScreenTwoShowed() {
+        let before = ImageSetupState(kind: .video, imageModelID: a, encoder: .qwen3vl4bFourLayer)
+        let p = ImageSetupProposal.make(from: before, entry: entry(b))
+        XCTAssertEqual(p.reconcile(before), .apply([.kind, .imageModel, .encoder]))
+        // Switched to images meanwhile: that row drops out.
+        var now = before; now.kind = .image
+        XCTAssertEqual(p.reconcile(now), .apply([.imageModel, .encoder]))
+        // Everything as proposed already.
+        XCTAssertEqual(p.reconcile(p.proposed), .nothing)
+        // A third value chosen in the window: not overwritten.
+        now = before; now.encoder = .qwen3vl2b
+        XCTAssertEqual(p.reconcile(now), .revise([.encoder]))
+        now = before; now.imageModelID = UUID()
+        XCTAssertEqual(p.reconcile(now), .revise([.imageModel]))
+    }
+
+    /// Opening the same file again is another opening.
+    func testEachProjectOpeningHasItsOwnID() {
+        let url = URL(fileURLWithPath: "/tmp/a.h3cproj")
+        let first = OpenProject(url: url, name: "A", createdAt: Date(timeIntervalSince1970: 0))
+        let again = OpenProject(url: url, name: "A", createdAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNotEqual(first.openID, again.openID)
+        var renamed = first; renamed.name = "B"
+        XCTAssertEqual(renamed.openID, first.openID)
+    }
+}

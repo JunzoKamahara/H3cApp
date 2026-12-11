@@ -224,6 +224,9 @@ struct OpenProject: Equatable {
     var createdAt: Date
     /// 無題のプロジェクト: kept in the app's own folder until saved.
     var untitled = false
+    /// New each time a project is opened, even the same file again: work
+    /// started for one opening (制作設定ガイド) is not applied to a later one.
+    var openID = UUID()
 }
 
 struct ProjectVideo: Identifiable, Equatable {

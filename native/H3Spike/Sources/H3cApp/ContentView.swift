@@ -326,19 +326,24 @@ struct ContentView: View {
 
 /// Calls `onClose` when the window holding this view is about to close.
 struct WindowCloseObserver: NSViewRepresentable {
+    /// The window the view went into.
+    var onWindow: ((NSWindow) -> Void)? = nil
     let onClose: () -> Void
 
     func makeNSView(context: Context) -> ObserverView {
         let view = ObserverView()
+        view.onWindow = onWindow
         view.onClose = onClose
         return view
     }
 
     func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onWindow = onWindow
         nsView.onClose = onClose
     }
 
     final class ObserverView: NSView {
+        var onWindow: ((NSWindow) -> Void)?
         var onClose: (() -> Void)?
         private var token: NSObjectProtocol?
 
@@ -347,6 +352,7 @@ struct WindowCloseObserver: NSViewRepresentable {
             if let token { NotificationCenter.default.removeObserver(token) }
             token = nil
             guard let window else { return }
+            onWindow?(window)
             token = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
             ) { [weak self] _ in
