@@ -1,6 +1,6 @@
 # H3cApp　第3段階　Sparkle更新の実装・試験設計
 
-基準は [制作設定ガイドとSparkle更新の仕様 §6–8](CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md) の確定版（`453ef00`）。作業ブランチは `feature/sparkle-appcast-check`。制作ガイドの実装と独立して進める。
+基準は [制作設定ガイドとSparkle更新の仕様 §6–8](CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md) の確定版。作業ブランチは `sparkle-update`（`main@93e78c2` の上に仕様と本書を載せ直したもの。元は `feature/sparkle-appcast-check`）。制作ガイドの実装と独立して進める。
 
 今回実装したのは、配布前に累積セキュリティ情報を検査するコードと、Macの配布検査環境を記録・照合するコードである。次に組み込むSwift側の責務・入力例と、署名したアプリで初めて判定できる合格条件を以下に示す。
 
@@ -16,7 +16,7 @@
 | 修正の影響説明 | 境界がある項目で、日本語または英語の説明が空・欠落、同一言語が重複。複数の修正をまたぐ人にも説明が通じるかはリリース担当者が確認する。 |
 | スキップと公開済み項目 | `sparkle:criticalUpdate` など一版ずつのスキップと衝突する指定。同じビルドの重要度・修正情報・表示版・配布物URL・長さ・署名を変更する再公開。 |
 
-検査コードは [check_appcast.py](../tools/release/check_appcast.py)。Sparkle名前空間のURIと `h3c` 固定接頭辞の独自要素を読む。前回公開分は、公開時に照合・保存した最終XMLを入力する。編集中のフィードから前回分を作り直すと、境界を消した事故を発見できない。日英の通常リリースノート、配布物の実バイト数・暗号署名・公証は後続の配布検査で確かめる。
+検査コードは [check_appcast.py](../../tools/release/check_appcast.py)。Sparkle名前空間のURIと `h3c` 固定接頭辞の独自要素を読む。前回公開分は、公開時に照合・保存した最終XMLを入力する。編集中のフィードから前回分を作り直すと、境界を消した事故を発見できない。日英の通常リリースノート、配布物の実バイト数・暗号署名・公証は後続の配布検査で確かめる。
 
 ```sh
 # 初回公開時。初回だけは比較対象となるフィードが存在しない。
@@ -69,7 +69,7 @@ python3 tools/release/check_appcast.py candidate.xml --previous last-published.x
 
 ## 4　配布検査を実行するMacを固定する
 
-[macos_release_environment.sh](../tools/release/macos_release_environment.sh) は、macOSの製品版・OSビルド番号・CPUアーキテクチャ・SDK版・有効なXcodeの版とビルド番号を出力する。単体のCommand Line Toolsを選んでいる場合は、そのパッケージの版を記録する。`syspolicy_check` の所在を確認し、実際のツールパスは標準エラーへ記録する。OSビルドも照合対象なので、Xcodeの版が同じでもOS更新を検知できる。
+[macos_release_environment.sh](../../tools/release/macos_release_environment.sh) は、macOSの製品版・OSビルド番号・CPUアーキテクチャ・SDK版・有効なXcodeの版とビルド番号を出力する。単体のCommand Line Toolsを選んでいる場合は、そのパッケージの版を記録する。`syspolicy_check` の所在を確認し、実際のツールパスは標準エラーへ記録する。OSビルドも照合対象なので、Xcodeの版が同じでもOS更新を検知できる。
 
 ```sh
 # 最初の1回。実際に配布に使うmacOS 15以降のMacで採取し、内容をレビューして保管する。
@@ -98,11 +98,11 @@ python3 -m unittest discover -s tools/release -p 'test_*.py' -v
 
 現段階では配布側の14テスト（XMLが10件、検査環境が4件）が通過。Mac実機でのSparkle組み込み、署名済みA→B更新、U3の実際の再提示、U4の署名拒否、U8のGatekeeper検査が次の実装・検証の対象。既存の `native/H3Spike/package_app.sh`、`make_dmg.sh` と公開中の配布物は今回のコミットの変更対象外である。公開を伴わない試験版で第3段階を通し、第4段階で配布手順と制作中の保護を接続する。
 
-本書とコードは確定版仕様と同じ履歴から取得できる。添付のGit bundleは `a79e70b` を含む既存のH3cAppクローンで次のように取り込める。
+### Sparkle 2.10.1のソースで確かめたこと（2026年12月11日）
 
-```sh
-git fetch /path/to/H3cApp_Sparkle_Phase3.bundle refs/heads/feature/sparkle-appcast-check:refs/heads/feature/sparkle-appcast-check
-git switch feature/sparkle-appcast-check
-```
+- 独自名前空間の子要素は、フィードに書いた接頭辞付きの名前（`h3c:severity`）をキーとして `propertiesDictionary` に文字列で入る。名前を正規化するのはSparkle自身の名前空間だけなので、接頭辞 `h3c` の固定は必須。`<item>` 直下の要素だけが読まれる。
+- 同じ名前の要素が複数あると、`xml:lang` から `NSBundle preferredLocalizationsFromArray:` で1件だけ選び、残りは捨てる。合わなければ文書順で最初の1件。`h3c:securitySummary` は日英のどちらか1件だけがアプリに届く。
+- フィード署名に失敗しても、Sparkleが空にするのは説明・リリースノート関連・`criticalUpdate` だけで、独自要素の値は残る。重要度はSparkleが案内した項目からだけ読み、U4で署名失敗時に案内自体が出ないことを確かめる。
+- `SURequireSignedFeed`・`SUSignedFeedFailureExpirationInterval`・`SUVerifyUpdateBeforeExtraction` は2.10.1に存在する。
 
 確認資料　[Sparkleの設定値](https://sparkle-project.org/documentation/customization/) · [更新UIの応答](https://sparkle-project.org/documentation/api-reference/Protocols/SPUUserDriver.html) · [フィードの署名と公開](https://sparkle-project.org/documentation/publishing/) · [Appleによる配布形式別の検査](https://developer.apple.com/forums/thread/130560)

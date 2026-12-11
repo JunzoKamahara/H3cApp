@@ -4,7 +4,7 @@
 
 | 項目 | 決定 |
 |---|---|
-| 開発起点 | `JunzoKamahara/H3cApp` の `main@a79e70b3e8bd0f0a56ebfe1302921cfc10b677dc`。配布版v0.13.1とアプリコードは同じ。新規ブランチは `spec/creation-guide-sparkle`。 |
+| 開発起点 | 仕様は `main@a79e70b`（v0.13.1）で書いた。実装は2026年12月11日の `main@93e78c2`（v0.13.4、build 50）から始め、ブランチは `sparkle-update`。制作ガイド（第1・2段階）は着手時の `main` で入口の位置を確かめ直す。 |
 | 完了条件 | 一般のMac利用者が、モデル名を知らずに目的と構成を照合できる。設定や不足部品を確認して制作に戻れる。Sparkleでアプリを更新でき、すべての重要度で対象の1ビルドをスキップできる。 |
 | 実装の境界 | H3cAppの公開実装・配布スクリプトから着手する。モデル提供元やh3.c上流の変更、他の開発ブランチ、外部の推薦API、アカウント、専用の更新サーバーを必要としない。新たに用意するものはSparkle依存、署名鍵、更新フィードと配布検査。 |
 | 変更の単位 | ガイドが変更するのは確認した下書き項目と、承諾した共有資産。Sparkleが更新するのはH3cAppのアプリバンドル。モデルやキャッシュの取得・更新は制作ガイドと既存のモデル管理が扱う。 |
@@ -126,7 +126,7 @@
 
 ### 6.3　フィード形式と累積更新
 
-同じリポジトリのPagesに `docs/appcast.xml` を新設し、HTTPSの `https://junzokamahara.github.io/H3cApp/appcast.xml` から配信する設計とする。配布物はGitHub Releasesの版固定URLを使う。いずれもこの仕様で実装・公開する対象であり、フィードや鍵がすでにあるとは仮定しない。次は `<item>` の抜粋。実ファイルにはタイトル、配布日時、対応OS、署名・長さを含むenclosureを加える。
+同じリポジトリのPagesに `docs/appcast.xml` を新設し、HTTPSの `https://junzokamahara.github.io/H3cApp/appcast.xml` から配信する設計とする。配布物はGitHub Releasesの版固定URLを使う。いずれもこの仕様で実装・公開する対象であり、フィードや鍵がすでにあるとは仮定しない。次は `<item>` の抜粋。ビルド49・50と表示版は試験用の値で、実在のv0.13.3（build 49）・v0.13.4（build 50）とは関係しない。実ファイルにはタイトル、配布日時、対応OS、署名・長さを含むenclosureを加える。
 
 ```xml
 <item xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
@@ -156,15 +156,15 @@
 |---|---|
 | SwiftPMとバンドル | `native/H3Spike/Package.swift` に依存を追加。`package_app.sh` で対象プラットフォームの `Sparkle.framework` をシンボリックリンクと内部ヘルパーを保って `Contents/Frameworks` に同梱する。実行ファイルの `@rpath` と `@executable_path/../Frameworks` を配布アプリで確認。H3のCLIや推論ライブラリに更新依存を持たせない。 |
 | 署名・公証 | 現状はアプリ全体への `codesign --deep` による署名。Sparkle同梱後は内部コード、ヘルパー／XPC、framework、外側アプリの順で、Sparkleの署名要件・必要なentitlements・Hardened Runtimeを保つ。配布時は既存のDeveloper ID・notarytool・stapler手順を拡張し、最終DMGから取り出したアプリでも署名・起動・更新を確認する。サードパーティのライセンス表示にSparkleを追加する。 |
-| バージョンと設定 | 現行は表示版0.13.1、`CFBundleVersion=47`、bundle ID `dev.kamahara.h3c-app`、macOS 15以上。`sparkle:version` は単調増加する整数build、表示版は `sparkle:shortVersionString`。同じbuildの差し替えや再発行を禁止する。 |
+| バージョンと設定 | 2026年12月11日の時点で表示版0.13.4、`CFBundleVersion=50`。最初のSparkle対応版はbuild 51以上になる。bundle ID `dev.kamahara.h3c-app`、macOS 15以上。`sparkle:version` は単調増加する整数build、表示版は `sparkle:shortVersionString`。同じbuildの差し替えや再発行を禁止する。 |
 | 配布物と鍵 | 新規にSparkle EdDSA鍵を生成し、アプリには公開鍵 `SUPublicEDKey` と `SUFeedURL` を含める。秘密鍵はリリース担当のKeychain等に置く。配布用ビルドは署名・公証・フィード設定の欠落で失敗させる。開発用は更新を無効化するか、別ID・試験用鍵・試験フィードで隔離する。 |
 | メタデータを含む検証 | `SUVerifyUpdateBeforeExtraction=YES`、`SURequireSignedFeed=YES`、`SUSignedFeedFailureExpirationInterval=0`。最後の設定で、フィード署名失敗から一定日数後の救済表示を無効にする。鍵紛失時の復旧経路は公式の署名・公証済みDMGによる手動更新。 |
 | 公開順序 | ①配布版をビルド・署名・公証し、ステープル後のDMGを確定。②その最終バイト列からSparkleのenclosure署名と長さを生成。③独自の重要度・累積範囲・リリースノートを含む最終XMLをSparkleのツールで署名する。初版は説明をフィード内に埋め込む。④版固定のDMGを公開し、配布先で一致を検証。⑤署名済みXMLをPagesに公開し、配信された最終バイト列と検証結果を確認する。公開後にXMLをテンプレート処理で書き換えない。 |
-| 導入初回 | v0.13.1はSparkleを含まない。最初の対応版への移行は従来の署名・公証済みDMGで行う。対応版→次の対応版を最初のアプリ内更新として試験する。GitHubへのログイン、別の更新サービス、利用者側のPython導入は必要ない。 |
+| 導入初回 | v0.13.4までの版はSparkleを含まない。最初の対応版への移行は従来の署名・公証済みDMGで行う。対応版→次の対応版を最初のアプリ内更新として試験する。GitHubへのログイン、別の更新サービス、利用者側のPython導入は必要ない。 |
 
 ### 6.6　Sparkle同梱版の署名と配布検査
 
-`package_app.sh` の配布署名を内側から順に行う。v0.13.1の同スクリプトはHardened Runtimeを指定し、アプリ独自のentitlementsファイルを渡していない。`com.apple.security.cs.allow-jit` をH3cAppの既存要件に数えない。署名処理の基準には対象ごとの実効entitlementsを使い、Downloaderの権限を親アプリや他のヘルパーに複製しない。
+`package_app.sh` の配布署名を内側から順に行う。v0.13.4の同スクリプト（v0.13.1から変更なし）はHardened Runtimeを指定し、アプリ独自のentitlementsファイルを渡していない。`com.apple.security.cs.allow-jit` をH3cAppの既存要件に数えない。署名処理の基準には対象ごとの実効entitlementsを使い、Downloaderの権限を親アプリや他のヘルパーに複製しない。
 
 1. Sparkle 2.10.1の同梱物を確定し、`Sparkle.framework/Versions/B` の実体とシンボリックリンクを確認する。採用した構成の期待リストと内容が違う場合は、配布ビルドを止める。Downloaderなどを同梱するかと、アプリで当該XPCサービスを有効にするかは個別に扱う。
 2. 署名前に配布元の対象ごとのentitlementsを記録する。同梱した `XPCServices/Installer.xpc`、`XPCServices/Downloader.xpc`、`Autoupdate`、`Updater.app` を先にDeveloper ID Applicationで署名する。次に `Sparkle.framework`、最後に `H3cApp.app` を署名する。各対象でHardened Runtimeとタイムスタンプを有効にする。Downloader.xpcには固定版の公式手順どおり `--preserve-metadata=entitlements` を適用し、署名後は対象ごとのTeam IDと実効権限を照合する。
@@ -212,10 +212,10 @@
 
 ## 実装と一次資料
 
-- [制作画面での入口](../native/H3Spike/Sources/H3cApp/CreationFormView.swift)・[続きを作れる条件](../native/H3Spike/Sources/H3cApp/Continuation.swift)
+- [制作画面での入口](../../native/H3Spike/Sources/H3cApp/CreationFormView.swift)・[続きを作れる条件](../../native/H3Spike/Sources/H3cApp/Continuation.swift)
 - [Sparkleヘルパーの再署名手順](https://sparkle-project.org/documentation/sandboxing/)・[Appleによる配布物の形式別検査](https://developer.apple.com/forums/thread/130560)
-- [制作ウィンドウの管理](../native/H3Spike/Sources/H3cApp/AppModels.swift)・[現在の起動画面](../native/H3Spike/Sources/H3cApp/ContentView.swift)・[プリセット適用](../native/H3Spike/Sources/H3cApp/SettingsPresets.swift)
-- [動画の検査と切替](../native/H3Spike/Sources/H3cApp/GenerationViewModel.swift)・[モデルの部品確認](../native/H3Spike/Sources/H3cApp/ModelDetailView.swift)・[モデル一覧とLoRAの同期](../native/H3Spike/Sources/H3cApp/ModelLibrary.swift)
-- [モデルの導入](../native/H3Spike/Sources/H3cApp/ModelDownloadWizardView.swift)・[容量の検査](../native/H3Spike/Sources/H3cApp/ModelDownloader.swift)・[アプリの組み立て](../native/H3Spike/package_app.sh)・[DMG作成](../native/H3Spike/make_dmg.sh)
+- [制作ウィンドウの管理](../../native/H3Spike/Sources/H3cApp/AppModels.swift)・[現在の起動画面](../../native/H3Spike/Sources/H3cApp/ContentView.swift)・[プリセット適用](../../native/H3Spike/Sources/H3cApp/SettingsPresets.swift)
+- [動画の検査と切替](../../native/H3Spike/Sources/H3cApp/GenerationViewModel.swift)・[モデルの部品確認](../../native/H3Spike/Sources/H3cApp/ModelDetailView.swift)・[モデル一覧とLoRAの同期](../../native/H3Spike/Sources/H3cApp/ModelLibrary.swift)
+- [モデルの導入](../../native/H3Spike/Sources/H3cApp/ModelDownloadWizardView.swift)・[容量の検査](../../native/H3Spike/Sources/H3cApp/ModelDownloader.swift)・[アプリの組み立て](../../native/H3Spike/package_app.sh)・[DMG作成](../../native/H3Spike/make_dmg.sh)
 - [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1)・[プログラムからの初期化](https://sparkle-project.org/documentation/programmatic-setup/)・[カスタムUI](https://sparkle-project.org/documentation/custom-user-interfaces/)
 - [SPUUserDriverの応答とスキップ](https://sparkle-project.org/documentation/api-reference/Protocols/SPUUserDriver.html)・[フィードの追加項目](https://sparkle-project.org/documentation/api-reference/Classes/SUAppcastItem.html)・[更新設定と署名済みフィード](https://sparkle-project.org/documentation/customization/)・[配布手順とcriticalUpdateの意味](https://sparkle-project.org/documentation/publishing/)
