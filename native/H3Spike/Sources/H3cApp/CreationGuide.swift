@@ -4,9 +4,9 @@ import SwiftUI
 
 // 制作設定ガイド, screen ① (docs/plans/CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md
 // 2.3): four typical setups, each adjusted to the chip (M5's tensor units or
-// not) and the memory. This is the prototype of screen ① only: it reads the
-// Mac, shows what each setup would use and the disk it needs, and changes
-// nothing. Parts already on the Mac are not subtracted yet.
+// not) and the memory, and what this Mac already has (CreationGuideInventory).
+// Screens ① and ② are in CreationGuideView.swift. A prototype: nothing is
+// downloaded or applied yet.
 
 let creationGuideWindowID = "creation-guide"
 
@@ -105,9 +105,35 @@ enum CreationPreset: String, CaseIterable, Identifiable {
 struct PresetPart: Equatable, Identifiable {
     enum Location { case modelDisk, internalDisk }
     var name: String
-    var bytes: Int64
+    /// What this part takes if it has to be fetched or made.
+    var fullBytes: Int64
     var location: Location = .modelDisk
+    /// Bytes still to fetch or make: 0 when this Mac has it.
+    var missingBytes: Int64
+    /// Where this Mac already has it ("MiniMax-H3 GGUF"), when it does.
+    var have: String?
     var id: String { name }
+
+    init(name: String, bytes: Int64, location: Location = .modelDisk, have: String? = nil, missing: Int64? = nil) {
+        self.name = name
+        fullBytes = bytes
+        self.location = location
+        self.have = have
+        missingBytes = have != nil ? 0 : (missing ?? bytes)
+    }
+}
+
+/// What a video setup sets in the creation window (screen ② compares it
+/// with the window's current values).
+struct VideoProposal: Equatable {
+    var encoder: TextEncoderChoice
+    var piH3: Bool
+    var steps: Int
+    /// nil: pi-H3 evaluates every step whole, the speed setting is not used.
+    var speed: SpeedMode?
+    var computeMode: ComputeMode
+    var attention: AttentionMethod
+    var solStrength: SolStrength?
 }
 
 struct PresetPlan: Equatable {
@@ -128,9 +154,21 @@ struct PresetPlan: Equatable {
     var notes: [String] = []
     /// Why it is not offered, and what to choose instead.
     var notOfferedReason: String?
+    /// The registered video model whose DiT it would use, if one fits.
+    var videoModel: String?
+    /// Parts come from more than one registered model, or a new DiT is
+    /// needed: the guide imports a new model (clones on the same disk).
+    var importsNewModel = false
+    var video: VideoProposal?
 
-    var totalBytes: Int64 { parts.reduce(0) { $0 + $1.bytes } }
-    var internalBytes: Int64 { parts.filter { $0.location == .internalDisk }.reduce(0) { $0 + $1.bytes } }
+    /// For a new install, everything: the screen ① table in spec 2.3.
+    var fullBytes: Int64 { parts.reduce(0) { $0 + $1.fullBytes } }
+    var fullInternalBytes: Int64 { parts.filter { $0.location == .internalDisk }.reduce(0) { $0 + $1.fullBytes } }
+    /// What this Mac still needs.
+    var totalBytes: Int64 { parts.reduce(0) { $0 + $1.missingBytes } }
+    var internalBytes: Int64 { parts.filter { $0.location == .internalDisk }.reduce(0) { $0 + $1.missingBytes } }
+    var downloadBytes: Int64 { totalBytes - internalBytes }
+    var hasEverything: Bool { totalBytes == 0 }
 }
 
 /// Sizes in bytes (decimal GB), from the files the setups download.
@@ -152,104 +190,215 @@ enum PresetSizes {
 }
 
 enum CreationPresetPlanner {
-    static func plan(_ preset: CreationPreset, on mac: MacProfile) -> PresetPlan {
+    static func plan(_ preset: CreationPreset, on mac: MacProfile, have inventory: InstalledInventory = .empty) -> PresetPlan {
         let m = mac.memoryClass
         if m == .small {
             return PresetPlan(status: .notOffered,
                               notOfferedReason: String(localized: "このMacのメモリでは、動画・静止画とも動かせる見込みがありません。"))
         }
         switch preset {
-        case .easyStart: return easyStart(mac)
-        case .balance: return balance(mac)
-        case .quality: return quality(mac)
-        case .image: return image(mac)
+        case .easyStart: return easyStart(mac, inventory)
+        case .balance: return balance(mac, inventory)
+        case .quality: return quality(mac, inventory)
+        case .image: return image(mac, inventory)
         }
-    }
-
-    private static func cache(_ name: String) -> PresetPart {
-        PresetPart(name: name, bytes: PresetSizes.int8Cache, location: .internalDisk)
     }
 
     /// M5: resident int8 from 32 GB, else the int8 cache. Others: resident
     /// BF16 from 64 GB, else SSD streaming.
-    private static func computeMode(_ mac: MacProfile) -> (label: String, usesCache: Bool) {
+    private static func computeMode(_ mac: MacProfile) -> ComputeMode {
         if mac.hasTensorHardware {
-            return mac.memoryClass == .gb32 || mac.memoryClass == .gb64
-                ? (String(localized: "計算方式：常駐（int8、キャッシュ不要）"), false)
-                : (String(localized: "計算方式：高速（int8キャッシュ）"), true)
+            return mac.memoryClass == .gb32 || mac.memoryClass == .gb64 ? .resident : .attentionCache
         }
-        return mac.memoryClass == .gb64
-            ? (String(localized: "計算方式：常駐（BF16に展開）"), false)
-            : (String(localized: "計算方式：省メモリ（SSDストリーミング）"), false)
+        return mac.memoryClass == .gb64 ? .resident : .ssdStreaming
+    }
+
+    private static func computeLabel(_ mode: ComputeMode, _ mac: MacProfile) -> String {
+        switch mode {
+        case .resident:
+            return mac.hasTensorHardware ? String(localized: "計算方式：常駐（int8、キャッシュ不要）")
+                                         : String(localized: "計算方式：常駐（BF16に展開）")
+        case .attentionCache: return String(localized: "計算方式：高速（int8キャッシュ）")
+        case .ssdStreaming: return String(localized: "計算方式：省メモリ（SSDストリーミング）")
+        }
     }
 
     private static let olderMacNote = String(localized: "M1〜M4の実機では確かめていません（M5でまねた計測だけです）。")
 
-    private static func easyStart(_ mac: MacProfile) -> PresetPlan {
+    // MARK: Which registered parts a video setup can use
+
+    private struct VideoNeeds {
+        var ditRank: Double
+        var curve: Bool
+        var ref2va: Bool
+        /// The standard encoder's rank, nil for a light encoder.
+        var encoderRank: Double?
+    }
+
+    private struct VideoParts {
+        var ditModel: InstalledInventory.VideoModel?
+        var ref2vaFrom: String?
+        var encoderFrom: String?
+        var visionFrom: String?
+        var vaeFrom: String?
+        var importsNewModel: Bool
+    }
+
+    private static func videoParts(_ needs: VideoNeeds, _ inventory: InstalledInventory) -> VideoParts {
+        func ditFits(_ dit: InstalledInventory.DiT?) -> Bool {
+            guard let dit, !dit.hyperflow, dit.rank >= needs.ditRank else { return false }
+            return !needs.curve || dit.curve
+        }
+        // A folder registered by hand may hold a merged or distilled DiT
+        // (a DMAD-PDMD hybrid, say) that its files do not tell apart: such
+        // a folder counts only while in use, or with the official BF16 DiT.
+        let trusted = inventory.models.filter { $0.imported || $0.active || ($0.fl2va?.rank ?? 0) >= 3 }
+        let candidates = trusted.filter { ditFits($0.fl2va) }
+        // The one needing least besides (a cache, then Ref2VA, encoder,
+        // VAE); among equals the one in use, then one the app imported.
+        func score(_ m: InstalledInventory.VideoModel) -> Int {
+            var s = 0
+            if m.fl2vaCache { s += 8 }
+            if needs.ref2va && ditFits(m.ref2va) { s += 4 }
+            if let rank = needs.encoderRank, let have = m.encoderRank, have >= rank, m.vision { s += 2 }
+            if m.vae { s += 1 }
+            return s * 4 + (m.active ? 2 : 0) + (m.imported ? 1 : 0)
+        }
+        // max(by:) keeps the last of equals: reversed, the first listed wins.
+        let ditModel = candidates.reversed().max { score($0) < score($1) }
+        func first(_ fits: (InstalledInventory.VideoModel) -> Bool) -> String? {
+            if let ditModel, fits(ditModel) { return ditModel.name }
+            return trusted.first(where: fits)?.name
+        }
+        var parts = VideoParts(ditModel: ditModel, importsNewModel: ditModel == nil)
+        if needs.ref2va { parts.ref2vaFrom = first { ditFits($0.ref2va) } }
+        if let rank = needs.encoderRank {
+            parts.encoderFrom = first { ($0.encoderRank ?? 0) >= rank }
+            parts.visionFrom = first { ($0.encoderRank ?? 0) >= rank && $0.vision }
+        }
+        parts.vaeFrom = first { $0.vae }
+        // The DiT's own folder must hold the encoder and VAEs too; else a new
+        // model is imported from the parts (cloned on the same disk). A
+        // missing Ref2VA can be added to the folder (「Ref2VAを追加…」).
+        if let ditModel {
+            let name = ditModel.name
+            parts.importsNewModel = parts.vaeFrom != name
+                || (needs.encoderRank != nil && parts.visionFrom != name)
+                || (needs.ref2va && parts.ref2vaFrom != nil && parts.ref2vaFrom != name)
+        }
+        return parts
+    }
+
+    /// A cache belongs to one model folder: a new import builds its own.
+    private static func cachePart(_ name: String, have: Bool, _ found: VideoParts) -> PresetPart {
+        let usable = have && !found.importsNewModel
+        return PresetPart(name: name, bytes: PresetSizes.int8Cache, location: .internalDisk,
+                          have: usable ? found.ditModel?.name : nil)
+    }
+
+    private static func lightPart(_ name: String, bytes: Int64, component: String, _ inventory: InstalledInventory) -> PresetPart {
+        let missing = inventory.lightMissing[component] ?? bytes
+        return PresetPart(name: name, bytes: bytes, have: missing == 0 ? String(localized: "ダウンロード済み") : nil,
+                          missing: missing)
+    }
+
+    private static func usedModelNote(_ plan: inout PresetPlan, _ parts: VideoParts) {
+        plan.videoModel = parts.ditModel?.name
+        plan.importsNewModel = parts.importsNewModel
+    }
+
+    // MARK: The four setups
+
+    private static func easyStart(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
         let small = mac.memoryClass == .gb16
-        var parts = [
-            PresetPart(name: String(localized: "動画モデル（FL2VA、Q4_K）"), bytes: PresetSizes.ditQ4K),
-            small ? PresetPart(name: String(localized: "軽量エンコーダ（Qwen3-VL-2B）"), bytes: PresetSizes.qwen3vl2b)
-                  : PresetPart(name: String(localized: "軽量エンコーダ（Qwen3-VL-4B）"), bytes: PresetSizes.qwen3vl4b),
-            PresetPart(name: String(localized: "エンコーダの行列"), bytes: PresetSizes.encoderKeys),
-            PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae),
-            PresetPart(name: String(localized: "追加モデル（pi-H3 1.5、2ステップ）"), bytes: PresetSizes.piH3),
-        ]
+        let found = videoParts(VideoNeeds(ditRank: 1, curve: true, ref2va: false, encoderRank: nil), inventory)
+        let encoder: TextEncoderChoice = small ? .qwen3vl2b : .qwen3vl4bFourLayer
         let mode = computeMode(mac)
-        if mode.usesCache { parts.append(cache(String(localized: "int8キャッシュ（FL2VA）"))) }
+        var parts = [
+            PresetPart(name: found.ditModel != nil ? String(localized: "動画モデル（FL2VA）") : String(localized: "動画モデル（FL2VA、Q4_K）"),
+                       bytes: PresetSizes.ditQ4K, have: found.ditModel?.name),
+            small ? lightPart(String(localized: "軽量エンコーダ（Qwen3-VL-2B）"), bytes: PresetSizes.qwen3vl2b, component: "qwen3vl2b", inventory)
+                  : lightPart(String(localized: "軽量エンコーダ（Qwen3-VL-4B）"), bytes: PresetSizes.qwen3vl4b, component: "qwen3vl4b", inventory),
+            lightPart(String(localized: "エンコーダの行列"), bytes: PresetSizes.encoderKeys, component: "h3_qwen3vl_keys", inventory),
+            PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae, have: found.vaeFrom),
+            PresetPart(name: String(localized: "追加モデル（pi-H3 1.5、2ステップ）"), bytes: PresetSizes.piH3, have: inventory.piH3Adapter),
+        ]
+        if mode == .attentionCache {
+            parts.append(cachePart(String(localized: "int8キャッシュ（FL2VA）"), have: found.ditModel?.fl2vaCache == true, found))
+        }
         var settings = [
             small ? String(localized: "テキストエンコーダ：Qwen3-VL-2B＋行列") : String(localized: "テキストエンコーダ：Qwen3-VL-4B＋行列（4層）"),
             String(localized: "生成：pi-H3で2ステップ"),
-            mode.label,
+            computeLabel(mode, mac),
         ]
         settings.append(mac.hasTensorHardware ? String(localized: "注意の計算：Sol-Attn（速い）") : String(localized: "注意の計算：標準"))
         var notes = [String(localized: "pi-H3と軽量エンコーダの組み合わせは、まだ確かめていません。")]
+        if let older = inventory.piH3Older {
+            notes.append(String(localized: "登録済みの「\(older)」はpi-H3 1.0です。この設定では1.5を使います。"))
+        }
         if small { notes.append(String(localized: "16 GBのMacでの動画は、まだ確かめていません。")) }
         if !mac.hasTensorHardware { notes.append(olderMacNote) }
-        return PresetPlan(status: .unverified, parts: parts, settings: settings, notes: notes)
+        var plan = PresetPlan(status: .unverified, parts: parts, settings: settings, notes: notes)
+        usedModelNote(&plan, found)
+        plan.video = VideoProposal(encoder: encoder, piH3: true, steps: 2, speed: nil, computeMode: mode,
+                                   attention: mac.hasTensorHardware ? .sol : .standard,
+                                   solStrength: mac.hasTensorHardware ? .strong : nil)
+        return plan
     }
 
-    private static func balance(_ mac: MacProfile) -> PresetPlan {
-        var parts = [
-            PresetPart(name: String(localized: "動画モデル（FL2VA、Q8_0）"), bytes: PresetSizes.ditQ8),
-            PresetPart(name: String(localized: "標準エンコーダ（Qwen3-VL-32B、Q4_K_M）"), bytes: PresetSizes.encoder32BQ4),
-            PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae),
-        ]
+    private static func balance(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
+        let found = videoParts(VideoNeeds(ditRank: 2, curve: false, ref2va: false, encoderRank: 1), inventory)
         let mode = computeMode(mac)
-        if mode.usesCache { parts.append(cache(String(localized: "int8キャッシュ（FL2VA）"))) }
+        var parts = [
+            PresetPart(name: found.ditModel != nil ? String(localized: "動画モデル（FL2VA）") : String(localized: "動画モデル（FL2VA、Q8_0）"),
+                       bytes: PresetSizes.ditQ8, have: found.ditModel?.name),
+            PresetPart(name: String(localized: "標準エンコーダ（Qwen3-VL-32B、Q4_K_M）"), bytes: PresetSizes.encoder32BQ4, have: found.visionFrom),
+            PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae, have: found.vaeFrom),
+        ]
+        if mode == .attentionCache {
+            parts.append(cachePart(String(localized: "int8キャッシュ（FL2VA）"), have: found.ditModel?.fl2vaCache == true, found))
+        }
         let settings = [
             String(localized: "生成：20ステップ、速度「高速」"),
-            mode.label,
+            computeLabel(mode, mac),
             mac.hasTensorHardware ? String(localized: "注意の計算：高速（int8）") : String(localized: "注意の計算：標準"),
         ]
         var notes: [String] = []
         var status = PresetPlan.Status.checked
         if mac.memoryClass == .gb16 { notes.append(String(localized: "16 GBのMacでの動画は、まだ確かめていません。")); status = .unverified }
         if !mac.hasTensorHardware { notes.append(olderMacNote); status = .unverified }
-        return PresetPlan(status: status, parts: parts, settings: settings, notes: notes)
+        var plan = PresetPlan(status: status, parts: parts, settings: settings, notes: notes)
+        usedModelNote(&plan, found)
+        plan.video = VideoProposal(encoder: .standard, piH3: false, steps: 20, speed: .fast, computeMode: mode,
+                                   attention: mac.hasTensorHardware ? .fast : .standard, solStrength: nil)
+        return plan
     }
 
-    private static func quality(_ mac: MacProfile) -> PresetPlan {
+    private static func quality(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
         if mac.memoryClass == .gb16 {
             return PresetPlan(status: .notOffered,
                               notOfferedReason: String(localized: "このMacのメモリでは重すぎます。「バランス」を選んでください。"))
         }
-        var parts = [
-            PresetPart(name: String(localized: "動画モデル（FL2VA、Q8_0）"), bytes: PresetSizes.ditQ8),
-            PresetPart(name: String(localized: "見本用の動画モデル（Ref2VA、Q8_0）"), bytes: PresetSizes.ref2vaQ8),
-            PresetPart(name: String(localized: "標準エンコーダ（Qwen3-VL-32B、Q8_0）"), bytes: PresetSizes.encoder32BQ8),
-            PresetPart(name: String(localized: "エンコーダの取り込み（50層）"), bytes: PresetSizes.encoder32BQ8Cut),
-            PresetPart(name: String(localized: "画像の読み取り（mmproj）"), bytes: PresetSizes.mmproj),
-            PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae),
-        ]
+        let found = videoParts(VideoNeeds(ditRank: 2, curve: false, ref2va: true, encoderRank: 2), inventory)
         let mode = computeMode(mac)
-        if mode.usesCache {
-            parts.append(cache(String(localized: "int8キャッシュ（FL2VA）")))
-            parts.append(cache(String(localized: "int8キャッシュ（Ref2VA）")))
+        var parts = [
+            PresetPart(name: found.ditModel != nil ? String(localized: "動画モデル（FL2VA）") : String(localized: "動画モデル（FL2VA、Q8_0）"),
+                       bytes: PresetSizes.ditQ8, have: found.ditModel?.name),
+            PresetPart(name: String(localized: "見本用の動画モデル（Ref2VA、Q8_0）"), bytes: PresetSizes.ref2vaQ8, have: found.ref2vaFrom),
+            PresetPart(name: String(localized: "標準エンコーダ（Qwen3-VL-32B、Q8_0）"), bytes: PresetSizes.encoder32BQ8, have: found.encoderFrom),
+            PresetPart(name: String(localized: "エンコーダの取り込み（50層）"), bytes: PresetSizes.encoder32BQ8Cut, have: found.encoderFrom),
+            PresetPart(name: String(localized: "画像の読み取り（mmproj）"), bytes: PresetSizes.mmproj, have: found.visionFrom),
+            PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae, have: found.vaeFrom),
+        ]
+        if mode == .attentionCache {
+            let model = found.ditModel
+            parts.append(cachePart(String(localized: "int8キャッシュ（FL2VA）"), have: model?.fl2vaCache == true, found))
+            parts.append(cachePart(String(localized: "int8キャッシュ（Ref2VA）"),
+                                   have: model?.ref2vaCache == true && found.ref2vaFrom == model?.name, found))
         }
         let settings = [
             String(localized: "生成：20ステップ、速度「標準（高品質）」"),
-            mode.label,
+            computeLabel(mode, mac),
             String(localized: "注意の計算：標準"),
         ]
         var notes: [String] = []
@@ -257,11 +406,16 @@ enum CreationPresetPlanner {
             notes.append(olderMacNote)
             if mac.memoryClass != .gb64 { notes.append(String(localized: "毎ステップ、モデルをディスクから読むので時間がかかります。")) }
         }
-        return PresetPlan(status: mac.hasTensorHardware ? .checked : .unverified, parts: parts, settings: settings, notes: notes)
+        var plan = PresetPlan(status: mac.hasTensorHardware ? .checked : .unverified, parts: parts, settings: settings, notes: notes)
+        usedModelNote(&plan, found)
+        plan.video = VideoProposal(encoder: .standard, piH3: false, steps: 20, speed: .quality, computeMode: mode,
+                                   attention: .standard, solStrength: nil)
+        return plan
     }
 
-    private static func image(_ mac: MacProfile) -> PresetPlan {
-        let parts = [PresetPart(name: String(localized: "静止画モデル（P-H3-Image）"), bytes: PresetSizes.ph3Image)]
+    private static func image(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
+        let parts = [PresetPart(name: String(localized: "静止画モデル（P-H3-Image）"), bytes: PresetSizes.ph3Image,
+                                have: inventory.stillImageModel)]
         let settings = [String(localized: "モデル：P-H3-Image（動画モデルは不要）")]
         var notes: [String] = []
         let checked = mac.hasTensorHardware && mac.memoryClass != .gb16
@@ -269,163 +423,21 @@ enum CreationPresetPlanner {
         if !mac.hasTensorHardware { notes.append(String(localized: "M1〜M4のMacでは、まだ確かめていません。")) }
         return PresetPlan(status: checked ? .checked : .unverified, parts: parts, settings: settings, notes: notes)
     }
-}
 
-// MARK: - Screen ①
+    // MARK: Time
 
-struct CreationGuideView: View {
-    let mac: MacProfile
-    @State private var selection: CreationPreset?
-    @State private var internalFree: Int64?
-
-    init(mac: MacProfile = .current) { self.mac = mac }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("このMacで何を作りますか？").font(.title2.bold())
-                HStack(spacing: 6) {
-                    Image(systemName: "laptopcomputer")
-                    Text(mac.summary)
-                    if let internalFree {
-                        Text("・")
-                        Text("内蔵ディスクの空き \(gigabytes(internalFree))")
-                    }
-                }
-                .font(.callout).foregroundStyle(.secondary)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(CreationPreset.allCases) { preset in
-                    PresetCard(preset: preset, plan: CreationPresetPlanner.plan(preset, on: mac),
-                               internalFree: internalFree, selected: selection == preset) {
-                        selection = preset
-                    }
-                }
-            }
-
-            if let selection {
-                PresetDetail(preset: selection, plan: CreationPresetPlanner.plan(selection, on: mac))
-            } else {
-                Text("選ぶと、使うモデルと設定、必要なディスク容量の内訳が出ます。")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-
-            HStack {
-                Text("試作：選んでも、まだ何もダウンロード・変更しません。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Spacer()
-                Button("次へ") {}
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(true)
-            }
+    /// A measured time for this setup on a Mac like this one, with what it
+    /// was measured at; nil: no such measurement.
+    static func measuredTime(_ preset: CreationPreset, on mac: MacProfile) -> String? {
+        guard mac.hasTensorHardware, mac.memoryClass != .gb16 else { return nil }
+        switch preset {
+        case .easyStart:
+            return String(localized: "M5・24 GB、864×480・5秒で約95秒（標準エンコーダでの実測。軽量エンコーダでは未計測）")
+        case .image:
+            return String(localized: "M5・24 GB、1024×1024の文章からの生成で約35秒")
+        case .balance, .quality:
+            return nil
         }
-        .padding(20)
-        .frame(width: 680)
-        .task { internalFree = Self.freeSpace(at: h3AppSupportDirectory) }
-    }
-
-    static func freeSpace(at path: String) -> Int64? {
-        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage
-    }
-}
-
-private func gigabytes(_ bytes: Int64) -> String {
-    String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
-}
-
-private struct PresetCard: View {
-    let preset: CreationPreset
-    let plan: PresetPlan
-    let internalFree: Int64?
-    let selected: Bool
-    let choose: () -> Void
-
-    private var offered: Bool { plan.status != .notOffered }
-
-    var body: some View {
-        Button(action: choose) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: preset.symbol).font(.title3)
-                        .foregroundStyle(offered ? .primary : .tertiary)
-                    Text(preset.title).font(.headline)
-                        .foregroundStyle(offered ? .primary : .tertiary)
-                    Spacer()
-                    if plan.status == .unverified {
-                        Text("未確認")
-                            .font(.caption.bold())
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.orange.opacity(0.2), in: Capsule())
-                    }
-                }
-                Text(preset.tagline).font(.callout)
-                    .foregroundStyle(offered ? .primary : .tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 2)
-                if offered {
-                    Text("必要なディスク 約\(gigabytes(plan.totalBytes))")
-                        .font(.callout.monospacedDigit())
-                    if plan.internalBytes > 0 {
-                        Text("うち内蔵ディスクに \(gigabytes(plan.internalBytes))（高速化用）")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let internalFree, plan.internalBytes > 0, internalFree < plan.internalBytes + 2_000_000_000 {
-                        Label("内蔵ディスクの空きが足りません", systemImage: "exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(.red)
-                    }
-                } else if let reason = plan.notOfferedReason {
-                    Label(reason, systemImage: "nosign").font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
-            .padding(12)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-            .background(RoundedRectangle(cornerRadius: 10)
-                .fill(selected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: selected ? 2 : 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(!offered)
-        .accessibilityLabel(Text(preset.title))
-    }
-}
-
-private struct PresetDetail: View {
-    let preset: CreationPreset
-    let plan: PresetPlan
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(preset.makes).font(.callout.bold())
-            DisclosureGroup("なぜこの設定？") {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(plan.settings, id: \.self) { Text($0) }
-                    Divider().padding(.vertical, 3)
-                    ForEach(plan.parts) { part in
-                        HStack {
-                            Text(part.name)
-                            if part.location == .internalDisk {
-                                Text("（内蔵）").foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(gigabytes(part.bytes)).monospacedDigit()
-                        }
-                    }
-                }
-                .font(.callout)
-                .padding(.top, 4)
-            }
-            ForEach(plan.notes, id: \.self) { note in
-                Label(note, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
     }
 }
 

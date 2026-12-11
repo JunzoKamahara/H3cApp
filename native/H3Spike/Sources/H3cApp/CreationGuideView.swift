@@ -1,0 +1,436 @@
+import SwiftUI
+
+// 制作設定ガイド's window: screen ① (choose one of four setups) and
+// screen ② (what it would change and fetch). A prototype: nothing is
+// downloaded or applied yet.
+
+struct CreationGuideView: View {
+    let mac: MacProfile
+    @State private var selection: CreationPreset?
+    @State private var reviewing: CreationPreset?
+    @State private var inventory: InstalledInventory?
+    @State private var internalFree: Int64?
+
+    init(mac: MacProfile = .current) { self.mac = mac }
+
+    private func plan(_ preset: CreationPreset) -> PresetPlan {
+        CreationPresetPlanner.plan(preset, on: mac, have: inventory ?? .empty)
+    }
+
+    var body: some View {
+        Group {
+            if let reviewing {
+                PresetReview(preset: reviewing, plan: plan(reviewing), mac: mac,
+                             installedPiH3: inventory?.piH3Adapter, stillImageModel: inventory?.stillImageModel,
+                             internalFree: internalFree) { self.reviewing = nil }
+            } else {
+                chooser
+            }
+        }
+        .padding(20)
+        .frame(width: 680)
+        .task { await refresh() }
+    }
+
+    private var chooser: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("このMacで何を作りますか？").font(.title2.bold())
+                MacSummaryLine(mac: mac, internalFree: internalFree)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(CreationPreset.allCases) { preset in
+                    PresetCard(preset: preset, plan: plan(preset), checkedParts: inventory != nil,
+                               internalFree: internalFree, selected: selection == preset) {
+                        selection = preset
+                    }
+                }
+            }
+
+            if let selection {
+                PresetDetail(preset: selection, plan: plan(selection))
+            } else {
+                Text("選ぶと、使うモデルと設定、必要なディスク容量の内訳が出ます。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+
+            HStack {
+                if inventory == nil {
+                    ProgressView().controlSize(.small)
+                    Text("手元のモデルを調べています…").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("試作：選んでも、まだ何もダウンロード・変更しません。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("次へ") { reviewing = selection }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selection.map { plan($0).status == .notOffered } ?? true)
+            }
+        }
+    }
+
+    private func refresh() async {
+        internalFree = Self.freeSpace(at: h3AppSupportDirectory)
+        let library = AppModels.shared.primary.library
+        let models = library.models, active = library.activeModel?.id
+        let loras = library.loras, images = library.imageModels
+        var components: [TextEncoderComponent] = []
+        for choice in [TextEncoderChoice.qwen3vl4bFourLayer, .qwen3vl2b] {
+            for component in choice.components where !components.contains(where: { $0.id == component.id }) {
+                components.append(component)
+            }
+        }
+        let found = await Task.detached(priority: .userInitiated) {
+            InstalledInventory.read(models: models, activeModel: active, loras: loras, imageModels: images, lightComponents: components)
+        }.value
+        inventory = found
+    }
+
+    static func freeSpace(at path: String) -> Int64? {
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+}
+
+func guideGigabytes(_ bytes: Int64) -> String {
+    String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
+}
+
+/// The download screen keeps 2 GB free (ModelDownloader).
+private let guideDiskMargin: Int64 = 2_000_000_000
+
+private struct MacSummaryLine: View {
+    let mac: MacProfile
+    let internalFree: Int64?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "laptopcomputer")
+            Text(mac.summary)
+            if let internalFree {
+                Text("・")
+                Text("内蔵ディスクの空き \(guideGigabytes(internalFree))")
+            }
+        }
+        .font(.callout).foregroundStyle(.secondary)
+    }
+}
+
+// MARK: - Screen ①
+
+private struct PresetCard: View {
+    let preset: CreationPreset
+    let plan: PresetPlan
+    /// The Mac's own parts have been looked at (else sizes are for a new install).
+    let checkedParts: Bool
+    let internalFree: Int64?
+    let selected: Bool
+    let choose: () -> Void
+
+    private var offered: Bool { plan.status != .notOffered }
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: preset.symbol).font(.title3)
+                        .foregroundStyle(offered ? .primary : .tertiary)
+                    Text(preset.title).font(.headline)
+                        .foregroundStyle(offered ? .primary : .tertiary)
+                    Spacer()
+                    if plan.status == .unverified {
+                        Text("未確認")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.orange.opacity(0.2), in: Capsule())
+                    }
+                }
+                Text(preset.tagline).font(.callout)
+                    .foregroundStyle(offered ? .primary : .tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 2)
+                if offered {
+                    sizeLines
+                } else if let reason = plan.notOfferedReason {
+                    Label(reason, systemImage: "nosign").font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+            .padding(12)
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+            .background(RoundedRectangle(cornerRadius: 10)
+                .fill(selected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: selected ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!offered)
+        .accessibilityLabel(Text(preset.title))
+    }
+
+    @ViewBuilder private var sizeLines: some View {
+        if checkedParts && plan.hasEverything {
+            Label("このMacで準備できています", systemImage: "checkmark.circle.fill")
+                .font(.callout).foregroundStyle(.green)
+        } else {
+            Text("必要なディスク 約\(guideGigabytes(plan.totalBytes))")
+                .font(.callout.monospacedDigit())
+            if checkedParts && plan.totalBytes < plan.fullBytes {
+                Text("手元のモデルを使うので、新しく入れる場合（約\(guideGigabytes(plan.fullBytes))）より少なくなります")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if plan.internalBytes > 0 {
+                Text("うち内蔵ディスクに \(guideGigabytes(plan.internalBytes))（高速化用）")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let internalFree, internalFree < plan.totalBytes + guideDiskMargin {
+                Label(plan.internalBytes > 0 && internalFree < plan.internalBytes + guideDiskMargin
+                      ? "内蔵ディスクの空きが足りません" : "内蔵ディスクには入りません（外付けに置けます）",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+}
+
+/// The parts, with what this Mac has.
+private struct PartList: View {
+    let plan: PresetPlan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(plan.parts) { part in
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: part.have != nil ? "checkmark.circle.fill" : "arrow.down.circle")
+                        .foregroundStyle(part.have != nil ? .green : .secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(part.name)
+                            if part.location == .internalDisk {
+                                Text("（内蔵）").foregroundStyle(.secondary)
+                            }
+                        }
+                        if let have = part.have {
+                            Text("あり：\(have)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Text(part.have != nil ? String(localized: "0 GB") : guideGigabytes(part.missingBytes))
+                        .monospacedDigit()
+                        .foregroundStyle(part.have != nil ? .secondary : .primary)
+                }
+            }
+        }
+        .font(.callout)
+    }
+}
+
+private struct PresetDetail: View {
+    let preset: CreationPreset
+    let plan: PresetPlan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(preset.makes).font(.callout.bold())
+            DisclosureGroup("なぜこの設定？") {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(plan.settings, id: \.self) { Text($0) }
+                    Divider().padding(.vertical, 3)
+                    PartList(plan: plan)
+                }
+                .font(.callout)
+                .padding(.top, 4)
+            }
+            ForEach(plan.notes, id: \.self) { note in
+                Label(note, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+    }
+}
+
+// MARK: - Screen ②
+
+private struct PresetReview: View {
+    let preset: CreationPreset
+    let plan: PresetPlan
+    let mac: MacProfile
+    let installedPiH3: String?
+    let stillImageModel: String?
+    let internalFree: Int64?
+    let back: () -> Void
+
+    private var model: GenerationViewModel { AppModels.shared.primary }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Image(systemName: preset.symbol)
+                    Text(preset.title)
+                    if plan.status == .unverified {
+                        Text("未確認")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.orange.opacity(0.2), in: Capsule())
+                    }
+                }
+                .font(.callout).foregroundStyle(.secondary)
+                Text(preset.makes).font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            figures
+
+            ForEach(plan.notes, id: \.self) { note in
+                Label(note, systemImage: "exclamationmark.circle").font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if plan.video?.piH3 == true, model.piH3Adapter == nil {
+                Label("追加モデル（pi-H3）を有効にすると、ほかの制作画面にも反映されます。ステップ数などは、この制作画面だけが変わります。",
+                      systemImage: "rectangle.on.rectangle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            GroupBox("制作画面で変わる設定") {
+                ChangeTable(rows: changes)
+                    .padding(4)
+            }
+
+            DisclosureGroup("なぜこの設定？") {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(plan.settings, id: \.self) { Text($0) }
+                    if plan.importsNewModel {
+                        Text("手元の部品を組み合わせて、新しいモデルとして取り込みます（同じディスクなら容量は増えません）。")
+                            .foregroundStyle(.secondary)
+                    }
+                    Divider().padding(.vertical, 3)
+                    PartList(plan: plan)
+                }
+                .font(.callout)
+                .padding(.top, 4)
+            }
+
+            HStack {
+                Button("戻る", action: back)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Text("試作：ここから先はまだありません。").font(.footnote).foregroundStyle(.secondary)
+                Button(plan.hasEverything ? "制作画面に適用" : "準備して制作画面へ") {}
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(true)
+            }
+        }
+    }
+
+    private var figures: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("追加ダウンロード").foregroundStyle(.secondary)
+                    Text(guideGigabytes(plan.downloadBytes)).font(.body.monospacedDigit().bold())
+                }
+                if plan.internalBytes > 0 {
+                    GridRow {
+                        Text("高速化用のキャッシュ").foregroundStyle(.secondary)
+                        Text("内蔵ディスクに約\(guideGigabytes(plan.internalBytes))を作ります")
+                    }
+                }
+                GridRow {
+                    Text("生成時間の目安").foregroundStyle(.secondary)
+                    Text(CreationPresetPlanner.measuredTime(preset, on: mac) ?? String(localized: "この条件の実測はまだありません"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let internalFree, internalFree < plan.totalBytes + guideDiskMargin {
+                Label(plan.internalBytes > 0 && internalFree < plan.internalBytes + guideDiskMargin
+                      ? "内蔵ディスクの空きが足りません。キャッシュの要らない計算方式も選べます。"
+                      : "内蔵ディスクには入りません。モデルは外付けのディスクに置けます。",
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            }
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+    }
+
+    // MARK: Current → proposed
+
+    private var changes: [ChangeTable.Row] {
+        guard let video = plan.video else {
+            let current = model.library.activeImageModel?.name ?? String(localized: "なし")
+            let proposed = stillImageModel ?? String(localized: "P-H3-Image（新しく入れる）")
+            return [.init(label: String(localized: "静止画モデル"), current: current, proposed: proposed)]
+        }
+        let none = String(localized: "なし")
+        var rows: [ChangeTable.Row] = [
+            .init(label: String(localized: "動画モデル"),
+                  current: model.library.activeModel?.name ?? none,
+                  proposed: plan.importsNewModel ? String(localized: "新しく取り込むモデル") : (plan.videoModel ?? none)),
+            .init(label: String(localized: "テキストエンコーダ"), current: model.textEncoder.label, proposed: video.encoder.label),
+            .init(label: String(localized: "追加モデル（pi-H3）"),
+                  current: model.piH3Adapter?.name ?? String(localized: "オフ"),
+                  proposed: video.piH3 ? (installedPiH3 ?? String(localized: "pi-H3 1.5（2ステップ）")) : String(localized: "オフ")),
+            .init(label: String(localized: "生成ステップ数"), current: "\(model.steps)", proposed: "\(video.steps)"),
+        ]
+        if let speed = video.speed {
+            rows.append(.init(label: String(localized: "速度"), current: model.speedMode.label, proposed: speed.label))
+        }
+        rows.append(.init(label: String(localized: "計算方式"), current: model.computeMode.label, proposed: video.computeMode.label))
+        rows.append(.init(label: String(localized: "注意の計算"), current: currentAttention, proposed: attentionLabel(video.attention, video.solStrength)))
+        return rows
+    }
+
+    private var currentAttention: String {
+        attentionLabel(model.solAttention ? .sol : model.fastAttention ? .fast : .standard,
+                       model.solAttention ? model.solStrength : nil)
+    }
+
+    private func attentionLabel(_ method: AttentionMethod, _ strength: SolStrength?) -> String {
+        guard method == .sol, let strength else { return method.label }
+        return method.label + "・" + strength.label
+    }
+}
+
+private struct ChangeTable: View {
+    struct Row: Identifiable {
+        var label: String
+        var current: String
+        var proposed: String
+        var id: String { label }
+        var changes: Bool { current != proposed }
+    }
+
+    let rows: [Row]
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 5) {
+            GridRow {
+                Text("")
+                Text("いま").foregroundStyle(.secondary)
+                Text("")
+                Text("この設定").foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            ForEach(rows) { row in
+                GridRow {
+                    Text(row.label).foregroundStyle(.secondary)
+                    Text(row.current)
+                    Image(systemName: "arrow.right").foregroundStyle(row.changes ? .primary : .tertiary)
+                    Text(row.proposed).fontWeight(row.changes ? .semibold : .regular)
+                        .foregroundStyle(row.changes ? Color.accentColor : .primary)
+                }
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

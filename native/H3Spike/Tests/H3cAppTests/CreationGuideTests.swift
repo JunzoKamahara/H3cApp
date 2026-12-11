@@ -56,3 +56,104 @@ final class CreationGuideTests: XCTestCase {
         XCTAssertTrue(CreationPresetPlanner.plan(.balance, on: mac(false, 48)).settings.contains { $0.contains("SSD") })
     }
 }
+
+/// What is subtracted for parts this Mac already has.
+final class CreationGuideInventoryTests: XCTestCase {
+    private let m5 = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
+    private func gb(_ bytes: Int64) -> Double { (Double(bytes) / 1e8).rounded() / 10 }
+
+    /// Like this Mac's "MiniMax-H3 GGUF": FL2VA and Ref2VA Q8_0 (curve
+    /// form), the 32B Q4_K_M with its vision part, VAEs, both caches.
+    private let gguf = InstalledInventory.VideoModel(
+        id: UUID(), name: "MiniMax-H3 GGUF",
+        fl2va: .init(rank: 2, curve: true), ref2va: .init(rank: 2, curve: true),
+        encoderRank: 1, vision: true, vae: true, fl2vaCache: true, ref2vaCache: true, imported: true)
+
+    func testEverythingHereNeedsNothing() {
+        let inventory = InstalledInventory(models: [gguf])
+        let plan = CreationPresetPlanner.plan(.balance, on: m5, have: inventory)
+        XCTAssertTrue(plan.hasEverything)
+        XCTAssertEqual(plan.videoModel, "MiniMax-H3 GGUF")
+        XCTAssertFalse(plan.importsNewModel)
+        XCTAssertEqual(gb(plan.fullBytes), 64.8)
+    }
+
+    func testEasyStartReusesTheModelAndCache() {
+        var inventory = InstalledInventory(models: [gguf])
+        // Light encoder and keys not downloaded, no pi-H3: those remain.
+        var plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
+        XCTAssertEqual(gb(plan.totalBytes), gb(PresetSizes.qwen3vl4b + PresetSizes.encoderKeys + PresetSizes.piH3))
+        XCTAssertEqual(plan.internalBytes, 0)
+        inventory.lightMissing = ["qwen3vl4b": 0, "h3_qwen3vl_keys": 0]
+        inventory.piH3Older = "pi_h3_2step_dwd_adapter"
+        plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
+        XCTAssertEqual(gb(plan.totalBytes), gb(PresetSizes.piH3))
+        XCTAssertTrue(plan.notes.contains { $0.contains("1.0") })
+        inventory.piH3Adapter = "pi_h3_1_5_2step"
+        plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
+        XCTAssertTrue(plan.hasEverything)
+    }
+
+    func testQualityNeedsTheQ8EncoderAndANewImport() {
+        let plan = CreationPresetPlanner.plan(.quality, on: m5, have: InstalledInventory(models: [gguf]))
+        XCTAssertTrue(plan.importsNewModel)
+        // Encoder Q8_0, its cut, the vision part; the caches are rebuilt for the new model.
+        XCTAssertEqual(gb(plan.downloadBytes),
+                       gb(PresetSizes.encoder32BQ8 + PresetSizes.encoder32BQ8Cut + PresetSizes.mmproj))
+        XCTAssertEqual(gb(plan.internalBytes), 38.6)
+    }
+
+    func testHyperFlowAndDenseModelsDoNotCountForPiH3() {
+        let hyperflow = InstalledInventory.VideoModel(id: UUID(), name: "HyperFlow",
+                                                      fl2va: .init(rank: 1, curve: true, hyperflow: true), vae: true, imported: true)
+        let dense = InstalledInventory.VideoModel(id: UUID(), name: "Dense Q4",
+                                                  fl2va: .init(rank: 1, curve: false), vae: true, imported: true)
+        let plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: InstalledInventory(models: [hyperflow, dense]))
+        XCTAssertNil(plan.videoModel)
+        XCTAssertTrue(plan.importsNewModel)
+        // The VAEs can still be cloned from a registered model.
+        XCTAssertEqual(plan.parts.first { $0.name.contains("VAE") }?.missingBytes, 0)
+    }
+
+    func testStillImageModel() {
+        let plan = CreationPresetPlanner.plan(.image, on: m5, have: InstalledInventory(stillImageModel: "P-H3-Image"))
+        XCTAssertTrue(plan.hasEverything)
+    }
+
+    func testRanks() {
+        XCTAssertEqual(InstalledInventory.rank(ofType: "Q4_K"), 1)
+        XCTAssertEqual(InstalledInventory.rank(ofType: "Q8_0"), 2)
+        XCTAssertEqual(InstalledInventory.rank(ofType: "BF16"), 3)
+    }
+}
+
+final class CreationGuideModelChoiceTests: XCTestCase {
+    func testPrefersTheModelInUseThenAnImportedOne() {
+        let m5 = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
+        func model(_ name: String, active: Bool = false, imported: Bool = false) -> InstalledInventory.VideoModel {
+            .init(id: UUID(), name: name, fl2va: .init(rank: 2, curve: true), ref2va: .init(rank: 2, curve: true),
+                  encoderRank: 1, vision: true, vae: true, fl2vaCache: true, ref2vaCache: true,
+                  active: active, imported: imported)
+        }
+        var inventory = InstalledInventory(models: [model("GGUF", imported: true), model("Hand-registered")])
+        XCTAssertEqual(CreationPresetPlanner.plan(.quality, on: m5, have: inventory).parts.first?.have, "GGUF")
+        inventory.models.append(model("In use", active: true))
+        XCTAssertEqual(CreationPresetPlanner.plan(.balance, on: m5, have: inventory).videoModel, "In use")
+    }
+}
+
+final class CreationGuideHandRegisteredTests: XCTestCase {
+    /// A hand-registered int8 hybrid (no import record) is not taken for
+    /// the plain model unless it is the one in use.
+    func testHandRegisteredFoldersCountOnlyInUse() {
+        let m5 = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
+        var hybrid = InstalledInventory.VideoModel(id: UUID(), name: "Hybrid", fl2va: .init(rank: 2, curve: false),
+                                                   ref2va: nil, encoderRank: 1, vision: true, vae: true, fl2vaCache: true)
+        var plan = CreationPresetPlanner.plan(.balance, on: m5, have: InstalledInventory(models: [hybrid]))
+        XCTAssertNil(plan.videoModel)
+        XCTAssertFalse(plan.hasEverything)
+        hybrid.active = true
+        plan = CreationPresetPlanner.plan(.balance, on: m5, have: InstalledInventory(models: [hybrid]))
+        XCTAssertEqual(plan.videoModel, "Hybrid")
+    }
+}

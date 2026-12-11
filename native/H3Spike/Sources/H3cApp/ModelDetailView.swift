@@ -264,7 +264,7 @@ struct ModelDetail: Sendable {
         ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 
-    private static func files(_ dir: String, _ suffix: String) -> [String] {
+    static func files(_ dir: String, _ suffix: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
             .filter { $0.hasSuffix(suffix) && !$0.hasPrefix(".") }.sorted().map { dir + "/" + $0 }
     }
@@ -289,7 +289,7 @@ struct ModelDetail: Sendable {
 
 /// The safetensors files in a folder: how many, how big, which dtype holds
 /// most of the bytes, and the tensor names.
-private struct SafetensorsSummary {
+struct SafetensorsSummary {
     var files = 0
     var bytes: Int64 = 0
     var dtypeBytes: [String: Int64] = [:]
