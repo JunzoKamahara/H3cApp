@@ -28,8 +28,8 @@ docs/
   assets/video/           ex1-3.mp4 and posters
   assets/image/           still-image examples (teapot, teapot-edit, fisherman, crop)
   .nojekyll  robots.txt  sitemap.xml
-plans/website-facts.md    sources for every number and UI name (not published)
-plans/note-handoff.md     brief for the note article (not published)
+docs/plans/website-facts.md    sources for every number and UI name (not published)
+docs/plans/note-handoff.md     brief for the note article (not published)
 ```
 
 All links inside the site are relative, so it works under the project

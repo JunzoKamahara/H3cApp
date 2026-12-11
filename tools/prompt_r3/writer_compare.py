@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R3 of plans/PROMPT_PLAN.ja.md (12.4): the writer's effect.
+"""R3 of docs/plans/PROMPT_PLAN.ja.md (12.4): the writer's effect.
 
 The reader is fixed (H3cApp's standard text encoder) and so are the model,
 seed, size, steps and speed, as in R2; only the prompt differs, by who wrote

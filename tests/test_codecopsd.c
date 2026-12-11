@@ -1,5 +1,5 @@
-/* CodecOPSD host pieces: no GPU, no weights (plans/CODECOPSD_SPEC.ja.md
- * §3.2, §5.1, §6; stage 0 of plans/CODECOPSD_PLAN.ja.md). */
+/* CodecOPSD host pieces: no GPU, no weights (docs/plans/CODECOPSD_SPEC.ja.md
+ * §3.2, §5.1, §6; stage 0 of docs/plans/CODECOPSD_PLAN.ja.md). */
 #include "h3_codec_layout.h"
 #include "h3_codec_mask.h"
 #include "h3_host.h"

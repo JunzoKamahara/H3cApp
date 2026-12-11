@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R2 of plans/PROMPT_PLAN.ja.md (12.4): the reader's effect.
+"""R2 of docs/plans/PROMPT_PLAN.ja.md (12.4): the reader's effect.
 
 The same adopted prompts (phase 0's Claude "standard", full instruction, all
 checks passed) are generated with each text encoder of H3cApp - the standard

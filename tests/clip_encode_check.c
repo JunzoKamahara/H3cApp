@@ -1,4 +1,4 @@
-/* Reference videos in 17-frame clips (plans/CODECOPSD_SPEC.ja.md section 6,
+/* Reference videos in 17-frame clips (docs/plans/CODECOPSD_SPEC.ja.md section 6,
  * T06): h3_video_vae_encode_clips on the first 5, 22, 56 and 124 frames of
  * a video must give 5n + 2 steps, the steps of a clip must equal that clip
  * encoded on its own, the last clip's two steps (its 5 frames filled up to

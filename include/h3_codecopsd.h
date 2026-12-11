@@ -2,7 +2,7 @@
 #define H3_CODECOPSD_PUBLIC_H
 
 /* CodecOPSD: generation with some of the visual references' DiT rows left
- * out (plans/CODECOPSD_SPEC.ja.md §3.1). h3_generate is h3_generate_ex
+ * out (docs/plans/CODECOPSD_SPEC.ja.md §3.1). h3_generate is h3_generate_ex
  * with codec == NULL; its contract and struct sizes are unchanged.
  *
  * Experimental: masks given or computed from the pictures and videos,
@@ -39,7 +39,7 @@ typedef struct {
     const char *adapter_path;
     /* Masks of the visual references computed in the process from the
      * pixels the VAE reads: 0 none (only `masks`), 1 native-v1, 2
-     * native-v2 (plans/CODECOPSD_VERIFY.ja.md). Videos have native-v1
+     * native-v2 (docs/plans/CODECOPSD_VERIFY.ja.md). Videos have native-v1
      * masks only (with 2, they are kept whole). A reference named in
      * `masks` keeps that mask. */
     uint32_t mask_method;
@@ -66,7 +66,7 @@ typedef struct {
 } h3_codecopsd_stats;
 
 /* The memory plan of h3_generate_ex before any picture is read
- * (plans/CODECOPSD_SPEC.ja.md §7). The masks are not known yet, so `plan`
+ * (docs/plans/CODECOPSD_SPEC.ja.md §7). The masks are not known yet, so `plan`
  * is h3_plan_generation's with every row (an upper bound) and the
  * reference-row LoRA's factors; `floor` the same with each picture keeping
  * one token (with mask_method; the most its masks can take away; it is
@@ -76,7 +76,7 @@ typedef struct {
  * only. picture_share: the picture and video references' rows in the
  * DiT's sequence, the most the masks can leave out; limited_speedup when
  * it is under 8%, where the run gains little or nothing (slower with the
- * LoRA, plans/CODECOPSD_VERIFY.ja.md §6). A reference video's VAE encode,
+ * LoRA, docs/plans/CODECOPSD_VERIFY.ja.md §6). A reference video's VAE encode,
  * which masks do not shorten, is most of such a run (§10).
  * Returns 0 as h3_plan_generation does. */
 typedef struct {

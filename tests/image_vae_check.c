@@ -1,4 +1,4 @@
-/* Phase 2a of plans/IMAGE_PLAN.ja.md: the image VAE decoder on a latent the
+/* Phase 2a of docs/plans/IMAGE_PLAN.ja.md: the image VAE decoder on a latent the
  * reference implementation produced. Not in `make test` (needs the weights).
  *
  *   h3_image_vae_check <vae dir> <latent.safetensors> <out.ppm> [shaders.metal]

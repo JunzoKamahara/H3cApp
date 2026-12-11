@@ -1,4 +1,4 @@
-# Q0 of plans/QWEN35_ENCODER_PLAN.ja.md: the text rows of a generation from
+# Q0 of docs/plans/QWEN35_ENCODER_PLAN.ja.md: the text rows of a generation from
 # Qwen3.5-9B, the H3 LoRA and the H3 projection, computed with PyTorch from
 # what the engine's own text encoder was given (H3_TEXT_INPUT_DUMP), for the
 # engine to read back (H3_TEXT_ROWS_FILE).

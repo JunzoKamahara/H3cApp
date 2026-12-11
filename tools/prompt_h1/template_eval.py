@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The helper app's image and translate-only instructions, measured with the
-native worker and a shared model (plans/PROMPT_PLAN.ja.md, A.12).
+native worker and a shared model (docs/plans/PROMPT_PLAN.ja.md, A.12).
 
     python3 tools/prompt_h1/template_eval.py --worker <h3_llm_worker> \
         --model-dir <Qwen3-VL-4B-Instruct> --version v2 [--tasks image,translate]

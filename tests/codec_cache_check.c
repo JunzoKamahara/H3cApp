@@ -1,4 +1,4 @@
-/* CodecOPSD and the generation cache (plans/CODECOPSD_SPEC.ja.md T07): one
+/* CodecOPSD and the generation cache (docs/plans/CODECOPSD_SPEC.ja.md T07): one
  * context with every cache on runs a sequence of requests - off, native
  * masks, the same again, another seed, fixed masks with the same count in
  * other places, off again, native masks without text pruning - and each

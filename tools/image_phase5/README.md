@@ -1,6 +1,6 @@
 # Phase-5 scripts: editing with reference images
 
-Helpers behind appendix F of `plans/IMAGE_PLAN.ja.md`: the reference
+Helpers behind appendix F of `docs/plans/IMAGE_PLAN.ja.md`: the reference
 implementation's edit as a baseline, and the comparisons of the engine with
 it. They read model files and write outside the repository; nothing here is
 part of the build or of `make test`.

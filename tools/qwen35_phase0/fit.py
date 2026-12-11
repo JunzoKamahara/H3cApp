@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A matrix from a small Qwen3-VL's hidden states to the rows H3's
-Qwen3-VL-32B gives (plans/QWEN35_ENCODER_PLAN.ja.md, A.9): ridge regression
+Qwen3-VL-32B gives (docs/plans/QWEN35_ENCODER_PLAN.ja.md, A.9): ridge regression
 solved in closed form, on one layer or on several layers side by side.
 
     fit.py --features <collect.py's dir> --index <prompts/index.json>

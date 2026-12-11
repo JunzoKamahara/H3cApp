@@ -77,7 +77,7 @@ struct TextEncoderComponent: Identifiable, Equatable {
 /// The text encoders a video can be made with. `standard` is H3's own
 /// (Qwen3-VL-32B, in the model folder); the others replace it for text to
 /// video, each a small model and the file that maps it to H3's text rows
-/// (plans/QWEN35_ENCODER_PLAN.ja.md, Q3).
+/// (docs/plans/QWEN35_ENCODER_PLAN.ja.md, Q3).
 enum TextEncoderChoice: String, CaseIterable, Identifiable, Codable {
     case standard = "standard"
     case qwen3vl4b = "qwen3vl-4b"

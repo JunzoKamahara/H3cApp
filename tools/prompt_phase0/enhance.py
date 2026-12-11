@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0 of plans/PROMPT_PLAN.ja.md: have the Claude API rewrite short
+"""Phase 0 of docs/plans/PROMPT_PLAN.ja.md: have the Claude API rewrite short
 requests into H3's Context-IR form, put the prompt together the way the app
 will, and check it.
 
@@ -158,7 +158,7 @@ CJK = re.compile(r"[぀-ヿ㐀-鿿＀-￯]")
 
 
 def alignment_line(mode, shots, seconds):
-    """The fixed first line of each mode (plans/PROMPT_PLAN.ja.md 2.1)."""
+    """The fixed first line of each mode (docs/plans/PROMPT_PLAN.ja.md 2.1)."""
     if mode == "i2va":
         return ("For the target video, at 0.00 seconds into the target video, "
                 "<Picture 1> (from [Shot 1]) is fully referenced.")

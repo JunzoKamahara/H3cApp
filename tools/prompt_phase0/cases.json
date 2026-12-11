@@ -1,5 +1,5 @@
 {
-  "note": "Phase 0 of plans/PROMPT_PLAN.ja.md. 20 short requests as a user would type them. dialogue: lines that must come out word for word inside <d>...</d>. screen_text: text that must come out word for word inside English double quotes.",
+  "note": "Phase 0 of docs/plans/PROMPT_PLAN.ja.md. 20 short requests as a user would type them. dialogue: lines that must come out word for word inside <d>...</d>. screen_text: text that must come out word for word inside English double quotes.",
   "cases": [
     {"id": "t01", "mode": "t2va", "seconds": 5, "prompt": "森の中で豹頭の戦士が立ち上がる"},
     {"id": "t02", "mode": "t2va", "seconds": 5, "prompt": "雨の夜の交差点で、赤い傘をさした女性が振り返る"},

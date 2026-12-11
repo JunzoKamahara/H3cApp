@@ -112,7 +112,7 @@ $(BIN)/build_attention_cache: $(OBJ)/h3_build_attention_cache.o $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
 # One-time tool: converts a downloaded SwiftVR model into the .h3vc cache
-# the VSR upscaler runs from. See h3_build_vsr_cache.c and plans/UPSCALE_PLAN.md.
+# the VSR upscaler runs from. See h3_build_vsr_cache.c and docs/plans/UPSCALE_PLAN.md.
 $(BIN)/build_vsr_cache: $(OBJ)/h3_build_vsr_cache.o $(LIB_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
@@ -154,7 +154,7 @@ $(BIN)/h3_gguf_tool: $(OBJ)/gguf_tool.o $(CORE_OBJ)
 # Swift-free equivalent of native/H3Spike, built to validate
 # H3_ATTENTION_BACKEND=ccv_dense end-to-end without hitting a still-
 # unexplained Swift-runtime/ccv interaction documented there and in
-# plans/SPEEDUP_ROADMAP.md item 5.
+# docs/plans/SPEEDUP_ROADMAP.md item 5.
 $(BIN)/h3_generate_cli: $(OBJ)/h3_generate_cli.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) \
 		$(CCV_LIB)
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
@@ -163,7 +163,7 @@ $(BIN)/h3_tests: $(OBJ)/test_h3.o $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
 # CodecOPSD host pieces (layout compaction, the 17-frame clip grid, the
-# kept-row augmentation): no GPU, no weights. plans/CODECOPSD_SPEC.ja.md.
+# kept-row augmentation): no GPU, no weights. docs/plans/CODECOPSD_SPEC.ja.md.
 $(BIN)/h3_codecopsd_tests: $(OBJ)/test_codecopsd.o $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
@@ -185,7 +185,7 @@ $(BIN)/h3_codec_plan_probe: $(OBJ)/codec_plan_probe.o $(CORE_OBJ) $(CCV_EXTRA_OB
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
 
 # One-step VSR host geometry (chunk protocol, window layout, RoPE): no GPU,
-# no weights, always run. See plans/UPSCALE_PLAN.md §9.
+# no weights, always run. See docs/plans/UPSCALE_PLAN.md §9.
 $(BIN)/h3_vsr_tests: $(OBJ)/test_vsr.o $(OBJ)/h3_vsr_chunk.o $(OBJ)/h3_vsr_window.o
 	$(CC) -o $@ $^ -lm
 
@@ -256,7 +256,7 @@ $(BIN)/h3_lora_extract_tests: $(OBJ)/test_lora_extract.o $(LIB_OBJ)
 $(BIN)/h3_seedvr2_cli: $(OBJ)/seedvr2_cli.o $(LIB_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
-# Text generation with a stock Qwen3-VL (plans/PROMPT_PLAN.ja.md L1): its own
+# Text generation with a stock Qwen3-VL (docs/plans/PROMPT_PLAN.ja.md L1): its own
 # objects (src/llm), not part of libh3.a, so the app does not link them.
 LLM_OBJ := $(OBJ)/h3_llm.o $(OBJ)/h3_llm_gpu.o $(OBJ)/h3_llm_text.o
 $(BIN)/h3_llm: $(OBJ)/h3_llm_cli.o $(LLM_OBJ) $(CORE_OBJ)
@@ -351,7 +351,7 @@ $(BIN)/h3_real_dit_schedule_test: $(OBJ)/test_real_dit_schedule.o $(LIB_OBJ)
 $(BIN)/h3_real_dit_test: $(OBJ)/test_real_dit.o $(LIB_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
-# Phase-0 probe of plans/IMAGE_PLAN.ja.md: how far the loaders get with a
+# Phase-0 probe of docs/plans/IMAGE_PLAN.ja.md: how far the loaders get with a
 # MiniMax H3 Image DiT (needs that checkpoint, or a sparse stand-in of it;
 # not in `make test`).
 $(BIN)/h3_image_dit_probe: $(OBJ)/image_dit_probe.o $(LIB_OBJ)

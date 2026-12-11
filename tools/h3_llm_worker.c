@@ -1,5 +1,5 @@
 /* h3_llm_worker: the helper app's local LLM as a process of its own
- * (plans/PROMPT_PLAN.ja.md 9.6, L2). It loads one stock Qwen3-VL (the
+ * (docs/plans/PROMPT_PLAN.ja.md 9.6, L2). It loads one stock Qwen3-VL (the
  * light text encoders' 4B or 2B, read only), answers requests one at a
  * time, and exits when asked or when its input closes, giving the memory
  * back to the system.

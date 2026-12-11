@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L0 of plans/PROMPT_PLAN.ja.md: is a model folder the one the app's
+"""L0 of docs/plans/PROMPT_PLAN.ja.md: is a model folder the one the app's
 catalog pins (TextEncoderCatalog.swift at a given tag), and does it hold
 what text generation needs? Reads only; writes nothing into the folder.
 

@@ -442,7 +442,7 @@ Turbo LoRAではトークン削減のみが効きます。エンジンはコア�
 7…）の順です。47層では、通常のモデルでもpi-H3でも音声が50層と同じように保たれ
 ました（ゲートの順では47層で既に雑音が出ました）。45層ではどちらも音声が壊れ、
 ゲートの順のほうがずっとひどくなりました（`H3_DIT_LAYER_POLICY=gate`で元の順に
-戻せます。plans/PI_H3_PLAN.ja.md 8.14）。
+戻せます。docs/plans/PI_H3_PLAN.ja.md 8.14）。
 
 省く順は、H3-Tiny方式にもできます（詳細設定の「省く順」、APIの
 `dit_layer_order`で`h3tiny`）。H3-Tinyは、H3を17Bに枝刈りしたモデルで、
@@ -455,7 +455,7 @@ HyperFlow方式の42・43層は背景の音を壊しましたが、H3-Tiny方式
 保ちました。42層では、どちらの順でも、pi-H3の2ステップと通常のモデルで、
 2枚の参照画像のうち2枚目がそのまま映りました。43層（6を残す）では保たれました。
 40層ではどちらの順でも音声が壊れました。デノイズの時間は、42〜43層で約15%短く
-なりました（plans/H3_TINY_PLAN.ja.md 2〜3章）。
+なりました（docs/plans/H3_TINY_PLAN.ja.md 2〜3章）。
 
 ### 高速モード（試験的）
 
@@ -509,7 +509,7 @@ pi-H3を使わない通常の生成（アプリのAPI、int8キャッシュ、20
 512×512では約10dB小さく、960×544ではほぼ同じで、pi-H3で見た「大きくなる」
 は一般には言えません。10秒以上、画像あり、SSDストリーミング、速度設定との
 組み合わせは試していません。経緯と数値は
-[`plans/PI_H3_PLAN.ja.md`](../plans/PI_H3_PLAN.ja.md)の8.15節と8.15.1節。
+[`docs/plans/PI_H3_PLAN.ja.md`](plans/PI_H3_PLAN.ja.md)の8.15節と8.15.1節。
 
 ### 生成時間の実測
 
@@ -598,7 +598,7 @@ pi-H3のアダプタでは、音声シフトの標準は3ではなく、映像�
 2ステップでは4つの場面で16〜25dB下がり、5つ目（512x512・3秒）ではうなりが
 残りました。LoRAの音声シフトを3に
 すると、配布元と同じ進め方に戻ります。詳しくは
-[`plans/PI_H3_AUDIO.ja.md`](../plans/PI_H3_AUDIO.ja.md)にあります。
+[`docs/plans/PI_H3_AUDIO.ja.md`](plans/PI_H3_AUDIO.ja.md)にあります。
 
 M5で、448x256と672x384・5秒・4ステップ・プロンプト3種×シード2つで比べた
 結果です（re-noise＋音声シフト2のDMADと、Euler法のlightx2v Turbo v1.2）。
@@ -755,7 +755,7 @@ PyTorchと突き合わせてあります（`tests/test_refmod.c`、
 「動画を拡大」には、リサイズ・MetalFX・Real-ESRGAN に加えて、SwiftVR
 （arXiv 2606.09516）をエンジン自身で実装した方式があります。Wan2.2-TI2V-5B を
 土台にした一段の動画復元モデルで、小さな因果オートエンコーダ（ReAE）を組み合わせ
-ます。設計と計測の全文は `plans/UPSCALE_PLAN.ja.md` にあります。要点は次のとおりです。
+ます。設計と計測の全文は `docs/plans/UPSCALE_PLAN.ja.md` にあります。要点は次のとおりです。
 
 - **重み。** 同梱しません。ライセンスの説明のあと、アプリが Hugging Face から
   float32 の safetensors 約 20 GB を
@@ -797,7 +797,7 @@ PyTorchと突き合わせてあります（`tests/test_refmod.c`、
   `h3_vsr_open_params` の `color_match`。公式実装との照合テストでは切ります）。
   拡大の方法「SwiftVR 4倍で生成してから縮小」（API では `swiftVRFourX`）は 4 倍で
   復元してから標準のリサイズで縮める経路（`HalvingChunkScaler`）で、柔らかい元動画ではブラインド比較で 2 倍直接より好まれました
-  （`plans/UPSCALE_PLAN.ja.md` 付録 A.3）。時間は約 4 倍です。
+  （`docs/plans/UPSCALE_PLAN.ja.md` 付録 A.3）。時間は約 4 倍です。
 - **タイル分割。** 1 チャンクの見積り（重み＋トークンあたり約 150 KB＋出力画素あたり約 1.5 KB
   ＋F32 のフレーム）が GPU の推奨作業領域の 90% を超える大きさでは、エンジンがフレームを
   32 px 単位の等しいタイル（重なり 128 px 以上）に分け、タイルごとに ReAE の状態と DiT を持って
@@ -820,7 +820,7 @@ PyTorchと突き合わせてあります（`tests/test_refmod.c`、
 動画を拡大の「SeedVR2」は、ByteDance Seed の一段拡散復元モデル SeedVR2-3B
 をエンジン自身で実装したものです（`h3_seedvr2.c`）。mflux の MLX 実装を
 参照して書き、段階ごとに一致を確かめました。設計と計測は
-`plans/UPSCALE_PLAN.ja.md` 付録 A.7 にあります。要点：
+`docs/plans/UPSCALE_PLAN.ja.md` 付録 A.7 にあります。要点：
 
 - **重み。** MLX の affine 8 ビット版（`mlx-community/SeedVR2-3B-mlx-int8`、
   固定した revision、SHA-256 照合、上流も宣言も Apache License 2.0）をその
@@ -872,7 +872,7 @@ PyTorchと突き合わせてあります（`tests/test_refmod.c`、
 動画を拡大の「Open-H3 再生成」はフレームの拡大器ではなく、クリップ自身の
 潜在から大きなキャンバスで生成のパイプラインをもう一度走らせるものです。
 NVIDIA の Open-H3-Regenerate-2K の手順から LMS Sharp の部分を除いたもの
-（判定実験は `plans/UPSCALE_PLAN.ja.md` 付録 A.4、版とライセンスの事実は A.5）。
+（判定実験は `docs/plans/UPSCALE_PLAN.ja.md` 付録 A.4、版とライセンスの事実は A.5）。
 `OpenH3Regenerate.swift` が動かします。
 
 - **手順。** クリップの `.h3lt`（全ての生成が書く。`h3_params.save_latent_path`）
@@ -882,7 +882,7 @@ NVIDIA の Open-H3-Regenerate-2K の手順から LMS Sharp の部分を除いた
   描き直しの強さの列にして `h3_generate` を走らせます。弱い（既定）は
   0.4, 0.2, 0、中は配布元の 2 ステップの 0.7, 0.494118, 0、強いは配布元の
   3 ステップの 0.909375, 0.857143, 0.666667, 0 です（強いはどの倍率でも別の絵に
-  なり得る。`plans/UPSCALE_PLAN.ja.md` 付録 A.8）。開始状態はクリップの seed で
+  なり得る。`docs/plans/UPSCALE_PLAN.ja.md` 付録 A.8）。開始状態はクリップの seed で
   `(1 − σ₀)·z_up + σ₀·ε`、そこから Euler（CFG 1）で下げ、音声の潜在は
   きれいなまま保持して出力に引き継ぎ、復号と書き出し
   はいつもどおりです。LoRA は Open-H3 の精緻化（rank 384、強さ 1）と LightX2V

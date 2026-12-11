@@ -2,7 +2,7 @@ import Combine
 import CryptoKit
 import Foundation
 
-// Jobs for the API (plans/PROMPT_PLAN.ja.md 10, H5): every generation
+// Jobs for the API (docs/plans/PROMPT_PLAN.ja.md 10, H5): every generation
 // POST /api/generate accepts gets an ID, a record of what came of it and,
 // when the client sent one, its "client_request_id". The same client ID
 // with the same request returns the same job instead of a second

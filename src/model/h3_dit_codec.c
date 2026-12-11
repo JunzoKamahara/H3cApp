@@ -1,4 +1,4 @@
-/* The CodecOPSD reference-row LoRA in the DiT (plans/CODECOPSD_SPEC.ja.md
+/* The CodecOPSD reference-row LoRA in the DiT (docs/plans/CODECOPSD_SPEC.ja.md
  * §5.2): every block runs as it does without it, then only the visual
  * reference rows are recomputed and written back.
  *

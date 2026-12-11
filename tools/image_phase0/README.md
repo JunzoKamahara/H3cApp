@@ -1,6 +1,6 @@
 # Phase-0 scripts for the still-image plan
 
-Helpers behind the results in `plans/IMAGE_PLAN.ja.md`, appendix A. They read
+Helpers behind the results in `docs/plans/IMAGE_PLAN.ja.md`, appendix A. They read
 model files and write under `misc/` (not tracked); nothing here is part of
 the build or of `make test`.
 

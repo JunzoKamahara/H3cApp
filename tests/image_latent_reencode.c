@@ -1,4 +1,4 @@
-/* Phase 4 of plans/IMAGE_PLAN.ja.md: how far the latent an image was
+/* Phase 4 of docs/plans/IMAGE_PLAN.ja.md: how far the latent an image was
  * generated as is from the latent the video VAE's encoder gives for the
  * decoded picture - the two things a video could take as its first frame.
  * Not in `make test` (needs the VAE weights).

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fitted matrices against 9B+projection+LoRA on prompts none of the
-fitting prompts share words with (plans/QWEN35_ENCODER_PLAN.ja.md, A.9).
+fitting prompts share words with (docs/plans/QWEN35_ENCODER_PLAN.ja.md, A.9).
 
     fresh_compare.py --cases <dir of dump-like folders> --rows <dir of the 32B's rows>
                      --h3-tokenizer <dir> --qwen35 <Qwen3.5 folder>

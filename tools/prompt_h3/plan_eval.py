@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The clip-plan instruction, measured with the native worker
-(plans/PROMPT_PLAN.ja.md A.15): what goes in front of every clip.
+(docs/plans/PROMPT_PLAN.ja.md A.15): what goes in front of every clip.
 
     python3 tools/prompt_h3/plan_eval.py --worker <h3_llm_worker> \
         --model-dir <Qwen3-VL-4B-Instruct> --version v2

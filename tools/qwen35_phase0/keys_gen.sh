@@ -1,5 +1,5 @@
 #!/bin/zsh
-# plans/QWEN35_ENCODER_PLAN.ja.md, A.9: a matrix fitted on the Mac Studio,
+# docs/plans/QWEN35_ENCODER_PLAN.ja.md, A.9: a matrix fitted on the Mac Studio,
 # from its file to clips to listen to. Rows from PyTorch (apply.py; works
 # with <d> lines too), then the generations (run.py gen), the frame sheets
 # and one reel with sound per dialogue case, beside the 32B and 9B+LoRA.

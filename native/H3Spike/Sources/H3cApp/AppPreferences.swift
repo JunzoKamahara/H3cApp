@@ -20,7 +20,7 @@ final class AppPreferences: ObservableObject {
     /// size conditions the clip by the latent it was generated as, instead
     /// of being encoded by the VAE again (H3GenerationParams.
     /// firstFrameLatent). Off unless turned on: measured on 768x768 clips
-    /// (plans/IMAGE_PLAN.ja.md, appendix E), it saves the ~6 s encode - less
+    /// (docs/plans/IMAGE_PLAN.ja.md, appendix E), it saves the ~6 s encode - less
     /// than one run differs from the next - and the first frame comes out
     /// no closer to the image than when the image is encoded. No control
     /// in the app sets it; the API's "frame_latents" does per request.
@@ -31,7 +31,7 @@ final class AppPreferences: ObservableObject {
     /// An image edit takes a reference that is an image generated here, used
     /// at its own size, by the latent it was generated as instead of
     /// encoding the picture again (H3ImageReference.latentPath). On: in the
-    /// one pair compared (plans/IMAGE_PLAN.ja.md, appendix F) the parts the
+    /// one pair compared (docs/plans/IMAGE_PLAN.ja.md, appendix F) the parts the
     /// edit leaves alone stayed closer to the reference, and the ~8 s
     /// encode is saved; an edit of an edit does not pass through the VAE
     /// twice. Only for a picture whose file is still the one generated (its

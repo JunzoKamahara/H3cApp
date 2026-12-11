@@ -65,7 +65,7 @@ int h3_video_vae_encode_chunked(const char *weight_directory,
  * layout's positions use; h3_video_vae_encode's one causal pass gives
  * (F + 3) / 4. fast: the 2D-convolution form of h3_video_vae_encode_fast
  * (4.2x faster; on a 124-frame 672x384 video the latent differed by
- * 3e-6 relative RMS, plans/CODECOPSD_VERIFY.ja.md section 10), else
+ * 3e-6 relative RMS, docs/plans/CODECOPSD_VERIFY.ja.md section 10), else
  * Conv3d as in h3_video_vae_encode. */
 enum { H3_VIDEO_ENCODER_CLIP_FRAMES = 17 };
 int h3_video_vae_encode_clips(const char *weight_directory,

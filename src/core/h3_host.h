@@ -143,7 +143,7 @@ int h3_hyperflow_schedule_build(int steps, h3_sigma_schedule *schedule);
  * predictions break at its low last audio sigmas (0.62 for 2 steps, 0.36
  * for 4) into a loud rumble under 100 Hz; audio_shift <= 0 is
  * H3_PI_H3_AUDIO_SIGMA_SHIFT, the video's shift, which keeps the audio on
- * the video's sigmas (plans/PI_H3_AUDIO.ja.md). */
+ * the video's sigmas (docs/plans/PI_H3_AUDIO.ja.md). */
 #define H3_PI_H3_AUDIO_SIGMA_SHIFT 12.0
 int h3_pi_h3_schedule_build(int steps, double audio_shift, int version,
                             h3_sigma_schedule *schedule);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A.26 of plans/PROMPT_PLAN.ja.md: R6's stories with the Ryko way (A.25) against the official way (v8).
+"""A.26 of docs/plans/PROMPT_PLAN.ja.md: R6's stories with the Ryko way (A.25) against the official way (v8).
 
 The official plans are A.24's (~/H3cApp-models/prompt-r6/v8/plans). This
 writes the same stories with the same writers and plan seeds, by the clip-plan

@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Still images with MiniMax H3 Image (plans/IMAGE_PLAN.ja.md). Apart from
+/* Still images with MiniMax H3 Image (docs/plans/IMAGE_PLAN.ja.md). Apart from
  * the video API (h3.h): another model, another sampler - the checkpoint's
  * own six steps, one output head per step, no audio - and one picture as
  * the result: from a prompt alone, or from a prompt and reference images

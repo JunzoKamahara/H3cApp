@@ -9,7 +9,7 @@
 - 動画の公式仕様: https://huggingface.co/MiniMaxAI/MiniMax-H3 （`docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md`、`docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`）
 - 同じ内容の LLM 用スキル: https://github.com/MiniMax-AI/MiniMax-H3/tree/main/skills/h3-prompt-writing
 - 画像の公式 PE: https://huggingface.co/MiniMaxAI/MiniMax-H3-Image-PE
-- H3cApp v0.13.1: https://github.com/JunzoKamahara/H3cApp/tree/v0.13.1 （API は `docs/API.ja.md`。軽量エンコーダの計画は `plans/QWEN35_ENCODER_PLAN.ja.md`）
+- H3cApp v0.13.1: https://github.com/JunzoKamahara/H3cApp/tree/v0.13.1 （API は `docs/API.ja.md`。軽量エンコーダの計画は `docs/plans/QWEN35_ENCODER_PLAN.ja.md`）
 - Qwen3-VL の対応キー: https://huggingface.co/kamahara/Qwen3-VL-PK-MiniMax-H3
 
 ## 1. 目的と方針
@@ -147,7 +147,7 @@
 
 ### 2.7 v0.13.1 の軽量テキストエンコーダ（2026-11-30 にタグと手元のファイルで確認。行番号は v0.13.1）
 
-本体の計画 `plans/QWEN35_ENCODER_PLAN.ja.md` の成果。H3 のテキストエンコーダ（Qwen3-VL-32B）の代わりに、小さい Qwen と、その特徴を H3 の文の条件に写す小さなファイルを使える。
+本体の計画 `docs/plans/QWEN35_ENCODER_PLAN.ja.md` の成果。H3 のテキストエンコーダ（Qwen3-VL-32B）の代わりに、小さい Qwen と、その特徴を H3 の文の条件に写す小さなファイルを使える。
 
 - **選択肢**（`TextEncoderChoice`、`TextEncoderSetup.swift:81`）。API で使う ID と、エンジンが読むモデルのフォルダ:
 
@@ -241,7 +241,7 @@ native/PromptStudio/          # 別の Swift パッケージ。H3cApp の部品�
           SharedModelResolver/ NativeLLMWorkerClient/
   Resources/Prompts/image/ video/ project/
   Tests/StudioCoreTests/ H3APIClientTests/ PromptOrchestratorTests/
-plans/PROMPT_PLAN.ja.md       # この計画書
+docs/plans/PROMPT_PLAN.ja.md       # この計画書
 tools/prompt_phase0/          # フェーズ 0 の評価の道具（残す）
 ```
 
@@ -580,7 +580,7 @@ planned -> approved -> submitting -> accepted -> running -> completed
 
 ### 9.5 本体の軽量エンコーダと同じ Qwen3.5-9B を使う（2026-11-26）
 
-本体の側に、H3 のテキスト・画像エンコーダ（Qwen3-VL-32B）を小さい Qwen3.5-9B で代える計画ができた（`plans/QWEN35_ENCODER_PLAN.ja.md`。H3 用の投影と LoRA を 9B に足す方式）。その 9B は、手を加えなければふつうの LLM であり、画像も読める。**同じ重みのファイルを、ヘルパーが文章の生成に使う。**
+本体の側に、H3 のテキスト・画像エンコーダ（Qwen3-VL-32B）を小さい Qwen3.5-9B で代える計画ができた（`docs/plans/QWEN35_ENCODER_PLAN.ja.md`。H3 用の投影と LoRA を 9B に足す方式）。その 9B は、手を加えなければふつうの LLM であり、画像も読める。**同じ重みのファイルを、ヘルパーが文章の生成に使う。**
 
 - **役割**: 動画の生成では、9B の先頭 20 層と画像の塔だけを、H3 用の LoRA と投影つきで 1 回通す。文章の生成では、同じファイルの全 32 層と出力の層を、LoRA なしで使う。重みのファイルも、層の計算のコードも共通にする。
 - **実行系は自前。** llama.cpp も MLX も組み込まない（2026-11-26 の利用者の指示）。`mlx-swift-lm`（MIT）にある Qwen3.5 の実装を参考にして、本体のエンジンのコード（C・Metal）に、文章の生成に要る部品を足す（同計画 §5.4: 残りの層と出力の層、1 トークンずつ進める状態、重みを載せたままの計算、サンプラー、チャットの定型文、思考の扱い、画像つきの入力）。ヘルパーは、そのコードから作るワーカーを必要なときだけ起動する形が §9.2 に合う（組み込む形、本体の API に頼む形もある。H6 で決める）。
@@ -922,7 +922,7 @@ A.3 の条件で 40 本を生成した（20:31〜02:40、生成時間の合計 6
 
 ### A.6 2026-11-26 本体の軽量エンコーダと同じ Qwen3.5-9B を使う案
 
-- 利用者から渡された調査 2 件（Qwen3.5-9B に H3 用の投影と LoRA を足して 32B のエンコーダを代える配布物について）を受けて、本体の側の計画 `plans/QWEN35_ENCODER_PLAN.ja.md` を作った。その 9B の重みを、ヘルパーが文章の生成に使えるようにしておくことが条件だった。
+- 利用者から渡された調査 2 件（Qwen3.5-9B に H3 用の投影と LoRA を足して 32B のエンコーダを代える配布物について）を受けて、本体の側の計画 `docs/plans/QWEN35_ENCODER_PLAN.ja.md` を作った。その 9B の重みを、ヘルパーが文章の生成に使えるようにしておくことが条件だった。
 - 利用者の判断（同日）: 共有の形式は MLX 版にしない。この計画書にも反映する。本体の計画の Q0 に進む。
 - この計画書に足したもの: §9.5（新設）、§9.1 の llama.cpp と MLX の行、§9.3 の 1 項、§10 の `capabilities` の行、§11 の H6 の行、§13 の 1 項。H0〜H5 の内容と順は変えていない。
 - 2026-11-20 の版は「llama.cpp の `llama-server` を子プロセスで同梱し、Qwen3.5-9B を既定にする」案だった（付録 C）。今回の案はそれに近いが、重みを本体と共有する点と、本体のエンジンが同じ 9B をエンコーダとして読む点が違う。
@@ -1492,7 +1492,7 @@ A.3 の条件で 40 本を生成した（20:31〜02:40、生成時間の合計 6
 
 ### A.23 2026-12-06 R6: クリップの制作プランを書き手ごとに作り、つないで生成
 
-利用者の指示（「進める」）による。ブランチ prompt-r6（prompt-r5 の上）。道具は `tools/prompt_r6/clip_compare.py`、プラン・カットの画像・動画・記録は `~/H3cApp-models/prompt-r6/`（`plans/`・`gen/`、並べて見る `gen/index.html`、件ごとに書き手を続けて流す `gen/by_case/sN.mp4`）。
+利用者の指示（「進める」）による。ブランチ prompt-r6（prompt-r5 の上）。道具は `tools/prompt_r6/clip_compare.py`、プラン・カットの画像・動画・記録は `~/H3cApp-models/prompt-r6/`（`docs/plans/`・`gen/`、並べて見る `gen/index.html`、件ごとに書き手を続けて流す `gen/by_case/sN.mp4`）。
 
 **条件**: ストーリーは、指示の調整（A.15 の 8 件）にもフェーズ 0 にも使っていない新しい 3 つ。目標はどれも 15 秒。
 
@@ -1596,7 +1596,7 @@ A.3 の条件で 40 本を生成した（20:31〜02:40、生成時間の合計 6
 
 ### A.26 2026-12-10 R6 の 3 件で公式と Ryko 方式の制作プランを比べる（文章）
 
-利用者の指示（「R6の3件で両方の書き方を比べて」）による。ブランチ prompt-ryko。道具は `tools/prompt_r6/method_compare.py`（A.24 の `cast_compare.py` の上に、アプリの `clip_plan_ryko.md` を足した指示と `negative_phrasing` を載せる）、プランと表は `~/H3cApp-models/prompt-r6/ryko/`（`plans/`・`compare.json`）。公式の側は A.24 の v8 のプランをそのまま使った。
+利用者の指示（「R6の3件で両方の書き方を比べて」）による。ブランチ prompt-ryko。道具は `tools/prompt_r6/method_compare.py`（A.24 の `cast_compare.py` の上に、アプリの `clip_plan_ryko.md` を足した指示と `negative_phrasing` を載せる）、プランと表は `~/H3cApp-models/prompt-r6/ryko/`（`docs/plans/`・`compare.json`）。公式の側は A.24 の v8 のプランをそのまま使った。
 
 **条件**: A.24 と同じストーリー 3 件（目標 15 秒）、書き手 3 つ（Claude はこのセッションで Ryko 方式の指示に従って書いた。4B・2B はアプリと同じ手順でシード固定、1 回だけ書き直す）、プランのシードも同じ。違いは指示の後ろの Ryko 方式の節だけ。動画は作っていない。
 

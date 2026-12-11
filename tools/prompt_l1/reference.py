@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L1 of plans/PROMPT_PLAN.ja.md: the reference that h3_llm is checked
+"""L1 of docs/plans/PROMPT_PLAN.ja.md: the reference that h3_llm is checked
 against. For a few prompts, transformers (the same model folder, read only)
 gives the chat-form token IDs, a greedy continuation and the logits of every
 step of it.

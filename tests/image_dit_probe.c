@@ -1,4 +1,4 @@
-/* Phase-0 probe for plans/IMAGE_PLAN.ja.md: how far the existing loaders get
+/* Phase-0 probe for docs/plans/IMAGE_PLAN.ja.md: how far the existing loaders get
  * with a MiniMax H3 Image DiT (ComfyUI's single-file int8 + ConvRot,
  * curve-form AdaLN checkpoint), and where they stop. Not in `make test`.
  *

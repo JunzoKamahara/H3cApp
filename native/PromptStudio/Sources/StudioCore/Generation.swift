@@ -111,7 +111,7 @@ public struct JobRecord: Codable, Identifiable, Equatable, Sendable {
     public var result: ResultRef?
     public var wallSeconds: Double?
     /// Sent as "client_request_id" to an H3cApp with jobs (API version 3,
-    /// plans/PROMPT_PLAN.ja.md H5): sending it again cannot start a second
+    /// docs/plans/PROMPT_PLAN.ja.md H5): sending it again cannot start a second
     /// generation, and the job can be found by it after a lost reply.
     public var clientRequestID: String?
     /// H3cApp's job ID for it, once known.

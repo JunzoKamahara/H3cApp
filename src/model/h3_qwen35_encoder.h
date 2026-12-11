@@ -10,7 +10,7 @@
 /* Qwen3.5 (Gated DeltaNet layers with full attention every few layers) as
  * H3's text encoder: the model's first layers, an optional LoRA added to
  * their weights as they are read, and a projection (h3_text_projection.h)
- * to H3's 5120-wide text rows. plans/QWEN35_ENCODER_PLAN.ja.md: Q1, text;
+ * to H3's 5120-wide text rows. docs/plans/QWEN35_ENCODER_PLAN.ja.md: Q1, text;
  * Q2, pictures.
  *
  * The folder is the release as published: config.json, tokenizer.json and

@@ -5,7 +5,7 @@ import StudioCore
 /// open the helper's own named project, send the request once and follow it
 /// to its result.
 ///
-/// An H3cApp with jobs (API version 3, plans/PROMPT_PLAN.ja.md H5) gets the
+/// An H3cApp with jobs (API version 3, docs/plans/PROMPT_PLAN.ja.md H5) gets the
 /// request with a "client_request_id": the reply names the job, which is
 /// followed by its ID, cancelled by its ID, and found again by the client ID
 /// when a reply was lost (sending again with the same ID cannot start a
@@ -133,7 +133,7 @@ public final class GenerationCoordinator: @unchecked Sendable {
         let known = Set(Self.files(before, kind).compactMap { $0["file"] as? String })
 
         // Check first with POST /api/validate (H3cApp with API version 2,
-        // plans/PROMPT_PLAN.ja.md H4): it reads the request as generate
+        // docs/plans/PROMPT_PLAN.ja.md H4): it reads the request as generate
         // would, runs the form's own checks, and changes nothing. An app
         // without it (404) goes on as before.
         if kind == .video {

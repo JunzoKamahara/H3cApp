@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""H5 of plans/PROMPT_PLAN.ja.md: API jobs against a running H3cApp built
+"""H5 of docs/plans/PROMPT_PLAN.ja.md: API jobs against a running H3cApp built
 from this branch (it generates short videos in the test project).
 
     python3 tools/prompt_h5/job_check.py run [--port 8420]

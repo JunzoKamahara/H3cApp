@@ -36,7 +36,7 @@ struct SizeProfile: Hashable, Identifiable {
 
     // DiT canvases: the large ones stay within customMaxPixels like a custom
     // size must. 960x544, 768x768 and 1920x1088/1536x1536 upscaled were
-    // measured on a 24 GB M5 (plans/SPEEDUP_ROADMAP.md section 8).
+    // measured on a 24 GB M5 (docs/plans/SPEEDUP_ROADMAP.md section 8).
     private static func presetCanvas(_ shape: AspectShape, _ tier: SizeTier) -> (width: Int32, height: Int32) {
         let landscape: (Int32, Int32)
         switch (shape, tier) {
@@ -326,7 +326,7 @@ enum ImageInputMode: String, CaseIterable, Identifiable {
 /// Which DiT blocks a layer count below 50 leaves out first (h3.h
 /// dit_layer_order). HyperFlow's order is the long-standing default;
 /// H3-Tiny's keeps the blocks the audio depends on. With the cat, ambient,
-/// talking, music and reference scenes (plans/H3_TINY_PLAN.ja.md 2-3),
+/// talking, music and reference scenes (docs/plans/H3_TINY_PLAN.ja.md 2-3),
 /// HyperFlow's order broke the background sound at 42-43 layers, while
 /// H3-Tiny's kept it down to 42; 42 lost two reference pictures in pi-H3
 /// 2-step and plain H3, 43 kept them; 40 broke the audio either way.
@@ -399,7 +399,7 @@ enum AttentionMethod: String, CaseIterable, Identifiable, Codable {
 }
 
 /// Sol-Attn's routing threshold (h3_params.sparse_attention_tau): the two
-/// values measured (plans/PI_H3_PLAN.ja.md 8.15). Higher keeps fewer exact
+/// values measured (docs/plans/PI_H3_PLAN.ja.md 8.15). Higher keeps fewer exact
 /// blocks: faster, further from the standard attention.
 enum SolStrength: String, CaseIterable, Identifiable, Codable {
     case moderate, strong

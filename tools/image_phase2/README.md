@@ -1,6 +1,6 @@
 # Phase-2 checks of the image engine
 
-Phase 2 of `plans/IMAGE_PLAN.ja.md` is the engine side of still images:
+Phase 2 of `docs/plans/IMAGE_PLAN.ja.md` is the engine side of still images:
 the image VAE decoder (`src/model/h3_image_vae.c`), the image DiT (the
 existing DiT, taught to run without audio rows and with one output head
 per step) and the entry point (`include/h3_image.h`). Each part is checked

@@ -1,5 +1,5 @@
 /* Two diagnostics of the text rows a generation reads, for judging another
- * text encoder before the engine has one (plans/QWEN35_ENCODER_PLAN.ja.md,
+ * text encoder before the engine has one (docs/plans/QWEN35_ENCODER_PLAN.ja.md,
  * Q0). H3_TEXT_INPUT_DUMP writes what the text encoder is given and the
  * rows it gives; H3_TEXT_ROWS_FILE takes the rows from a file, computed
  * elsewhere from such a dump, in place of the text encoder and of Qwen's

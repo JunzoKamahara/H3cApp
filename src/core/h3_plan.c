@@ -133,7 +133,7 @@ static const double video_decoder_weights_f32 = 9.7 * GIB;
  * KiB); the frames leave as they come. Its int8 linears (M5) take about
  * 0.9 GiB more while the first layer is set up, which is its peak only for
  * a small clip: the floor. Measured on the 24 GB M5, the head alone
- * (plans/PI_H3_PLAN.ja.md, 8.9), int8 / F32: 2.39 / 1.53 GiB at 384x384 and
+ * (docs/plans/PI_H3_PLAN.ja.md, 8.9), int8 / F32: 2.39 / 1.53 GiB at 384x384 and
  * 56 frames (9792 tokens), 2.23 / 2.12 at 832x480 and 124 (57720), 3.95 /
  * 4.04 at 1344x768 and 124 (149184). */
 static const double pixel_head_fixed = 1.5 * GIB;

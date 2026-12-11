@@ -2,7 +2,7 @@
 #define H3_CODEC_MASK_H
 
 /* CodecOPSD keep masks of a picture, computed in the process from the
- * pixels the VAE reads (plans/CODECOPSD_SPEC.ja.md §4). One token is a
+ * pixels the VAE reads (docs/plans/CODECOPSD_SPEC.ja.md §4). One token is a
  * 32 x 32 pixel patch; masks are one byte per token, row-major.
  *
  * native-v1 (§4.2 as written): the luma error of the best of the DC,

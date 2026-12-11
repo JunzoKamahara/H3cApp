@@ -6,7 +6,7 @@ import SwiftUI
 /// An image model as the app installs it, each file pinned to a revision
 /// and checked by SHA-256:
 ///
-/// - MiniMax H3 Image (plans/IMAGE_PLAN.ja.md, phase 3): the ComfyUI int8 +
+/// - MiniMax H3 Image (docs/plans/IMAGE_PLAN.ja.md, phase 3): the ComfyUI int8 +
 ///   ConvRot DiT and the fp16 VAE from Comfy-Org's re-publication, the VAE's
 ///   config.json and the license text from MiniMax's own repository, and the
 ///   text encoder of a video model already on this Mac (the image model
@@ -149,7 +149,7 @@ struct H3ImageModel: Identifiable, Hashable {
 
     /// P-H3-Image's own DiT, text encoder and VAE, all int8 + ConvRot
     /// (about 29 GB; the bf16 text encoder and VAE, 6.5 GB more, gave the
-    /// same pictures - plans/IMAGE_PLAN.ja.md, appendix J).
+    /// same pictures - docs/plans/IMAGE_PLAN.ja.md, appendix J).
     static let ph3 = H3ImageModel(
         kind: .ph3, id: "ph3", displayName: "P-H3-Image", folderName: "P-H3-Image",
         weightsRepo: ph3Repo, weightsRevision: ph3Revision, weightsRevisionDate: "2026-11-03",

@@ -1,4 +1,4 @@
-/* Phase 5 of plans/IMAGE_PLAN.ja.md: a reference image as the image engine
+/* Phase 5 of docs/plans/IMAGE_PLAN.ja.md: a reference image as the image engine
  * encodes it for the DiT - the size h3_image_reference_canvas gives, the
  * image VAE's encoder (the video VAE's), the posterior mean, normalized -
  * written out to be compared with the reference implementation's

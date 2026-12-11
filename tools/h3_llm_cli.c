@@ -1,5 +1,5 @@
 /* h3_llm: text generation with a stock Qwen3-VL (the light text encoders'
- * 4B or 2B) on the engine's own GPU code. L1 of plans/PROMPT_PLAN.ja.md.
+ * 4B or 2B) on the engine's own GPU code. L1 of docs/plans/PROMPT_PLAN.ja.md.
  *
  *   h3_llm --model DIR (--ids FILE | --system FILE --user FILE)
  *          [--max-new N] [--teacher FILE] [--logits-out FILE]

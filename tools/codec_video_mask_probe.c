@@ -1,4 +1,4 @@
-/* CodecOPSD masks of a reference video (plans/CODECOPSD_SPEC.ja.md §4.2):
+/* CodecOPSD masks of a reference video (docs/plans/CODECOPSD_SPEC.ja.md §4.2):
  *   h3_codec_video_mask_probe <video> [width height [frames]]
  * Reads the video at width x height (default 672 x 384), at most `frames`
  * (default 124, trimmed to 17n + 5 as h3_generate does); prints the time,

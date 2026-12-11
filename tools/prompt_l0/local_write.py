@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L0 of plans/PROMPT_PLAN.ja.md (R1 of 12.4): the light text encoders' own
+"""L0 of docs/plans/PROMPT_PLAN.ja.md (R1 of 12.4): the light text encoders' own
 Qwen3-VL-4B and 2B write the phase 0 cases, as plain LLMs, through
 transformers (the reference environment, not what the app will ship).
 

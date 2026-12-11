@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L1 of plans/PROMPT_PLAN.ja.md: h3_llm against the transformers reference
+"""L1 of docs/plans/PROMPT_PLAN.ja.md: h3_llm against the transformers reference
 (reference.py), case by case.
 
     PY=~/H3cApp-models/ph3-venv/bin/python

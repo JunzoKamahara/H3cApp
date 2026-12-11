@@ -2,7 +2,7 @@ import CryptoKit
 import H3Engine
 import Foundation
 
-// Still images (plans/IMAGE_PLAN.ja.md, phase 1): what a window makes -
+// Still images (docs/plans/IMAGE_PLAN.ja.md, phase 1): what a window makes -
 // videos or images - and the image side's own size, draft and record types.
 // A project keeps its images next to its videos:
 //
@@ -32,7 +32,7 @@ enum GenerationKind: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-/// The two preset classes of an image (plans/IMAGE_PLAN.ja.md, appendix A.2).
+/// The two preset classes of an image (docs/plans/IMAGE_PLAN.ja.md, appendix A.2).
 enum ImageSizeTier: String, CaseIterable, Identifiable {
     /// About 1, 4 and 8 megapixels; 8 is where P-H3-Image is at its best.
     case standard, large, extraLarge = "xl"

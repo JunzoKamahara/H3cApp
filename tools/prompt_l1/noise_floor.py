@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L1 of plans/PROMPT_PLAN.ja.md: how far apart BF16 computations of the
+"""L1 of docs/plans/PROMPT_PLAN.ja.md: how far apart BF16 computations of the
 same model already are, to judge h3_llm's distance from the reference by.
 
 For each reference case (reference.py), the prompt plus its greedy tokens go

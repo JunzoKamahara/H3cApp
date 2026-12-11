@@ -1,4 +1,4 @@
-/* Phase-0 helper for plans/IMAGE_PLAN.ja.md: the engine's text-only path
+/* Phase-0 helper for docs/plans/IMAGE_PLAN.ja.md: the engine's text-only path
  * (tokenizer, then the first 50 Qwen3-VL layers) on one prompt, written in
  * the layout h3-image-mlx's DiT stage reads - so the reference
  * implementation can be driven by this engine's own text embedding, and

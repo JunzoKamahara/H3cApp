@@ -1,5 +1,5 @@
 {
- "note": "Q0 of plans/QWEN35_ENCODER_PLAN.ja.md. Every case is generated with H3's own text encoder (32b) and with rows from Qwen3.5-9B. inputs/ is ~/H3cApp-models/qwen35/q0/inputs. e1-e3 and j1 are the prompts and seeds of the 4B+ClipProj test (docs/perf/DIFFUSERS_CLIPPROJ.ja.md); d2, f1, f2 and j2 come from tools/prompt_phase0. The t* cases (2026-11-28) were written after the fitting, with words in neither corpus.py nor corpus2.py: the clean test of a fitted matrix.",
+ "note": "Q0 of docs/plans/QWEN35_ENCODER_PLAN.ja.md. Every case is generated with H3's own text encoder (32b) and with rows from Qwen3.5-9B. inputs/ is ~/H3cApp-models/qwen35/q0/inputs. e1-e3 and j1 are the prompts and seeds of the 4B+ClipProj test (docs/perf/DIFFUSERS_CLIPPROJ.ja.md); d2, f1, f2 and j2 come from tools/prompt_phase0. The t* cases (2026-11-28) were written after the fitting, with words in neither corpus.py nor corpus2.py: the clean test of a fitted matrix.",
  "defaults": {
   "width": 672,
   "height": 384,

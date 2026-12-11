@@ -1,4 +1,4 @@
-// plans/QWEN35_ENCODER_PLAN.ja.md, §4.4 option B: the spoken lines of a
+// docs/plans/QWEN35_ENCODER_PLAN.ja.md, §4.4 option B: the spoken lines of a
 // prompt (inside <d>[Japanese] ...</d>) opened into hiragana with the
 // operating system's own analysis (CFStringTokenizer's Latin transcription,
 // then CFStringTransform Latin -> Hiragana), for a text encoder that

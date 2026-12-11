@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R5 of plans/PROMPT_PLAN.ja.md (12.4): pictures, edits and videos from a picture.
+"""R5 of docs/plans/PROMPT_PLAN.ja.md (12.4): pictures, edits and videos from a picture.
 
 Three small parts, each crossing who writes the prompt with who reads it:
 

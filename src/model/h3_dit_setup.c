@@ -482,7 +482,7 @@ static int configure_named_blocks(h3_dit *dit) {
 }
 
 /* The order in which a smaller layer count drops blocks, taken from
- * HyperFlow H3 Flash, a distilled H3 (plans/PI_H3_PLAN.ja.md 8.13-8.14):
+ * HyperFlow H3 Flash, a distilled H3 (docs/plans/PI_H3_PLAN.ja.md 8.13-8.14):
  * the three blocks it removed, then the ones it shrank to low rank, least
  * kept first (8 12.1% of the dense size; 12, 23 13.0%; 9 13.8%; 11 13.0%;
  * 4 13.9%; 7 14.8%; 18 17.4%; 17 18.2%; 13 18.9%; 10 19.0%; 14, 15
@@ -500,7 +500,7 @@ static const unsigned hyperflow_drop_order[] = {
  * the audio and block 1. The first eight are the blocks H3-Tiny 17B
  * removes (6-11, 13, 15); 6 comes last of them, because 43 layers without
  * it kept two reference pictures that 42 layers with it lost in pi-H3
- * 2-step and plain H3 (plans/H3_TINY_PLAN.ja.md 3.7-3.8). Past 42 layers
+ * 2-step and plain H3 (docs/plans/H3_TINY_PLAN.ja.md 3.7-3.8). Past 42 layers
  * the audio broke at 40 (12 and 14 too), so the rest is the ranking only.
  * 15 blocks: down to H3_MIN_DIT_LAYERS. */
 static const unsigned h3tiny_drop_order[] = {
@@ -568,7 +568,7 @@ static void configure_gate_ranked_blocks(h3_dit *dit) {
 
 /* A still-image checkpoint's output heads: final_layer.video_out stacks one
  * [96, HIDDEN] head per sampling step. The ComfyUI re-publication keeps the
- * first whole and the others as their difference from it (plans/
+ * first whole and the others as their difference from it (docs/plans/
  * IMAGE_PLAN.ja.md, appendix A.1); each step gets its whole head here. */
 static int load_step_heads(h3_dit *dit, char *error, size_t error_size) {
     const h3_st_tensor *stacked =

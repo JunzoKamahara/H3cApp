@@ -1,11 +1,11 @@
 import Foundation
 import H3Engine
 
-// 参照を圧縮（実験的）: CodecOPSD's reference pruning (plans/CODECOPSD_SPEC.ja.md
+// 参照を圧縮（実験的）: CodecOPSD's reference pruning (docs/plans/CODECOPSD_SPEC.ja.md
 // §1, §8). The engine analyses the reference pictures and videos in the
 // process (native-v1 masks), leaves out the DiT rows they find redundant and
 // shows H3's text encoder only the kept vision tokens. No adapter weights:
-// the reference-row LoRA was not adopted (plans/CODECOPSD_VERIFY.ja.md §7,
+// the reference-row LoRA was not adopted (docs/plans/CODECOPSD_VERIFY.ja.md §7,
 // §8), so nothing is registered, converted or cached on disk.
 //
 // Offered for what was verified: Ref2VA with picture or video references,
@@ -86,7 +86,7 @@ extension GenerationViewModel {
 extension GenerationViewModel {
     /// Why 参照を圧縮 cannot be used on the image form's edit; nil when it can.
     /// Verified on MiniMax H3 Image with its standard and light text
-    /// encoders (plans/CODECOPSD_VERIFY.ja.md §12); not P-H3-Image.
+    /// encoders (docs/plans/CODECOPSD_VERIFY.ja.md §12); not P-H3-Image.
     var imageCodecopsdUnavailableReason: String? {
         if imageEditReferences.isEmpty { return String(localized: "参照画像で編集するときに使えます") }
         if imageModelIsPH3 { return String(localized: "P-H3-Imageでは使えません") }

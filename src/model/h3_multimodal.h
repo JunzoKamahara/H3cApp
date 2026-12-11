@@ -125,7 +125,7 @@ typedef struct {
     const h3_vision_output *vision;
     size_t vision_count;
     const double *timestamps;
-    /* CodecOPSD (plans/CODECOPSD_SPEC.ja.md §5.1): a picture's text
+    /* CodecOPSD (docs/plans/CODECOPSD_SPEC.ja.md §5.1): a picture's text
      * encoder keep mask on its H3 token grid (keep_h x keep_w, one byte
      * per token), a video's one such mask per two-frame block
      * (vision_count x keep_h x keep_w); the language model then reads only

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0 of plans/PROMPT_PLAN.ja.md, the generation stage.
+"""Phase 0 of docs/plans/PROMPT_PLAN.ja.md, the generation stage.
 
 Generates each case with the running H3cApp (POST /api/generate), once from
 the user's text as typed and once from each enhanced prompt that enhance.py

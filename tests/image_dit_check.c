@@ -1,4 +1,4 @@
-/* Phase 2c of plans/IMAGE_PLAN.ja.md: the image DiT against a run of the
+/* Phase 2c of docs/plans/IMAGE_PLAN.ja.md: the image DiT against a run of the
  * reference implementation (h3-image-mlx, traced by tools/image_phase0/
  * stage_trace.py). Not in `make test` (needs the 21 GB checkpoint).
  *

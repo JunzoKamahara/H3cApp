@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""H4 of plans/PROMPT_PLAN.ja.md: GET /api/capabilities, POST /api/validate
+"""H4 of docs/plans/PROMPT_PLAN.ja.md: GET /api/capabilities, POST /api/validate
 and POST /api/draft against a running H3cApp built from this branch.
 
     python3 tools/prompt_h4/api_check.py [--port 8420] [--project-dir DIR]

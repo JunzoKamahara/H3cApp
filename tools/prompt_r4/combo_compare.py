@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R4 of plans/PROMPT_PLAN.ja.md (12.4): writer and reader together, over several seeds.
+"""R4 of docs/plans/PROMPT_PLAN.ja.md (12.4): writer and reader together, over several seeds.
 
 R3's prompts written by the 4B and the 2B (the helper's own writers, level
 "standard") are each read by the standard text encoder, the 4B and the 2B, so

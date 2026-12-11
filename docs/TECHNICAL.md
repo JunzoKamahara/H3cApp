@@ -476,7 +476,7 @@ distilled H3, removed (6, 21, 22) and then shrank the most (8, 12, 23, 9,
 11, 4, 7, ...), instead of the smallest gates: at 47 layers the audio
 stayed like 50's on the regular model and with pi-H3, where gate rank
 already made it noisy; at 45 both broke it, gate rank far worse
-(`H3_DIT_LAYER_POLICY=gate` restores the old order; plans/PI_H3_PLAN.ja.md
+(`H3_DIT_LAYER_POLICY=gate` restores the old order; docs/plans/PI_H3_PLAN.ja.md
 8.14).
 
 The order to leave them out in can also be H3-Tiny's (the advanced
@@ -492,7 +492,7 @@ sound, while H3-Tiny's kept the audio down to 42 layers. At 42 both orders
 showed the second of two reference pictures as it is in pi-H3 2-step and
 the regular model; 43 layers (6 still in) kept them. 40 layers broke the
 audio with either order. The denoising was about 15% shorter at 42-43
-layers (plans/H3_TINY_PLAN.ja.md 2-3).
+layers (docs/plans/H3_TINY_PLAN.ja.md 2-3).
 
 ### Fast mode (experimental)
 
@@ -546,7 +546,7 @@ audio came out about 10 dB quieter at 512x512 and about the same at 960x544,
 so the louder audio seen with pi-H3 is not a general effect. Clips of 10 s or
 more, image inputs, SSD streaming and the speed presets have not been tried
 with it. The details are in sections 8.15 and 8.15.1 of
-[`plans/PI_H3_PLAN.ja.md`](../plans/PI_H3_PLAN.ja.md) (in Japanese).
+[`docs/plans/PI_H3_PLAN.ja.md`](plans/PI_H3_PLAN.ja.md) (in Japanese).
 
 ### Measured generation times
 
@@ -637,7 +637,7 @@ close to 20 steps, with the same composition and motion; at 2 steps it came
 out 16-25 dB lower in four scenes, and in a fifth (512x512, 3 s) the rumble
 stayed. Setting the entry's audio shift to 3
 gives the publisher's timing back. Details in
-[`plans/PI_H3_AUDIO.ja.md`](../plans/PI_H3_AUDIO.ja.md) (in Japanese).
+[`docs/plans/PI_H3_AUDIO.ja.md`](plans/PI_H3_AUDIO.ja.md) (in Japanese).
 
 Compared on M5 at 448x256 and 672x384, 5 s, 4 steps, 3 prompts x 2 seeds
 (DMAD with re-noise and audio shift 2 against the lightx2v Turbo v1.2 LoRA
@@ -811,7 +811,7 @@ from its definitions and checked against PyTorch (`tests/test_refmod.c`,
 engine's own implementation of SwiftVR (arXiv 2606.09516): a one-step video
 restoration model built on Wan2.2-TI2V-5B with a small causal autoencoder
 (the Restoration-aware Autoencoder, ReAE). The design and every measurement
-are in `plans/UPSCALE_PLAN.md`; the short version:
+are in `docs/plans/UPSCALE_PLAN.md`; the short version:
 
 - **Weights.** Not bundled. The app downloads the 20 GB float32 safetensors
   from Hugging Face, pinned to the last revision of H-oliday/SwiftVR whose
@@ -858,7 +858,7 @@ are in `plans/UPSCALE_PLAN.md`; the short version:
   parity test). The method "SwiftVR 4倍で生成してから縮小" (`swiftVRFourX` in the
   API) restores at 4x and shrinks the frames with the standard resize
   (`HalvingChunkScaler`): on soft sources it was
-  preferred to a direct 2x in a blind comparison (`plans/UPSCALE_PLAN.md`
+  preferred to a direct 2x in a blind comparison (`docs/plans/UPSCALE_PLAN.md`
   appendix A.3), at about four times the time.
 - **Tiles.** When a chunk's estimate (weights + about 150 KB per token +
   about 1.5 KB per output pixel + the F32 frames) passes 90% of the GPU's
@@ -888,7 +888,7 @@ are in `plans/UPSCALE_PLAN.md`; the short version:
 The "SeedVR2" method of 動画を拡大 is the engine's own implementation
 (`h3_seedvr2.c`) of SeedVR2-3B, ByteDance Seed's one-step diffusion
 restorer, written against mflux's MLX implementation and checked stage by
-stage against it. Design notes and measurements are in `plans/UPSCALE_PLAN.md`
+stage against it. Design notes and measurements are in `docs/plans/UPSCALE_PLAN.md`
 appendix A.7; the short version:
 
 - **Weights.** The MLX affine 8-bit export (`mlx-community/SeedVR2-3B-mlx-int8`,
@@ -944,7 +944,7 @@ appendix A.7; the short version:
 The "Open-H3 再生成" method of 動画を拡大 is not a frame scaler: it is the
 generation pipeline run again from the clip's own latents on a larger
 canvas, NVIDIA's Open-H3-Regenerate-2K recipe without its LMS Sharp parts
-(`plans/UPSCALE_PLAN.md` appendix A.4 has the gating experiment and A.5 the
+(`docs/plans/UPSCALE_PLAN.md` appendix A.4 has the gating experiment and A.5 the
 version and license facts). `OpenH3Regenerate.swift` drives it:
 
 - **Steps.** The clip's `.h3lt` (written by every generation,
@@ -955,7 +955,7 @@ version and license facts). `OpenH3Regenerate.swift` drives it:
   `video_sigmas` set by the redraw strength: light (the default) is 0.4,
   0.2, 0, medium the recipe's two steps 0.7, 0.494118, 0, and strong the
   recipe's three steps 0.909375, 0.857143, 0.666667, 0 (which can come back
-  as a different picture at every factor, `plans/UPSCALE_PLAN.md` appendix A.8).
+  as a different picture at every factor, `docs/plans/UPSCALE_PLAN.md` appendix A.8).
   The start state is `(1 − σ₀)·z_up + σ₀·ε` with the clip's seed, Euler
   steps follow (CFG 1), the audio latent is held clean and carried into
   the output, and the frames are decoded and written as usual. The LoRAs

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R6 of plans/PROMPT_PLAN.ja.md (12.4): clip plans by writer, joined by the standard encoder.
+"""R6 of docs/plans/PROMPT_PLAN.ja.md (12.4): clip plans by writer, joined by the standard encoder.
 
 Three short stories, none of them used when the clip-plan instruction was
 tuned (A.15) nor in phase 0, each planned by Claude (written in the session

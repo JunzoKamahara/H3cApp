@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""L2 of plans/PROMPT_PLAN.ja.md: the native worker (h3_llm_worker) writes
+"""L2 of docs/plans/PROMPT_PLAN.ja.md: the native worker (h3_llm_worker) writes
 the phase 0 items, as L0's transformers run did, and is checked for what a
 helper app needs from it: start, answer one request at a time, cancel,
 exit, and its memory along the way.

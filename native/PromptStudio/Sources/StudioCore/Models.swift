@@ -5,7 +5,7 @@ public enum GenerationKind: String, Codable, CaseIterable, Sendable {
     case video, image
 }
 
-/// How a video starts (plans/PROMPT_PLAN.ja.md 2.1): from text only, from a
+/// How a video starts (docs/plans/PROMPT_PLAN.ja.md 2.1): from text only, from a
 /// first picture, or from a first and a last picture.
 public enum VideoMode: String, Codable, CaseIterable, Sendable {
     case t2va, i2va, fl2va

@@ -195,7 +195,7 @@ typedef struct {
      * H3_DIT_LAYER_ORDER_HYPERFLOW (0, the default) drops HyperFlow H3
      * Flash's removed and most shrunk blocks; H3_DIT_LAYER_ORDER_H3TINY (1)
      * drops the blocks H3-Tiny measured as least influential, keeping the
-     * ones the audio depends on (plans/H3_TINY_PLAN.ja.md). */
+     * ones the audio depends on (docs/plans/H3_TINY_PLAN.ja.md). */
     int dit_layer_order;
     /* Recompute the transformer core every N denoiser steps while refreshing
      * the timestep head each step. 1 is exact, 4 fast, and 6 aggressive. */

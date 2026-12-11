@@ -449,7 +449,7 @@ static h3_dit_attention_mode h3_resolve_attention_mode(const h3_params *params) 
     return H3_DIT_ATTENTION_MPS;
 }
 
-/* What unit 1 of CodecOPSD supports (plans/CODECOPSD_SPEC.ja.md): Ref2VA
+/* What unit 1 of CodecOPSD supports (docs/plans/CODECOPSD_SPEC.ja.md): Ref2VA
  * with at least one picture or video reference, fixed masks on those, no
  * reference-row LoRA yet. */
 static int h3_codecopsd_check(h3_ctx *ctx, const h3_params *params,

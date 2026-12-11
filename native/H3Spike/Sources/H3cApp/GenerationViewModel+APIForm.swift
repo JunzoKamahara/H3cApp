@@ -3,7 +3,7 @@ import H3Engine
 import Foundation
 
 // POST /api/validate, POST /api/draft and GET /api/capabilities: for a
-// helper (H3cApp Prompt Helper, plans/PROMPT_PLAN.ja.md 10, H4) to check a
+// helper (H3cApp Prompt Helper, docs/plans/PROMPT_PLAN.ja.md 10, H4) to check a
 // video request before sending it, to put one into the form without
 // generating, and to learn what this app and its models can be asked for.
 // Both read the body with the same code as POST /api/generate
@@ -225,7 +225,7 @@ extension GenerationViewModel {
     }
 
     /// GET /api/capabilities: what this app and its models can be asked
-    /// for, for a client that would otherwise guess (plans/PROMPT_PLAN.ja.md 10).
+    /// for, for a client that would otherwise guess (docs/plans/PROMPT_PLAN.ja.md 10).
     func capabilitiesResponse() -> HTTPResponse {
         let lightLimits: [String: Bool] = ["text_to_video": true, "first_last_frame": true,
                                            "image_references": true, "refmods": true,

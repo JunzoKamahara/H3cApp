@@ -1,5 +1,5 @@
 #!/bin/zsh
-# plans/QWEN35_ENCODER_PLAN.ja.md, A.9: every step of fitting an own matrix
+# docs/plans/QWEN35_ENCODER_PLAN.ja.md, A.9: every step of fitting an own matrix
 # from a small Qwen3-VL to H3's text rows, in order. Set the five paths
 # below (or pass them in the environment), then run one step at a time:
 #

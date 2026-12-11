@@ -675,7 +675,7 @@ final class AppModel: ObservableObject {
         let fromApp = await SharedModelResolver.directoriesFromApp()
         let found = SharedModelResolver.scan(extraFolders: extraFolderURLs, appDirectories: fromApp)
         sharedModels = found
-        // The 4B first (the first release's model, plans/PROMPT_PLAN.ja.md H6).
+        // The 4B first (the first release's model, docs/plans/PROMPT_PLAN.ja.md H6).
         if modelDirectory.isEmpty,
            let first = found.first(where: { $0.isReady && $0.model.id == "qwen3vl-4b" }) ?? found.first(where: { $0.isReady }) {
             modelDirectory = first.directory.path

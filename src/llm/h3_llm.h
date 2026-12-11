@@ -9,7 +9,7 @@
  * It reads the model folder only. It never loads an H3 key, projection or
  * LoRA: those map hidden states to H3's text rows and have nothing to do
  * with writing text. Text only for now (no picture input).
- * plans/PROMPT_PLAN.ja.md 9.6 and L1. */
+ * docs/plans/PROMPT_PLAN.ja.md 9.6 and L1. */
 
 #include "h3_gpu.h"
 

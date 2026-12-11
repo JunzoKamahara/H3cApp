@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Q0 of plans/QWEN35_ENCODER_PLAN.ja.md: the generations, through the
+"""Q0 of docs/plans/QWEN35_ENCODER_PLAN.ja.md: the generations, through the
 engine's CLI (build/bin/h3_generate_cli), set up as the app's "Fast, int8
 cache" mode sets the engine up (tools/perf/p0_run.sh).
 

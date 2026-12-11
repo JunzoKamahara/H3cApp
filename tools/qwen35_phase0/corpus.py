@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prompts to fit a small text encoder on (plans/QWEN35_ENCODER_PLAN.ja.md,
+"""Prompts to fit a small text encoder on (docs/plans/QWEN35_ENCODER_PLAN.ja.md,
 A.9): written from word lists with a fixed seed, in the shapes H3cApp's
 prompts take - the three-part description (with and without lines of
 dialogue in <d>...</d>, English and Japanese, kanji and kana), plain

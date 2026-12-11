@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// A model the helper can write with, as H3cApp's light text encoders keep
-/// it (plans/PROMPT_PLAN.ja.md 9.6): the publisher's files at a pinned
+/// it (docs/plans/PROMPT_PLAN.ja.md 9.6): the publisher's files at a pinned
 /// revision, in a folder named after the repository, with H3cApp's record
 /// (H3_TEXT_ENCODER_PROVENANCE.json). The helper only reads these folders.
 public struct PinnedModel: Sendable, Identifiable {

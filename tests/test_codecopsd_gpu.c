@@ -1,4 +1,4 @@
-/* CodecOPSD on the GPU (plans/CODECOPSD_SPEC.ja.md T04, part): the
+/* CodecOPSD on the GPU (docs/plans/CODECOPSD_SPEC.ja.md T04, part): the
  * reference-row copy/add kernel in its three layouts, and, with
  * H3_CODECOPSD_TEST_LORA=<adapter>, the uploaded factors against the
  * file's F32 values: B(A x) on the GPU (BF16) against the same product in

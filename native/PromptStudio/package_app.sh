@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "H3cApp Prompt Helper.app" (plans/PROMPT_PLAN.ja.md H6): the helper,
+# Builds "H3cApp Prompt Helper.app" (docs/plans/PROMPT_PLAN.ja.md H6): the helper,
 # its templates, and the local LLM worker (tools/h3_llm_worker.c) with the
 # Metal source it compiles at run time. No Python and no outside inference
 # runtime: the worker is built from this repository's C and Metal code.

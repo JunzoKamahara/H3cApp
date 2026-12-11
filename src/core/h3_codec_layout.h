@@ -2,7 +2,7 @@
 #define H3_CODEC_LAYOUT_H
 
 /* CodecOPSD (reference-token pruning) host side: the pieces that need no
- * GPU and no weights. See plans/CODECOPSD_SPEC.ja.md (§3, §6).
+ * GPU and no weights. See docs/plans/CODECOPSD_SPEC.ja.md (§3, §6).
  *
  * A visual reference (picture or the frames of a reference video) has a
  * grid of T x H x W DiT rows, H and W counted in 32-pixel patches, flattened

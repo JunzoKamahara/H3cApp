@@ -1,7 +1,7 @@
 #ifndef H3_CODEC_LORA_H
 #define H3_CODEC_LORA_H
 
-/* The CodecOPSD reference-row LoRA (plans/CODECOPSD_SPEC.ja.md §5.2): a
+/* The CodecOPSD reference-row LoRA (docs/plans/CODECOPSD_SPEC.ja.md §5.2): a
  * rank-128 adapter on Q, K, V, the attention output, FC1 and FC2 of every
  * block (K and V only in the last one) that acts only on the visual
  * reference rows: y += strength * (alpha / rank) * B (A x). It is never

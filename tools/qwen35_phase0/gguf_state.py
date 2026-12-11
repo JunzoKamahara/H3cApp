@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Q0 of plans/QWEN35_ENCODER_PLAN.ja.md: a GGUF of Qwen3.5-9B (and the
+"""Q0 of docs/plans/QWEN35_ENCODER_PLAN.ja.md: a GGUF of Qwen3.5-9B (and the
 GGUF of its vision tower) as a state dict under the names of the BF16
 release, for encode.py --weights, so the same reference computes the rows
 from the quantized weights.

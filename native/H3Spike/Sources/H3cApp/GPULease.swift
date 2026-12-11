@@ -1,6 +1,6 @@
 import Foundation
 
-// The GPU shared with another process (plans/PROMPT_PLAN.ja.md 9.2 and 10,
+// The GPU shared with another process (docs/plans/PROMPT_PLAN.ja.md 9.2 and 10,
 // H6): H3cApp Prompt Helper's local LLM (tools/h3_llm_worker.c) and this app
 // both lock one file, Application Support/H3cApp/gpu.lock, with flock(2).
 // The worker holds it exclusively from before it loads its weights until

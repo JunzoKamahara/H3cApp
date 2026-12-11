@@ -1,6 +1,6 @@
 # Q0: Qwen3.5-9B as H3's text and image encoder, before the engine has one
 
-The first step of `plans/QWEN35_ENCODER_PLAN.ja.md`: is a video made from
+The first step of `docs/plans/QWEN35_ENCODER_PLAN.ja.md`: is a video made from
 the rows of Qwen3.5-9B + the H3 LoRA + the H3 projection
 (`Alissonerdx/Qwen3.5-9B-Minimax-H3`) good enough to build the encoder into
 the engine? The rows are computed with PyTorch here and handed to the

@@ -59,7 +59,7 @@ public enum Templates {
     }()
 
     /// Image and translate-only: version 2 of tools/prompt_h1/templates (the
-    /// better of three measured with the 4B, plans/PROMPT_PLAN.ja.md A.12).
+    /// better of three measured with the 4B, docs/plans/PROMPT_PLAN.ja.md A.12).
     public static let image: PromptTemplate = {
         let text = resource("image_instruction") + jsonRule(imageKeys)
         return PromptTemplate(id: "image-caption", version: "2", systemText: text, keys: imageKeys)

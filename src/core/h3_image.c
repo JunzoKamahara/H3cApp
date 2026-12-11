@@ -639,7 +639,7 @@ int h3_image_plan(const h3_image_ctx *ctx, const h3_image_params *params,
     return 1;
 }
 
-/* CodecOPSD on an edit (plans/CODECOPSD_SPEC.ja.md, unit 6): pruning
+/* CodecOPSD on an edit (docs/plans/CODECOPSD_SPEC.ja.md, unit 6): pruning
  * only - MiniMax H3 Image with references, no reference-row LoRA, text
  * encoder pruning with the shared Qwen3-VL-32B only. */
 static int codecopsd_check(const h3_image_ctx *ctx,

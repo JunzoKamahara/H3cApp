@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A.24 of plans/PROMPT_PLAN.ja.md: R6's stories again, with the clip-plan instruction v8.
+"""A.24 of docs/plans/PROMPT_PLAN.ja.md: R6's stories again, with the clip-plan instruction v8.
 
 R6 found that the common prompt (the style and everyone's looks, in front of
 every clip) put people into clips where the story has none, and that a time

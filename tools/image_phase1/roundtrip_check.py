@@ -1,4 +1,4 @@
-"""Phase-1 check of the still-image side (plans/IMAGE_PLAN.ja.md), driven over
+"""Phase-1 check of the still-image side (docs/plans/IMAGE_PLAN.ja.md), driven over
 the app's local HTTP API with no model loaded: bring images into a project,
 list and show them, hand them to the video form and to the image form (as
 the references of an edit, phase 5), quit, start again.

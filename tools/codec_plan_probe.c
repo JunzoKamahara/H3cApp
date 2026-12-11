@@ -1,4 +1,4 @@
-/* h3_plan_generation_ex for a request (plans/CODECOPSD_SPEC.ja.md T09):
+/* h3_plan_generation_ex for a request (docs/plans/CODECOPSD_SPEC.ja.md T09):
  * the upper-bound plan, the floor, needs_mask and the pictures' share.
  * Reads no weights and decodes no media.
  *

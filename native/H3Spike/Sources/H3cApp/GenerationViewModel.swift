@@ -704,7 +704,7 @@ final class GenerationViewModel: ObservableObject {
     /// The engine encodes a reference video in 17-frame clips with 2D
     /// convolutions (H3_REFERENCE_VIDEO_CLIPS=0 brings back the one pass): about a quarter of the time (124 frames
     /// at 672x384 on a 24 GB M5, 140 s against 552 s;
-    /// plans/CODECOPSD_VERIFY.ja.md §10).
+    /// docs/plans/CODECOPSD_VERIFY.ja.md §10).
     static let referenceClipEncodeSecondsPerPixelFrame = referenceEncodeSecondsPerPixelFrame * 140 / 552
 
     // MARK: Attention cache build - separate from generation job state,
@@ -1897,7 +1897,7 @@ final class GenerationViewModel: ObservableObject {
 
     /// The engine's phases as the stage shows them. The share of the whole
     /// each phase takes is from the 1024x1024 measurements on a 24 GB M5
-    /// (plans/IMAGE_PLAN.ja.md, appendix H): from text 9 s, the steps 22 s,
+    /// (docs/plans/IMAGE_PLAN.ja.md, appendix H): from text 9 s, the steps 22 s,
     /// decoding 3 s; an edit of one picture reads it for about 10 s more and
     /// its steps take 57 s.
     func imageGenerationProgress(phase: String, completed: Int, total: Int) {

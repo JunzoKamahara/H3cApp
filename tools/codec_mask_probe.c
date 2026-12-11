@@ -1,4 +1,4 @@
-/* CodecOPSD picture masks of image files (plans/CODECOPSD_SPEC.ja.md §4):
+/* CodecOPSD picture masks of image files (docs/plans/CODECOPSD_SPEC.ja.md §4):
  *   h3_codec_mask_probe <v1|v2> <qp> <threshold> <width> <height> <image>...
  * Each image is read at width x height (stretched, as h3_generate reads a
  * reference at its canvas); prints the kept share of the DiT and text
