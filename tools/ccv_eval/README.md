@@ -26,7 +26,7 @@ git apply /path/to/h3c-app/tools/ccv_eval/ccv-na-attention-msl4-options.patch
 git apply /path/to/h3c-app/tools/ccv_eval/ccv-sol-bf16-io.patch
 ```
 
-The fourth patch (experimental, branch sol-direct) adds a host-only
+The fourth patch (Sol Direct, since 2026-12-11) adds a host-only
 `bf16_io` field to `ccv_nnc_mfa_sol_attention_params_t` (0 = FP16, the
 default and the old behaviour): with 1 the neural accelerator Sol kernels
 read Q/K/V and write O as `bfloat` instead of `half`; with 2 they do the
