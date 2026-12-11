@@ -1,3 +1,4 @@
+#include <time.h>
 #include "h3_dit_private.h"
 void h3_dit_fail(char *error, size_t error_size, const char *format, ...) {
     if (!error || !error_size) return;
@@ -20,8 +21,35 @@ unsigned h3_dit_command_block_interval(const h3_dit *dit) {
     return dit->active_block_count == H3_DIT_BLOCKS ? 30u : 0u;
 }
 
+/* Diagnostic (prototype): H3_OP_TIME=1 drains the GPU after every DiT block
+ * operation and prints the wall time since the previous one, so each line
+ * is one operation's GPU time (plus launch). Slows the run down. */
+int h3_dit_op_time_block = -1, h3_dit_op_time_step = -1;
+static int op_time_enabled(void) {
+    static int enabled = -1;
+    if (enabled < 0) enabled = h3_option("H3_OP_TIME") != NULL;
+    return enabled;
+}
+static double op_time_now(void) {
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
 int h3_dit_gpu_op(h3_dit *dit, int ok, char *error, size_t error_size,
                   const char *operation) {
+    if (ok && op_time_enabled() && h3_dit_op_time_block >= 0) {
+        static double last = 0;
+        static int last_block = -2;
+        if (!h3_gpu_submit(dit->gpu) || !h3_gpu_begin(dit->gpu)) ok = 0;
+        else {
+            double now = op_time_now();
+            if (last_block == h3_dit_op_time_block)
+                fprintf(stderr, "h3 op-time block=%d step=%d ms=%.2f op=%s\n",
+                        h3_dit_op_time_block, h3_dit_op_time_step, now - last,
+                        operation);
+            last = now; last_block = h3_dit_op_time_block;
+            return 1;
+        }
+    }
     if (ok) return 1;
     h3_dit_fail(error, error_size, "%s: %s", operation, h3_gpu_error(dit->gpu));
     return 0;

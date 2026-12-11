@@ -469,6 +469,13 @@ static int run_block(h3_dit *dit, unsigned index, int step,
                      int *next_attention_adaln_ready,
                      int *next_attention_input_quantized,
                      char *error, size_t error_size) {
+    extern int h3_dit_op_time_block, h3_dit_op_time_step;
+    h3_dit_op_time_block = (int)index; h3_dit_op_time_step = step;
+    /* Diagnostic (prototype): drain once at block start so the first
+     * operation's time does not include the previous block. */
+    if (h3_option("H3_OP_TIME"))
+        if (!h3_dit_gpu_op(dit, 1, error, error_size, "op-time block start"))
+            return 0;
     const h3_gpu_tensor *modulation = h3_dit_schedule_block(dit->schedule,
                                                             index);
     h3_gpu_tensor *row_map = dit->token_reduction_active ?
@@ -595,6 +602,13 @@ static int run_block(h3_dit *dit, unsigned index, int step,
         const char *first_text = h3_option("H3_SOL_FIRST_BLOCK");
         unsigned first = first_text ? (unsigned)atoi(first_text) : 2u;
         ccv_sol = index >= first;
+        /* Prototype: the blocks before Sol (kept exact, no sparse
+         * approximation) on ccv's dense int8 Direct kernel instead of
+         * MPSGraph SDPA. H3_SOL_DENSE_BACKEND=mps (default) or ccv_direct. */
+        const char *dense = h3_option("H3_SOL_DENSE_BACKEND");
+        if (!ccv_sol && dense && !strcmp(dense, "ccv_direct")) {
+            ccv_direct = 1; ccv_int8 = 1;
+        }
     }
     if (ccv_sol) {
         const char *tau_text = h3_option("H3_SOL_TAU");
