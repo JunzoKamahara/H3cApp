@@ -55,7 +55,7 @@
         <p class="lead">H3cApp is a macOS app built on MiniMax H3, a video generation model by MiniMax, and its image models. It draws still images from text, then turns them, or text alone, into short videos with motion and sound. Since v0.10.0 it also makes and edits still images. Generation runs on your Apple Silicon Mac. It is a ready-to-use app, so there is no Python, PyTorch or ComfyUI environment to set up.</p>
         <p class="powered">Powered by <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a> — an independent app, not an official MiniMax product.</p>
         <div class="cta-row">
-          <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.3/H3cApp-0.13.3.dmg">Download the latest version</a>
+          <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.4/H3cApp-0.13.4.dmg">Download the latest version</a>
           <a class="button button-secondary" href="getting-started.html">How to get started</a>
         </div>
         <p class="cta-note">For Apple Silicon Macs with macOS 15 Sequoia or later. The MiniMax H3 model is a separate download (about 144 GB and up for the official model, or about 35–45 GB as a <a href="gguf.html">quantized model (GGUF)</a>; <a href="choose-model.html">which to choose</a>) and comes under MiniMax H3's own license. Still images need an image model as well (about 10–29 GB).</p>
@@ -69,9 +69,9 @@
     <section class="section updates" id="updates" aria-labelledby="updates-title">
       <h2 id="updates-title">Updates</h2>
       <ul class="update-list">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.4"><strong>v0.13.4</strong><span class="update-date"> (<time datetime="2026-12-11">December 11, 2026</time>) </span>Sol-Attn uses about 2 GB less memory, with the same results as v0.13.3 (1344x768, 5 s: peak 10.7 GB down to 8.5 GB)</a></li>
         <li><a href="prompt-helper.html"><strong>H3cApp Prompt Helper 0.1.0</strong><span class="update-date"> (<time datetime="2026-12-10">December 10, 2026</time>) </span>First version of a separate app that helps write prompts (experimental): video and image prompts in MiniMax H3's form and plans for clips, written from a short request by the Qwen3-VL-4B or 2B it shares with H3cApp; the writing style can be the official guide or Ryko's way</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.3"><strong>v0.13.3</strong><span class="update-date"> (<time datetime="2026-12-09">December 9, 2026</time>) </span>Experimental Compress references, our own implementation of the idea in the CodecOPSD paper: the plain parts of reference pictures and videos are left out of the computation (an image edit with two references, 173 s to 114 s); reference videos read 17 frames at a time (about half the time); a faster text encoder from 256 tokens</a></li>
-        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.2"><strong>v0.13.2</strong><span class="update-date"> (<time datetime="2026-12-05">December 5, 2026</time>) </span>pi-H3 1.5: files whose names start with <code>pi_h3_1_5_</code> sample with 1.5’s spacing (in the five scenes tried, no broken picture or sound, in the same time as 1.0)</a></li>
       </ul>
       <p class="small"><a href="updates.html">All updates (every version)</a></p>
     </section>
@@ -297,13 +297,13 @@
 
     <section class="section" id="download" aria-labelledby="dl-title">
       <h2 id="dl-title">Download</h2>
-      <p>The latest version is on the GitHub releases page. As of December 9, 2026, the latest is v0.13.3 (released December 9, 2026). “Download the latest version” downloads its DMG (<code>H3cApp-0.13.3.dmg</code>) directly.</p>
+      <p>The latest version is on the GitHub releases page. As of December 11, 2026, the latest is v0.13.4 (released December 11, 2026). “Download the latest version” downloads its DMG (<code>H3cApp-0.13.4.dmg</code>) directly.</p>
       <div class="cta-row">
-        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.3/H3cApp-0.13.3.dmg">Download the latest version</a>
+        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.4/H3cApp-0.13.4.dmg">Download the latest version</a>
         <a class="button button-secondary" href="getting-started.html#install">Installing</a>
       </div>
       <div class="note">
-        <p>To pick it from the releases page instead, choose the <strong>.dmg</strong> file, such as <code>H3cApp-0.13.3.dmg</code>, under <strong>Assets</strong> on the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a>. “Source code (zip)” and “Source code (tar.gz)” are for developers and are not used for a normal install.</p>
+        <p>To pick it from the releases page instead, choose the <strong>.dmg</strong> file, such as <code>H3cApp-0.13.4.dmg</code>, under <strong>Assets</strong> on the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a>. “Source code (zip)” and “Source code (tar.gz)” are for developers and are not used for a normal install.</p>
       </div>
       <p class="small">See each release's notes for what changed.</p>
     </section>

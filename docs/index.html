@@ -55,7 +55,7 @@
         <p class="lead">H3cAppは、MiniMaxの動画生成モデル「MiniMax H3」と、その画像モデルを使うmacOSアプリです。文章から静止画を描き、その画像や文章から動きと音のある動画をつくります。v0.10.0からは、静止画の生成と編集もできるようになりました。生成はApple SiliconのMacの中で行います。ダウンロードして使う配布アプリなので、Python・PyTorch・ComfyUIの環境構築は必要ありません。</p>
         <p class="powered">Powered by <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a> — MiniMax の公式製品ではない、独立したアプリです。</p>
         <div class="cta-row">
-          <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.3/H3cApp-0.13.3.dmg">最新版をダウンロード</a>
+          <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.4/H3cApp-0.13.4.dmg">最新版をダウンロード</a>
           <a class="button button-secondary" href="getting-started.html">はじめ方を見る</a>
         </div>
         <p class="cta-note">Apple SiliconのMac・macOS 15 Sequoia以降が対象です。アプリとは別に、MiniMax H3のモデルのダウンロードが必要です（公式のモデルで約144GB〜、<a href="gguf.html">量子化モデル（GGUF）</a>なら約35〜45GB。<a href="choose-model.html">選び方</a>）。静止画には、別に画像モデル（約10〜29GB）を入れます。モデルにはMiniMax H3独自のライセンスが適用されます。</p>
@@ -69,9 +69,9 @@
     <section class="section updates" id="updates" aria-labelledby="updates-title">
       <h2 id="updates-title">更新履歴</h2>
       <ul class="update-list">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.4"><strong>v0.13.4</strong><span class="update-date">（<time datetime="2026-12-11">2026年12月11日</time>）</span>Sol-Attnで使うメモリを約2GB減らした（結果はv0.13.3と同じ。1344×768・5秒のピークが10.7GBから8.5GBに）</a></li>
         <li><a href="prompt-helper.html"><strong>H3cApp Prompt Helper 0.1.0</strong><span class="update-date">（<time datetime="2026-12-10">2026年12月10日</time>）</span>プロンプトを書く手伝いの別のアプリの初版（試験的）。日本語の依頼文から、MiniMax H3の形の動画・静止画のプロンプトと、クリップの制作プランを、H3cAppと共有するQwen3-VL-4B・2Bで書く。書き方は公式ガイドとRyko方式から選べる</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.3"><strong>v0.13.3</strong><span class="update-date">（<time datetime="2026-12-09">2026年12月9日</time>）</span>試験的な「参照を圧縮」を追加（CodecOPSDの論文の考え方を独自に実装。参照の画像・動画で動きや模様の少ない部分を計算から外す。参照2枚の画像の編集で173秒が114秒に）、参照動画を17コマずつ読むように（読む時間がおよそ半分に）、256トークン以上のプロンプトでテキストエンコーダーを速く</a></li>
-        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.13.2"><strong>v0.13.2</strong><span class="update-date">（<time datetime="2026-12-05">2026年12月5日</time>）</span>pi-H3 1.5に対応（名前が <code>pi_h3_1_5_</code> で始まるファイルを、1.5のサンプリングで生成。試した5つの場面で、映像・音声とも崩れず、時間は1.0と同じ）</a></li>
       </ul>
       <p class="small"><a href="updates.html">これまでの更新履歴（すべての版）</a></p>
     </section>
@@ -297,13 +297,13 @@
 
     <section class="section" id="download" aria-labelledby="dl-title">
       <h2 id="dl-title">ダウンロード</h2>
-      <p>最新版はGitHubのリリースページで配布しています。2026年12月9日時点の最新版はv0.13.3（2026年12月9日公開）です。「最新版をダウンロード」で、その版のDMG（<code>H3cApp-0.13.3.dmg</code>）を直接ダウンロードします。</p>
+      <p>最新版はGitHubのリリースページで配布しています。2026年12月11日時点の最新版はv0.13.4（2026年12月11日公開）です。「最新版をダウンロード」で、その版のDMG（<code>H3cApp-0.13.4.dmg</code>）を直接ダウンロードします。</p>
       <div class="cta-row">
-        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.3/H3cApp-0.13.3.dmg">最新版をダウンロード</a>
+        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.4/H3cApp-0.13.4.dmg">最新版をダウンロード</a>
         <a class="button button-secondary" href="getting-started.html#install">インストール手順</a>
       </div>
       <div class="note">
-        <p>リリースページから選ぶ場合は、<a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>にある <code>H3cApp-0.13.3.dmg</code> のような <strong>.dmg</strong> ファイルを選んでください。「Source code (zip)」「Source code (tar.gz)」は開発者向けのソースコードで、通常のインストールには使いません。</p>
+        <p>リリースページから選ぶ場合は、<a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>にある <code>H3cApp-0.13.4.dmg</code> のような <strong>.dmg</strong> ファイルを選んでください。「Source code (zip)」「Source code (tar.gz)」は開発者向けのソースコードで、通常のインストールには使いません。</p>
       </div>
       <p class="small">各版の変更点はリリースページの説明をご覧ください。</p>
     </section>
