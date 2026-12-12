@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One file inside the MiniMax-H3 Hugging Face repository, as listed by its
 /// tree API - a path relative to the repo root (e.g.
@@ -389,6 +390,7 @@ private final class DownloadStreamDelegate: NSObject, URLSessionDataDelegate {
     private let path: String
     private let fileHandle: FileHandle
     private let expectedRangeResponse: Bool
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "H3cApp", category: "download")
     private let onProgress: (Int64) -> Void
     var continuation: CheckedContinuation<Void, Error>?
 
@@ -403,7 +405,12 @@ private final class DownloadStreamDelegate: NSObject, URLSessionDataDelegate {
         _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        // One line per request, so a resume can be checked from outside
+        // (`log stream --predicate 'category == "download"'`): a resumed
+        // file should show 206 with a Content-Range from its old length.
+        Self.log.notice("\(self.path, privacy: .public): HTTP \(status, privacy: .public), range \(self.expectedRangeResponse, privacy: .public), Content-Range \(http?.value(forHTTPHeaderField: "Content-Range") ?? "-", privacy: .public)")
         if expectedRangeResponse && status == 200 {
             completionHandler(.cancel)
             continuation?.resume(throwing: ModelDownloadStreamError.serverIgnoredRange)
