@@ -59,7 +59,8 @@ extension GuideDownloadEstimate.Probe {
     /// not there reports a problem rather than a parent disk's space.
     static let live = GuideDownloadEstimate.Probe(
         size: { path in (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int64 },
-        problem: { H3ImageModel.locationProblem($0) },
+        // The app's own folders are made when needed.
+        problem: { $0.hasPrefix(h3AppSupportDirectory + "/") ? nil : H3ImageModel.locationProblem($0) },
         free: { location in
             volumeFreeBytes(at: FileManager.default.fileExists(atPath: location) ? location : h3AppSupportDirectory)
         })

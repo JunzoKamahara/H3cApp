@@ -203,7 +203,6 @@ enum PresetSizes {
     static let qwen3vl4b: Int64 = 8_882_772_000        // TextEncoderCatalog
     static let qwen3vl2b: Int64 = 4_262_183_000
     static let encoderKeys: Int64 = 304_272_332        // the keys repository, whole
-    static let piH3: Int64 = 2_150_000_000             // 1.5 2-step dwd int8
     static let ph3Image: Int64 = 29_480_935_784        // DiT + encoder + VAE
     static let int8Cache: Int64 = 19_279_769_664       // one int8 cache file
 }
@@ -321,6 +320,21 @@ enum CreationPresetPlanner {
                           missing: missing)
     }
 
+    /// The 1.5 2-step adapter: registered, fetched by the guide and not
+    /// registered yet, or what is left of fetching it.
+    private static func piH3Part(_ inventory: InstalledInventory) -> PresetPart {
+        let have = inventory.piH3Adapter ?? (inventory.piH3Downloaded ? String(localized: "ダウンロード済み（未登録）") : nil)
+        return PresetPart(name: String(localized: "追加モデル（pi-H3 1.5、2ステップ）"), bytes: PiH3Release.v15TwoStep.bytes,
+                          have: have, missing: inventory.piH3Estimate?.remainingBytes)
+    }
+
+    /// Registered pi-H3 files that cannot count as what their name says.
+    private static func piH3Notes(_ inventory: InstalledInventory) -> [String] {
+        inventory.piH3Entries.compactMap { found in
+            found.identity.problem.map { String(localized: "「\(found.name)」：\($0)") }
+        }
+    }
+
     private static func usedModelNote(_ plan: inout PresetPlan, _ parts: VideoParts) {
         plan.videoModel = parts.ditModel?.name
         plan.importsNewModel = parts.importsNewModel
@@ -340,7 +354,7 @@ enum CreationPresetPlanner {
                   : lightPart(String(localized: "軽量エンコーダ（Qwen3-VL-4B）"), bytes: PresetSizes.qwen3vl4b, component: "qwen3vl4b", inventory),
             lightPart(String(localized: "エンコーダの行列"), bytes: PresetSizes.encoderKeys, component: "h3_qwen3vl_keys", inventory),
             PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae, have: found.vaeFrom),
-            PresetPart(name: String(localized: "追加モデル（pi-H3 1.5、2ステップ）"), bytes: PresetSizes.piH3, have: inventory.piH3Adapter),
+            piH3Part(inventory),
         ]
         if mode == .attentionCache {
             parts.append(cachePart(String(localized: "int8キャッシュ（FL2VA）"), have: found.ditModel?.fl2vaCache == true, found))
@@ -351,7 +365,7 @@ enum CreationPresetPlanner {
             computeLabel(mode, mac),
         ]
         settings.append(mac.hasTensorHardware ? String(localized: "注意の計算：Sol-Attn（速い）") : String(localized: "注意の計算：標準"))
-        var notes = [String(localized: "pi-H3と軽量エンコーダの組み合わせは、まだ確かめていません。")]
+        var notes = [String(localized: "pi-H3と軽量エンコーダの組み合わせは、まだ確かめていません。")] + piH3Notes(inventory)
         if let older = inventory.piH3Older {
             notes.append(String(localized: "登録済みの「\(older)」はpi-H3 1.0です。この設定では1.5を使います。"))
         }

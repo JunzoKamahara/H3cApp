@@ -1889,3 +1889,11 @@
 "必要な空き容量" = "Free space required";
 "%@（余裕2 GiBを含む）" = "%@ (includes 2 GiB of headroom)";
 "%@ の続きを、配布元が別の位置から送ってきました。追記せずに止めました。もう一度試してください。" = "The source sent the rest of %@ from a different position. Nothing was appended and the download stopped. Try again.";
+"版を確認できません（ファイルのSHA-256をまだ調べていません）。" = "The version cannot be confirmed (the file's SHA-256 has not been read yet).";
+"版を確認できません（配布元の記録にないファイルです）。" = "The version cannot be confirmed (the file is not one the source lists).";
+"pi-H3 1.5の配布ファイルですが、名前が変わっているため1.0として動きます。" = "This is the pi-H3 1.5 file, but it was renamed, so it runs as 1.0.";
+"pi-H3 1.0の配布ファイルですが、名前のせいで1.5として動きます。" = "This is the pi-H3 1.0 file, but its name makes it run as 1.5.";
+"%lldステップ用の配布ファイルですが、名前からはそう読めません。" = "This is the %lld-step file, but its name does not say so.";
+"pi-H3のSHA-256（%@…）が配布元の記録（%@…）と一致しません。このファイルは削除しました。この部品をもう一度ダウンロードしてください。" = "The SHA-256 of pi-H3 (%1$@…) does not match the source's record (%2$@…). The file was deleted. Download this component again.";
+"ダウンロード済み（未登録）" = "Downloaded (not registered)";
+"「%@」：%@" = "“%1$@”: %2$@";

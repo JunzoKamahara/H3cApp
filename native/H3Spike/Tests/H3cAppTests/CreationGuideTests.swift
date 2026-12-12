@@ -14,18 +14,18 @@ final class CreationGuideTests: XCTestCase {
     }
 
     func testDiskSpaceMatchesTheSpec() {
-        XCTAssertEqual(gb(.easyStart, mac(true, 32)), 28.6)
+        XCTAssertEqual(gb(.easyStart, mac(true, 32)), 28.7)
         XCTAssertEqual(gb(.balance, mac(true, 48)), 45.5)
         XCTAssertEqual(gb(.quality, mac(true, 64)), 111.7)
         XCTAssertEqual(gb(.image, mac(true, 24)), 29.5)
-        XCTAssertEqual(gb(.easyStart, mac(true, 24)), 47.9)
+        XCTAssertEqual(gb(.easyStart, mac(true, 24)), 48.0)
         XCTAssertEqual(internalGB(.easyStart, mac(true, 24)), 19.3)
         XCTAssertEqual(gb(.balance, mac(true, 24)), 64.8)
         XCTAssertEqual(gb(.quality, mac(true, 24)), 150.3)
         XCTAssertEqual(internalGB(.quality, mac(true, 24)), 38.6)
         XCTAssertEqual(gb(.easyStart, mac(true, 16)), 43.3)
-        XCTAssertEqual(gb(.easyStart, mac(false, 32)), 28.6)
-        XCTAssertEqual(gb(.easyStart, mac(false, 16)), 24.0)
+        XCTAssertEqual(gb(.easyStart, mac(false, 32)), 28.7)
+        XCTAssertEqual(gb(.easyStart, mac(false, 16)), 24.1)
         XCTAssertEqual(gb(.quality, mac(false, 128)), 111.7)
         XCTAssertEqual(internalGB(.quality, mac(false, 24)), 0)
     }
@@ -82,12 +82,12 @@ final class CreationGuideInventoryTests: XCTestCase {
         var inventory = InstalledInventory(models: [gguf])
         // Light encoder and keys not downloaded, no pi-H3: those remain.
         var plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
-        XCTAssertEqual(gb(plan.totalBytes), gb(PresetSizes.qwen3vl4b + PresetSizes.encoderKeys + PresetSizes.piH3))
+        XCTAssertEqual(gb(plan.totalBytes), gb(PresetSizes.qwen3vl4b + PresetSizes.encoderKeys + PiH3Release.v15TwoStep.bytes))
         XCTAssertEqual(plan.internalBytes, 0)
         inventory.lightMissing = ["qwen3vl4b": 0, "h3_qwen3vl_keys": 0]
         inventory.piH3Older = "pi_h3_2step_dwd_adapter"
         plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
-        XCTAssertEqual(gb(plan.totalBytes), gb(PresetSizes.piH3))
+        XCTAssertEqual(gb(plan.totalBytes), gb(PiH3Release.v15TwoStep.bytes))
         XCTAssertTrue(plan.notes.contains { $0.contains("1.0") })
         inventory.piH3Adapter = "pi_h3_1_5_2step"
         plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
@@ -442,5 +442,102 @@ final class GuideDownloadEstimateTests: XCTestCase {
         XCTAssertTrue(plan.hasEverything)
         XCTAssertNil(plan.storage)
         XCTAssertFalse(plan.short(internalFree: 0))
+    }
+}
+
+/// pi-H3 versions and releases (spec 2B §3, 2B-1, 2B-2, 2B-5).
+final class PiH3ReleaseTests: XCTestCase {
+    private let m5 = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
+
+    /// The engine's rule: the file name, or the Diffusers file's folder.
+    func testVersionTheEngineRuns() {
+        XCTAssertEqual(PiH3Version.engine(path: "/m/pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors"), .v1_5)
+        XCTAssertEqual(PiH3Version.engine(path: "/m/pi_h3_1_5_2step_adapter/diffusion_pytorch_model.safetensors"), .v1_5)
+        XCTAssertEqual(PiH3Version.engine(path: "/m/pi_h3_2step_adapter/diffusion_pytorch_model.safetensors"), .v1_0)
+        // "1.5" only in a folder name, or in a folder that starts like 1.5.
+        XCTAssertEqual(PiH3Version.engine(path: "/m/pi-H3 1.5/pi_h3_2step_dwd_adapter_int8_convrot.safetensors"), .v1_0)
+        XCTAssertEqual(PiH3Version.engine(path: "/m/pi_h3_1_5_weights/pi_h3_2step_dwd_adapter_int8_convrot.safetensors"), .v1_0)
+        XCTAssertEqual(PiH3Version.engine(path: "/m/fast-video.safetensors"), .v1_0)
+    }
+
+    func testIdentityByDigestAndName() {
+        let r15 = PiH3Release.v15TwoStep
+        let good = PiH3Identity.of(path: "/m/" + r15.fileName, sha256: r15.sha256)
+        XCTAssertTrue(good.is(r15))
+        XCTAssertEqual(good.steps, 2)
+
+        // The 4-step 1.5 release does not stand in for the 2-step one.
+        let four = PiH3Identity.of(path: "/m/" + PiH3Release.v15FourStep.fileName, sha256: PiH3Release.v15FourStep.sha256)
+        XCTAssertTrue(four.is(.v15FourStep))
+        XCTAssertFalse(four.is(r15))
+
+        // Renamed 1.5: runs as 1.0, held back with the reason.
+        let renamed = PiH3Identity.of(path: "/m/my-fast.safetensors", sha256: r15.sha256)
+        XCTAssertEqual(renamed.version, .v1_0)
+        XCTAssertFalse(renamed.is(r15))
+        XCTAssertNotNil(renamed.problem)
+
+        // A 1.0 file inside a folder named for 1.5 is 1.0, and says so.
+        let older = PiH3Identity.of(path: "/m/pi-H3 1.5/" + PiH3Release.v10TwoStep.fileName, sha256: PiH3Release.v10TwoStep.sha256)
+        XCTAssertTrue(older.is(.v10TwoStep))
+        XCTAssertEqual(older.version, .v1_0)
+
+        // Not told apart: held back.
+        XCTAssertNotNil(PiH3Identity.of(path: "/m/" + r15.fileName, sha256: String(repeating: "0", count: 64)).problem)
+        XCTAssertNotNil(PiH3Identity.of(path: "/m/" + r15.fileName, sha256: nil).problem)
+    }
+
+    /// 2B-1: the video model and its cache are here, only pi-H3 1.0 is
+    /// registered: the light encoder and pi-H3 1.5 are what is fetched.
+    func testEasyStartFetchesOnlyTheEncoderAndPiH3() {
+        let gguf = InstalledInventory.VideoModel(
+            id: UUID(), name: "MiniMax-H3 GGUF", fl2va: .init(rank: 2, curve: true), ref2va: .init(rank: 2, curve: true),
+            encoderRank: 1, vision: true, vae: true, fl2vaCache: true, ref2vaCache: true, imported: true)
+        var inventory = InstalledInventory(models: [gguf])
+        inventory.piH3Older = "pi-H3 1.0"
+        inventory.piH3Estimate = GuideDownloadEstimate(fullBytes: PiH3Release.v15TwoStep.bytes, reusableBytes: 1_000_000_000, free: .max)
+        let plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
+        let fetched = plan.parts.filter { $0.missingBytes > 0 }.map(\.name)
+        XCTAssertEqual(fetched.count, 3)
+        XCTAssertTrue(fetched.allSatisfy { $0.contains("軽量") || $0.contains("行列") || $0.contains("pi-H3") })
+        XCTAssertEqual(plan.parts.first { $0.name.contains("pi-H3") }?.missingBytes, PiH3Release.v15TwoStep.bytes - 1_000_000_000)
+        XCTAssertEqual(plan.video?.piH3, true)
+
+        // Fetched and checked by the guide, not registered: nothing left.
+        inventory.piH3Estimate = nil
+        inventory.piH3Downloaded = true
+        let after = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
+        XCTAssertEqual(after.parts.first { $0.name.contains("pi-H3") }?.missingBytes, 0)
+    }
+
+    /// A file that does not match is deleted, so the same-size broken file
+    /// is never skipped as done (2B-5); a matching one gets its record.
+    func testVerifyDeletesAMismatchAndRecordsAMatch() async throws {
+        let dir = NSTemporaryDirectory() + "pih3-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let file = dir + "/a.safetensors", record = file + ".h3c-provenance.json"
+        let data = Data("pi-H3 test".utf8)
+        FileManager.default.createFile(atPath: file, contents: data)
+        let sha = try FileHash.sha256(ofFile: file)
+        let release = PiH3Release(version: .v1_5, steps: 2, fileName: "a.safetensors", bytes: Int64(data.count), sha256: sha)
+        try await PiH3Setup.verify(release, file: file, record: record)
+        let saved = try JSONDecoder().decode(PiH3Release.Provenance.self, from: Data(contentsOf: URL(fileURLWithPath: record)))
+        XCTAssertEqual(saved, PiH3Release.Provenance(release: release))
+
+        let wrong = PiH3Release(version: .v1_5, steps: 2, fileName: "a.safetensors", bytes: Int64(data.count),
+                                sha256: String(repeating: "0", count: 64))
+        do {
+            try await PiH3Setup.verify(wrong, file: file, record: record)
+            XCTFail("a mismatch must throw")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record))
+    }
+
+    func testStepsFromNames() {
+        XCTAssertEqual(PiH3Identity.steps(path: "/m/pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors"), 4)
+        XCTAssertEqual(PiH3Identity.steps(path: "/m/pi_h3_2step_adapter/diffusion_pytorch_model.safetensors"), 2)
+        XCTAssertNil(PiH3Identity.steps(path: "/m/fast.safetensors"))
     }
 }

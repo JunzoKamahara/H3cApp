@@ -40,11 +40,24 @@ struct InstalledInventory: Equatable {
     /// Bytes still to download, by text encoder component id ("qwen3vl4b",
     /// "h3_qwen3vl_keys"...): absent means the whole component.
     var lightMissing: [String: Int64] = [:]
-    /// A pi-H3 1.5 2-step adapter with its pixel head, by its listed name
-    /// (the version is told from the file name, as the app does).
+    /// A registered pi-H3 adapter with its pixel head.
+    struct PiH3Found: Equatable {
+        var id: UUID
+        var name: String
+        var path: String
+        var enabled: Bool
+        var identity: PiH3Identity
+    }
+
+    var piH3Entries: [PiH3Found] = []
+    /// The registered pi-H3 1.5 2-step release (running as 1.5), by name.
     var piH3Adapter: String?
-    /// An earlier (1.0) one, when that is all there is.
+    /// A 1.0 2-step one, when that is all there is.
     var piH3Older: String?
+    /// The guide fetched and checked the 1.5 2-step release, not registered.
+    var piH3Downloaded = false
+    /// Fetching it where the guide puts it, when it is not here.
+    var piH3Estimate: GuideDownloadEstimate?
     /// The P-H3-Image install (either form), by its listed name.
     var stillImageModel: String?
     /// Its entry, for applying it: the one in use when it is one.
@@ -98,13 +111,28 @@ struct InstalledInventory: Equatable {
         for component in lightComponents {
             inventory.lightMissing[component.id] = component.missingBytes
         }
-        let twoStep = loras.filter { entry in
-            guard fm.fileExists(atPath: entry.path), entry.path.lowercased().contains("2step"),
-                  let info = try? H3LoRAInfo.inspect(path: entry.path) else { return false }
-            return info.piH3 == .pixels
+        // The version a file runs as (the engine's rule) and the release it
+        // is (its SHA-256): a renamed 1.5 file runs as 1.0 and does not count.
+        for entry in loras {
+            guard let size = PiH3Release.fileSize(entry.path),
+                  let info = try? H3LoRAInfo.inspect(path: entry.path), info.piH3 == .pixels else { continue }
+            var sha = entry.sha256Bytes == size ? entry.sha256 : nil
+            if sha == nil, PiH3Release.all.contains(where: { $0.bytes == size }) {
+                sha = try? FileHash.sha256(ofFile: entry.path)
+            }
+            inventory.piH3Entries.append(PiH3Found(id: entry.id, name: entry.name, path: entry.path, enabled: entry.enabled,
+                                                   identity: PiH3Identity.of(path: entry.path, sha256: sha)))
         }
-        inventory.piH3Adapter = twoStep.first { $0.path.lowercased().contains("pi_h3_1_5") }?.name
-        if inventory.piH3Adapter == nil { inventory.piH3Older = twoStep.first?.name }
+        let release = PiH3Release.v15TwoStep
+        inventory.piH3Adapter = inventory.piH3Entries.first { $0.identity.is(release) }?.name
+        if inventory.piH3Adapter == nil {
+            inventory.piH3Older = inventory.piH3Entries.first { $0.identity.version == .v1_0 && $0.identity.steps == 2 }?.name
+            if release.verified(), !loras.contains(where: { $0.path == release.localPath }) {
+                inventory.piH3Downloaded = true
+            } else {
+                inventory.piH3Estimate = release.estimate()
+            }
+        }
         let ph3 = imageModels.filter { H3ImageModel.installed(at: $0.path)?.kind == .ph3 }
         inventory.stillImageEntry = ph3.first { $0.id == activeImageModel } ?? ph3.first
         inventory.stillImageModel = inventory.stillImageEntry?.name
