@@ -197,10 +197,14 @@ struct AddRef2VAView: View {
                 VStack(alignment: .leading, spacing: H3Spacing.md) {
                     if isGGUF { ggufSection } else { officialSection }
                     ModelLicenseNotice()
-                    statusSection
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // Below the scrolling part, so the download stays in sight.
+            VStack(alignment: .leading, spacing: H3Spacing.sm) {
+                statusSection
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             footer
         }
         .padding(H3Spacing.lg)

@@ -114,10 +114,16 @@ struct ModelDownloadWizardView: View {
                     case .gguf: ggufSection
                     case .official: officialSection
                     }
-                    statusSection
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            // Below the scrolling part: the download and import stay in
+            // sight however far the choices above are scrolled.
+            VStack(alignment: .leading, spacing: H3Spacing.sm) {
+                statusSection
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             footer
         }
