@@ -359,4 +359,19 @@ final class GuideVideoSetupTests: XCTestCase {
         XCTAssertEqual(job.downloads.map(\.path), [GuideVideoSources.ditQ4K.path], "pi-H3 is not part of the video model")
         XCTAssertFalse(job.downloads.contains { $0.path.contains("pi_h3") })
     }
+
+    /// The shared parts take unsloth's FP16 video VAE, pinned by digest.
+    func testUnslothsVAEsArePinned() throws {
+        let video = GuideVideoFile(role: .shared, repo: GuideVideoSources.unsloth, path: GuideVideoSources.videoVAE.path,
+                                   revision: "main", bytes: GuideVideoSources.videoVAE.bytes, sha256: nil)
+        let tokenizer = GuideVideoFile(role: .shared, repo: "MiniMaxAI/MiniMax-H3", path: "FL2VA/tokenizer/vocab.json",
+                                       revision: "main", bytes: 10, sha256: nil)
+        let pinned = try GuideVideoSources.pinned([video, tokenizer])
+        XCTAssertEqual(pinned[0].sha256, GuideVideoSources.videoVAE.sha256)
+        XCTAssertEqual(pinned[0].revision, GuideVideoSources.unslothRevision)
+        XCTAssertEqual(pinned[1], tokenizer)
+        var changed = video
+        changed.bytes += 1
+        XCTAssertThrowsError(try GuideVideoSources.pinned([changed]))
+    }
 }

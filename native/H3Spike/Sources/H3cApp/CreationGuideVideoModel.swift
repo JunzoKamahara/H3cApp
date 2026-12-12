@@ -79,6 +79,26 @@ enum GuideVideoSources {
     static let mmprojF16 = GuideVideoFile(role: .vision, repo: qwen, path: "mmproj-Qwen3VL-32B-Instruct-F16.gguf",
                                           revision: qwenRevision, bytes: 1_196_795_040,
                                           sha256: "8617824839df91f84b4840ad5084dcf50a1403a435a1f4cfc4d8c84ce6cac2fc")
+    /// unsloth's VAEs, checked by these digests whatever the listing says.
+    static let videoVAE = (path: "vae/minimax_h3_video_vae_fp16.safetensors", bytes: Int64(5_207_808_496),
+                           sha256: "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522")
+    static let audioVAE = (path: "vae/minimax_h3_audio_vae_fp32.safetensors", bytes: Int64(605_254_808),
+                           sha256: "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48")
+
+    /// The shared parts as listed, unsloth's VAEs pinned to the revision
+    /// and digests above (a size that differs is refused).
+    static func pinned(_ files: [GuideVideoFile]) throws -> [GuideVideoFile] {
+        try files.map { file in
+            guard file.repo == unsloth else { return file }
+            guard let known = [videoVAE, audioVAE].first(where: { $0.path == file.path }) else { return file }
+            guard known.bytes == file.bytes else { throw GuidePrepareError.short(file.path) }
+            var pinned = file
+            pinned.revision = unslothRevision
+            pinned.sha256 = known.sha256
+            return pinned
+        }
+    }
+
     /// The shared parts are listed when the preparation starts (small
     /// files from the official repository, the VAEs from unsloth's); this
     /// is what screen ③ counts before that.
@@ -588,10 +608,14 @@ final class LiveGuideVideoStages: GuideVideoStages {
 
     func listShared() async throws -> [GuideVideoFile] {
         let choices = try await ImportDownloadChoice.list(.shared, repo: GuideVideoSources.unsloth)
-        guard let choice = choices.first(where: { $0.unsupported == nil }) else {
+        // unsloth's FP16 video VAE (what the setups' sizes count), not the
+        // official F32 one the list starts with.
+        guard let choice = choices.first(where: {
+            $0.unsupported == nil && $0.id == "shared|" + GuideVideoSources.unsloth + "/" + GuideVideoSources.videoVAE.path
+        }) else {
             throw GuidePrepareError.download(String(localized: "共通部品（トークナイザー・VAE・設定）の一覧を読めませんでした。"))
         }
-        return choice.entries.map(GuideVideoFile.init(shared:))
+        return try GuideVideoSources.pinned(choice.entries.map(GuideVideoFile.init(shared:)))
     }
 
     func download(_ files: [GuideVideoFile], root: String, progress: @escaping (Int64, Int64) -> Void) async throws {
