@@ -15,12 +15,13 @@ final class CreationGuideTests: XCTestCase {
 
     func testDiskSpaceMatchesTheSpec() {
         XCTAssertEqual(gb(.easyStart, mac(true, 32)), 28.7)
-        XCTAssertEqual(gb(.balance, mac(true, 48)), 45.5)
+        XCTAssertEqual(gb(.speed, mac(true, 48)), 47.7)
         XCTAssertEqual(gb(.quality, mac(true, 64)), 111.7)
         XCTAssertEqual(gb(.image, mac(true, 24)), 29.5)
         XCTAssertEqual(gb(.easyStart, mac(true, 24)), 48.0)
         XCTAssertEqual(internalGB(.easyStart, mac(true, 24)), 19.3)
-        XCTAssertEqual(gb(.balance, mac(true, 24)), 64.8)
+        XCTAssertEqual(gb(.speed, mac(true, 24)), 67.0)
+        XCTAssertEqual(internalGB(.speed, mac(true, 24)), 19.3)
         XCTAssertEqual(gb(.quality, mac(true, 24)), 150.3)
         XCTAssertEqual(internalGB(.quality, mac(true, 24)), 38.6)
         XCTAssertEqual(gb(.easyStart, mac(true, 16)), 43.3)
@@ -37,13 +38,17 @@ final class CreationGuideTests: XCTestCase {
         }
         XCTAssertEqual(CreationPresetPlanner.plan(.quality, on: mac(true, 16)).status, .notOffered)
         XCTAssertEqual(CreationPresetPlanner.plan(.quality, on: mac(false, 16)).status, .notOffered)
-        XCTAssertEqual(CreationPresetPlanner.plan(.balance, on: mac(true, 24)).status, .checked)
+        XCTAssertEqual(CreationPresetPlanner.plan(.speed, on: mac(true, 24)).status, .checked)
         XCTAssertEqual(CreationPresetPlanner.plan(.quality, on: mac(true, 24)).status, .checked)
         XCTAssertEqual(CreationPresetPlanner.plan(.image, on: mac(true, 24)).status, .checked)
         // pi-H3 with a light encoder has not been run anywhere yet.
         XCTAssertEqual(CreationPresetPlanner.plan(.easyStart, on: mac(true, 32)).status, .unverified)
-        XCTAssertEqual(CreationPresetPlanner.plan(.balance, on: mac(true, 16)).status, .unverified)
-        XCTAssertEqual(CreationPresetPlanner.plan(.balance, on: mac(false, 64)).status, .unverified)
+        // The 32B encoder is too heavy for 16 GB: 「まず試す」 instead.
+        XCTAssertEqual(CreationPresetPlanner.plan(.speed, on: mac(true, 16)).status, .notOffered)
+        XCTAssertEqual(CreationPresetPlanner.plan(.speed, on: mac(false, 16)).status, .notOffered)
+        XCTAssertTrue(CreationPresetPlanner.plan(.speed, on: mac(true, 16)).notOfferedReason?.contains("まず試す") == true)
+        XCTAssertTrue(CreationPresetPlanner.plan(.quality, on: mac(true, 16)).notOfferedReason?.contains("まず試す") == true)
+        XCTAssertEqual(CreationPresetPlanner.plan(.speed, on: mac(false, 64)).status, .unverified)
         XCTAssertEqual(CreationPresetPlanner.plan(.image, on: mac(false, 64)).status, .unverified)
     }
 
@@ -51,9 +56,24 @@ final class CreationGuideTests: XCTestCase {
         XCTAssertTrue(CreationPresetPlanner.plan(.easyStart, on: mac(true, 16)).settings.contains { $0.contains("2B") })
         XCTAssertTrue(CreationPresetPlanner.plan(.easyStart, on: mac(true, 24)).settings.contains { $0.contains("Sol-Attn") })
         XCTAssertFalse(CreationPresetPlanner.plan(.easyStart, on: mac(false, 24)).settings.contains { $0.contains("Sol-Attn") })
-        XCTAssertTrue(CreationPresetPlanner.plan(.balance, on: mac(true, 32)).settings.contains { $0.contains("常駐（int8") })
-        XCTAssertTrue(CreationPresetPlanner.plan(.balance, on: mac(false, 64)).settings.contains { $0.contains("BF16") })
-        XCTAssertTrue(CreationPresetPlanner.plan(.balance, on: mac(false, 48)).settings.contains { $0.contains("SSD") })
+        XCTAssertTrue(CreationPresetPlanner.plan(.speed, on: mac(true, 32)).settings.contains { $0.contains("常駐（int8") })
+        XCTAssertTrue(CreationPresetPlanner.plan(.speed, on: mac(false, 64)).settings.contains { $0.contains("BF16") })
+        XCTAssertTrue(CreationPresetPlanner.plan(.speed, on: mac(false, 48)).settings.contains { $0.contains("SSD") })
+        XCTAssertFalse(CreationPresetPlanner.plan(.speed, on: mac(false, 48)).settings.contains { $0.contains("Sol-Attn") })
+    }
+
+    /// 速度優先: pi-H3 1.5 in 2 steps, Sol-Attn 速い on an M5, the standard
+    /// encoder - the combination the measured time is for.
+    func testSpeedIsPiH3OnTheStandardEncoder() {
+        let video = CreationPresetPlanner.plan(.speed, on: mac(true, 24)).video
+        XCTAssertEqual(video?.encoder, .standard)
+        XCTAssertEqual(video?.piH3, true)
+        XCTAssertEqual(video?.steps, 2)
+        XCTAssertEqual(video?.attention, .sol)
+        XCTAssertEqual(video?.solStrength, .strong)
+        XCTAssertEqual(CreationPresetPlanner.plan(.speed, on: mac(false, 64)).video?.attention, .standard)
+        XCTAssertTrue(CreationPresetPlanner.measuredTime(.speed, on: mac(true, 24))?.contains("95") == true)
+        XCTAssertTrue(CreationPresetPlanner.measuredTime(.easyStart, on: mac(true, 24))?.contains("未計測") == true)
     }
 }
 
@@ -70,12 +90,17 @@ final class CreationGuideInventoryTests: XCTestCase {
         encoderRank: 1, vision: true, vae: true, fl2vaCache: true, ref2vaCache: true, imported: true)
 
     func testEverythingHereNeedsNothing() {
-        let inventory = InstalledInventory(models: [gguf])
-        let plan = CreationPresetPlanner.plan(.balance, on: m5, have: inventory)
+        var inventory = InstalledInventory(models: [gguf])
+        // Without pi-H3 1.5 only that is left to fetch.
+        var plan = CreationPresetPlanner.plan(.speed, on: m5, have: inventory)
+        XCTAssertFalse(plan.hasEverything)
+        XCTAssertEqual(gb(plan.totalBytes), gb(PiH3Release.v15TwoStep.bytes))
+        inventory.piH3Adapter = "pi_h3_1_5_2step_dwd_adapter_int8_convrot"
+        plan = CreationPresetPlanner.plan(.speed, on: m5, have: inventory)
         XCTAssertTrue(plan.hasEverything)
         XCTAssertEqual(plan.videoModel, "MiniMax-H3 GGUF")
         XCTAssertFalse(plan.importsNewModel)
-        XCTAssertEqual(gb(plan.fullBytes), 64.8)
+        XCTAssertEqual(gb(plan.fullBytes), 67.0)
     }
 
     func testEasyStartReusesTheModelAndCache() {
@@ -138,7 +163,7 @@ final class CreationGuideModelChoiceTests: XCTestCase {
         var inventory = InstalledInventory(models: [model("GGUF", imported: true), model("Hand-registered")])
         XCTAssertEqual(CreationPresetPlanner.plan(.quality, on: m5, have: inventory).parts.first?.have, "GGUF")
         inventory.models.append(model("In use", active: true))
-        XCTAssertEqual(CreationPresetPlanner.plan(.balance, on: m5, have: inventory).videoModel, "In use")
+        XCTAssertEqual(CreationPresetPlanner.plan(.speed, on: m5, have: inventory).videoModel, "In use")
     }
 }
 
@@ -147,13 +172,13 @@ final class CreationGuideHandRegisteredTests: XCTestCase {
     /// the plain model unless it is the one in use.
     func testHandRegisteredFoldersCountOnlyInUse() {
         let m5 = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
-        var hybrid = InstalledInventory.VideoModel(id: UUID(), name: "Hybrid", fl2va: .init(rank: 2, curve: false),
+        var hybrid = InstalledInventory.VideoModel(id: UUID(), name: "Hybrid", fl2va: .init(rank: 2, curve: true),
                                                    ref2va: nil, encoderRank: 1, vision: true, vae: true, fl2vaCache: true)
-        var plan = CreationPresetPlanner.plan(.balance, on: m5, have: InstalledInventory(models: [hybrid]))
+        var plan = CreationPresetPlanner.plan(.speed, on: m5, have: InstalledInventory(models: [hybrid]))
         XCTAssertNil(plan.videoModel)
         XCTAssertFalse(plan.hasEverything)
         hybrid.active = true
-        plan = CreationPresetPlanner.plan(.balance, on: m5, have: InstalledInventory(models: [hybrid]))
+        plan = CreationPresetPlanner.plan(.speed, on: m5, have: InstalledInventory(models: [hybrid]))
         XCTAssertEqual(plan.videoModel, "Hybrid")
     }
 }

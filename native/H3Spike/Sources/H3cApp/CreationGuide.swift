@@ -62,13 +62,13 @@ struct MacProfile: Equatable {
 // MARK: - The four setups
 
 enum CreationPreset: String, CaseIterable, Identifiable {
-    case easyStart, balance, quality, image
+    case easyStart, speed, quality, image
     var id: String { rawValue }
 
     var title: LocalizedStringKey {
         switch self {
         case .easyStart: return "まず試す"
-        case .balance: return "バランス"
+        case .speed: return "速度優先"
         case .quality: return "画質優先"
         case .image: return "静止画"
         }
@@ -76,8 +76,8 @@ enum CreationPreset: String, CaseIterable, Identifiable {
 
     var tagline: LocalizedStringKey {
         switch self {
-        case .easyStart: return "小さめのモデルと速い設定で、すぐに動画を作ってみる"
-        case .balance: return "画質と時間のつり合いをとって動画を作る"
+        case .easyStart: return "ダウンロードを小さく抑えて、すぐに動画を作ってみる"
+        case .speed: return "速さを優先して、何本も作って選ぶ"
         case .quality: return "時間がかかっても、いちばんきれいな動画を作る"
         case .image: return "静止画を作る・写真を直す"
         }
@@ -85,7 +85,7 @@ enum CreationPreset: String, CaseIterable, Identifiable {
 
     var makes: LocalizedStringKey {
         switch self {
-        case .easyStart, .balance: return "文章から、または写真を最初の場面にして動画"
+        case .easyStart, .speed: return "文章から、または写真を最初の場面にして動画"
         case .quality: return "文章から、写真を最初の場面にして、写真・動画・音声を見本にして動画"
         case .image: return "文章から静止画、参照画像（8枚まで）で編集"
         }
@@ -94,7 +94,7 @@ enum CreationPreset: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .easyStart: return "hare"
-        case .balance: return "scalemass"
+        case .speed: return "bolt"
         case .quality: return "sparkles"
         case .image: return "photo"
         }
@@ -249,7 +249,7 @@ enum CreationPresetPlanner {
         }
         switch preset {
         case .easyStart: return easyStart(mac, inventory)
-        case .balance: return balance(mac, inventory)
+        case .speed: return speed(mac, inventory)
         case .quality: return quality(mac, inventory)
         case .image: return image(mac, inventory)
         }
@@ -412,38 +412,49 @@ enum CreationPresetPlanner {
         return plan
     }
 
-    private static func balance(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
-        let found = videoParts(VideoNeeds(ditRank: 2, curve: false, ref2va: false, encoderRank: 1), inventory)
+    /// pi-H3 1.5 in 2 steps with Sol-Attn on the standard encoder: the
+    /// combination measured (about 95 s for 864×480, 5 s, on an M5 with
+    /// 24 GB). A Q8_0 DiT, since an M5 runs it as int8 either way.
+    private static func speed(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
+        if mac.memoryClass == .gb16 {
+            return PresetPlan(status: .notOffered,
+                              notOfferedReason: String(localized: "このMacのメモリでは標準のエンコーダが重すぎます。「まず試す」を選んでください。"))
+        }
+        let found = videoParts(VideoNeeds(ditRank: 2, curve: true, ref2va: false, encoderRank: 1), inventory)
         let mode = computeMode(mac)
         var parts = [
             PresetPart(name: found.ditModel != nil ? String(localized: "動画モデル（FL2VA）") : String(localized: "動画モデル（FL2VA、Q8_0）"),
                        bytes: PresetSizes.ditQ8, have: found.ditModel?.name),
             PresetPart(name: String(localized: "標準エンコーダ（Qwen3-VL-32B、Q4_K_M）"), bytes: PresetSizes.encoder32BQ4, have: found.visionFrom),
             PresetPart(name: String(localized: "VAE"), bytes: PresetSizes.vae, have: found.vaeFrom),
+            piH3Part(inventory),
         ]
         if mode == .attentionCache {
             parts.append(cachePart(String(localized: "int8キャッシュ（FL2VA）"), have: found.ditModel?.fl2vaCache == true, found))
         }
         let settings = [
-            String(localized: "生成：20ステップ、速度「高速」"),
+            String(localized: "テキストエンコーダ：標準（Qwen3-VL-32B）"),
+            String(localized: "生成：pi-H3で2ステップ"),
             computeLabel(mode, mac),
-            mac.hasTensorHardware ? String(localized: "注意の計算：高速（int8）") : String(localized: "注意の計算：標準"),
+            mac.hasTensorHardware ? String(localized: "注意の計算：Sol-Attn（速い）") : String(localized: "注意の計算：標準"),
         ]
-        var notes: [String] = []
-        var status = PresetPlan.Status.checked
-        if mac.memoryClass == .gb16 { notes.append(String(localized: "16 GBのMacでの動画は、まだ確かめていません。")); status = .unverified }
-        if !mac.hasTensorHardware { notes.append(olderMacNote); status = .unverified }
-        var plan = PresetPlan(status: status, parts: parts, settings: settings, notes: notes)
+        var notes = piH3Notes(inventory)
+        if let older = inventory.piH3Older {
+            notes.append(String(localized: "登録済みの「\(older)」はpi-H3 1.0です。この設定では1.5を使います。"))
+        }
+        if !mac.hasTensorHardware { notes.append(olderMacNote) }
+        var plan = PresetPlan(status: mac.hasTensorHardware ? .checked : .unverified, parts: parts, settings: settings, notes: notes)
         usedModelNote(&plan, found)
-        plan.video = VideoProposal(encoder: .standard, piH3: false, steps: 20, speed: .fast, computeMode: mode,
-                                   attention: mac.hasTensorHardware ? .fast : .standard, solStrength: nil)
+        plan.video = VideoProposal(encoder: .standard, piH3: true, steps: 2, speed: nil, computeMode: mode,
+                                   attention: mac.hasTensorHardware ? .sol : .standard,
+                                   solStrength: mac.hasTensorHardware ? .strong : nil)
         return plan
     }
 
     private static func quality(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
         if mac.memoryClass == .gb16 {
             return PresetPlan(status: .notOffered,
-                              notOfferedReason: String(localized: "このMacのメモリでは重すぎます。「バランス」を選んでください。"))
+                              notOfferedReason: String(localized: "このMacのメモリでは重すぎます。「まず試す」を選んでください。"))
         }
         let found = videoParts(VideoNeeds(ditRank: 2, curve: false, ref2va: true, encoderRank: 2), inventory)
         let mode = computeMode(mac)
@@ -504,11 +515,13 @@ enum CreationPresetPlanner {
     static func measuredTime(_ preset: CreationPreset, on mac: MacProfile) -> String? {
         guard mac.hasTensorHardware, mac.memoryClass != .gb16 else { return nil }
         switch preset {
+        case .speed:
+            return String(localized: "M5・24 GB、864×480・5秒で約95秒")
         case .easyStart:
-            return String(localized: "M5・24 GB、864×480・5秒で約95秒（標準エンコーダでの実測。軽量エンコーダでは未計測）")
+            return String(localized: "軽量エンコーダでは未計測（標準エンコーダの「速度優先」は、M5・24 GB、864×480・5秒で約95秒）")
         case .image:
             return String(localized: "M5・24 GB、1024×1024の文章からの生成で約35秒")
-        case .balance, .quality:
+        case .quality:
             return nil
         }
     }

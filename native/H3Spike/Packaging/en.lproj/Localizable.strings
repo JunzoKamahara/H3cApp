@@ -1752,11 +1752,8 @@
 "選ぶと、使うモデルと設定、必要なディスク容量の内訳が出ます。" = "Choose one to see the models and settings it uses and the disk space each part needs.";
 "試作：選んでも、まだ何もダウンロード・変更しません。" = "Prototype: choosing downloads and changes nothing yet.";
 "まず試す" = "Easy Start";
-"バランス" = "Balance";
 "画質優先" = "Quality";
 "静止画" = "Still Images";
-"小さめのモデルと速い設定で、すぐに動画を作ってみる" = "Try making a video right away, with a smaller model and fast settings";
-"画質と時間のつり合いをとって動画を作る" = "Make videos with a balance of quality and time";
 "時間がかかっても、いちばんきれいな動画を作る" = "Make the best-looking videos, even if they take longer";
 "静止画を作る・写真を直す" = "Create still images and edit photos";
 "文章から、または写真を最初の場面にして動画" = "Videos from text, or starting from a photo";
@@ -1768,7 +1765,6 @@
 "なぜこの設定？" = "Why this setup?";
 "（内蔵）" = " (internal)";
 "このMacのメモリでは、動画・静止画とも動かせる見込みがありません。" = "This Mac does not have enough memory for videos or still images.";
-"このMacのメモリでは重すぎます。「バランス」を選んでください。" = "Too heavy for this Mac's memory. Choose Balance instead.";
 "計算方式：常駐（int8、キャッシュ不要）" = "Compute mode: resident (int8, no cache needed)";
 "計算方式：高速（int8キャッシュ）" = "Compute mode: fast (int8 cache)";
 "計算方式：常駐（BF16に展開）" = "Compute mode: resident (expanded to BF16)";
@@ -1785,12 +1781,10 @@
 "生成：pi-H3で2ステップ" = "Generation: 2 steps with pi-H3";
 "注意の計算：Sol-Attn（速い）" = "Attention: Sol-Attn (fast)";
 "注意の計算：標準" = "Attention: standard";
-"注意の計算：高速（int8）" = "Attention: fast (int8)";
 "pi-H3と軽量エンコーダの組み合わせは、まだ確かめていません。" = "pi-H3 together with a light text encoder has not been tested yet.";
 "16 GBのMacでの動画は、まだ確かめていません。" = "Videos on a 16 GB Mac have not been tested yet.";
 "動画モデル（FL2VA、Q8_0）" = "Video model (FL2VA, Q8_0)";
 "標準エンコーダ（Qwen3-VL-32B、Q4_K_M）" = "Standard text encoder (Qwen3-VL-32B, Q4_K_M)";
-"生成：20ステップ、速度「高速」" = "Generation: 20 steps, speed Fast";
 "見本用の動画モデル（Ref2VA、Q8_0）" = "Video model for references (Ref2VA, Q8_0)";
 "標準エンコーダ（Qwen3-VL-32B、Q8_0）" = "Standard text encoder (Qwen3-VL-32B, Q8_0)";
 "エンコーダの取り込み（50層）" = "Text encoder import (50 layers)";
@@ -1828,7 +1822,6 @@
 "注意の計算" = "Attention";
 "いま" = "Now";
 "この設定" = "This setup";
-"M5・24 GB、864×480・5秒で約95秒（標準エンコーダでの実測。軽量エンコーダでは未計測）" = "About 95 s for 864×480, 5 s on an M5 with 24 GB (measured with the standard text encoder; not yet with a light one)";
 "M5・24 GB、1024×1024の文章からの生成で約35秒" = "About 35 s for 1024×1024 from text on an M5 with 24 GB";
 "動画モデル（FL2VA）" = "Video model (FL2VA)";
 "登録済みの「%@」はpi-H3 1.0です。この設定では1.5を使います。" = "The registered “%@” is pi-H3 1.0. This setup uses 1.5.";
@@ -1959,3 +1952,11 @@
 "テスト用の適用を呼びました（%lld回目）。共有設定と制作画面の設定は変えていません。" = "Called the test apply (call %lld). The shared settings and the creation window's settings were not changed.";
 "ほかの制作画面に反映される変更はありません。" = "No changes apply to other creation windows.";
 "名前のない制作画面" = "Untitled creation window";
+"速度優先" = "Speed First";
+"ダウンロードを小さく抑えて、すぐに動画を作ってみる" = "Try making a video right away, with a small download";
+"速さを優先して、何本も作って選ぶ" = "Make many videos fast and pick the ones you like";
+"このMacのメモリでは標準のエンコーダが重すぎます。「まず試す」を選んでください。" = "The standard text encoder is too heavy for this Mac's memory. Choose Easy Start instead.";
+"このMacのメモリでは重すぎます。「まず試す」を選んでください。" = "Too heavy for this Mac's memory. Choose Easy Start instead.";
+"テキストエンコーダ：標準（Qwen3-VL-32B）" = "Text encoder: standard (Qwen3-VL-32B)";
+"M5・24 GB、864×480・5秒で約95秒" = "About 95 s for 864×480, 5 s on an M5 with 24 GB";
+"軽量エンコーダでは未計測（標準エンコーダの「速度優先」は、M5・24 GB、864×480・5秒で約95秒）" = "Not yet measured with a light text encoder (Speed First, with the standard one, takes about 95 s for 864×480, 5 s on an M5 with 24 GB)";
