@@ -104,7 +104,18 @@ enum CreationPreset: String, CaseIterable, Identifiable {
 /// One thing a setup puts on disk.
 struct PresetPart: Equatable, Identifiable {
     enum Location { case modelDisk, internalDisk }
+    /// What it is, for who gets it: the guide fetches light encoder
+    /// components and pi-H3 itself (2B); video model parts come through an
+    /// import, caches are made afterwards (2C).
+    enum Source: Equatable {
+        case videoModel
+        case lightEncoder(component: String)
+        case piH3
+        case cache
+        case stillImage
+    }
     var name: String
+    var source: Source = .videoModel
     /// What this part takes if it has to be fetched or made.
     var fullBytes: Int64
     var location: Location = .modelDisk
@@ -114,8 +125,10 @@ struct PresetPart: Equatable, Identifiable {
     var have: String?
     var id: String { name }
 
-    init(name: String, bytes: Int64, location: Location = .modelDisk, have: String? = nil, missing: Int64? = nil) {
+    init(name: String, bytes: Int64, location: Location = .modelDisk, have: String? = nil, missing: Int64? = nil,
+         source: Source = .videoModel) {
         self.name = name
+        self.source = source
         fullBytes = bytes
         self.location = location
         self.have = have
@@ -182,6 +195,26 @@ struct PresetPlan: Equatable {
         if let storage { return !storage.fits }
         return internalFree.map { !ModelDownloader.fits(free: $0, remaining: totalBytes) } ?? false
     }
+
+    /// Missing parts the guide fetches itself (light encoder, pi-H3).
+    var guideFetches: [PresetPart] {
+        parts.filter { part in
+            guard part.missingBytes > 0 else { return false }
+            switch part.source {
+            case .lightEncoder, .piH3: return true
+            default: return false
+            }
+        }
+    }
+
+    /// Missing video model parts: they come with a model import, which the
+    /// guide does not do yet.
+    var videoModelMissing: Bool {
+        importsNewModel || parts.contains { $0.source == .videoModel && $0.missingBytes > 0 }
+    }
+
+    /// Caches still to make after everything is here.
+    var cachesToMake: [PresetPart] { parts.filter { $0.source == .cache && $0.missingBytes > 0 } }
 
     /// The internal disk cannot take the cache it makes.
     func internalShort(internalFree: Int64?) -> Bool {
@@ -311,13 +344,13 @@ enum CreationPresetPlanner {
     private static func cachePart(_ name: String, have: Bool, _ found: VideoParts) -> PresetPart {
         let usable = have && !found.importsNewModel
         return PresetPart(name: name, bytes: PresetSizes.int8Cache, location: .internalDisk,
-                          have: usable ? found.ditModel?.name : nil)
+                          have: usable ? found.ditModel?.name : nil, source: .cache)
     }
 
     private static func lightPart(_ name: String, bytes: Int64, component: String, _ inventory: InstalledInventory) -> PresetPart {
         let missing = inventory.lightMissing[component] ?? bytes
         return PresetPart(name: name, bytes: bytes, have: missing == 0 ? String(localized: "ダウンロード済み") : nil,
-                          missing: missing)
+                          missing: missing, source: .lightEncoder(component: component))
     }
 
     /// The 1.5 2-step adapter: registered, fetched by the guide and not
@@ -325,7 +358,7 @@ enum CreationPresetPlanner {
     private static func piH3Part(_ inventory: InstalledInventory) -> PresetPart {
         let have = inventory.piH3Adapter ?? (inventory.piH3Downloaded ? String(localized: "ダウンロード済み（未登録）") : nil)
         return PresetPart(name: String(localized: "追加モデル（pi-H3 1.5、2ステップ）"), bytes: PiH3Release.v15TwoStep.bytes,
-                          have: have, missing: inventory.piH3Estimate?.remainingBytes)
+                          have: have, missing: inventory.piH3Estimate?.remainingBytes, source: .piH3)
     }
 
     /// Registered pi-H3 files that cannot count as what their name says.
@@ -451,7 +484,7 @@ enum CreationPresetPlanner {
         // figures as screen ③ (unknown when the place cannot be checked).
         let estimate = inventory.stillImageModel == nil ? inventory.stillImageEstimate : nil
         let parts = [PresetPart(name: String(localized: "静止画モデル（P-H3-Image）"), bytes: PresetSizes.ph3Image,
-                                have: inventory.stillImageModel, missing: estimate?.remainingBytes)]
+                                have: inventory.stillImageModel, missing: estimate?.remainingBytes, source: .stillImage)]
         let settings = [String(localized: "モデル：P-H3-Image（動画モデルは不要）")]
         var notes: [String] = []
         if let problem = estimate?.problem { notes.append(problem) }

@@ -46,9 +46,12 @@ struct TextEncoderComponent: Identifiable, Equatable {
     }
     /// Every file here at its pinned size.
     var present: Bool { files.allSatisfy { Self.fileSize(ofPath: path($0.path)) == $0.bytes } }
-    /// What is still to download (a partial file counts as its rest).
+    /// What is still to download (a partial file counts as its rest, a
+    /// longer one as all of it: the downloader fetches that again).
     var missingBytes: Int64 {
-        files.reduce(0) { total, file in total + max(0, file.bytes - min(Self.fileSize(ofPath: path(file.path)) ?? 0, file.bytes)) }
+        files.reduce(0) { total, file in
+            total + file.bytes - ModelDownloader.reusableBytes(present: Self.fileSize(ofPath: path(file.path)), expected: file.bytes)
+        }
     }
 
     static let provenanceFile = "H3_TEXT_ENCODER_PROVENANCE.json"
@@ -250,6 +253,8 @@ final class TextEncoderSetup: ObservableObject {
     @Published private(set) var choice: TextEncoderChoice?
     let downloader = ModelDownloader()
     private var task: Task<Void, Never>?
+    /// Each start's number: a stopped run's late news is dropped (2B-4).
+    private var runNumber = 0
 
     var isBusy: Bool {
         switch phase {
@@ -269,7 +274,14 @@ final class TextEncoderSetup: ObservableObject {
         Self.licenseAcceptedAt = Self.licenseAcceptedAt ?? Date()
         self.choice = choice
         phase = .listing(choice.components.first?.repo ?? "")
-        task = Task { await run(choice) }
+        runNumber += 1
+        let mine = runNumber
+        let previous = task
+        task = Task {
+            // A stopped run finishes writing before this one starts.
+            await previous?.value
+            await run(choice, number: mine)
+        }
     }
 
     func cancel() {
@@ -295,10 +307,11 @@ final class TextEncoderSetup: ObservableObject {
         }
     }
 
-    private func run(_ choice: TextEncoderChoice) async {
+    private func run(_ choice: TextEncoderChoice, number mine: Int) async {
         do {
             for component in choice.components where !(component.present && component.verified) {
                 try Task.checkCancellation()
+                guard mine == runNumber else { return }
                 phase = .listing(component.repo)
                 let fetched = try await download(component)
                 try Task.checkCancellation()
@@ -306,11 +319,13 @@ final class TextEncoderSetup: ObservableObject {
                     try await verify(component)
                 }
             }
+            guard mine == runNumber, !Task.isCancelled else { return }
             phase = .done
         } catch is CancellationError {
-            phase = .idle
+            if mine == runNumber, isBusy { phase = .idle }
         } catch {
-            phase = .failed(error.localizedDescription)
+            guard mine == runNumber else { return }
+            phase = Task.isCancelled ? .idle : .failed(error.localizedDescription)
         }
     }
 

@@ -14,6 +14,8 @@ struct CreationGuideView: View {
     @State private var preparing = false
     @State private var refreshes = 0
     @ObservedObject private var imageSetup = StillImagePreparation.setup
+    @ObservedObject private var encoderSetup = TextEncoderSetup.shared
+    @ObservedObject private var piH3Setup = PiH3Setup.shared
     @State private var inventory: InstalledInventory?
     @State private var internalFree: Int64?
 
@@ -30,6 +32,11 @@ struct CreationGuideView: View {
                     preparing = false
                     refreshes += 1
                 }, library: source.library)
+            } else if let reviewing, preparing {
+                VideoPreparationView(preset: reviewing, plan: plan(reviewing), back: {
+                    preparing = false
+                    refreshes += 1
+                })
             } else if let reviewing {
                 let model = source
                 PresetReview(preset: reviewing, plan: plan(reviewing), mac: mac,
@@ -57,6 +64,9 @@ struct CreationGuideView: View {
         // Stopped or failed: what is on disk now (part-way files) changes
         // screens ① ② as it does screen ③.
         .onChange(of: imageSetup.isBusy) { _, busy in
+            if !busy { refreshes += 1 }
+        }
+        .onChange(of: encoderSetup.isBusy || piH3Setup.isBusy) { _, busy in
             if !busy { refreshes += 1 }
         }
     }
@@ -110,20 +120,34 @@ struct CreationGuideView: View {
     @ViewBuilder private var preparationBanner: some View {
         let status = StillImagePreparation.status
         if status == .running || status == .resumable {
-            HStack {
-                Image(systemName: status == .running ? "arrow.down.circle" : "pause.circle")
-                Text(status == .running ? "静止画の準備中" : "静止画の準備が途中です")
-                Spacer()
-                Button(status == .running ? String(localized: "進み具合を見る") : String(localized: "準備を再開")) {
-                    selection = .image
-                    reviewing = .image
-                    preparing = true
-                }
+            banner(running: status == .running,
+                   title: status == .running ? "静止画の準備中" : "静止画の準備が途中です") {
+                selection = .image
+                reviewing = .image
+                preparing = true
             }
-            .font(.callout)
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10)))
         }
+        let video = VideoPreparation.status
+        if video != .none {
+            banner(running: video == .running,
+                   title: video == .running ? "動画の準備中" : "動画の準備が途中です") {
+                selection = VideoPreparation.preset
+                reviewing = VideoPreparation.preset
+                preparing = true
+            }
+        }
+    }
+
+    private func banner(running: Bool, title: LocalizedStringKey, open: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: running ? "arrow.down.circle" : "pause.circle")
+            Text(title)
+            Spacer()
+            Button(running ? String(localized: "進み具合を見る") : String(localized: "準備を再開"), action: open)
+        }
+        .font(.callout)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10)))
     }
 
     private func refresh() async {
@@ -157,7 +181,9 @@ struct CreationGuideView: View {
 }
 
 func guideGigabytes(_ bytes: Int64) -> String {
-    String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
+    // A few files left would read "0.0 GB".
+    if bytes > 0 && bytes < 100_000_000 { return String(format: "%.0f MB", (Double(bytes) / 1_000_000).rounded(.up)) }
+    return String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
 }
 
 
@@ -363,12 +389,20 @@ private struct PresetReview: View {
     /// What the main button does.
     private enum Action: Equatable {
         case apply, backToWindow, prepare, checkStorage, noTarget, videoLater
+        /// Video model parts are missing: not fetched by the guide yet.
+        case videoModelLater
     }
 
     private var action: Action {
         let short = plan.short(internalFree: internalFree)
         // Preparing needs no window to apply to: that is asked at the end.
         if preset == .image && !plan.hasEverything { return short ? .checkStorage : .prepare }
+        // Video: what the guide fetches itself first (screen ③ checks the
+        // space per disk); a missing video model is not fetched here yet.
+        if preset != .image {
+            if !plan.guideFetches.isEmpty || VideoPreparation.status != .none { return .prepare }
+            if plan.videoModelMissing { return .videoModelLater }
+        }
         if !hasTarget { return .noTarget }
         if short { return .checkStorage }
         if !plan.hasEverything || plan.importsNewModel { return .prepare }
@@ -469,9 +503,10 @@ private struct PresetReview: View {
     private var actionEnabled: Bool {
         switch action {
         case .apply, .backToWindow: return true
-        case .prepare, .checkStorage: return preset == .image
+        case .prepare: return true
+        case .checkStorage: return preset == .image
         case .noTarget: return !target.waitingForWindow
-        case .videoLater: return false
+        case .videoLater, .videoModelLater: return false
         }
     }
 
@@ -485,7 +520,7 @@ private struct PresetReview: View {
         case .apply, .videoLater:
             return target.name.map { String(localized: "「\($0)」に適用") } ?? String(localized: "この制作画面に適用")
         case .backToWindow: return String(localized: "制作画面に戻る")
-        case .prepare: return String(localized: "準備内容を確認")
+        case .prepare, .videoModelLater: return String(localized: "準備内容を確認")
         case .checkStorage: return String(localized: "保存先を確認")
         case .noTarget: return String(localized: "新しい制作画面を開く")
         }
@@ -494,9 +529,13 @@ private struct PresetReview: View {
     private var actionNote: String? {
         switch action {
         case .apply, .backToWindow: return nil
-        case .prepare, .checkStorage:
-            return preset == .image ? nil : String(localized: "試作：動画の準備の画面はまだありません。")
-        case .videoLater: return String(localized: "試作：動画の設定の適用はまだありません。")
+        case .prepare, .checkStorage: return nil
+        case .videoModelLater:
+            return String(localized: "動画モデルの取得と取り込みは、まだこのガイドからできません。モデル管理の「ダウンロード」を使ってください。")
+        case .videoLater:
+            return plan.cachesToMake.isEmpty
+                ? String(localized: "部品の取得が完了しました。動画の設定の適用は、次の版で加わります。")
+                : String(localized: "取得完了。次に取り込みとキャッシュ作成が必要です。")
         case .noTarget:
             return target.waitingForWindow
                 ? String(localized: "制作画面が開くのを待っています…")
@@ -510,7 +549,9 @@ private struct PresetReview: View {
             finish()
             return
         case .prepare, .checkStorage:
-            if preset == .image { prepare() }
+            prepare()
+            return
+        case .videoModelLater:
             return
         case .noTarget:
             target.awaitNewWindow()

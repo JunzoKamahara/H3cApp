@@ -379,6 +379,7 @@ final class GuideDownloadEstimateTests: XCTestCase {
         XCTAssertEqual(guideGigabytes(e.remainingBytes!), "27.3 GB")
         XCTAssertEqual(guideGigabytes(e.requiredFree!), "29.5 GB")
         XCTAssertEqual(guideGigabytes(e.fullBytes), "29.5 GB")
+        XCTAssertEqual(guideGigabytes(41_993_204), "42 MB")
 
         // Screens ① and ② (the plan) say the same as screen ③.
         let mac = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
