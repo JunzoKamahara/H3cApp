@@ -10,6 +10,10 @@ struct CreationGuideView: View {
     @ObservedObject private var target = CreationGuideTarget.shared
     @State private var selection: CreationPreset?
     @State private var reviewing: CreationPreset?
+    /// Screen ③ (the still-image setup's preparation) over screen ②.
+    @State private var preparing = false
+    @State private var refreshes = 0
+    @ObservedObject private var imageSetup = StillImagePreparation.setup
     @State private var inventory: InstalledInventory?
     @State private var internalFree: Int64?
 
@@ -21,11 +25,17 @@ struct CreationGuideView: View {
 
     var body: some View {
         Group {
-            if let reviewing {
+            if let reviewing, preparing, reviewing == .image {
+                StillImagePreparationView(back: {
+                    preparing = false
+                    refreshes += 1
+                }, library: source.library)
+            } else if let reviewing {
                 let model = source
                 PresetReview(preset: reviewing, plan: plan(reviewing), mac: mac,
                              installedPiH3: inventory?.piH3Adapter, stillImageEntry: inventory?.stillImageEntry,
                              internalFree: internalFree, back: { self.reviewing = nil },
+                             prepare: { preparing = true },
                              model: model, library: model.library)
             } else {
                 chooser
@@ -33,12 +43,16 @@ struct CreationGuideView: View {
         }
         .padding(20)
         .frame(width: 680)
-        .task(id: [target.opening.uuidString, target.live.map { "\(ObjectIdentifier($0).hashValue)" } ?? ""]) {
+        .task(id: [target.opening.uuidString, target.live.map { "\(ObjectIdentifier($0).hashValue)" } ?? "", "\(refreshes)"]) {
             await refresh()
         }
         .onChange(of: target.opening) {
             selection = nil
             reviewing = nil
+            preparing = false
+        }
+        .onChange(of: imageSetup.phase) { _, phase in
+            if phase == .done { refreshes += 1 }
         }
     }
 
@@ -52,6 +66,7 @@ struct CreationGuideView: View {
                 Text("このMacで何を作りますか？").font(.title2.bold())
                 MacSummaryLine(mac: mac, internalFree: internalFree)
             }
+            preparationBanner
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(CreationPreset.allCases) { preset in
@@ -82,6 +97,27 @@ struct CreationGuideView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(selection.map { plan($0).status == .notOffered } ?? true)
             }
+        }
+    }
+
+    /// Back to a preparation going on, or left part-way (also one started
+    /// from the model's own sheet: it is the same download).
+    @ViewBuilder private var preparationBanner: some View {
+        let status = StillImagePreparation.status
+        if status == .running || status == .resumable {
+            HStack {
+                Image(systemName: status == .running ? "arrow.down.circle" : "pause.circle")
+                Text(status == .running ? "静止画の準備中" : "静止画の準備が途中です")
+                Spacer()
+                Button(status == .running ? String(localized: "進み具合を見る") : String(localized: "準備を再開")) {
+                    selection = .image
+                    reviewing = .image
+                    preparing = true
+                }
+            }
+            .font(.callout)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10)))
         }
     }
 
@@ -279,12 +315,15 @@ private struct PresetReview: View {
     let stillImageEntry: H3ModelEntry?
     let internalFree: Int64?
     let back: () -> Void
+    /// Screen ③: get what is missing (the still-image setup for now).
+    let prepare: () -> Void
     /// The guide's target, or the primary model to show values from when
     /// there is none (nothing is applied then).
     @ObservedObject var model: GenerationViewModel
     @ObservedObject var library: ModelLibrary
     @ObservedObject private var target = CreationGuideTarget.shared
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openWindow) private var openWindow
     /// What the table shows for the still-image setup, kept from when the
     /// screen opened: applying changes only what is still as shown.
     @State private var proposal: ImageSetupProposal?
@@ -298,8 +337,11 @@ private struct PresetReview: View {
     }
 
     private var action: Action {
+        let short = internalFree.map { !plan.hasEverything && $0 < plan.totalBytes + guideDiskMargin } ?? false
+        // Preparing needs no window to apply to: that is asked at the end.
+        if preset == .image && !plan.hasEverything { return short ? .checkStorage : .prepare }
         if !hasTarget { return .noTarget }
-        if let internalFree, !plan.hasEverything, internalFree < plan.totalBytes + guideDiskMargin { return .checkStorage }
+        if short { return .checkStorage }
         if !plan.hasEverything || plan.importsNewModel { return .prepare }
         guard preset == .image else { return .videoLater }
         guard let proposal else { return .prepare }
@@ -348,8 +390,11 @@ private struct PresetReview: View {
             }
 
             GroupBox("制作画面で変わる設定") {
-                ChangeTable(rows: changes)
-                    .padding(4)
+                // With no window to apply to, there is no "now" to show.
+                ChangeTable(rows: hasTarget ? changes : changes.map {
+                    ChangeTable.Row(label: $0.label, current: "—", proposed: $0.proposed)
+                })
+                .padding(4)
             }
 
             DisclosureGroup("なぜこの設定？") {
@@ -372,21 +417,33 @@ private struct PresetReview: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if let note = actionNote {
+                Text(note).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Button("戻る", action: back)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                if let note = actionNote {
-                    Text(note).font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 Button(actionTitle, action: perform)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(![.apply, .backToWindow].contains(action))
+                    .disabled(!actionEnabled)
             }
         }
         .onAppear(perform: propose)
+        .onChange(of: stillImageEntry) { propose() }
+        .onChange(of: target.live.map(ObjectIdentifier.init)) { propose() }
+    }
+
+    private var actionEnabled: Bool {
+        switch action {
+        case .apply, .backToWindow: return true
+        case .prepare, .checkStorage: return preset == .image
+        case .noTarget: return !target.waitingForWindow
+        case .videoLater: return false
+        }
     }
 
     private func propose() {
@@ -401,23 +458,37 @@ private struct PresetReview: View {
         case .backToWindow: return String(localized: "制作画面に戻る")
         case .prepare: return String(localized: "準備内容を確認")
         case .checkStorage: return String(localized: "保存先を確認")
-        case .noTarget: return String(localized: "適用")
+        case .noTarget: return String(localized: "新しい制作画面を開く")
         }
     }
 
     private var actionNote: String? {
         switch action {
         case .apply, .backToWindow: return nil
-        case .prepare, .checkStorage: return String(localized: "試作：準備の画面はまだありません。")
+        case .prepare, .checkStorage:
+            return preset == .image ? nil : String(localized: "試作：動画の準備の画面はまだありません。")
         case .videoLater: return String(localized: "試作：動画の設定の適用はまだありません。")
-        case .noTarget: return String(localized: "適用先の制作画面がありません。制作画面を前に出して、メニューの「制作設定ガイド…」から開き直してください。")
+        case .noTarget:
+            return target.waitingForWindow
+                ? String(localized: "制作画面が開くのを待っています…")
+                : String(localized: "適用先の制作画面がありません。開いた制作画面が適用先になります（開いただけでは何も変えません）。")
         }
     }
 
     private func perform() {
-        if action == .backToWindow {
+        switch action {
+        case .backToWindow:
             finish()
             return
+        case .prepare, .checkStorage:
+            if preset == .image { prepare() }
+            return
+        case .noTarget:
+            target.awaitNewWindow()
+            openWindow(id: mainWindowID)
+            return
+        case .apply, .videoLater:
+            break
         }
         guard action == .apply, let proposal else { return }
         switch CreationGuideApplier.applyImage(proposal, target: target) {
@@ -486,7 +557,9 @@ private struct PresetReview: View {
     private var changes: [ChangeTable.Row] {
         guard let video = plan.video else {
             guard let proposal else {
-                return [.init(label: String(localized: "静止画モデル"), current: imageModelName(library.activeImageModelID),
+                return [.init(label: String(localized: "作るもの"), current: kindLabel(model.generationKind),
+                              proposed: kindLabel(.image)),
+                        .init(label: String(localized: "静止画モデル"), current: imageModelName(library.activeImageModelID),
                               proposed: String(localized: "P-H3-Image（新しく入れる）"))]
             }
             // The rows applying compares with: as the screen opened.

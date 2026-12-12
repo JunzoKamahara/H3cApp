@@ -198,3 +198,101 @@ final class CreationGuideApplyTests: XCTestCase {
         XCTAssertEqual(renamed.openID, first.openID)
     }
 }
+
+final class CreationGuideTargetTests: XCTestCase {
+    typealias Key = CreationGuideTarget.Key
+
+    /// Opened from A, B in front: B's session is not A's.
+    func testAnotherWindowIsNotTheTarget() {
+        let project = UUID()
+        let a = Key(session: UUID(), projectOpenID: project)
+        XCTAssertTrue(CreationGuideTarget.matches(a, now: a))
+        XCTAssertFalse(CreationGuideTarget.matches(a, now: Key(session: UUID(), projectOpenID: UUID())))
+    }
+
+    /// A closed (no session), or its file closed and opened again (in A or B).
+    func testClosedOrReopenedIsGone() {
+        let a = Key(session: UUID(), projectOpenID: UUID())
+        XCTAssertFalse(CreationGuideTarget.matches(a, now: nil))
+        XCTAssertFalse(CreationGuideTarget.matches(a, now: Key(session: a.session, projectOpenID: UUID())))
+        XCTAssertFalse(CreationGuideTarget.matches(a, now: Key(session: UUID(), projectOpenID: UUID())))
+    }
+}
+
+final class CreationGuideApplyDecisionTests: XCTestCase {
+    private let all: Set<ImageSetupProposal.Field> = [.kind, .imageModel, .encoder]
+
+    /// A job running in the target: wait, change nothing, ask nothing else.
+    func testBusyWaitsAndChangesNothing() {
+        var asked = 0
+        let d = CreationGuideApplier.decide(targetLive: true, busy: true, reconciled: .apply(all),
+                                            problem: { asked += 1; return nil })
+        XCTAssertEqual(d.outcome, .busy)
+        XCTAssertTrue(d.fields.isEmpty)
+        XCTAssertEqual(asked, 0)
+    }
+
+    func testTargetFirstThenSettingsThenFiles() {
+        XCTAssertEqual(CreationGuideApplier.decide(targetLive: false, busy: true, reconciled: .apply(all),
+                                                   problem: { nil }).outcome, .targetGone)
+        XCTAssertEqual(CreationGuideApplier.decide(targetLive: true, busy: false, reconciled: .revise([.encoder]),
+                                                   problem: { "x" }).outcome, .revise)
+        XCTAssertEqual(CreationGuideApplier.decide(targetLive: true, busy: false, reconciled: .nothing,
+                                                   problem: { "x" }).outcome, .nothingToChange)
+        let blocked = CreationGuideApplier.decide(targetLive: true, busy: false, reconciled: .apply(all), problem: { "gone" })
+        XCTAssertEqual(blocked.outcome, .problem("gone"))
+        XCTAssertTrue(blocked.fields.isEmpty)
+        let ok = CreationGuideApplier.decide(targetLive: true, busy: false, reconciled: .apply([.kind]), problem: { nil })
+        XCTAssertEqual(ok.outcome, .applied)
+        XCTAssertEqual(ok.fields, [.kind])
+    }
+}
+
+final class StillImagePreparationTests: XCTestCase {
+    private var dir: String!
+
+    override func setUpWithError() throws {
+        dir = NSTemporaryDirectory() + "guide-prep-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(atPath: dir)
+    }
+
+    /// A sparse file of `size` bytes where the weight goes.
+    private func place(_ weight: H3ImageModel.Weight, size: Int64) throws {
+        let path = StillImagePreparation.directory(at: dir) + "/" + weight.localPath
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: path, contents: nil)
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        try handle.truncate(atOffset: UInt64(size))
+        try handle.close()
+    }
+
+    func testPartWayFilesCountOnlyTheirRest() throws {
+        let model = StillImagePreparation.model
+        XCTAssertEqual(StillImagePreparation.remainingBytes(at: dir), model.downloadBytes)
+        let first = try XCTUnwrap(model.weights.first)
+        try place(first, size: 1_000)
+        XCTAssertEqual(StillImagePreparation.remainingBytes(at: dir), model.downloadBytes - 1_000)
+        for weight in model.weights { try place(weight, size: weight.bytes) }
+        XCTAssertEqual(StillImagePreparation.remainingBytes(at: dir), 0)
+    }
+
+    /// A disk that is not connected: no free space read from elsewhere.
+    func testMissingDiskHasNoFreeSpace() {
+        let space = StillImagePreparation.space(at: "/Volumes/NoSuchDisk-\(UUID().uuidString)", remaining: 1)
+        XCTAssertNotNil(space.problem)
+        XCTAssertNil(space.free)
+        XCTAssertFalse(space.fits)
+        XCTAssertEqual(space.needed, 1 + ModelDownloader.spaceMargin)
+    }
+
+    func testAConnectedFolderReportsItsDisk() {
+        let space = StillImagePreparation.space(at: dir, remaining: 1)
+        XCTAssertNil(space.problem)
+        XCTAssertNotNil(space.free)
+    }
+}

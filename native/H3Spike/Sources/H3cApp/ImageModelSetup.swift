@@ -1042,62 +1042,7 @@ struct H3ImageModelSetupView: View {
         switchError = setup.chooseTextEncoder(videoModel: path)
     }
 
-    private var licenseNotice: some View {
-        HStack(alignment: .top, spacing: H3Spacing.sm) {
-            Image(systemName: "doc.text.magnifyingglass").foregroundStyle(palette.accent)
-            VStack(alignment: .leading, spacing: 4) {
-                if model.kind == .ph3 {
-                    Text("P-H3-Imageには、動画モデル（MiniMax H3）と同じ「\(model.licenseName)」が適用されます。テキストエンコーダのうちQwen3-VL-4Bに由来する部分はApache License 2.0です。おもな条件は次のとおりです。")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("・EU、英国、韓国、米国では使えません（日本は対象地域に含まれます）。")
-                        Text("・商用の製品やサービスの年間売上が2,000万米ドルを超える場合は、MiniMaxの事前の書面許諾が必要です。")
-                        Text("・このモデルを使った製品やサービスには「Powered by MiniMax H3」と表示します。")
-                        Text("・つくった画像を公開するときは、機械が生成したものであることを明示します。")
-                        Text("・ほかのAIモデルの改良には使えません。禁止されている用途（付属書A）があります。")
-                    }
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("MiniMax H3 Imageには「\(model.licenseName)」が適用されます。動画モデル（MiniMax H3）とは別の契約です。おもな条件は次のとおりです。")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("・EU、英国、韓国、米国では、モデルも、モデルでつくった画像も使えません（日本は対象地域に含まれます）。")
-                        Text("・年間売上が100万米ドルを超える場合と、第三者にホスティングサービスとして提供する場合は、MiniMaxの事前の書面許諾が必要です。")
-                        Text("・商用の製品やサービスで使う場合は、画面などに「MiniMax-H3-Image」を表示します。")
-                        Text("・つくった画像を公開するときは、機械が生成したものであることを明示します。")
-                        Text("・ほかのAIモデルの学習や改良には使えません。禁止されている用途（付属書A）があります。")
-                    }
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                Text("これは要約で、契約の全文ではありません。あなたの利用にどの条件が当てはまるかは、本文を読んで、利用者自身（必要なら専門家）が判断してください。アプリは本文を重みの隣に保存します。")
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: H3Spacing.md) {
-                    Link("ライセンスの本文（その版）", destination: model.licenseURL)
-                    if let authorizationURL = model.authorizationURL {
-                        Link("許諾の申請先（MiniMax）", destination: authorizationURL)
-                    }
-                }
-                .font(.caption)
-                HStack(spacing: H3Spacing.md) {
-                    if model.kind == .ph3 {
-                        Link("元のモデル（Pruna AI）", destination: model.officialURL)
-                    } else {
-                        Link("元のモデル（MiniMax）", destination: model.officialURL)
-                    }
-                    Link("配布元（Hugging Face）", destination: model.weightsURL)
-                }
-                .font(.caption)
-            }
-        }
-        .padding(H3Spacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-    }
+    private var licenseNotice: some View { ImageModelLicenseNotice(model: model) }
 
     private var verificationText: String {
         if verified, let record = model.provenance {
@@ -1425,5 +1370,70 @@ struct H3ImageModelSetupView: View {
             removalError = String(localized: "削除できませんでした（詳細: \(error.localizedDescription)）")
         }
         version += 1
+    }
+}
+
+/// What an image model's license asks, in short, with links to the text:
+/// the setup sheet and 制作設定ガイド's preparation screen.
+struct ImageModelLicenseNotice: View {
+    let model: H3ImageModel
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: H3Palette { H3Palette(colorScheme) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: H3Spacing.sm) {
+            Image(systemName: "doc.text.magnifyingglass").foregroundStyle(palette.accent)
+            VStack(alignment: .leading, spacing: 4) {
+                if model.kind == .ph3 {
+                    Text("P-H3-Imageには、動画モデル（MiniMax H3）と同じ「\(model.licenseName)」が適用されます。テキストエンコーダのうちQwen3-VL-4Bに由来する部分はApache License 2.0です。おもな条件は次のとおりです。")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("・EU、英国、韓国、米国では使えません（日本は対象地域に含まれます）。")
+                        Text("・商用の製品やサービスの年間売上が2,000万米ドルを超える場合は、MiniMaxの事前の書面許諾が必要です。")
+                        Text("・このモデルを使った製品やサービスには「Powered by MiniMax H3」と表示します。")
+                        Text("・つくった画像を公開するときは、機械が生成したものであることを明示します。")
+                        Text("・ほかのAIモデルの改良には使えません。禁止されている用途（付属書A）があります。")
+                    }
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("MiniMax H3 Imageには「\(model.licenseName)」が適用されます。動画モデル（MiniMax H3）とは別の契約です。おもな条件は次のとおりです。")
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("・EU、英国、韓国、米国では、モデルも、モデルでつくった画像も使えません（日本は対象地域に含まれます）。")
+                        Text("・年間売上が100万米ドルを超える場合と、第三者にホスティングサービスとして提供する場合は、MiniMaxの事前の書面許諾が必要です。")
+                        Text("・商用の製品やサービスで使う場合は、画面などに「MiniMax-H3-Image」を表示します。")
+                        Text("・つくった画像を公開するときは、機械が生成したものであることを明示します。")
+                        Text("・ほかのAIモデルの学習や改良には使えません。禁止されている用途（付属書A）があります。")
+                    }
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("これは要約で、契約の全文ではありません。あなたの利用にどの条件が当てはまるかは、本文を読んで、利用者自身（必要なら専門家）が判断してください。アプリは本文を重みの隣に保存します。")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: H3Spacing.md) {
+                    Link("ライセンスの本文（その版）", destination: model.licenseURL)
+                    if let authorizationURL = model.authorizationURL {
+                        Link("許諾の申請先（MiniMax）", destination: authorizationURL)
+                    }
+                }
+                .font(.caption)
+                HStack(spacing: H3Spacing.md) {
+                    if model.kind == .ph3 {
+                        Link("元のモデル（Pruna AI）", destination: model.officialURL)
+                    } else {
+                        Link("元のモデル（MiniMax）", destination: model.officialURL)
+                    }
+                    Link("配布元（Hugging Face）", destination: model.weightsURL)
+                }
+                .font(.caption)
+            }
+        }
+        .padding(H3Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
     }
 }

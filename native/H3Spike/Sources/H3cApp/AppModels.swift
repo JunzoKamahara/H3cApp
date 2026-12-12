@@ -45,6 +45,7 @@ final class AppModels {
         }
         shown[ObjectIdentifier(model)] = WeakModel(model: model)
         refreshAPIStatus()
+        CreationGuideTarget.shared.windowOpened(model)
         return (model, fresh)
     }
 
