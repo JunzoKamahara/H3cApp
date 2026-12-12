@@ -130,7 +130,13 @@ struct VideoPreparationView: View {
         var candidate = base
         var number = 2
         let taken = Set(video.record.prepared.map(\.root))
-        while FileManager.default.fileExists(atPath: candidate) || taken.contains(candidate) {
+        // A folder holding only downloads (a preparation given up, or the
+        // GGUF wizard's) is used again: its files resume.
+        func free(_ path: String) -> Bool {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return true }
+            return names.allSatisfy { $0 == importDownloadFolderName || $0 == ".DS_Store" }
+        }
+        while !free(candidate) || taken.contains(candidate) {
             candidate = base + " \(number)"
             number += 1
         }
