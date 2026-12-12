@@ -41,6 +41,7 @@ struct CreationGuideView: View {
                 let model = source
                 PresetReview(preset: reviewing, plan: plan(reviewing), mac: mac,
                              installedPiH3: inventory?.piH3Adapter, stillImageEntry: inventory?.stillImageEntry,
+                             inventory: inventory,
                              internalFree: internalFree, back: { self.reviewing = nil },
                              prepare: { preparing = true },
                              model: model, library: model.library)
@@ -368,6 +369,7 @@ private struct PresetReview: View {
     let mac: MacProfile
     let installedPiH3: String?
     let stillImageEntry: H3ModelEntry?
+    let inventory: InstalledInventory?
     let internalFree: Int64?
     let back: () -> Void
     /// Screen ③: get what is missing (the still-image setup for now).
@@ -383,6 +385,15 @@ private struct PresetReview: View {
     /// screen opened: applying changes only what is still as shown.
     @State private var proposal: ImageSetupProposal?
     @State private var message: String?
+    /// §5: the shared change's confirmation (2B: a test apply only).
+    @StateObject private var confirmation = SharedChangeConfirmation(applier: RecordingSharedChangeApplier(),
+                                                                     current: { nil })
+
+    /// The shared LoRA change the video setup needs, as it is now.
+    private var sharedChange: SharedChangeConfirmation.Shown? {
+        guard let video = plan.video, video.piH3, hasTarget else { return nil }
+        return SharedChangeConfirmation.current(target: target, inventory: inventory, proposedSteps: video.steps)
+    }
 
     private var hasTarget: Bool { target.live === model }
 
@@ -440,7 +451,24 @@ private struct PresetReview: View {
                 Label(note, systemImage: "exclamationmark.circle").font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if plan.video?.piH3 == true, model.piH3Adapter == nil {
+            if let shared = sharedChange, !shared.diff.sharedIsEmpty {
+                GroupBox("ほかの制作画面にも反映される変更") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(shared.diff.sentences, id: \.self) { Text($0) }
+                        ForEach(shared.diff.blocked, id: \.self) { reason in
+                            Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                        }
+                        if SharedChangeConfirmation.testApplyEnabled {
+                            Button("共有変更の確認（テスト用の適用）", action: confirmShared)
+                                .padding(.top, 4)
+                        }
+                    }
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(4)
+                }
+            } else if plan.video?.piH3 == true, model.piH3Adapter == nil {
                 Label("追加モデル（pi-H3）を有効にすると、ほかの制作画面にも反映されます。ステップ数などは、この制作画面だけが変わります。",
                       systemImage: "rectangle.on.rectangle")
                     .font(.callout)
@@ -497,6 +525,10 @@ private struct PresetReview: View {
         }
         .onAppear(perform: propose)
         .onChange(of: stillImageEntry) { propose() }
+        .sheet(isPresented: Binding(get: { confirmation.shown != nil },
+                                    set: { if !$0 { confirmation.cancel() } })) {
+            SharedChangeConfirmView(confirmation: confirmation, accept: acceptShared)
+        }
         .onChange(of: target.live.map(ObjectIdentifier.init)) { propose() }
     }
 
@@ -573,6 +605,37 @@ private struct PresetReview: View {
             message = String(localized: "制作画面で設定が変わりました。新しい内容を確かめてから、もう一度押してください。")
         case .problem(let reason):
             message = reason
+        }
+    }
+
+    /// 2B: opens the shared change's confirmation; accepting calls the
+    /// test apply, which changes nothing.
+    private func confirmShared() {
+        guard let steps = plan.video?.steps else { return }
+        let target = target, inventory = inventory
+        confirmation.current = {
+            SharedChangeConfirmation.current(target: target, inventory: inventory, proposedSteps: steps)
+        }
+        message = nil
+        switch confirmation.request() {
+        case .targetGone:
+            message = String(localized: "ガイドを開いた制作画面が閉じたか、別のプロジェクトに変わりました。何も変更していません。")
+        case .nothingShared:
+            message = String(localized: "ほかの制作画面に反映される変更はありません。")
+        default:
+            break
+        }
+    }
+
+    private func acceptShared() {
+        switch confirmation.accept() {
+        case .applied:
+            let count = (confirmation.applier as? RecordingSharedChangeApplier)?.calls.count ?? 0
+            message = String(localized: "テスト用の適用を呼びました（\(count)回目）。共有設定と制作画面の設定は変えていません。")
+        case .targetGone:
+            message = String(localized: "ガイドを開いた制作画面が閉じたか、別のプロジェクトに変わりました。何も変更していません。")
+        default:
+            break
         }
     }
 

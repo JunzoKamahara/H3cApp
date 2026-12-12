@@ -1371,8 +1371,13 @@ final class GenerationViewModel: ObservableObject {
     /// Starts generating. With a project open, `count` videos (default: the
     /// form's 本数) are made one after another with the same request and
     /// different seeds; without one, a single video.
+    /// Generations started in any window or for the API: a consent to a
+    /// shared change shown before one started is not used (制作設定ガイド).
+    static private(set) var jobStarts = 0
+
     func generate(count: Int? = nil) {
         guard engine != nil, canGenerate else { return }
+        Self.jobStarts += 1
         // A project first gets copies of the references and the form saved,
         // so the request points at files inside it. Copying runs in the
         // background; wait for it rather than block the window.

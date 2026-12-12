@@ -52,6 +52,7 @@ struct InstalledInventory: Equatable {
     var piH3Entries: [PiH3Found] = []
     /// The registered pi-H3 1.5 2-step release (running as 1.5), by name.
     var piH3Adapter: String?
+    var piH3AdapterID: UUID?
     /// A 1.0 2-step one, when that is all there is.
     var piH3Older: String?
     /// The guide fetched and checked the 1.5 2-step release, not registered.
@@ -124,7 +125,9 @@ struct InstalledInventory: Equatable {
                                                    identity: PiH3Identity.of(path: entry.path, sha256: sha)))
         }
         let release = PiH3Release.v15TwoStep
-        inventory.piH3Adapter = inventory.piH3Entries.first { $0.identity.is(release) }?.name
+        let adapter = inventory.piH3Entries.first { $0.identity.is(release) }
+        inventory.piH3Adapter = adapter?.name
+        inventory.piH3AdapterID = adapter?.id
         if inventory.piH3Adapter == nil {
             inventory.piH3Older = inventory.piH3Entries.first { $0.identity.version == .v1_0 && $0.identity.steps == 2 }?.name
             if release.verified(), !loras.contains(where: { $0.path == release.localPath }) {

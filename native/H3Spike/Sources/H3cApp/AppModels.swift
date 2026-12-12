@@ -69,6 +69,10 @@ final class AppModels {
         !GenerationViewModel.imageGenerators.isEmpty
     }
 
+    /// The models windows show now (制作設定ガイド: the other works a shared
+    /// change reaches).
+    var shownModels: [GenerationViewModel] { shown.values.compactMap(\.model) }
+
     func isShown(_ model: GenerationViewModel) -> Bool {
         shown[ObjectIdentifier(model)]?.model != nil
     }
