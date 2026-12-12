@@ -34,6 +34,9 @@ struct InstalledInventory: Equatable {
         /// A folder registered by hand may hold a merged or distilled DiT
         /// that its files do not tell apart, so it comes after these.
         var imported = false
+        /// Prepared by the guide and not registered yet (2C): applying it
+        /// registers it under this id (stage 3).
+        var prepared = false
     }
 
     var models: [VideoModel] = []
@@ -82,11 +85,20 @@ struct InstalledInventory: Equatable {
     /// Reads the library's entries. Header reads only; call off the main thread.
     static func read(models entries: [H3ModelEntry], activeModel: UUID?, loras: [LoRAEntry],
                      imageModels: [H3ModelEntry], activeImageModel: UUID? = nil,
-                     lightComponents: [TextEncoderComponent]) -> InstalledInventory {
+                     lightComponents: [TextEncoderComponent],
+                     prepared: [GuideVideoJob] = []) -> InstalledInventory {
         var inventory = InstalledInventory()
         let fm = FileManager.default
-        for entry in entries where fm.fileExists(atPath: entry.path) {
+        // The guide's candidates: a folder whose import finished, not
+        // registered (once registered, the entry stands for it).
+        let candidates = prepared.filter { job in
+            job.kind == .newModel && job.stage == .done
+                && fm.fileExists(atPath: job.root + "/" + ModelImportManifest.fileName)
+                && !entries.contains { ModelLibrary.folderIdentity($0.path) == ModelLibrary.folderIdentity(job.root) }
+        }.map { H3ModelEntry(id: $0.modelID, name: $0.name, path: $0.root) }
+        for entry in entries + candidates where fm.fileExists(atPath: entry.path) {
             var model = VideoModel(id: entry.id, name: entry.name)
+            model.prepared = candidates.contains { $0.id == entry.id }
             model.active = entry.id == activeModel
             model.imported = ModelImportManifest.load(modelPath: entry.path) != nil
             model.fl2va = dit(entry.path + "/FL2VA/transformer")

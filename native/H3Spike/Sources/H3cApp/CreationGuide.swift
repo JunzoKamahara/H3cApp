@@ -181,6 +181,8 @@ struct PresetPlan: Equatable {
     /// The registered models each video part comes from (2C: the import
     /// takes them from there, the rest is downloaded).
     var local = LocalVideoSources()
+    /// The video model is one the guide prepared and has not registered.
+    var usesPreparedModel = false
 
     /// For a new install, everything: the screen ① table in spec 2.3.
     var fullBytes: Int64 { parts.reduce(0) { $0 + $1.fullBytes } }
@@ -398,6 +400,10 @@ enum CreationPresetPlanner {
         plan.videoModel = parts.ditModel?.name
         plan.importsNewModel = parts.importsNewModel
         plan.local = parts.local
+        if let model = parts.ditModel, model.prepared, !parts.importsNewModel {
+            plan.usesPreparedModel = true
+            plan.notes.append(String(localized: "「\(model.name)」は、このガイドが準備したモデルです。まだ登録していません（適用するときに登録します）。"))
+        }
     }
 
     // MARK: The four setups

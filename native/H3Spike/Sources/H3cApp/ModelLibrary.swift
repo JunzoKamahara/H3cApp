@@ -382,7 +382,7 @@ final class ModelLibrary: ObservableObject {
     }
 
     /// The folder a path names: standardized, with symbolic links resolved.
-    private static func folderIdentity(_ path: String) -> String {
+    nonisolated static func folderIdentity(_ path: String) -> String {
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 

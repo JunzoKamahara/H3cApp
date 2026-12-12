@@ -302,4 +302,47 @@ final class GuideVideoSetupTests: XCTestCase {
         XCTAssertEqual(job.stage, .cache)
         XCTAssertEqual(job.cacheDirectory, modelCacheDirectory(path: entry.path, id: entry.id))
     }
+
+    // MARK: The candidate on screens ① ②
+
+    func testACandidateIsReadUnderItsIdUntilItIsRegistered() throws {
+        var job = self.job()
+        job.stage = .done
+        try FileManager.default.createDirectory(atPath: job.root, withIntermediateDirectories: true)
+        try ModelImportManifest(importedAt: Date(), baseModel: "base", parts: [], family: nil).save(modelPath: job.root)
+        let read = InstalledInventory.read(models: [], activeModel: nil, loras: [], imageModels: [], lightComponents: [],
+                                           prepared: [job])
+        XCTAssertEqual(read.models.map(\.id), [job.modelID])
+        XCTAssertEqual(read.models.first?.prepared, true)
+        XCTAssertEqual(read.models.first?.imported, true)
+        // Registered (stage 3): the entry stands for it, once.
+        let entry = H3ModelEntry(id: job.modelID, name: "New", path: job.root)
+        let registered = InstalledInventory.read(models: [entry], activeModel: nil, loras: [], imageModels: [],
+                                                 lightComponents: [], prepared: [job])
+        XCTAssertEqual(registered.models.count, 1)
+        XCTAssertEqual(registered.models.first?.prepared, false)
+        // An import that did not finish is no candidate.
+        try FileManager.default.removeItem(atPath: job.root + "/h3c-import.json")
+        XCTAssertTrue(InstalledInventory.read(models: [], activeModel: nil, loras: [], imageModels: [], lightComponents: [],
+                                              prepared: [job]).models.isEmpty)
+    }
+
+    func testASetupOnAPreparedModelNeedsNothingMoreAndSaysItIsNotRegistered() {
+        var inventory = InstalledInventory()
+        var model = InstalledInventory.VideoModel(id: UUID(), name: "Prepared", fl2va: .init(rank: 2, curve: true),
+                                                  encoderRank: 1, vision: true, vae: true, fl2vaCache: true, imported: true)
+        model.prepared = true
+        inventory.models = [model]
+        inventory.piH3Adapter = "pi-H3"
+        let plan = CreationPresetPlanner.plan(.speed, on: m5, have: inventory)
+        XCTAssertTrue(plan.hasEverything)
+        XCTAssertTrue(plan.usesPreparedModel)
+        XCTAssertEqual(plan.videoModel, "Prepared")
+        XCTAssertTrue(plan.notes.contains { $0.contains("Prepared") })
+        // Its cache not made yet: screen ③ makes it under the candidate's id.
+        inventory.models[0].fl2vaCache = false
+        let left = CreationPresetPlanner.plan(.speed, on: m5, have: inventory)
+        XCTAssertEqual(left.downloadBytes, 0)
+        XCTAssertEqual(left.cachesToMake.count, 1)
+    }
 }

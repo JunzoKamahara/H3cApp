@@ -162,9 +162,11 @@ struct CreationGuideView: View {
                 components.append(component)
             }
         }
+        let prepared = GuideVideoSetup.shared.record.prepared
         let found = await Task.detached(priority: .userInitiated) {
             var inventory = InstalledInventory.read(models: models, activeModel: active, loras: loras, imageModels: images,
-                                                    activeImageModel: activeImage, lightComponents: components)
+                                                    activeImageModel: activeImage, lightComponents: components,
+                                                    prepared: prepared)
             if inventory.stillImageModel == nil {
                 inventory.stillImageEstimate = StillImagePreparation.estimate(at: StillImagePreparation.model.location)
             }
@@ -408,11 +410,12 @@ private struct PresetReview: View {
         let short = plan.short(internalFree: internalFree)
         // Preparing needs no window to apply to: that is asked at the end.
         if preset == .image && !plan.hasEverything { return short ? .checkStorage : .prepare }
-        // Video: what the guide fetches itself first (screen ③ checks the
-        // space per disk); a missing video model is not fetched here yet.
+        // Video: anything to fetch, import or make goes through screen ③
+        // (it checks the space per disk), a cache alone with nothing to
+        // download included (2C-3).
         if preset != .image {
-            if !plan.guideFetches.isEmpty || VideoPreparation.status != .none { return .prepare }
-            if plan.videoModelMissing { return .videoModelLater }
+            if !plan.guideFetches.isEmpty || VideoPreparation.status != .none || plan.videoModelMissing
+                || !plan.cachesToMake.isEmpty || GuideVideoSetup.shared.current != nil { return .prepare }
         }
         if !hasTarget { return .noTarget }
         if short { return .checkStorage }
