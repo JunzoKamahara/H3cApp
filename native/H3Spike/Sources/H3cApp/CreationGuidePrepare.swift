@@ -36,34 +36,13 @@ enum StillImagePreparation {
         location + "/" + model.folderName
     }
 
-    /// What is still to download at `location`: a file part-way down
-    /// counts only its rest (the downloader resumes it in place).
-    static func remainingBytes(at location: String) -> Int64 {
-        let folder = directory(at: location)
-        return model.weights.reduce(0) { sum, weight in
-            let have = (try? FileManager.default.attributesOfItem(atPath: folder + "/" + weight.localPath)[.size]) as? Int64 ?? 0
-            return sum + max(0, weight.bytes - min(have, weight.bytes))
-        }
-    }
-
-    struct Space: Equatable {
-        /// Why nothing can be written there (not connected, read-only).
-        var problem: String?
-        var free: Int64?
-        var needed: Int64
-        var fits: Bool { problem == nil && (free.map { $0 >= needed } ?? false) }
-    }
-
-    /// The space at `location` itself: a disk that is not connected says
-    /// so, rather than the free space of the disk its parent folder is on.
-    /// The app's own folder is made when needed, so its disk is asked.
-    static func space(at location: String, remaining: Int64) -> Space {
-        let needed = remaining + ModelDownloader.spaceMargin
-        if let problem = H3ImageModel.locationProblem(location) {
-            return Space(problem: problem, free: nil, needed: needed)
-        }
-        let probe = FileManager.default.fileExists(atPath: location) ? location : h3AppSupportDirectory
-        return Space(problem: nil, free: volumeFreeBytes(at: probe), needed: needed)
+    /// What fetching it at `location` takes: a file part-way down counts
+    /// only its rest (the downloader goes on in the file itself), a disk
+    /// that is not connected says so (no parent disk's space instead).
+    /// The same figures for screens ① ② ③ and the check at 準備を開始.
+    static func estimate(at location: String, probe: GuideDownloadEstimate.Probe = .live) -> GuideDownloadEstimate {
+        GuideDownloadEstimate.make(files: model.weights.map { ($0.localPath, $0.bytes) },
+                                   in: directory(at: location), location: location, probe: probe)
     }
 }
 
@@ -82,8 +61,7 @@ struct StillImagePreparationView: View {
 
     private var model: H3ImageModel { StillImagePreparation.model }
     private var location: String { candidate ?? model.location }
-    private var remaining: Int64 { StillImagePreparation.remainingBytes(at: location) }
-    private var space: StillImagePreparation.Space { StillImagePreparation.space(at: location, remaining: remaining) }
+    private var estimate: GuideDownloadEstimate { StillImagePreparation.estimate(at: location) }
     private var status: StillImagePreparation.Status { StillImagePreparation.status }
     /// The license was agreed to before (the date is kept), or just now.
     private var licenseAgreed: Bool { model.licenseAcceptedAt != nil || agreed }
@@ -137,13 +115,8 @@ struct StillImagePreparationView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 GridRow {
-                    Text("ダウンロード量").foregroundStyle(.secondary)
-                    if remaining < model.downloadBytes {
-                        Text("残り\(guideGigabytes(remaining))（全体\(guideGigabytes(model.downloadBytes))、取得済みの分は使います）")
-                            .monospacedDigit()
-                    } else {
-                        Text(guideGigabytes(remaining)).monospacedDigit()
-                    }
+                    Text("残りのダウンロード").foregroundStyle(.secondary)
+                    remainingLine
                 }
                 GridRow {
                     Text("保存先").foregroundStyle(.secondary)
@@ -167,7 +140,19 @@ struct StillImagePreparationView: View {
                 }
                 GridRow {
                     Text("空き").foregroundStyle(.secondary)
-                    spaceLine
+                    freeLine
+                }
+                if let required = estimate.requiredFree, estimate.problem == nil {
+                    GridRow {
+                        Text("必要な空き容量").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(guideGigabytes(required))（余裕2 GiBを含む）").monospacedDigit()
+                            if !estimate.fits && status != .ready && estimate.free != nil {
+                                Text("このディスクには入りません。ほかのディスクを選んでください。")
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -177,18 +162,26 @@ struct StillImagePreparationView: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
     }
 
-    @ViewBuilder private var spaceLine: some View {
-        let space = self.space
-        if let problem = space.problem {
-            Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-        } else if let free = space.free {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(guideGigabytes(free))（必要 \(guideGigabytes(space.needed))、余裕2 GiBを含む）").monospacedDigit()
-                if !space.fits && status != .ready {
-                    Text("このディスクには入りません。ほかのディスクを選んでください。")
-                        .foregroundStyle(.red)
-                }
+    @ViewBuilder private var remainingLine: some View {
+        let estimate = self.estimate
+        if let remaining = estimate.remainingBytes {
+            if let reused = estimate.reusableBytes, reused > 0, remaining > 0 {
+                Text("\(guideGigabytes(remaining))（全体\(guideGigabytes(estimate.fullBytes))のうち、取得済みの\(guideGigabytes(reused))を使います）")
+                    .monospacedDigit()
+            } else {
+                Text(guideGigabytes(remaining)).monospacedDigit()
             }
+        } else {
+            Text("確認できません（全体\(guideGigabytes(estimate.fullBytes))）").monospacedDigit()
+        }
+    }
+
+    @ViewBuilder private var freeLine: some View {
+        let estimate = self.estimate
+        if let problem = estimate.problem {
+            Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        } else if let free = estimate.free {
+            Text(guideGigabytes(free)).monospacedDigit()
         } else {
             Text("空き容量を調べられません。").foregroundStyle(.secondary)
         }
@@ -253,7 +246,7 @@ struct StillImagePreparationView: View {
             ProgressRow(text: String(localized: "準備しています…"), done: nil, total: nil)
         case .failed(let reason):
             VStack(alignment: .leading, spacing: 4) {
-                Label(String(localized: "準備が止まりました（取得済み \(guideGigabytes(model.downloadBytes - remaining))）"),
+                Label(String(localized: "準備が止まりました（取得済み \(guideGigabytes(estimate.reusableBytes ?? 0))）"),
                       systemImage: "xmark.octagon")
                     .foregroundStyle(.red)
                 Text(reason).font(.caption).foregroundStyle(.secondary)
@@ -297,7 +290,7 @@ struct StillImagePreparationView: View {
             Button(status == .resumable ? String(localized: "取得済みのファイルを確認して再開") : String(localized: "準備を開始"),
                    action: start)
                 .keyboardShortcut(.defaultAction)
-                .disabled(!licenseAgreed || !space.fits || writing)
+                .disabled(!licenseAgreed || !estimate.fits || writing)
         }
     }
 
@@ -312,9 +305,9 @@ struct StillImagePreparationView: View {
             }
             self.candidate = nil
         }
-        let space = StillImagePreparation.space(at: model.location, remaining: StillImagePreparation.remainingBytes(at: model.location))
-        guard space.fits else {
-            message = space.problem ?? String(localized: "このディスクには入りません。ほかのディスクを選んでください。")
+        let estimate = StillImagePreparation.estimate(at: model.location)
+        guard estimate.fits else {
+            message = estimate.problem ?? String(localized: "このディスクには入りません。ほかのディスクを選んでください。")
             return
         }
         // Records the license date (if new) as it starts: agreed and started.

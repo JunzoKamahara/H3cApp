@@ -635,7 +635,7 @@ enum DestinationError: Error {
 /// whether it fits (with the downloader's margin).
 @MainActor func downloadSpaceCheck(needed: Int64, destination: String) -> (text: String, fits: Bool) {
     let free = ModelDownloader.freeDiskSpace(near: destination)
-    let fits = free.map { $0 >= needed + ModelDownloader.spaceMargin } ?? true
+    let fits = free.map { ModelDownloader.fits(free: $0, remaining: needed) } ?? true
     let format = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
     var text = String(localized: "必要な容量：約\(format(max(needed, 0)))・空き容量：\(free.map(format) ?? "?")")
     if !fits {

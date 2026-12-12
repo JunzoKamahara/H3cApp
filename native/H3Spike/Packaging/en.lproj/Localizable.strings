@@ -1763,7 +1763,6 @@
 "文章から、写真を最初の場面にして、写真・動画・音声を見本にして動画" = "Videos from text, starting from a photo, or using photos, videos and audio as references";
 "文章から静止画、参照画像（8枚まで）で編集" = "Still images from text, and edits with up to 8 reference images";
 "未確認" = "Untested";
-"必要なディスク 約%@" = "Disk space needed: about %@";
 "うち内蔵ディスクに %@（高速化用）" = "%@ of it on the internal disk (for speed)";
 "内蔵ディスクの空きが足りません" = "Not enough free space on the internal disk";
 "なぜこの設定？" = "Why this setup?";
@@ -1813,7 +1812,6 @@
 "追加モデル（pi-H3）を有効にすると、ほかの制作画面にも反映されます。ステップ数などは、この制作画面だけが変わります。" = "Turning on the add-on model (pi-H3) applies to the other creation windows too. Steps and the rest change in this window only.";
 "制作画面で変わる設定" = "Settings that change in the creation window";
 "手元の部品を組み合わせて、新しいモデルとして取り込みます（同じディスクなら容量は増えません）。" = "The parts on this Mac are put together and imported as a new model (on the same disk this takes no extra space).";
-"追加ダウンロード" = "Additional download";
 "高速化用のキャッシュ" = "Cache for speed";
 "内蔵ディスクに約%@を作ります" = "About %@ is made on the internal disk";
 "生成時間の目安" = "Estimated generation time";
@@ -1852,11 +1850,9 @@
 "このウィンドウを閉じても、ダウンロードは続きます。" = "Closing this window does not stop the download.";
 "取得するもの" = "Downloads";
 "P-H3-Image（DiT・テキストエンコーダ・VAE、int8版）" = "P-H3-Image (DiT, text encoder and VAE, int8)";
-"残り%@（全体%@、取得済みの分は使います）" = "%@ left (%@ in all; what is already downloaded is used)";
 "アプリのフォルダに戻す" = "Use the App’s Folder";
 "途中までのファイルがこの場所にあるので、ここで続きから再開します。" = "Part of the files are already here, so the download resumes here.";
 "空き" = "Free space";
-"%@（必要 %@、余裕2 GiBを含む）" = "%@ (needs %@, including 2 GiB to spare)";
 "このディスクには入りません。ほかのディスクを選んでください。" = "It does not fit on this disk. Choose another disk.";
 "空き容量を調べられません。" = "The free space could not be read.";
 "ここに保存" = "Save Here";
@@ -1878,4 +1874,17 @@
 "試作：動画の準備の画面はまだありません。" = "Prototype: preparing video setups is not built yet.";
 "制作画面が開くのを待っています…" = "Waiting for the creation window to open…";
 "適用先の制作画面がありません。開いた制作画面が適用先になります（開いただけでは何も変えません）。" = "There is no creation window to apply to. The window you open becomes the target (opening it changes nothing).";
-"ダウンロード量" = "Download size";
+"追加で使う容量 約%@" = "Additional storage: about %@";
+"追加で使う容量　保存先を確認できません" = "Additional storage: the location cannot be checked";
+"途中まで取得した約%@を使います（全体 約%@）" = "Uses the %1$@ already downloaded (about %2$@ in all)";
+"保存先を確認できません" = "The location cannot be checked";
+"保存先を確認できません。画面③で場所を確かめるか、選び直してください。" = "The location cannot be checked. Check it on the preparation screen, or choose another.";
+"保存先のディスクには入りません（ほかのディスクを選べます）" = "Does not fit on the chosen disk (another disk can be chosen)";
+"保存先のディスクには入りません。画面③でほかのディスクを選べます。" = "Does not fit on the chosen disk. Another disk can be chosen on the preparation screen.";
+"残りのダウンロード" = "Remaining download";
+"確認できません" = "Cannot be checked";
+"%@（取得済みの%@を使います）" = "%1$@ (uses the %2$@ already downloaded)";
+"%@（全体%@のうち、取得済みの%@を使います）" = "%1$@ (of %2$@ in all; uses the %3$@ already downloaded)";
+"確認できません（全体%@）" = "Cannot be checked (%@ in all)";
+"必要な空き容量" = "Free space required";
+"%@（余裕2 GiBを含む）" = "%@ (includes 2 GiB of headroom)";

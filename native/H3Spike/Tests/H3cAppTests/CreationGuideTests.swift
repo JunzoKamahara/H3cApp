@@ -271,28 +271,176 @@ final class StillImagePreparationTests: XCTestCase {
         try handle.close()
     }
 
-    func testPartWayFilesCountOnlyTheirRest() throws {
-        let model = StillImagePreparation.model
-        XCTAssertEqual(StillImagePreparation.remainingBytes(at: dir), model.downloadBytes)
-        let first = try XCTUnwrap(model.weights.first)
-        try place(first, size: 1_000)
-        XCTAssertEqual(StillImagePreparation.remainingBytes(at: dir), model.downloadBytes - 1_000)
-        for weight in model.weights { try place(weight, size: weight.bytes) }
-        XCTAssertEqual(StillImagePreparation.remainingBytes(at: dir), 0)
+    private func size(_ weight: H3ImageModel.Weight, at location: String) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: StillImagePreparation.directory(at: location) + "/" + weight.localPath)[.size]) as? Int64
     }
 
-    /// A disk that is not connected: no free space read from elsewhere.
-    func testMissingDiskHasNoFreeSpace() {
-        let space = StillImagePreparation.space(at: "/Volumes/NoSuchDisk-\(UUID().uuidString)", remaining: 1)
-        XCTAssertNotNil(space.problem)
-        XCTAssertNil(space.free)
-        XCTAssertFalse(space.fits)
-        XCTAssertEqual(space.needed, 1 + ModelDownloader.spaceMargin)
+    func testPartWayFilesCountOnlyTheirRest() throws {
+        let model = StillImagePreparation.model
+        XCTAssertEqual(StillImagePreparation.estimate(at: dir).remainingBytes, model.downloadBytes)
+        let first = try XCTUnwrap(model.weights.first)
+        try place(first, size: 1_000)
+        XCTAssertEqual(StillImagePreparation.estimate(at: dir).remainingBytes, model.downloadBytes - 1_000)
+        XCTAssertEqual(StillImagePreparation.estimate(at: dir).reusableBytes, 1_000)
+        for weight in model.weights { try place(weight, size: weight.bytes) }
+        XCTAssertEqual(StillImagePreparation.estimate(at: dir).remainingBytes, 0)
+    }
+
+    /// A disk that is not connected: no free space read from elsewhere,
+    /// and nothing said about the files there (neither 0 nor all of it).
+    func testMissingDiskCannotBeChecked() {
+        let estimate = StillImagePreparation.estimate(at: "/Volumes/NoSuchDisk-\(UUID().uuidString)")
+        XCTAssertNotNil(estimate.problem)
+        XCTAssertNil(estimate.free)
+        XCTAssertNil(estimate.remainingBytes)
+        XCTAssertNil(estimate.requiredFree)
+        XCTAssertFalse(estimate.fits)
     }
 
     func testAConnectedFolderReportsItsDisk() {
-        let space = StillImagePreparation.space(at: dir, remaining: 1)
-        XCTAssertNil(space.problem)
-        XCTAssertNotNil(space.free)
+        let estimate = StillImagePreparation.estimate(at: dir)
+        XCTAssertNil(estimate.problem)
+        XCTAssertNotNil(estimate.free)
+        XCTAssertEqual(estimate.requiredFree, StillImagePreparation.model.downloadBytes + ModelDownloader.spaceMargin)
+    }
+
+    /// 2B-11 on real folders: part of it at A, an empty B looked at as the
+    /// new place, back to A, then A gone. Looking changes no file and no
+    /// registered location.
+    func testAnotherPlaceDoesNotMixInTheFirstPlacesFiles() throws {
+        let model = StillImagePreparation.model
+        let registered = model.location
+        for (weight, bytes) in zip(model.weights, [Int64(717_087_459), 777_099_570, 651_072_469]) {
+            try place(weight, size: min(bytes, weight.bytes))
+        }
+        let a = StillImagePreparation.estimate(at: dir)
+        XCTAssertEqual(a.reusableBytes, 2_145_259_498)
+        XCTAssertEqual(a.remainingBytes, model.downloadBytes - 2_145_259_498)
+
+        let b = NSTemporaryDirectory() + "guide-prep-b-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: b, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: b) }
+        XCTAssertEqual(StillImagePreparation.estimate(at: b).reusableBytes, 0)
+        XCTAssertEqual(StillImagePreparation.estimate(at: b).remainingBytes, model.downloadBytes)
+
+        XCTAssertEqual(StillImagePreparation.estimate(at: dir).remainingBytes, a.remainingBytes)
+        XCTAssertEqual(model.weights.map { size($0, at: dir) }, [717_087_459, 777_099_570, 651_072_469])
+        XCTAssertEqual(model.location, registered)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: StillImagePreparation.directory(at: b)))
+
+        // A is unplugged (here: moved away).
+        let away = dir + "-away"
+        try FileManager.default.moveItem(atPath: dir, toPath: away)
+        defer { try? FileManager.default.moveItem(atPath: away, toPath: dir) }
+        let gone = StillImagePreparation.estimate(at: dir)
+        XCTAssertNotNil(gone.problem)
+        XCTAssertNil(gone.remainingBytes)
+        XCTAssertFalse(gone.fits)
+    }
+}
+
+/// The figures screens ① ② ③ and the start share (spec 2B §4.1, 4.2):
+/// the lengths measured when P-H3-Image was stopped on 2026-12-12, fixed
+/// here whatever the distributed version becomes.
+final class GuideDownloadEstimateTests: XCTestCase {
+    private static let expected: [(String, Int64)] = [
+        ("transformer/dit.safetensors", 21_213_068_840),
+        ("text_encoder/te.safetensors", 5_120_870_504),
+        ("vae/vae.safetensors", 3_146_996_440),
+    ]
+    private static let stopped: [String: Int64] = [
+        "/A/m/transformer/dit.safetensors": 717_087_459,
+        "/A/m/text_encoder/te.safetensors": 777_099_570,
+        "/A/m/vae/vae.safetensors": 651_072_469,
+    ]
+
+    private func estimate(sizes: [String: Int64] = stopped, at location: String = "/A", free: Int64?,
+                          gone: Set<String> = []) -> GuideDownloadEstimate {
+        let probe = GuideDownloadEstimate.Probe(
+            size: { sizes[$0] },
+            problem: { gone.contains($0) ? "not connected" : nil },
+            free: { _ in free })
+        return GuideDownloadEstimate.make(files: Self.expected.map { (path: $0.0, bytes: $0.1) },
+                                          in: location + "/m", location: location, probe: probe)
+    }
+
+    /// 2B-10: after the stop, every screen and the start see the same
+    /// bytes; exactly enough space starts, one byte less does not.
+    func testStoppedStillImageFigures() {
+        let required: Int64 = 29_483_159_934
+        let e = estimate(free: required)
+        XCTAssertEqual(e.fullBytes, 29_480_935_784)
+        XCTAssertEqual(e.reusableBytes, 2_145_259_498)
+        XCTAssertEqual(e.remainingBytes, 27_335_676_286)
+        XCTAssertEqual(e.margin, 2_147_483_648)
+        XCTAssertEqual(e.requiredFree, required)
+        XCTAssertTrue(e.fits)
+        XCTAssertFalse(estimate(free: required - 1).fits)
+        XCTAssertEqual(guideGigabytes(e.remainingBytes!), "27.3 GB")
+        XCTAssertEqual(guideGigabytes(e.requiredFree!), "29.5 GB")
+        XCTAssertEqual(guideGigabytes(e.fullBytes), "29.5 GB")
+
+        // Screens ① and ② (the plan) say the same as screen ③.
+        let mac = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
+        var inventory = InstalledInventory.empty
+        inventory.stillImageEstimate = e
+        let plan = CreationPresetPlanner.plan(.image, on: mac, have: inventory)
+        XCTAssertEqual(plan.totalBytes, 27_335_676_286)
+        XCTAssertEqual(plan.downloadBytes, 27_335_676_286)
+        XCTAssertEqual(plan.reusedBytes, 2_145_259_498)
+        XCTAssertEqual(plan.fullBytes, 29_480_935_784)
+        // Room at its own place decides, not the internal disk.
+        XCTAssertFalse(plan.short(internalFree: 0))
+        inventory.stillImageEstimate = estimate(free: required - 1)
+        XCTAssertTrue(CreationPresetPlanner.plan(.image, on: mac, have: inventory).short(internalFree: .max))
+    }
+
+    /// 2B-11 in figures: B does not count A's files; A again restores them;
+    /// A unplugged cannot be checked (no 0, no full size, no parent disk).
+    func testPlaceChangesAndAMissingDisk() {
+        let b = estimate(at: "/B", free: 100_000_000_000)
+        XCTAssertEqual(b.reusableBytes, 0)
+        XCTAssertEqual(b.remainingBytes, 29_480_935_784)
+        XCTAssertEqual(estimate(at: "/A", free: 100_000_000_000).remainingBytes, 27_335_676_286)
+        let gone = estimate(at: "/A", free: 100_000_000_000, gone: ["/A"])
+        XCTAssertNil(gone.remainingBytes)
+        XCTAssertNil(gone.free)
+        XCTAssertFalse(gone.fits)
+
+        let mac = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
+        var inventory = InstalledInventory.empty
+        inventory.stillImageEstimate = gone
+        let plan = CreationPresetPlanner.plan(.image, on: mac, have: inventory)
+        XCTAssertNil(plan.storage?.remainingBytes)
+        XCTAssertTrue(plan.short(internalFree: .max))
+        XCTAssertTrue(plan.notes.contains("not connected"))
+    }
+
+    /// A file at its full size counts whole (it waits for its check); a
+    /// longer one counts nothing (the downloader fetches it again).
+    func testFullAndOverlongFiles() {
+        var sizes = Self.stopped
+        sizes["/A/m/vae/vae.safetensors"] = 3_146_996_440
+        sizes["/A/m/transformer/dit.safetensors"] = 21_213_068_841
+        let e = estimate(sizes: sizes, free: nil)
+        XCTAssertEqual(e.reusableBytes, 777_099_570 + 3_146_996_440)
+        XCTAssertFalse(e.fits)  // free space unknown: not started
+        XCTAssertEqual(ModelDownloader.reusableBytes(present: nil, expected: 10), 0)
+        XCTAssertEqual(ModelDownloader.reusableBytes(present: 11, expected: 10), 0)
+        XCTAssertEqual(ModelDownloader.reusableBytes(present: 10, expected: 10), 10)
+        XCTAssertTrue(ModelDownloader.fits(free: 5 + ModelDownloader.spaceMargin, remaining: 5))
+        XCTAssertFalse(ModelDownloader.fits(free: 4 + ModelDownloader.spaceMargin, remaining: 5))
+    }
+
+    /// An installed model needs nothing, whatever files lie elsewhere.
+    func testInstalledModelIgnoresTheEstimate() {
+        let mac = MacProfile(chipName: "Apple M5", hasTensorHardware: true, memoryGB: 24)
+        var inventory = InstalledInventory.empty
+        inventory.stillImageModel = "P-H3-Image"
+        inventory.stillImageEstimate = estimate(free: 0)
+        let plan = CreationPresetPlanner.plan(.image, on: mac, have: inventory)
+        XCTAssertTrue(plan.hasEverything)
+        XCTAssertNil(plan.storage)
+        XCTAssertFalse(plan.short(internalFree: 0))
     }
 }

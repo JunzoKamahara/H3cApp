@@ -90,10 +90,6 @@ final class ModelDownloader: ObservableObject {
 
     private static let maxConcurrentDownloads = 3
     private static let maxAttemptsPerFile = 5
-    /// Headroom beyond the exact byte total - safetensors/index files aside,
-    /// the destination volume also needs room for whatever else is on it.
-    private static let diskSpaceMarginBytes: Int64 = 2 * 1024 * 1024 * 1024
-
     // MARK: Listing
 
     func listFiles(includeRef2VA: Bool) {
@@ -169,9 +165,23 @@ final class ModelDownloader: ObservableObject {
 
     nonisolated static func presentBytes(_ entries: [HFFileEntry], at destination: String) -> Int64 {
         entries.reduce(into: Int64(0)) { total, entry in
-            let size = (try? FileManager.default.attributesOfItem(atPath: destination + "/" + entry.local)[.size] as? Int64) ?? 0
-            total += min(size, entry.size)
+            let size = (try? FileManager.default.attributesOfItem(atPath: destination + "/" + entry.local)[.size]) as? Int64
+            total += reusableBytes(present: size, expected: entry.size)
         }
+    }
+
+    /// What of a file on disk a download goes on from: all of it up to the
+    /// expected size; nothing when it is longer (attemptDownload deletes
+    /// and fetches such a file whole) or missing.
+    nonisolated static func reusableBytes(present: Int64?, expected: Int64) -> Int64 {
+        guard let present, present <= expected else { return 0 }
+        return max(0, present)
+    }
+
+    /// The space rule of every start: the rest and the headroom fit
+    /// (exactly enough is enough).
+    nonisolated static func fits(free: Int64, remaining: Int64) -> Bool {
+        free >= remaining + spaceMargin
     }
 
     /// What is still to download into `destination` (a resumed download
@@ -180,7 +190,9 @@ final class ModelDownloader: ObservableObject {
         totalBytes - Self.presentBytes(files, at: destination)
     }
 
-    /// Headroom the space checks keep free.
+    /// Headroom the space checks keep free beyond the exact byte total -
+    /// safetensors/index files aside, the destination volume also needs
+    /// room for whatever else is on it.
     nonisolated static var spaceMargin: Int64 { 2 * 1024 * 1024 * 1024 }
 
     func startDownload(destination: String) {
@@ -188,8 +200,8 @@ final class ModelDownloader: ObservableObject {
         self.destination = destination
         let already = alreadyDownloadedBytes()
         let remaining = totalBytes - already
-        if let free = Self.freeDiskSpace(near: destination), free < remaining + Self.diskSpaceMarginBytes {
-            let neededGB = Double(remaining + Self.diskSpaceMarginBytes) / 1_073_741_824
+        if let free = Self.freeDiskSpace(near: destination), !Self.fits(free: free, remaining: remaining) {
+            let neededGB = Double(remaining + Self.spaceMargin) / 1_073_741_824
             let availableGB = Double(free) / 1_073_741_824
             state = .failed(ModelDownloadError.insufficientDiskSpace(neededGB: neededGB, availableGB: availableGB).errorDescription!)
             return

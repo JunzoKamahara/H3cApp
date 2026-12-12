@@ -54,6 +54,11 @@ struct CreationGuideView: View {
         .onChange(of: imageSetup.phase) { _, phase in
             if phase == .done { refreshes += 1 }
         }
+        // Stopped or failed: what is on disk now (part-way files) changes
+        // screens ① ② as it does screen ③.
+        .onChange(of: imageSetup.isBusy) { _, busy in
+            if !busy { refreshes += 1 }
+        }
     }
 
     /// The window the guide works for; the primary one to read from when
@@ -133,9 +138,15 @@ struct CreationGuideView: View {
             }
         }
         let found = await Task.detached(priority: .userInitiated) {
-            InstalledInventory.read(models: models, activeModel: active, loras: loras, imageModels: images,
-                                    activeImageModel: activeImage, lightComponents: components)
+            var inventory = InstalledInventory.read(models: models, activeModel: active, loras: loras, imageModels: images,
+                                                    activeImageModel: activeImage, lightComponents: components)
+            if inventory.stillImageModel == nil {
+                inventory.stillImageEstimate = StillImagePreparation.estimate(at: StillImagePreparation.model.location)
+            }
+            return inventory
         }.value
+        // A newer refresh (another place, the download stopped) has started.
+        guard !Task.isCancelled else { return }
         inventory = found
     }
 
@@ -149,8 +160,6 @@ func guideGigabytes(_ bytes: Int64) -> String {
     String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
 }
 
-/// The download screen keeps 2 GB free (ModelDownloader).
-private let guideDiskMargin: Int64 = 2_000_000_000
 
 private struct MacSummaryLine: View {
     let mac: MacProfile
@@ -227,9 +236,18 @@ private struct PresetCard: View {
             Label("このMacで準備できています", systemImage: "checkmark.circle.fill")
                 .font(.callout).foregroundStyle(.green)
         } else {
-            Text("必要なディスク 約\(guideGigabytes(plan.totalBytes))")
-                .font(.callout.monospacedDigit())
-            if checkedParts && plan.totalBytes < plan.fullBytes {
+            if let storage = plan.storage, storage.remainingBytes == nil {
+                Text("追加で使う容量　保存先を確認できません")
+                    .font(.callout)
+            } else {
+                Text("追加で使う容量 約\(guideGigabytes(plan.totalBytes))")
+                    .font(.callout.monospacedDigit())
+            }
+            if checkedParts && plan.reusedBytes > 0 {
+                Text("途中まで取得した約\(guideGigabytes(plan.reusedBytes))を使います（全体 約\(guideGigabytes(plan.fullBytes))）")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if checkedParts && plan.totalBytes < plan.fullBytes {
                 Text("手元のモデルを使うので、新しく入れる場合（約\(guideGigabytes(plan.fullBytes))）より少なくなります")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -237,14 +255,25 @@ private struct PresetCard: View {
                 Text("うち内蔵ディスクに \(guideGigabytes(plan.internalBytes))（高速化用）")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let internalFree, internalFree < plan.totalBytes + guideDiskMargin {
-                Label(plan.internalBytes > 0 && internalFree < plan.internalBytes + guideDiskMargin
-                      ? "内蔵ディスクの空きが足りません" : "内蔵ディスクには入りません（外付けに置けます）",
-                      systemImage: "exclamationmark.triangle")
+            if let warning = storageWarning(plan, internalFree: internalFree, long: false) {
+                Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red)
             }
         }
     }
+}
+
+/// Why a setup does not fit, said on screen ① (short) or ② (long).
+private func storageWarning(_ plan: PresetPlan, internalFree: Int64?, long: Bool) -> LocalizedStringKey? {
+    guard plan.short(internalFree: internalFree) else { return nil }
+    if let storage = plan.storage {
+        if storage.problem != nil { return long ? "保存先を確認できません。画面③で場所を確かめるか、選び直してください。" : "保存先を確認できません" }
+        return long ? "保存先のディスクには入りません。画面③でほかのディスクを選べます。" : "保存先のディスクには入りません（ほかのディスクを選べます）"
+    }
+    if plan.internalShort(internalFree: internalFree) {
+        return long ? "内蔵ディスクの空きが足りません。キャッシュの要らない計算方式も選べます。" : "内蔵ディスクの空きが足りません"
+    }
+    return long ? "内蔵ディスクには入りません。モデルは外付けのディスクに置けます。" : "内蔵ディスクには入りません（外付けに置けます）"
 }
 
 /// The parts, with what this Mac has.
@@ -337,7 +366,7 @@ private struct PresetReview: View {
     }
 
     private var action: Action {
-        let short = internalFree.map { !plan.hasEverything && $0 < plan.totalBytes + guideDiskMargin } ?? false
+        let short = plan.short(internalFree: internalFree)
         // Preparing needs no window to apply to: that is asked at the end.
         if preset == .image && !plan.hasEverything { return short ? .checkStorage : .prepare }
         if !hasTarget { return .noTarget }
@@ -515,8 +544,15 @@ private struct PresetReview: View {
         VStack(alignment: .leading, spacing: 6) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
                 GridRow {
-                    Text("追加ダウンロード").foregroundStyle(.secondary)
-                    Text(guideGigabytes(plan.downloadBytes)).font(.body.monospacedDigit().bold())
+                    Text("残りのダウンロード").foregroundStyle(.secondary)
+                    if let storage = plan.storage, storage.remainingBytes == nil {
+                        Text("確認できません").bold()
+                    } else if plan.reusedBytes > 0 {
+                        Text("\(guideGigabytes(plan.downloadBytes))（取得済みの\(guideGigabytes(plan.reusedBytes))を使います）")
+                            .font(.body.monospacedDigit().bold())
+                    } else {
+                        Text(guideGigabytes(plan.downloadBytes)).font(.body.monospacedDigit().bold())
+                    }
                 }
                 if plan.internalBytes > 0 {
                     GridRow {
@@ -530,11 +566,8 @@ private struct PresetReview: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let internalFree, internalFree < plan.totalBytes + guideDiskMargin {
-                Label(plan.internalBytes > 0 && internalFree < plan.internalBytes + guideDiskMargin
-                      ? "内蔵ディスクの空きが足りません。キャッシュの要らない計算方式も選べます。"
-                      : "内蔵ディスクには入りません。モデルは外付けのディスクに置けます。",
-                      systemImage: "exclamationmark.triangle")
+            if let warning = storageWarning(plan, internalFree: internalFree, long: true) {
+                Label(warning, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
             }
         }

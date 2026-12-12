@@ -49,6 +49,9 @@ struct InstalledInventory: Equatable {
     var stillImageModel: String?
     /// Its entry, for applying it: the one in use when it is one.
     var stillImageEntry: H3ModelEntry?
+    /// Fetching it where it would go (files part-way down counted), when
+    /// it is not installed: screens ① ② show what screen ③ does.
+    var stillImageEstimate: GuideDownloadEstimate?
 
     static let empty = InstalledInventory()
 

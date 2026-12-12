@@ -160,6 +160,11 @@ struct PresetPlan: Equatable {
     /// needed: the guide imports a new model (clones on the same disk).
     var importsNewModel = false
     var video: VideoProposal?
+    /// Where a download goes and whether it fits there, when that is not
+    /// the internal disk (the still image: its own location).
+    var storage: GuideDownloadEstimate?
+    /// Bytes already on disk part-way that the download goes on from.
+    var reusedBytes: Int64 = 0
 
     /// For a new install, everything: the screen ① table in spec 2.3.
     var fullBytes: Int64 { parts.reduce(0) { $0 + $1.fullBytes } }
@@ -169,6 +174,20 @@ struct PresetPlan: Equatable {
     var internalBytes: Int64 { parts.filter { $0.location == .internalDisk }.reduce(0) { $0 + $1.missingBytes } }
     var downloadBytes: Int64 { totalBytes - internalBytes }
     var hasEverything: Bool { totalBytes == 0 }
+
+    /// Not enough room to start: at the download's own place when known,
+    /// else on the internal disk (the same rule as the downloader's).
+    func short(internalFree: Int64?) -> Bool {
+        if hasEverything { return false }
+        if let storage { return !storage.fits }
+        return internalFree.map { !ModelDownloader.fits(free: $0, remaining: totalBytes) } ?? false
+    }
+
+    /// The internal disk cannot take the cache it makes.
+    func internalShort(internalFree: Int64?) -> Bool {
+        guard internalBytes > 0, let internalFree else { return false }
+        return !ModelDownloader.fits(free: internalFree, remaining: internalBytes)
+    }
 }
 
 /// Sizes in bytes (decimal GB), from the files the setups download.
@@ -414,14 +433,21 @@ enum CreationPresetPlanner {
     }
 
     private static func image(_ mac: MacProfile, _ inventory: InstalledInventory) -> PresetPlan {
+        // Not installed: what is left to fetch where it goes, the same
+        // figures as screen ③ (unknown when the place cannot be checked).
+        let estimate = inventory.stillImageModel == nil ? inventory.stillImageEstimate : nil
         let parts = [PresetPart(name: String(localized: "静止画モデル（P-H3-Image）"), bytes: PresetSizes.ph3Image,
-                                have: inventory.stillImageModel)]
+                                have: inventory.stillImageModel, missing: estimate?.remainingBytes)]
         let settings = [String(localized: "モデル：P-H3-Image（動画モデルは不要）")]
         var notes: [String] = []
+        if let problem = estimate?.problem { notes.append(problem) }
         let checked = mac.hasTensorHardware && mac.memoryClass != .gb16
         if mac.memoryClass == .gb16 { notes.append(String(localized: "16 GBのMacでは、見積もりでは収まりますが、まだ確かめていません。")) }
         if !mac.hasTensorHardware { notes.append(String(localized: "M1〜M4のMacでは、まだ確かめていません。")) }
-        return PresetPlan(status: checked ? .checked : .unverified, parts: parts, settings: settings, notes: notes)
+        var plan = PresetPlan(status: checked ? .checked : .unverified, parts: parts, settings: settings, notes: notes)
+        plan.storage = estimate
+        plan.reusedBytes = estimate?.reusableBytes ?? 0
+        return plan
     }
 
     // MARK: Time
