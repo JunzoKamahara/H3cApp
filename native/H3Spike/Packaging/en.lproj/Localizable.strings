@@ -1713,10 +1713,7 @@
 "ダウンロードしています…" = "Downloading…";
 "更新を準備しています…" = "Preparing the update…";
 "インストールの準備ができました" = "Ready to install";
-"H3cAppを終了して新しいバージョンをインストールし、もう一度開きます。「あとで」を選ぶと、次にH3cAppを終了したときにインストールします。" = "H3cApp will quit, install the new version and open again. With “Later”, it installs the next time you quit H3cApp.";
-"インストールして再起動" = "Install and Relaunch";
 "H3cAppを終了できませんでした" = "H3cApp could not quit";
-"保存していない作業がないか確かめてから、もう一度お試しください。" = "Check for unsaved work, then try again.";
 "インストールしています…" = "Installing…";
 "H3cApp %@（ビルド %@）を利用できます。お使いの版は %@（ビルド %@）です。" = "H3cApp %@ (build %@) is available. You have %@ (build %@).";
 "この更新には、セキュリティ上の問題の修正が含まれます。" = "This update includes a fix for a security problem.";
@@ -2002,3 +1999,28 @@
 "pi-H3のファイルが見つかりません（%@）。ガイドの準備内容を確かめてください。" = "The pi-H3 file cannot be found (%@). Review what the guide prepares.";
 "動画モデル「%@」を読み込めませんでした（%@）。何も変更していません。" = "Could not load the video model “%1$@” (%2$@). Nothing was changed.";
 "確かめて押すまで、何もダウンロード・変更しません。" = "Nothing is downloaded or changed until you review it and press the button.";
+
+/* 作業中の保護 (AppWork.swift, AppUpdater.swift) */
+"開いているプロジェクトを保存してからH3cAppを終了し、新しいバージョンをインストールして、もう一度開きます。「あとで」を選ぶと、次にH3cAppを終了したときにインストールします。" = "H3cApp will save your open projects, quit, install the new version and open again. With “Later”, it installs the next time you quit H3cApp.";
+"保存して更新・再起動" = "Save, Update and Relaunch";
+"いまのH3cAppで制作を続けられます。終了して更新するときは、もう一度お試しください。" = "You can keep working in this version. To quit and update, try again.";
+"作業中のため、まだ再起動しません：%@。終わると「保存して更新・再起動」を押せます。" = "Not relaunching yet, as work is in progress: %@. When it ends, you can choose “Save, Update and Relaunch”.";
+"「%@」を保存できなかったため、更新を始めていません。いまのH3cAppで制作を続けられます。" = "The update has not started, as “%@” could not be saved. You can keep working in this version.";
+"H3cAppを更新して再起動する準備をしています。再起動後に続けてください。" = "H3cApp is getting ready to update and relaunch. Continue once it has relaunched.";
+"試験用の更新のため、インストールしていません。" = "Nothing was installed: this is a test update.";
+"動画の生成" = "video generation";
+"画像の生成" = "image generation";
+"動画をつなぐ処理" = "joining videos";
+"拡大" = "enlarging";
+"int8キャッシュの作成" = "building the int8 cache";
+"動画の取り込み" = "importing a video";
+"画像の取り込み" = "importing images";
+"つないだ動画の書き出し" = "exporting joined videos";
+"プロジェクトのファイルの保存・移動" = "saving or moving project files";
+"RefModの作成" = "making a RefMod";
+"モデルのダウンロード" = "a model download";
+"モデルの取り込み" = "a model import";
+"テキストエンコーダの準備" = "preparing a text encoder";
+"画像モデルの準備" = "preparing an image model";
+"pi-H3の準備" = "preparing pi-H3";
+"制作設定ガイドの準備" = "the Creation Setup Guide's preparation";

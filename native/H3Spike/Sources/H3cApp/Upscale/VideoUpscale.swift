@@ -361,6 +361,8 @@ enum VideoUpscale {
         case unavailable(String)
         case cancelled
         case overSource
+        /// 作業中の保護: the app is getting ready to update and restart.
+        case closingForUpdate
         var errorDescription: String? {
             switch self {
             case .noVideoTrack: return String(localized: "映像のトラックがありません")
@@ -371,6 +373,7 @@ enum VideoUpscale {
             case .unavailable(let name): return String(localized: "このMacでは\(name)を使えません")
             case .cancelled: return String(localized: "拡大を中止しました")
             case .overSource: return String(localized: "拡大した動画を、元の動画と同じファイルには保存できません")
+            case .closingForUpdate: return AppWork.closingText
             }
         }
     }
@@ -805,6 +808,7 @@ extension GenerationViewModel {
     /// Runs one upscale with the banner's progress and 中止.
     private func runUpscale(_ source: URL, to destination: URL, upscaler: VideoUpscaler,
                             factor: UpscaleFactor) async throws {
+        if AppWork.shared.isClosingForUpdate { throw VideoUpscale.UpscaleError.closingForUpdate }
         upscalingVideoName = source.lastPathComponent
         upscalingFactor = factor
         upscaleProgress = 0

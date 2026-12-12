@@ -1318,8 +1318,10 @@ extension GenerationViewModel {
     /// Writes project.json when something changed. References from outside
     /// the project are copied into it in the background (startReferenceImport),
     /// which saves again with the copies once done.
-    func saveProjectIfChanged(force: Bool = false, importingReferences: Bool = true) {
-        guard let project, var file = lastSavedProjectFile else { return }
+    /// False only when writing failed (作業中の保護 checks it before an update).
+    @discardableResult
+    func saveProjectIfChanged(force: Bool = false, importingReferences: Bool = true) -> Bool {
+        guard let project, var file = lastSavedProjectFile else { return true }
         if importingReferences { startReferenceImport() }
         var draft = currentDraft()
         draft.firstFrame = draft.firstFrame.map { ProjectFiles.stored($0, in: project.url) }
@@ -1330,7 +1332,7 @@ extension GenerationViewModel {
         draft = draft.mappingClipPaths { ProjectFiles.stored($0, in: project.url) }
         let imageDraft = currentImageDraft()
         guard force || draft != file.draft || batchCount != file.batchCount
-                || storedGenerationKind != file.generationKind || imageDraft != file.imageDraft else { return }
+                || storedGenerationKind != file.generationKind || imageDraft != file.imageDraft else { return true }
         file.draft = draft
         file.batchCount = batchCount
         file.generationKind = storedGenerationKind
@@ -1339,8 +1341,10 @@ extension GenerationViewModel {
         do {
             try ProjectFiles.write(file, to: project.url)
             lastSavedProjectFile = file
+            return true
         } catch {
             projectMessage = String(localized: "プロジェクトを保存できませんでした（詳細: \(error.localizedDescription)）")
+            return false
         }
     }
 

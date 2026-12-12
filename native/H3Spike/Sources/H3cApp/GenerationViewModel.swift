@@ -717,7 +717,8 @@ final class GenerationViewModel: ObservableObject {
     private var cacheBuildTask: Task<Void, Never>?
 
     func buildMissingAttentionCache() {
-        guard let engine, !isBuildingCache, let model = library.activeModel else { return }
+        guard let engine, !isBuildingCache, let model = library.activeModel,
+              !AppWork.shared.isClosingForUpdate else { return }
         isBuildingCache = true
         cacheBuildProgress = nil
         cacheBuildError = nil
@@ -878,6 +879,7 @@ final class GenerationViewModel: ObservableObject {
     // server for the app (APIHost); this is what it says about this window,
     // set when a window shows this model (AppModels).
     @Published var apiServerStatus: String = String(localized: "起動しています…")
+    private var closingWatch: AnyCancellable?
 
     init() {
         // Hold the GPU lock (shared) while anything here uses the GPU, so
@@ -890,6 +892,12 @@ final class GenerationViewModel: ObservableObject {
                 guard let self else { return }
                 if busy { self.gpuLease.holdShared() } else { self.gpuLease.release() }
             }
+        // 作業中の保護: the forms say why nothing starts while the app is
+        // getting ready to update and restart.
+        closingWatch = AppWork.shared.$isClosingForUpdate
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }
         // Sweep anything a previous run left behind (crash, force quit) -
         // generated previews are meant to be throwaway unless the user
         // explicitly exports, which copies them out.
@@ -1207,6 +1215,7 @@ final class GenerationViewModel: ObservableObject {
     var validationMessage: String? {
         // Images have their own model and engine: nothing below applies.
         if generationKind == .image { return imageValidationMessage }
+        if let closing = AppWork.closingMessage { return closing }
         guard case .ready = engineState else { return nil } // covered by engine status instead
         if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return busy }
         // The form is set to continue the video only once it is in.

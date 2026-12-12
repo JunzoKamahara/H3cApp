@@ -73,6 +73,11 @@ final class AppModels {
     /// change reaches).
     var shownModels: [GenerationViewModel] { shown.values.compactMap(\.model) }
 
+    /// The primary model (the API's, shown or not) and every window's.
+    var allModels: [GenerationViewModel] {
+        [primary] + shownModels.filter { $0 !== primary }
+    }
+
     func isShown(_ model: GenerationViewModel) -> Bool {
         shown[ObjectIdentifier(model)]?.model != nil
     }

@@ -28,10 +28,11 @@ final class AppUpdater: ObservableObject {
     @Published private(set) var canCheckForUpdates = false
     @Published private(set) var automaticallyChecks = false
     @Published private(set) var startError: String?
-    let session = UpdateSession()
+    let session = UpdateSession(work: .shared, saveAll: AppWork.saveAllDrafts)
 
     private var updater: SPUUpdater?
     private var driver: UpdateUserDriver?
+    private var delegate: UpdaterDelegate?
     private var cancellables: Set<AnyCancellable> = []
 
     private init() {
@@ -48,7 +49,8 @@ final class AppUpdater: ObservableObject {
     func start() {
         guard isConfigured, updater == nil else { return }
         let driver = UpdateUserDriver(session: session)
-        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: nil)
+        let delegate = UpdaterDelegate(session: session)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: delegate)
         do {
             try updater.start()
         } catch {
@@ -56,6 +58,7 @@ final class AppUpdater: ObservableObject {
             return
         }
         self.driver = driver
+        self.delegate = delegate
         self.updater = updater
         automaticallyChecks = updater.automaticallyChecksForUpdates
         updater.publisher(for: \.canCheckForUpdates)
@@ -67,6 +70,10 @@ final class AppUpdater: ObservableObject {
     /// アップデートを確認…: one check, whatever the automatic setting, and
     /// it shows a build skipped earlier again.
     func checkForUpdates() {
+        if Self.installTest {
+            session.showInstallTest()
+            return
+        }
         guard let updater else {
             session.showUnavailable(reason: startError)
             return
@@ -81,6 +88,11 @@ final class AppUpdater: ObservableObject {
         updater.automaticallyChecksForUpdates = on
         automaticallyChecks = updater.automaticallyChecksForUpdates
     }
+
+    /// H3C_UPDATE_INSTALL_TEST=1 (a test build's screen check of 作業中の保護):
+    /// アップデートを確認… offers an update ready to install whose install
+    /// changes nothing; Sparkle is not involved.
+    static let installTest = ProcessInfo.processInfo.environment["H3C_UPDATE_INSTALL_TEST"] == "1"
 
     static var installedVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -129,9 +141,23 @@ final class UpdateSession: ObservableObject {
     @Published private(set) var stage: Stage = .idle
     /// Bumped when a decision's phase changes (the decision is a class).
     @Published private(set) var revision = 0
+    /// Why 保存して更新・再起動 did not install (作業中の保護): work still
+    /// running, or a project that could not be saved.
+    @Published private(set) var installProblem: String?
+    /// Installing was asked for, but the app is still running a while later
+    /// (its quit was refused or delayed).
+    @Published private(set) var stillRunning = false
 
     private var openWindow: (() -> Void)?
     private var waitingForActivation: AnyCancellable?
+    private var stillRunningCheck: Task<Void, Never>?
+    let work: AppWork
+    private let saveAll: () -> [String]
+
+    init(work: AppWork, saveAll: @escaping () -> [String]) {
+        self.work = work
+        self.saveAll = saveAll
+    }
 
     /// UpdateCommands hands over SwiftUI's openWindow: the menu bar exists
     /// even with no window open, so the update window can always appear.
@@ -147,6 +173,7 @@ final class UpdateSession: ObservableObject {
     }
 
     func showOffer(_ offer: Offer, userInitiated: Bool) {
+        settle()
         stage = .offer(offer)
         present(activate: userInitiated)
     }
@@ -159,6 +186,7 @@ final class UpdateSession: ObservableObject {
     }
 
     func showMessage(_ kind: Message.Kind, detail: String?, acknowledge: @escaping () -> Void) {
+        settle()
         stage = .message(Message(kind: kind, detail: detail, acknowledge: acknowledge))
         present(activate: kind != .installed)
     }
@@ -186,12 +214,24 @@ final class UpdateSession: ObservableObject {
     }
 
     func showReadyToInstall(_ decision: UpdateDecision) {
+        settle()
         stage = .readyToInstall(decision)
         present(activate: false)
     }
 
-    func showInstalling(retry: (() -> Void)?) {
+    /// Sparkle is installing; while the app has not quit yet it can retry
+    /// the quit. Still running after a few seconds: work may go on here, and
+    /// trying again goes through 保存して更新・再起動's checks again.
+    func showInstalling(retry: (() -> Void)?, recheckAfter seconds: Double = 8) {
         stage = .installing(retry: retry)
+        stillRunningCheck?.cancel()
+        guard retry != nil else { return }
+        stillRunningCheck = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, case .installing = self.stage else { return }
+            self.stillRunning = true
+            self.work.reopen()
+        }
     }
 
     func bringToFront() {
@@ -204,6 +244,17 @@ final class UpdateSession: ObservableObject {
         if case .readyToInstall(let decision) = stage { decision.abandon() }
         stage = .idle
         waitingForActivation = nil
+        settle()
+    }
+
+    /// No install is under way: whatever 保存して更新・再起動 closed
+    /// reopens, and its notes go.
+    private func settle() {
+        stillRunningCheck?.cancel()
+        stillRunningCheck = nil
+        stillRunning = false
+        installProblem = nil
+        work.reopen()
     }
 
     // MARK: The window's side
@@ -215,6 +266,63 @@ final class UpdateSession: ObservableObject {
         default: return
         }
         revision += 1
+    }
+
+    /// AppUpdater.installTest: an update ready to install. Installing it
+    /// closes the app to new work and saves as a real one would, then, as
+    /// if the installer had failed, says so after `seconds` and reopens.
+    func showInstallTest(failAfter seconds: Double = 40) {
+        showReadyToInstall(UpdateDecision(confirmsSkip: false) { [weak self] choice in
+            guard choice == .install else { return }
+            NSLog("H3C_UPDATE_INSTALL_TEST: install requested, app closed to new work")
+            self?.showInstalling(retry: nil)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                self?.showMessage(.error, detail: String(localized: "試験用の更新のため、インストールしていません。")) {}
+            }
+        })
+        present(activate: true)
+    }
+
+    /// 保存して更新・再起動 (and インストールして再起動 of an update already
+    /// downloaded): installs only when nothing would be interrupted, after
+    /// every open project is saved; otherwise says why and installs nothing.
+    func installSafely() {
+        let decision: UpdateDecision
+        switch stage {
+        case .offer(let offer) where offer.downloaded && !offer.informationOnly: decision = offer.decision
+        case .readyToInstall(let ready): decision = ready
+        default: return
+        }
+        guard decision.phase == .offering else { return }
+        if close() { decision.install() }
+        revision += 1
+    }
+
+    /// もう一度試す after the app did not quit: the same checks first.
+    func retryInstall() {
+        guard case .installing(let retry?) = stage else { return }
+        guard close() else { return }
+        stillRunning = false
+        showInstalling(retry: retry)
+        retry()
+    }
+
+    private func close() -> Bool {
+        switch work.closeForUpdate(save: saveAll) {
+        case .ready:
+            installProblem = nil
+            return true
+        case .busy(let running):
+            installProblem = Self.waitingText(running)
+        case .saveFailed(let names):
+            installProblem = String(localized: "「\(ListFormatter.localizedString(byJoining: names))」を保存できなかったため、更新を始めていません。いまのH3cAppで制作を続けられます。")
+        }
+        return false
+    }
+
+    static func waitingText(_ running: [AppActivity]) -> String {
+        String(localized: "作業中のため、まだ再起動しません：\(ListFormatter.localizedString(byJoining: running.map(\.label)))。終わると「保存して更新・再起動」を押せます。")
     }
 
     func acknowledge() {
@@ -409,6 +517,28 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
     }
 }
 
+/// 作業中の保護's last line: should Sparkle come to relaunch while
+/// something is running that 保存して更新・再起動 did not check (it closes the
+/// app to new work first), the relaunch waits for the user's own press.
+final class UpdaterDelegate: NSObject, SPUUpdaterDelegate {
+    private let session: UpdateSession
+
+    init(session: UpdateSession) {
+        self.session = session
+    }
+
+    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+        MainActor.assumeIsolated {
+            guard !session.work.isClosingForUpdate, session.work.isBusy else { return false }
+            session.showReadyToInstall(UpdateDecision(confirmsSkip: false) { choice in
+                if choice == .install { installHandler() }
+            })
+            return true
+        }
+    }
+}
+
 /// アップデートを確認… under H3cAppについて, usable with no window open.
 struct UpdateCommands: Commands {
     @Environment(\.openWindow) private var openWindow
@@ -474,25 +604,35 @@ struct UpdateView: View {
         case .extracting(let value):
             progress(title: "更新を準備しています…", value: value) { EmptyView() }
         case .readyToInstall:
-            VStack(alignment: .leading, spacing: 12) {
-                Text("インストールの準備ができました").font(.headline)
-                Text("H3cAppを終了して新しいバージョンをインストールし、もう一度開きます。「あとで」を選ぶと、次にH3cAppを終了したときにインストールします。")
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer()
-                    Button("あとで") { session.act { $0.later() } }.keyboardShortcut(.cancelAction)
-                    Button("インストールして再起動") { session.act { $0.install() } }.keyboardShortcut(.defaultAction)
+            WorkAware(session: session) { running in
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("インストールの準備ができました").font(.headline)
+                    Text("開いているプロジェクトを保存してからH3cAppを終了し、新しいバージョンをインストールして、もう一度開きます。「あとで」を選ぶと、次にH3cAppを終了したときにインストールします。")
+                        .fixedSize(horizontal: false, vertical: true)
+                    WorkNotes(session: session, running: running)
+                    HStack {
+                        Spacer()
+                        Button("あとで") { session.act { $0.later() } }.keyboardShortcut(.cancelAction)
+                        Button("保存して更新・再起動") { session.installSafely() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!running.isEmpty)
+                    }
                 }
             }
         case .installing(let retry):
-            if let retry {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("H3cAppを終了できませんでした").font(.headline)
-                    Text("保存していない作業がないか確かめてから、もう一度お試しください。")
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Spacer()
-                        Button("もう一度試す") { retry() }.keyboardShortcut(.defaultAction)
+            if retry != nil && session.stillRunning {
+                WorkAware(session: session) { running in
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("H3cAppを終了できませんでした").font(.headline)
+                        Text("いまのH3cAppで制作を続けられます。終了して更新するときは、もう一度お試しください。")
+                            .fixedSize(horizontal: false, vertical: true)
+                        WorkNotes(session: session, running: running)
+                        HStack {
+                            Spacer()
+                            Button("もう一度試す") { session.retryInstall() }
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(!running.isEmpty)
+                        }
                     }
                 }
             } else {
@@ -568,11 +708,22 @@ private struct OfferView: View {
                         }
                         .keyboardShortcut(.defaultAction)
                     }
-                } else {
-                    Button(offer.downloaded ? LocalizedStringKey("インストールして再起動") : LocalizedStringKey("更新する")) {
-                        session.act { $0.install() }
+                } else if offer.downloaded {
+                    WorkAware(session: session) { running in
+                        Button("保存して更新・再起動") { session.installSafely() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!running.isEmpty)
                     }
-                    .keyboardShortcut(.defaultAction)
+                } else {
+                    // Downloading interrupts nothing: installing waits for
+                    // its own 保存して更新・再起動.
+                    Button("更新する") { session.act { $0.install() } }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            if offer.downloaded && !offer.informationOnly {
+                WorkAware(session: session) { running in
+                    WorkNotes(session: session, running: running)
                 }
             }
         }
@@ -612,6 +763,36 @@ private struct SkipConfirmation: View {
             }
         }
         .onExitCommand { session.act { $0.cancelSkip() } }
+    }
+}
+
+/// Shows its content with what quitting would interrupt now, read again
+/// every second (作業中の保護).
+private struct WorkAware<Content: View>: View {
+    @ObservedObject var session: UpdateSession
+    @ViewBuilder let content: ([AppActivity]) -> Content
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            content(session.work.activities())
+        }
+    }
+}
+
+/// Why installing waits: the work running now, or the save that failed.
+private struct WorkNotes: View {
+    @ObservedObject var session: UpdateSession
+    let running: [AppActivity]
+
+    var body: some View {
+        if !running.isEmpty {
+            Label(UpdateSession.waitingText(running), systemImage: "hourglass")
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let problem = session.installProblem {
+            Label(problem, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

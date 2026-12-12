@@ -79,7 +79,15 @@ final class ModelDownloader: ObservableObject {
         case completed
     }
 
-    @Published private(set) var state: State = .idle
+    @Published private(set) var state: State = .idle {
+        didSet { Self.live.add(self) }
+    }
+    /// Every downloader that has started (作業中の保護): app-wide ones and
+    /// those of sheets, which go with their sheet.
+    private static let live = NSHashTable<ModelDownloader>.weakObjects()
+    static var anyDownloading: Bool {
+        live.allObjects.contains { $0.state == .downloading || $0.state == .listing }
+    }
     @Published private(set) var downloadedBytes: Int64 = 0
     @Published private(set) var totalBytes: Int64 = 0
     @Published private(set) var filesCompleted: Int = 0

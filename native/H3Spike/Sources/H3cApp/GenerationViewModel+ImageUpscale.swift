@@ -157,7 +157,7 @@ extension GenerationViewModel {
 
     private func enlarge(_ source: ProjectImage, upscaler: VideoUpscaler, factor: UpscaleFactor,
                          width: Int, height: Int) {
-        guard let project else { return }
+        guard let project, AppWork.closingMessage == nil else { return }
         let projectURL = project.url
         let record = source.record
         let appVersion = Self.appVersion

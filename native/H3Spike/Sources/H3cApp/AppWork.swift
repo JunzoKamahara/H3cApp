@@ -1,0 +1,175 @@
+import Foundation
+import Combine
+
+// 作業中の保護 (docs/plans/CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md §6.4):
+// what quitting the app would interrupt now, across every creation window,
+// the primary model the local API uses, and the app-wide preparations. An
+// update is installed (and the app restarted) only when nothing is listed,
+// after the user's own 保存して更新・再起動; from that press until the app
+// quits, nothing new starts, from the windows or the API.
+
+/// One piece of work quitting would interrupt.
+struct AppActivity: Hashable {
+    enum Kind: Hashable {
+        case videoGeneration, imageGeneration, joining, upscaling, cacheBuild, importingVideo,
+             importingImages, exportingJoined, projectFiles, refMod, download, modelImport,
+             textEncoder, imageModel, piH3, guidePreparation
+    }
+
+    let kind: Kind
+    /// The work it belongs to (a project or window name), when there is one.
+    let place: String?
+
+    var label: String {
+        let what: String
+        switch kind {
+        case .videoGeneration: what = String(localized: "動画の生成")
+        case .imageGeneration: what = String(localized: "画像の生成")
+        case .joining: what = String(localized: "動画をつなぐ処理")
+        case .upscaling: what = String(localized: "拡大")
+        case .cacheBuild: what = String(localized: "int8キャッシュの作成")
+        case .importingVideo: what = String(localized: "動画の取り込み")
+        case .importingImages: what = String(localized: "画像の取り込み")
+        case .exportingJoined: what = String(localized: "つないだ動画の書き出し")
+        case .projectFiles: what = String(localized: "プロジェクトのファイルの保存・移動")
+        case .refMod: what = String(localized: "RefModの作成")
+        case .download: what = String(localized: "モデルのダウンロード")
+        case .modelImport: what = String(localized: "モデルの取り込み")
+        case .textEncoder: what = String(localized: "テキストエンコーダの準備")
+        case .imageModel: what = String(localized: "画像モデルの準備")
+        case .piH3: what = String(localized: "pi-H3の準備")
+        case .guidePreparation: what = String(localized: "制作設定ガイドの準備")
+        }
+        guard let place, !place.isEmpty else { return what }
+        return String(localized: "\(what)（\(place)）")
+    }
+}
+
+@MainActor
+final class AppWork: ObservableObject {
+    static let shared = AppWork(sources: AppWork.liveSources)
+
+    /// From 保存して更新・再起動 until the app quits (or the update fails):
+    /// nothing new starts.
+    @Published private(set) var isClosingForUpdate = false
+
+    private let sources: [() -> [AppActivity]]
+
+    init(sources: [() -> [AppActivity]]) {
+        self.sources = sources
+    }
+
+    /// What quitting would interrupt now, each piece once.
+    func activities() -> [AppActivity] {
+        var seen = Set<AppActivity>()
+        return sources.flatMap { $0() }.filter { seen.insert($0).inserted }
+    }
+
+    var isBusy: Bool { !activities().isEmpty }
+
+    /// Why nothing new can start now (the windows' forms, the API), or nil.
+    static var closingMessage: String? {
+        shared.isClosingForUpdate ? closingText : nil
+    }
+
+    nonisolated static var closingText: String {
+        String(localized: "H3cAppを更新して再起動する準備をしています。再起動後に続けてください。")
+    }
+
+    enum CloseOutcome: Equatable {
+        /// Saved and closed to new work: install now.
+        case ready
+        /// Something is running (it started meanwhile): wait for it.
+        case busy([AppActivity])
+        /// A project could not be saved: nothing was closed.
+        case saveFailed([String])
+    }
+
+    /// 保存して更新・再起動: closes the app to new work, then saves every
+    /// open project's draft. Anything running, or a save that fails,
+    /// reopens it and says why.
+    func closeForUpdate(save: () -> [String]) -> CloseOutcome {
+        let running = activities()
+        guard running.isEmpty else { return .busy(running) }
+        isClosingForUpdate = true
+        let failures = save()
+        if !failures.isEmpty {
+            isClosingForUpdate = false
+            return .saveFailed(failures)
+        }
+        // Saving may have started copying a reference into a project.
+        let after = activities()
+        guard after.isEmpty else {
+            isClosingForUpdate = false
+            return .busy(after)
+        }
+        return .ready
+    }
+
+    /// The update did not quit the app (an error, a cancel, a quit that was
+    /// refused): work goes on in this version.
+    func reopen() {
+        isClosingForUpdate = false
+    }
+
+    // MARK: The app's own work
+
+    static let liveSources: [() -> [AppActivity]] = [
+        { AppModels.shared.allModels.flatMap { $0.activities() } },
+        {
+            // Images still being made by a model whose window closed.
+            let known = Set(AppModels.shared.allModels.map(ObjectIdentifier.init))
+            return GenerationViewModel.imageGenerators
+                .filter { !known.contains($0.key) }
+                .map { AppActivity(kind: .imageGeneration, place: $0.value.model) }
+        },
+        {
+            var list: [AppActivity] = []
+            if TextEncoderSetup.shared.isBusy { list.append(AppActivity(kind: .textEncoder, place: nil)) }
+            for model in [H3ImageModel.h3, .ph3, .ph3LoRA] where H3ImageModelSetup.of(model).isBusy {
+                list.append(AppActivity(kind: .imageModel, place: nil))
+            }
+            if PiH3Setup.shared.isBusy { list.append(AppActivity(kind: .piH3, place: nil)) }
+            if GuideVideoSetup.shared.isBusy { list.append(AppActivity(kind: .guidePreparation, place: nil)) }
+            if ModelDownloader.anyDownloading { list.append(AppActivity(kind: .download, place: nil)) }
+            if ModelImporter.anyRunning { list.append(AppActivity(kind: .modelImport, place: nil)) }
+            return list
+        },
+    ]
+
+    /// Every model's projects saved; the names of those that could not be.
+    static func saveAllDrafts() -> [String] {
+        AppModels.shared.allModels.compactMap { model in
+            model.saveProjectForUpdate() ? nil : (model.project?.name ?? String(localized: "無題のプロジェクト"))
+        }
+    }
+}
+
+extension GenerationViewModel {
+    /// What quitting would interrupt in this window (or the API's primary).
+    func activities() -> [AppActivity] {
+        let place = project?.name
+        var list: [AppActivity] = []
+        if isGenerating || isCancelling {
+            list.append(AppActivity(kind: isGeneratingImage ? .imageGeneration : .videoGeneration, place: place))
+        }
+        if isJoiningChain { list.append(AppActivity(kind: .joining, place: place)) }
+        if isUpscalingVideo { list.append(AppActivity(kind: .upscaling, place: place)) }
+        if isBuildingCache { list.append(AppActivity(kind: .cacheBuild, place: place)) }
+        if isImportingVideo { list.append(AppActivity(kind: .importingVideo, place: place)) }
+        if isImportingImages { list.append(AppActivity(kind: .importingImages, place: place)) }
+        if isExportingJoined { list.append(AppActivity(kind: .exportingJoined, place: place)) }
+        if isMovingProjectFiles || referenceImportTask != nil {
+            list.append(AppActivity(kind: .projectFiles, place: place))
+        }
+        if refModExtraction != nil { list.append(AppActivity(kind: .refMod, place: place)) }
+        return list
+    }
+
+    /// The open project's draft written now (whether or not it changed);
+    /// false when it could not be. No project: nothing to write.
+    func saveProjectForUpdate() -> Bool {
+        guard project != nil else { return true }
+        return saveProjectIfChanged(force: true, importingReferences: false)
+    }
+}

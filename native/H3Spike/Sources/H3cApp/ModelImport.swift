@@ -136,7 +136,12 @@ final class ImportCancelFlag: @unchecked Sendable {
 
 @MainActor
 final class ModelImporter: ObservableObject {
-    @Published private(set) var isRunning = false
+    @Published private(set) var isRunning = false {
+        didSet { Self.live.add(self) }
+    }
+    /// Every importer that has run (作業中の保護).
+    private static let live = NSHashTable<ModelImporter>.weakObjects()
+    static var anyRunning: Bool { live.allObjects.contains { $0.isRunning } }
     @Published private(set) var step: String = ""
     @Published private(set) var fraction: Double?
     @Published var errorMessage: String?
