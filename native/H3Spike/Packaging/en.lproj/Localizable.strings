@@ -1332,11 +1332,11 @@
 "プロジェクトの動画と画像…" = "Project Videos and Images…";
 "すべて" = "All";
 "このプロジェクト" = "This Project";
-"すべてのプロジェクト" = "All Projects";
+"ほかのプロジェクトも" = "Other Projects Too";
 "この画像を削除しますか？" = "Delete this image?";
 "動画 %lld本 ・ 画像 %lld枚" = "%lld videos · %lld images";
 "範囲" = "Scope";
-"すべてのプロジェクト: 最近開いたプロジェクト、既定の保存先（ムービー › H3cApp）にあるプロジェクト、無題のプロジェクトを探します" = "All Projects: looks in recently opened projects, projects in the default folder (Movies › H3cApp) and untitled projects";
+"ほかのプロジェクトの動画・画像を、このプロジェクトで使えます（使うとこのプロジェクトにコピーされます）。ほかのプロジェクトは、最近開いたもの、既定の保存先（ムービー › H3cApp）にあるもの、無題のプロジェクトから探します" = "Videos and images of other projects can be used in this project (they are copied into it when used). Other projects are looked for among recently opened ones, those in the default folder (Movies › H3cApp) and untitled projects";
 "まだ動画も画像もありません。生成した動画と画像はここに保存されます。" = "No videos or images yet. Generated videos and images are saved here.";
 "まだ画像はありません。生成した画像と、取り込んだ画像はここに保存されます。" = "No images yet. Generated and imported images are saved here.";
 "画像と設定の記録をゴミ箱に移動します。" = "The image and its settings record will be moved to the Trash.";
@@ -1579,7 +1579,7 @@
 "選んだ音声に合わせて、口の動きなどの映像をつくります。動画の音は、この音声そのものになります。音声の何秒目から使うかは、ここで決めます。プロンプトには、話している人の見た目や場面を書きます。" = "The picture, mouth movements and all, is made to match the audio you chose, and the video's sound is that audio itself. Set here where in the audio to start. In the prompt, describe the speaker and the scene.";
 "プロジェクトの動画と画像" = "A Project's Videos and Images";
 "つくった動画と画像の一覧" = "Your videos and images";
-"このプロジェクトでつくった動画と画像の一覧です。「表示」でプレビューに出し、「設定を戻す」でそのときのプロンプトと設定をパネルに戻します。右上の切り替えで、すべてのプロジェクトから探すこともできます。" = "The videos and images made in this project. Show puts one in the preview, and Restore Settings puts its prompt and settings back in the panel. The switch at the top right looks through all projects too.";
+"このプロジェクトでつくった動画と画像の一覧です。「表示」でプレビューに出し、「設定を戻す」でそのときのプロンプトと設定をパネルに戻します。「表示する範囲」で、ほかのプロジェクトの動画と画像も並べられます。" = "The videos and images made in this project. Show puts one in the preview, and Restore Settings puts its prompt and settings back in the panel. Show lets the list include other projects’ videos and images too.";
 "「その他」でできること" = "What More offers";
 "動画の「その他」からは、続きをつくる、ここまでをつないで書き出す、拡大した動画をつくる、参照に使う、別のプロジェクトに移動するなどができます。画像の「その他」からは、編集や高解像度化ができます。" = "A video's More menu continues it, joins up to it and exports, makes an enlarged copy, uses it as a reference, moves it to another project and more. An image's More menu edits or enlarges it.";
 "詳細設定とプリセット" = "Advanced Settings and Presets";
@@ -1715,3 +1715,6 @@
 "プロジェクトの動画と画像を開きます" = "Opens the project’s videos and images";
 "表示・設定を戻す・その他の操作" = "Show, restore settings and more";
 "表示・動画を作る・その他の操作" = "Show, make a video and more";
+"表示する範囲" = "Show";
+"このプロジェクトを折り畳みます" = "Folds this project";
+"このプロジェクトを開きます" = "Unfolds this project";

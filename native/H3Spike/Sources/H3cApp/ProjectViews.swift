@@ -352,7 +352,7 @@ enum GalleryScope: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .project: return String(localized: "このプロジェクト")
-        case .all: return String(localized: "すべてのプロジェクト")
+        case .all: return String(localized: "ほかのプロジェクトも")
         }
     }
 }
@@ -382,6 +382,8 @@ struct ProjectVideosPanel: View {
     /// The other projects, read when すべてのプロジェクト is chosen.
     @State private var otherProjects: [GalleryProject] = []
     @State private var loadingOthers = false
+    /// ほかのプロジェクトも: the projects folded to their name.
+    @State private var foldedProjects: Set<String> = []
     @State private var tree: [VideoNode] = []
     /// 2倍に拡大した動画をつくる…: shown from here, this being a sheet.
     @State private var upscaleRequest: GenerationViewModel.PendingUpscale?
@@ -474,20 +476,17 @@ struct ProjectVideosPanel: View {
 
     /// The pickers and the list.
     @ViewBuilder private var content: some View {
-            HStack {
-                Picker("範囲", selection: $scope) {
-                    ForEach(GalleryScope.allCases) { Text($0.label).tag($0) }
+            // One row when it fits, else the range above the filter.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    scopePicker
+                    filterPicker
+                    Spacer(minLength: 0)
                 }
-                .labelsHidden()
-                .fixedSize()
-                .help("すべてのプロジェクト: 最近開いたプロジェクト、既定の保存先（ムービー › H3cApp）にあるプロジェクト、無題のプロジェクトを探します")
-                Picker("表示", selection: $filter) {
-                    ForEach(GalleryFilter.allCases) { Text($0.label).tag($0) }
+                VStack(alignment: .leading, spacing: H3Spacing.sm) {
+                    scopePicker
+                    filterPicker
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                Spacer(minLength: 0)
             }
             if scope == .all {
                 allProjectsList
@@ -508,6 +507,28 @@ struct ProjectVideosPanel: View {
                     }
                 }
             }
+    }
+
+    private var scopePicker: some View {
+        HStack(spacing: 6) {
+            Text("表示する範囲").font(.caption).foregroundStyle(.secondary)
+                .fixedSize()
+            Picker("表示する範囲", selection: $scope) {
+                ForEach(GalleryScope.allCases) { Text($0.label).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .help("ほかのプロジェクトの動画・画像を、このプロジェクトで使えます（使うとこのプロジェクトにコピーされます）。ほかのプロジェクトは、最近開いたもの、既定の保存先（ムービー › H3cApp）にあるもの、無題のプロジェクトから探します")
+    }
+
+    private var filterPicker: some View {
+        Picker("表示", selection: $filter) {
+            ForEach(GalleryFilter.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
     }
 
     private func row(_ video: ProjectVideo, clipIndex: Int?) -> some View {
@@ -631,7 +652,8 @@ struct ProjectVideosPanel: View {
     private var allProjectsList: some View {
         List {
             if !tree.isEmpty {
-                Section(viewModel.project?.name ?? "") {
+                Section {
+                    if isOpen(viewModel.project?.url) {
                     OutlineGroup(tree, children: \.children) { node in
                         if let image = node.image {
                             imageRow(image)
@@ -641,17 +663,26 @@ struct ProjectVideosPanel: View {
                             missingRow(node)
                         }
                     }
+                    }
+                } header: {
+                    projectHeader(viewModel.project?.name ?? "", url: viewModel.project?.url,
+                                  count: tree.count)
                 }
             }
             ForEach(otherProjects) { project in
                 let images = filter == .videos ? [] : project.images
                 let videos = filter == .images ? [] : project.videos
                 if !images.isEmpty || !videos.isEmpty {
-                    // An untitled one by its name and date: several share a name.
-                    Section(ProjectStore.isUntitledFolder(project.url)
-                            ? ProjectStore.shared.displayName(for: project.url) : project.name) {
-                        ForEach(images) { imageRow($0, foreign: true) }
-                        ForEach(videos) { foreignVideoRow($0) }
+                    Section {
+                        if isOpen(project.url) {
+                            ForEach(images) { imageRow($0, foreign: true) }
+                            ForEach(videos) { foreignVideoRow($0) }
+                        }
+                    } header: {
+                        // An untitled one by its name and date: several share a name.
+                        projectHeader(ProjectStore.isUntitledFolder(project.url)
+                                      ? ProjectStore.shared.displayName(for: project.url) : project.name,
+                                      url: project.url, count: images.count + videos.count)
                     }
                 }
             }
@@ -664,6 +695,36 @@ struct ProjectVideosPanel: View {
                 Text(emptyText).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func folderKey(_ url: URL?) -> String { url?.standardizedFileURL.path ?? "" }
+
+    /// Each project's section folds to its name; all are open at first.
+    private func isOpen(_ url: URL?) -> Bool { !foldedProjects.contains(folderKey(url)) }
+
+    private func projectHeader(_ name: String, url: URL?, count: Int) -> some View {
+        let open = isOpen(url)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                let key = folderKey(url)
+                if open { foldedProjects.insert(key) } else { foldedProjects.remove(key) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: 12)
+                Text(name).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                if !open {
+                    Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(open ? Text("このプロジェクトを折り畳みます") : Text("このプロジェクトを開きます"))
     }
 
     private func loadOtherProjects() {

@@ -128,7 +128,7 @@ enum Tutorials {
     static var projectList: Tutorial {
         Tutorial(id: "first-project-list", title: String(localized: "プロジェクトの動画と画像"), steps: [
             TutorialStep(anchor: .projectList, title: String(localized: "つくった動画と画像の一覧"),
-                         body: String(localized: "このプロジェクトでつくった動画と画像の一覧です。「表示」でプレビューに出し、「設定を戻す」でそのときのプロンプトと設定をパネルに戻します。右上の切り替えで、すべてのプロジェクトから探すこともできます。"),
+                         body: String(localized: "このプロジェクトでつくった動画と画像の一覧です。「表示」でプレビューに出し、「設定を戻す」でそのときのプロンプトと設定をパネルに戻します。「表示する範囲」で、ほかのプロジェクトの動画と画像も並べられます。"),
                          reveal: .projectList, arrowEdge: .bottom),
             TutorialStep(anchor: .projectList, title: String(localized: "「その他」でできること"),
                          body: String(localized: "動画の「その他」からは、続きをつくる、ここまでをつないで書き出す、拡大した動画をつくる、参照に使う、別のプロジェクトに移動するなどができます。画像の「その他」からは、編集や高解像度化ができます。"),
