@@ -1750,7 +1750,6 @@
 "このMacで何を作りますか？" = "What would you like to make on this Mac?";
 "内蔵ディスクの空き %@" = "%@ free on the internal disk";
 "選ぶと、使うモデルと設定、必要なディスク容量の内訳が出ます。" = "Choose one to see the models and settings it uses and the disk space each part needs.";
-"試作：選んでも、まだ何もダウンロード・変更しません。" = "Prototype: choosing downloads and changes nothing yet.";
 "まず試す" = "Easy Start";
 "画質優先" = "Quality";
 "静止画" = "Still Images";
@@ -1891,7 +1890,6 @@
 "動画を作る準備" = "Preparing to make videos";
 "空き %@・必要な空き容量 %@（余裕2 GiBを含む）" = "Free %1$@ · Space needed %2$@ (including 2 GiB of headroom)";
 "このディスクには入りません。" = "This does not fit on this disk.";
-"動画モデルの取得と取り込みは、まだこのガイドからできません。モデル管理の「ダウンロード」を使ってください。" = "This guide cannot download or import a video model yet. Use Download in Model Library.";
 "手元のものを使用（%@）" = "Uses what you have (%@)";
 "取得済み" = "Downloaded";
 "確認中（SHA-256）" = "Checking (SHA-256)";
@@ -1905,8 +1903,6 @@
 "pi-H3：ダウンロード中　%@ / %@" = "pi-H3: downloading %1$@ / %2$@";
 "pi-H3：取得したファイルを照合しています（SHA-256）…" = "pi-H3: checking the downloaded file (SHA-256)…";
 "pi-H3の準備が止まりました" = "pi-H3 preparation stopped";
-"取得完了。次に取り込みとキャッシュ作成が必要です。" = "Download complete. Import and cache creation are still needed.";
-"部品の取得が完了しました。動画の設定の適用は、次の版で加わります。" = "All components are downloaded. Applying video settings comes in a later version.";
 "ほかの軽量エンコーダを準備中です。終わってからもう一度押してください。" = "Another light encoder is being prepared. Press again when it finishes.";
 "pi-H3（Lakonik/pi-H3）には、動画モデル（MiniMax H3）と同じ「MiniMax H3 Community License Agreement」が適用されます。おもな条件は次のとおりです。" = "pi-H3 (Lakonik/pi-H3) is under the MiniMax H3 Community License Agreement, the same as the video model (MiniMax H3). The main terms:";
 "・つくった動画を公開するときは、機械が生成したものであることを明示します。" = "• When you publish videos you made, state that they were machine-generated.";
@@ -1940,8 +1936,6 @@
 "変更後" = "After";
 "有効な件数" = "Turned on";
 "%lld／%lld" = "%1$lld/%2$lld";
-"共有変更の確認（テスト用の適用）" = "Review Shared Change (Test Apply)";
-"テスト用の適用を呼びました（%lld回目）。共有設定と制作画面の設定は変えていません。" = "Called the test apply (call %lld). The shared settings and the creation window's settings were not changed.";
 "ほかの制作画面に反映される変更はありません。" = "No changes apply to other creation windows.";
 "名前のない制作画面" = "Untitled creation window";
 "速度優先" = "Speed First";
@@ -1998,3 +1992,13 @@
 "MiniMax-H3（%@）" = "MiniMax-H3 (%@)";
 "取得済みのファイルを確認して再開" = "Check Downloaded Files and Resume";
 "このウィンドウを閉じても、ダウンロードは続きます。" = "Closing this window does not stop the download.";
+"有効な追加モデル「%@」は%lldステップ用で、この設定（%lldステップ）では使えません。モデル管理で「%@」をオフにしてから確かめ直してください。" = "The enabled add-on model “%1$@” is for %2$lld steps and cannot be used with this setup (%3$lld steps). Turn off “%4$@” in Model Management, then check again.";
+"準備したモデル「%@」と同じIDのモデルが、別の場所で登録されています。ガイドを開き直してください。" = "A model with the same ID as the prepared model “%@” is registered at another location. Open the guide again.";
+"準備したモデルのフォルダは「%@」として登録されています。ガイドを開き直してください。" = "The prepared model's folder is registered as “%@”. Open the guide again.";
+"準備したモデル「%@」が見つかりません（%@）。保存先のディスクがつながっているか確かめてください。" = "The prepared model “%1$@” cannot be found (%2$@). Check that the disk it is on is connected.";
+"動画モデル「%@」が見つかりません。モデル管理で確かめてください。" = "The video model “%@” cannot be found. Check it in Model Management.";
+"テキストエンコーダ「%@」の準備ができていません。ガイドの準備内容を確かめてください。" = "The text encoder “%@” is not set up. Review what the guide prepares.";
+"「%@」のint8キャッシュがありません。ガイドの準備内容を確かめてください。" = "“%@” has no int8 cache. Review what the guide prepares.";
+"pi-H3のファイルが見つかりません（%@）。ガイドの準備内容を確かめてください。" = "The pi-H3 file cannot be found (%@). Review what the guide prepares.";
+"動画モデル「%@」を読み込めませんでした（%@）。何も変更していません。" = "Could not load the video model “%1$@” (%2$@). Nothing was changed.";
+"確かめて押すまで、何もダウンロード・変更しません。" = "Nothing is downloaded or changed until you review it and press the button.";

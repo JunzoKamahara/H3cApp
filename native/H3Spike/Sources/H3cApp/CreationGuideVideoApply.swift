@@ -152,7 +152,7 @@ extension CreationGuideApplier {
     /// the window to it; throws when the model cannot be read.
     typealias ModelSwitch = @MainActor (GenerationViewModel, H3ModelEntry) throws -> () -> Void
 
-    static let loadModel: ModelSwitch = { model, entry in
+    nonisolated static let loadModel: ModelSwitch = { model, entry in
         let engine = try H3Engine(modelDirectory: entry.path)
         return { model.switchModel(to: entry.id, loaded: engine) }
     }

@@ -389,6 +389,10 @@ private struct PresetReview: View {
     @State private var proposal: ImageSetupProposal?
     /// The same for a video setup (stage 3).
     @State private var videoProposal: VideoSetupProposal?
+    /// The proposal the confirmation shown applies.
+    @State private var appliedProposal: VideoSetupProposal?
+    /// What the confirmation's apply came to, handled when its sheet is gone.
+    @State private var sheetOutcome: CreationGuideApplier.Outcome?
     @State private var message: String?
     /// §5: the shared change's confirmation; accepting it applies.
     private let sharedApplier: GuideSharedChangeApplier
@@ -426,9 +430,7 @@ private struct PresetReview: View {
 
     /// What the main button does.
     private enum Action: Equatable {
-        case apply, backToWindow, prepare, checkStorage, noTarget, videoLater
-        /// Video model parts are missing: not fetched by the guide yet.
-        case videoModelLater
+        case apply, backToWindow, prepare, checkStorage, noTarget
     }
 
     private var action: Action {
@@ -555,7 +557,12 @@ private struct PresetReview: View {
         .onChange(of: stillImageEntry) { propose() }
         .onChange(of: plan) { propose() }
         .sheet(isPresented: Binding(get: { confirmation.shown != nil },
-                                    set: { if !$0 { confirmation.cancel() } })) {
+                                    set: { if !$0 { confirmation.cancel() } }),
+               onDismiss: {
+                   guard let outcome = sheetOutcome, let proposal = appliedProposal else { return }
+                   sheetOutcome = nil
+                   finishVideo(outcome, proposal)
+               }) {
             SharedChangeConfirmView(confirmation: confirmation, accept: acceptShared)
         }
         .onChange(of: target.live.map(ObjectIdentifier.init)) { propose() }
@@ -567,7 +574,6 @@ private struct PresetReview: View {
         case .prepare: return true
         case .checkStorage: return preset == .image
         case .noTarget: return !target.waitingForWindow
-        case .videoLater, .videoModelLater: return false
         }
     }
 
@@ -590,10 +596,10 @@ private struct PresetReview: View {
 
     private var actionTitle: String {
         switch action {
-        case .apply, .videoLater:
+        case .apply:
             return target.name.map { String(localized: "「\($0)」に適用") } ?? String(localized: "この制作画面に適用")
         case .backToWindow: return String(localized: "制作画面に戻る")
-        case .prepare, .videoModelLater: return String(localized: "準備内容を確認")
+        case .prepare: return String(localized: "準備内容を確認")
         case .checkStorage: return String(localized: "保存先を確認")
         case .noTarget: return String(localized: "新しい制作画面を開く")
         }
@@ -603,12 +609,6 @@ private struct PresetReview: View {
         switch action {
         case .apply, .backToWindow: return nil
         case .prepare, .checkStorage: return nil
-        case .videoModelLater:
-            return String(localized: "動画モデルの取得と取り込みは、まだこのガイドからできません。モデル管理の「ダウンロード」を使ってください。")
-        case .videoLater:
-            return plan.cachesToMake.isEmpty
-                ? String(localized: "部品の取得が完了しました。動画の設定の適用は、次の版で加わります。")
-                : String(localized: "取得完了。次に取り込みとキャッシュ作成が必要です。")
         case .noTarget:
             return target.waitingForWindow
                 ? String(localized: "制作画面が開くのを待っています…")
@@ -624,16 +624,13 @@ private struct PresetReview: View {
         case .prepare, .checkStorage:
             prepare()
             return
-        case .videoModelLater:
-            return
         case .noTarget:
             target.awaitNewWindow()
             openWindow(id: mainWindowID)
             return
-        case .apply, .videoLater:
+        case .apply:
             break
         }
-        guard action == .apply else { return }
         if preset != .image {
             applyVideo()
             return
@@ -673,8 +670,9 @@ private struct PresetReview: View {
             return
         }
         sharedApplier.perform = { diff in
-            finishVideo(CreationGuideApplier.applyVideo(proposal, shared: diff, target: target), proposal)
+            CreationGuideApplier.applyVideo(proposal, shared: diff, target: target)
         }
+        appliedProposal = proposal
         confirmation.current = current
         if confirmation.request() == .targetGone {
             message = String(localized: "ガイドを開いた制作画面が閉じたか、別のプロジェクトに変わりました。何も変更していません。")
@@ -682,8 +680,15 @@ private struct PresetReview: View {
     }
 
     private func acceptShared() {
-        if confirmation.accept() == .targetGone {
+        switch confirmation.accept() {
+        case .applied:
+            // The guide closes once the confirmation's sheet has gone
+            // (a window with a sheet going away does not close).
+            sheetOutcome = sharedApplier.takeOutcome()
+        case .targetGone:
             message = String(localized: "ガイドを開いた制作画面が閉じたか、別のプロジェクトに変わりました。何も変更していません。")
+        default:
+            break
         }
     }
 
@@ -698,6 +703,15 @@ private struct PresetReview: View {
     private func finish() {
         target.bringToFront()
         dismissWindow(id: creationGuideWindowID)
+        // A guide window macOS restored at launch is not always closed by
+        // that: close it by its own name too.
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.isVisible
+                && (window.identifier?.rawValue.hasPrefix(creationGuideWindowID) == true
+                    || window.frameAutosaveName == creationGuideWindowID) {
+                window.close()
+            }
+        }
     }
 
     private var figures: some View {

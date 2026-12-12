@@ -234,10 +234,19 @@ final class RecordingSharedChangeApplier: SharedChangeApplying {
 /// everything again and changes all of it or nothing.
 @MainActor
 final class GuideSharedChangeApplier: SharedChangeApplying {
-    var perform: ((SharedChangeDiff) -> Void)?
+    /// Applies and says how it went; the confirmation's own button then
+    /// finishes (closing the guide needs the view as it is then).
+    var perform: ((SharedChangeDiff) -> CreationGuideApplier.Outcome)?
+    private(set) var outcome: CreationGuideApplier.Outcome?
 
     func apply(_ diff: SharedChangeDiff) {
-        perform?(diff)
+        outcome = perform?(diff)
+    }
+
+    /// The last apply's outcome, once.
+    func takeOutcome() -> CreationGuideApplier.Outcome? {
+        defer { outcome = nil }
+        return outcome
     }
 }
 
