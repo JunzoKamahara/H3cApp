@@ -1888,3 +1888,4 @@
 "確認できません（全体%@）" = "Cannot be checked (%@ in all)";
 "必要な空き容量" = "Free space required";
 "%@（余裕2 GiBを含む）" = "%@ (includes 2 GiB of headroom)";
+"%@ の続きを、配布元が別の位置から送ってきました。追記せずに止めました。もう一度試してください。" = "The source sent the rest of %@ from a different position. Nothing was appended and the download stopped. Try again.";

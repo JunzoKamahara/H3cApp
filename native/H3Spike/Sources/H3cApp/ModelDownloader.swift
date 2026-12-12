@@ -39,6 +39,8 @@ enum ModelDownloadError: LocalizedError {
     case insufficientDiskSpace(neededGB: Double, availableGB: Double)
     case httpStatus(path: String, status: Int)
     case sizeMismatch(path: String)
+    /// A resume answered from another position than the file's length.
+    case rangeMismatch(path: String)
 
     var errorDescription: String? {
         switch self {
@@ -51,6 +53,8 @@ enum ModelDownloadError: LocalizedError {
             return String(localized: "\(path) のダウンロードに失敗しました。（HTTP \(status)）")
         case .sizeMismatch(let path):
             return String(localized: "\(path) のダウンロード結果のサイズが一致しませんでした。")
+        case .rangeMismatch(let path):
+            return String(localized: "\(path) の続きを、配布元が別の位置から送ってきました。追記せずに止めました。もう一度試してください。")
         }
     }
 }
@@ -190,6 +194,11 @@ final class ModelDownloader: ObservableObject {
         totalBytes - Self.presentBytes(files, at: destination)
     }
 
+    /// Where files are fetched from, and URL protocols that answer in
+    /// their place: tests only.
+    static var downloadHost = "https://huggingface.co"
+    static var protocolClassesForTesting: [AnyClass] = []
+
     /// Headroom the space checks keep free beyond the exact byte total -
     /// safetensors/index files aside, the destination volume also needs
     /// room for whatever else is on it.
@@ -283,6 +292,9 @@ final class ModelDownloader: ObservableObject {
                 return
             } catch is CancellationError {
                 throw CancellationError()
+            } catch ModelDownloadError.rangeMismatch(let path) {
+                // Not retried: stop with the file as it was, for a fresh look.
+                throw ModelDownloadError.rangeMismatch(path: path)
             } catch {
                 if attempt >= maxAttemptsPerFile {
                     throw error
@@ -307,7 +319,7 @@ final class ModelDownloader: ObservableObject {
         guard let encodedPath = entry.path.addingPercentEncoding(withAllowedCharacters: .urlHFPath) else {
             throw ModelDownloadError.httpStatus(path: entry.path, status: -1)
         }
-        guard let url = URL(string: "https://huggingface.co/\(entry.repo)/resolve/\(hfRevisionComponent(entry.revision))/\(encodedPath)") else {
+        guard let url = URL(string: "\(downloadHost)/\(entry.repo)/resolve/\(hfRevisionComponent(entry.revision))/\(encodedPath)") else {
             throw ModelDownloadError.httpStatus(path: entry.path, status: -1)
         }
         var request = URLRequest(url: url)
@@ -324,8 +336,10 @@ final class ModelDownloader: ObservableObject {
         defer { try? handle.close() }
 
         let delegate = DownloadStreamDelegate(
-            path: entry.path, fileHandle: handle, expectedRangeResponse: requestedRange, onProgress: onProgress)
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+            path: entry.path, fileHandle: handle, expectedStart: requestedRange ? existingSize : nil, onProgress: onProgress)
+        let configuration = URLSessionConfiguration.ephemeral
+        if !protocolClassesForTesting.isEmpty { configuration.protocolClasses = protocolClassesForTesting }
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         do {
@@ -343,6 +357,10 @@ final class ModelDownloader: ObservableObject {
             // wipe and let the next attempt fetch the whole file cleanly.
             try? FileManager.default.removeItem(atPath: finalPath)
             throw ModelDownloadError.httpStatus(path: entry.path, status: 200)
+        } catch ModelDownloadStreamError.rangeMismatch {
+            // A 206 from another position: nothing was appended; the bytes
+            // on disk stay as they were.
+            throw ModelDownloadError.rangeMismatch(path: entry.path)
         }
 
         let finalSize = (try? FileManager.default.attributesOfItem(atPath: finalPath)[.size] as? Int64) ?? -1
@@ -391,6 +409,14 @@ final class ModelDownloader: ObservableObject {
 
 private enum ModelDownloadStreamError: Error {
     case serverIgnoredRange
+    case rangeMismatch
+}
+
+/// The first byte a 206 answer starts at ("bytes 100-999/1000" -> 100).
+func contentRangeStart(_ header: String?) -> Int64? {
+    guard let header, header.hasPrefix("bytes ") else { return nil }
+    let range = header.dropFirst(6).split(separator: "/").first ?? ""
+    return range.split(separator: "-").first.flatMap { Int64($0) }
 }
 
 /// Streams a single URLSessionDataTask's response body straight to disk in
@@ -401,15 +427,17 @@ private enum ModelDownloadStreamError: Error {
 private final class DownloadStreamDelegate: NSObject, URLSessionDataDelegate {
     private let path: String
     private let fileHandle: FileHandle
-    private let expectedRangeResponse: Bool
+    /// The length on disk a resume asked from; nil for a whole file.
+    private let expectedStart: Int64?
+    private var expectedRangeResponse: Bool { expectedStart != nil }
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "H3cApp", category: "download")
     private let onProgress: (Int64) -> Void
     var continuation: CheckedContinuation<Void, Error>?
 
-    init(path: String, fileHandle: FileHandle, expectedRangeResponse: Bool, onProgress: @escaping (Int64) -> Void) {
+    init(path: String, fileHandle: FileHandle, expectedStart: Int64?, onProgress: @escaping (Int64) -> Void) {
         self.path = path
         self.fileHandle = fileHandle
-        self.expectedRangeResponse = expectedRangeResponse
+        self.expectedStart = expectedStart
         self.onProgress = onProgress
     }
 
@@ -432,6 +460,13 @@ private final class DownloadStreamDelegate: NSObject, URLSessionDataDelegate {
         guard (200 ..< 300).contains(status) else {
             completionHandler(.cancel)
             continuation?.resume(throwing: ModelDownloadError.httpStatus(path: path, status: status))
+            continuation = nil
+            return
+        }
+        // A resume goes on only from exactly the length on disk.
+        if let expectedStart, contentRangeStart(http?.value(forHTTPHeaderField: "Content-Range")) != expectedStart {
+            completionHandler(.cancel)
+            continuation?.resume(throwing: ModelDownloadStreamError.rangeMismatch)
             continuation = nil
             return
         }
