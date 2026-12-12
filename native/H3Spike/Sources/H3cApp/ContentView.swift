@@ -13,6 +13,9 @@ struct ContentView: View {
     @State private var composerOffset: CGSize = .zero
     @State private var composerCollapsed = false
     @State private var presetName = ""
+    /// This creation window, for its floating プロジェクトの動画 panel.
+    @State private var hostWindow: NSWindow?
+    @AppStorage("h3c-app.projectPanelWidth") private var projectPanelWidth = 380.0
     @State private var showingModelManager = false
     /// The section モデル管理 opens at when POST /api/window/show asks for one.
     @State private var modelManagerSection: String?
@@ -63,7 +66,15 @@ struct ContentView: View {
         }
     }
 
+    private func syncProjectPanel() {
+        ProjectPanelWindow.sync(viewModel, parent: hostWindow)
+    }
+
     var body: some View {
+        HStack(spacing: 0) {
+        if viewModel.projectPanel == .docked, viewModel.project != nil {
+            DockedProjectPanel(viewModel: viewModel)
+        }
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 PreviewPane(viewModel: viewModel,
@@ -129,6 +140,12 @@ struct ContentView: View {
                 }
             }
         }
+        }
+        .background { WindowReader { window in if hostWindow !== window { hostWindow = window } } }
+        .onChange(of: viewModel.projectPanel) { _, _ in syncProjectPanel() }
+        .onChange(of: viewModel.projectPanelCollapsed) { _, _ in syncProjectPanel() }
+        .onChange(of: viewModel.project == nil) { _, _ in syncProjectPanel() }
+        .onDisappear { ProjectPanelWindow.close(viewModel) }
         .overlay(alignment: .top) { TutorialCard(controller: viewModel.tutorial) }
         .onReceive(viewModel.tutorial.$expandComposerRequest.dropFirst()) { _ in
             withAnimation(.easeInOut(duration: 0.15)) { composerCollapsed = false }
@@ -173,7 +190,7 @@ struct ContentView: View {
             viewModel.tutorial.startPendingIfAny(
                 isNewUser: viewModel.library.models.isEmpty && ProjectStore.shared.recents.isEmpty)
         }
-        .frame(minWidth: 760, minHeight: 600)
+        .frame(minWidth: 760 + DockedProjectPanel.occupied(by: viewModel, width: projectPanelWidth), minHeight: 600)
         // Once a generation starts (button, Return, ⌘Return or the HTTP
         // API), get the composer out of the way of the preview.
         .onChange(of: viewModel.isGenerating) { generating in
@@ -235,9 +252,6 @@ struct ContentView: View {
         .sheet(isPresented: $viewModel.showingBatchProject) {
             BatchProjectSheet(viewModel: viewModel, store: ProjectStore.shared,
                               isPresented: $viewModel.showingBatchProject)
-        }
-        .sheet(isPresented: $viewModel.showingProjectVideos) {
-            ProjectVideosSheet(viewModel: viewModel, isPresented: $viewModel.showingProjectVideos)
         }
         .alert("プロジェクト", isPresented: Binding(
             get: { viewModel.projectMessage != nil && !viewModel.showingNewProject

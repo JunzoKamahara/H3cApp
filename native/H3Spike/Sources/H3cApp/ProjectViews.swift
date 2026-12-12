@@ -366,10 +366,15 @@ struct GalleryProject: Identifiable {
     var id: String { url.path }
 }
 
-/// The project's videos and images in one list, newest first.
-struct ProjectVideosSheet: View {
+/// The project's videos and images in one list, newest first: a panel
+/// that stays open beside the work, docked at the creation window's left
+/// or floating as a tool window (ProjectPanelWindow).
+struct ProjectVideosPanel: View {
     @ObservedObject var viewModel: GenerationViewModel
-    @Binding var isPresented: Bool
+    let placement: ProjectPanelPlacement
+    /// Narrow (docked, or a narrow floating panel): each row's buttons fold
+    /// into its menu.
+    @State private var compact = false
     @State private var pendingDelete: ProjectVideo?
     @State private var pendingImageDelete: ProjectImage?
     @State private var filter: GalleryFilter = .all
@@ -385,58 +390,57 @@ struct ProjectVideosSheet: View {
     @State private var moveImageRequest: ProjectImage?
 
     var body: some View {
+        dialogs(observing(layout))
+    }
+
+    private var layout: some View {
         VStack(alignment: .leading, spacing: H3Spacing.md) {
-            HStack {
-                Text(viewModel.project?.name ?? "").font(.headline)
-                    .tutorialAnchor(.projectList, viewModel.tutorial)
-                Text("動画 \(viewModel.projectVideos.count)本 ・ 画像 \(viewModel.projectImages.count)枚")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Picker("範囲", selection: $scope) {
-                    ForEach(GalleryScope.allCases) { Text($0.label).tag($0) }
+            HStack(alignment: .top, spacing: H3Spacing.sm) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(viewModel.project?.name ?? "").font(.headline)
+                        .lineLimit(1).truncationMode(.middle)
+                        .tutorialAnchor(.projectList, viewModel.tutorial)
+                    Text("動画 \(viewModel.projectVideos.count)本 ・ 画像 \(viewModel.projectImages.count)枚")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .labelsHidden()
-                .fixedSize()
-                .help("すべてのプロジェクト: 最近開いたプロジェクト、既定の保存先（ムービー › H3cApp）にあるプロジェクト、無題のプロジェクトを探します")
-                Picker("表示", selection: $filter) {
-                    ForEach(GalleryFilter.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                Button("閉じる") { isPresented = false }
-                    .keyboardShortcut(.cancelAction)
+                Spacer(minLength: 4)
+                ProjectPanelControls(viewModel: viewModel, placement: placement)
             }
-            if scope == .all {
-                allProjectsList
-            } else if tree.isEmpty {
-                Text(emptyText)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                // Joined videos lead; the clips they were joined from fold
-                // under them (a joined video can itself be a clip of another).
-                List(tree, children: \.children) { node in
-                    if let image = node.image {
-                        imageRow(image)
-                    } else if let video = node.video {
-                        row(video, clipIndex: node.clipIndex)
-                    } else {
-                        missingRow(node)
-                    }
-                }
+            if !viewModel.projectPanelCollapsed {
+                content
             }
         }
-        .padding(H3Spacing.lg)
-        .frame(width: 720, height: 520)
+        .padding(placement == .docked ? H3Spacing.md : H3Spacing.lg)
+        .frame(minWidth: 300, maxWidth: .infinity, maxHeight: viewModel.projectPanelCollapsed ? nil : .infinity,
+               alignment: .topLeading)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { compact = proxy.size.width < 600 }
+                    .onChange(of: proxy.size.width) { _, width in compact = width < 600 }
+            }
+        }
+    }
+
+    private func observing(_ view: some View) -> some View {
+        view
         .onAppear {
             viewModel.reloadProjectVideos()
             tree = buildTree()
+        }
+        .onChange(of: viewModel.project?.url) { _, _ in
+            viewModel.reloadProjectVideos()
+            tree = buildTree()
+            if scope == .all { otherProjects = []; loadOtherProjects() }
         }
         .onChange(of: viewModel.projectVideos) { _, _ in tree = buildTree() }
         .onChange(of: viewModel.projectImages) { _, _ in tree = buildTree() }
         .onChange(of: filter) { _, _ in tree = buildTree() }
         .onChange(of: scope) { _, scope in if scope == .all { loadOtherProjects() } }
+    }
+
+    private func dialogs(_ view: some View) -> some View {
+        view
         .confirmationDialog("この画像を削除しますか？", isPresented: Binding(
             get: { pendingImageDelete != nil }, set: { if !$0 { pendingImageDelete = nil } }
         ), presenting: pendingImageDelete) { image in
@@ -466,6 +470,44 @@ struct ProjectVideosSheet: View {
                 Text("動画と設定の記録をゴミ箱に移動します。")
             }
         }
+    }
+
+    /// The pickers and the list.
+    @ViewBuilder private var content: some View {
+            HStack {
+                Picker("範囲", selection: $scope) {
+                    ForEach(GalleryScope.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .help("すべてのプロジェクト: 最近開いたプロジェクト、既定の保存先（ムービー › H3cApp）にあるプロジェクト、無題のプロジェクトを探します")
+                Picker("表示", selection: $filter) {
+                    ForEach(GalleryFilter.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Spacer(minLength: 0)
+            }
+            if scope == .all {
+                allProjectsList
+            } else if tree.isEmpty {
+                Text(emptyText)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // Joined videos lead; the clips they were joined from fold
+                // under them (a joined video can itself be a clip of another).
+                List(tree, children: \.children) { node in
+                    if let image = node.image {
+                        imageRow(image)
+                    } else if let video = node.video {
+                        row(video, clipIndex: node.clipIndex)
+                    } else {
+                        missingRow(node)
+                    }
+                }
+            }
     }
 
     private func row(_ video: ProjectVideo, clipIndex: Int?) -> some View {
@@ -521,19 +563,42 @@ struct ProjectVideosSheet: View {
                 }
             }
             Spacer()
+            if compact {
+                Menu {
+                    Button("表示") { show(video) }
+                        .disabled(viewModel.isGenerating)
+                    Button("設定を戻す") { viewModel.restoreProjectVideo(video) }
+                        .disabled(video.record == nil)
+                    Divider()
+                    videoMenuItems(video, clipIndex: clipIndex)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("表示・設定を戻す・その他の操作")
+            } else {
             Button("表示") { show(video) }
                 .disabled(viewModel.isGenerating)
                 .help(showHelp(video))
             Button("設定を戻す") {
                 viewModel.restoreProjectVideo(video)
-                isPresented = false
             }
             .disabled(video.record == nil)
             .help("この動画のプロンプトと設定をシード固定でパネルに戻します。そのまま生成すると同じ動画になります")
             Menu("その他") {
+                videoMenuItems(video, clipIndex: clipIndex)
+            }
+            .fixedSize()
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func videoMenuItems(_ video: ProjectVideo, clipIndex: Int?) -> some View {
                 Button("この動画の続きを作る") {
                     viewModel.continueFromProjectVideo(video)
-                    isPresented = false
                 }
                 .disabled(!viewModel.canContinue(video) || viewModel.isGenerating)
                 Button("ここまでをつないで書き出す") {
@@ -548,7 +613,6 @@ struct ProjectVideosSheet: View {
                 Divider()
                 Button("参照に使う") {
                     viewModel.useVideoAsReference(video.url)
-                    isPresented = false
                 }
                 Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) }
                 Button("別のプロジェクトに移動…") { moveRequest = video }
@@ -557,10 +621,6 @@ struct ProjectVideosSheet: View {
                     .help("この動画を、設定の記録と潜在ファイルごと別のプロジェクトに移します")
                 Divider()
                 Button("削除…", role: .destructive) { pendingDelete = video }
-            }
-            .fixedSize()
-        }
-        .padding(.vertical, 2)
     }
 
     // MARK: すべてのプロジェクト
@@ -639,13 +699,24 @@ struct ProjectVideosSheet: View {
                 }
             }
             Spacer()
-            Button("参照に使う") {
-                viewModel.useVideoAsReference(video.url)
-                isPresented = false
+            if compact {
+                Menu {
+                    Button("参照に使う") { viewModel.useVideoAsReference(video.url) }
+                        .disabled(viewModel.isGenerating)
+                    Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            } else {
+                Button("参照に使う") {
+                    viewModel.useVideoAsReference(video.url)
+                }
+                .disabled(viewModel.isGenerating)
+                .help("この動画を参照動画としてパネルに追加します（このプロジェクトにコピーされます）")
+                Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) }
             }
-            .disabled(viewModel.isGenerating)
-            .help("この動画を参照動画としてパネルに追加します（このプロジェクトにコピーされます）")
-            Button("Finderで表示") { NSWorkspace.shared.activateFileViewerSelecting([video.url]) }
         }
         .padding(.vertical, 2)
     }
@@ -694,33 +765,49 @@ struct ProjectVideosSheet: View {
                 }
             }
             Spacer()
+            if compact {
+                Menu {
+                    Button("表示") { show(image) }
+                        .disabled(viewModel.isGenerating)
+                    Button("動画を作る") { viewModel.makeVideo(from: image) }
+                        .disabled(viewModel.isGenerating)
+                    Divider()
+                    imageMenuItems(image, foreign: foreign)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("表示・動画を作る・その他の操作")
+            } else {
             Button("表示") { show(image) }
                 .disabled(viewModel.isGenerating)
                 .help("この画像をプレビューに表示します")
             Button("動画を作る") {
                 viewModel.makeVideo(from: image)
-                isPresented = false
             }
             .disabled(viewModel.isGenerating)
             .help("この画像を最初の画像にして、動画をつくる準備をします（生成は始めません）")
             Menu("その他") {
+                imageMenuItems(image, foreign: foreign)
+            }
+            .fixedSize()
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func imageMenuItems(_ image: ProjectImage, foreign: Bool) -> some View {
                 Button("この画像を編集") {
                     viewModel.editImage(image)
-                    isPresented = false
                 }
                 .disabled(viewModel.isGenerating || !viewModel.imageModelCanEdit)
-                ImageHandoffButtons(viewModel: viewModel, image: image) { isPresented = false }
-                Button("高解像度化…") {
-                    isPresented = false
-                    // After this list's sheet has gone: one sheet at a time.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                        viewModel.pendingImageUpscale = image
-                    }
-                }
+                ImageHandoffButtons(viewModel: viewModel, image: image) {}
+                Button("高解像度化…") { viewModel.pendingImageUpscale = image }
                 .disabled(viewModel.isGenerating || viewModel.isUpscalingVideo || foreign)
                 Button("設定を戻す") {
                     viewModel.restoreProjectImage(image)
-                    isPresented = false
                 }
                 .disabled(image.record?.draft == nil)
                 Divider()
@@ -732,15 +819,10 @@ struct ProjectVideosSheet: View {
                     Divider()
                     Button("削除…", role: .destructive) { pendingImageDelete = image }
                 }
-            }
-            .fixedSize()
-        }
-        .padding(.vertical, 2)
     }
 
     private func show(_ image: ProjectImage) {
         viewModel.showProjectImage(image)
-        isPresented = false
     }
 
     private func imageSummary(_ record: ProjectImageRecord) -> String {
@@ -812,7 +894,6 @@ struct ProjectVideosSheet: View {
     private func show(_ video: ProjectVideo) {
         viewModel.showProjectVideo(video)
         viewModel.restoreProjectVideo(video)
-        isPresented = false
     }
 
     private func showHelp(_ video: ProjectVideo) -> String {

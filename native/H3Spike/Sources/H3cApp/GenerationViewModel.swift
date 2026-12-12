@@ -839,7 +839,31 @@ final class GenerationViewModel: ObservableObject {
     // The new-project dialog and the video list, opened from the toolbar
     // menu and from the menu bar's プロジェクト menu.
     @Published var showingNewProject = false
-    @Published var showingProjectVideos = false
+    /// プロジェクトの動画と画像: a panel kept open beside the work, docked
+    /// at the window's left (the default) or floating as a tool window;
+    /// nil while closed.
+    @Published var projectPanel: ProjectPanelPlacement?
+    /// Folded to a strip (docked) or to its header (floating).
+    @Published var projectPanelCollapsed = false
+    /// Opening the list (menus, the tour) opens the panel where it was last.
+    var showingProjectVideos: Bool {
+        get { projectPanel != nil }
+        set {
+            if newValue {
+                if projectPanel == nil { projectPanel = ProjectPanelPlacement.preferred }
+                projectPanelCollapsed = false
+            } else {
+                projectPanel = nil
+            }
+        }
+    }
+
+    /// Docks or floats the panel, and remembers the choice for next time.
+    func placeProjectPanel(_ placement: ProjectPanelPlacement) {
+        ProjectPanelPlacement.preferred = placement
+        projectPanelCollapsed = false
+        projectPanel = placement
+    }
     /// Asked for when generating several videos with no project open.
     @Published var showingBatchProject = false
     /// プロジェクトとして保存 (no project open, or a 無題のプロジェクト): the
