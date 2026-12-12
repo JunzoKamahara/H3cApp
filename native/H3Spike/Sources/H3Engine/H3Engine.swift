@@ -582,6 +582,14 @@ private let h3ProgressTrampoline: h3_progress_callback = { phase, completed, tot
 
 /* Same bridging idea as GenerationBridge, for h3_build_attention_cache's
  * single progress callback (no frame callback, no generation result). */
+/// Stops an int8 attention cache build started without an engine.
+public final class H3CacheBuildStop: @unchecked Sendable {
+    let flag = CancelFlag()
+    public init() {}
+    public func stop() { flag.cancel() }
+    public var stopped: Bool { flag.isCancelled }
+}
+
 private final class AttentionCacheBridge: @unchecked Sendable {
     let continuation: AsyncThrowingStream<H3AttentionCacheProgress, Error>.Continuation
     let cancelFlag: CancelFlag
@@ -1120,9 +1128,18 @@ public final class H3Engine: @unchecked Sendable {
     /// instance already by the time it would offer this.
     public func buildAttentionCache(transformerDirectory: String,
                                     outputPath: String) -> AsyncThrowingStream<H3AttentionCacheProgress, Error> {
+        let stop = H3CacheBuildStop()
+        currentCacheBuildCancelFlag = stop.flag
+        return Self.buildAttentionCache(transformerDirectory: transformerDirectory, outputPath: outputPath, stop: stop)
+    }
+
+    /// The same build without an engine (the creation guide makes a new
+    /// model's cache before the model is loaded or registered). `stop`
+    /// ends it; a stopped or failed build leaves no file at `outputPath`.
+    public static func buildAttentionCache(transformerDirectory: String, outputPath: String,
+                                           stop: H3CacheBuildStop) -> AsyncThrowingStream<H3AttentionCacheProgress, Error> {
         return AsyncThrowingStream { continuation in
-            let cancelFlag = CancelFlag()
-            self.currentCacheBuildCancelFlag = cancelFlag
+            let cancelFlag = stop.flag
             let bridge = AttentionCacheBridge(continuation: continuation, cancelFlag: cancelFlag)
             let bridgeHandle = Unmanaged.passRetained(bridge)
 

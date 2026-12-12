@@ -244,6 +244,12 @@ final class ModelDownloader: ObservableObject {
         return false
     }
 
+    /// Returns once a run (stopped or not) has stopped writing: a stop
+    /// sets the state back at once, the last bytes land after.
+    func waitUntilStopped() async {
+        await task?.value
+    }
+
     func cancel() {
         task?.cancel()
         stopSpeedTracking()

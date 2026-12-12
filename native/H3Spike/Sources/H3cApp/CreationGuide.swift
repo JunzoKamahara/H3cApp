@@ -178,6 +178,9 @@ struct PresetPlan: Equatable {
     var storage: GuideDownloadEstimate?
     /// Bytes already on disk part-way that the download goes on from.
     var reusedBytes: Int64 = 0
+    /// The registered models each video part comes from (2C: the import
+    /// takes them from there, the rest is downloaded).
+    var local = LocalVideoSources()
 
     /// For a new install, everything: the screen ① table in spec 2.3.
     var fullBytes: Int64 { parts.reduce(0) { $0 + $1.fullBytes } }
@@ -221,6 +224,18 @@ struct PresetPlan: Equatable {
         guard internalBytes > 0, let internalFree else { return false }
         return !ModelDownloader.fits(free: internalFree, remaining: internalBytes)
     }
+}
+
+/// Registered video models (by id) a setup's parts come from.
+struct LocalVideoSources: Equatable {
+    var dit: UUID?
+    var ref2va: UUID?
+    /// The standard text encoder, and the model whose encoder has its
+    /// vision part.
+    var encoder: UUID?
+    var vision: UUID?
+    /// The VAEs, tokenizer and configuration.
+    var shared: UUID?
 }
 
 /// Sizes in bytes (decimal GB), from the files the setups download.
@@ -293,6 +308,7 @@ enum CreationPresetPlanner {
         var visionFrom: String?
         var vaeFrom: String?
         var importsNewModel: Bool
+        var local = LocalVideoSources()
     }
 
     private static func videoParts(_ needs: VideoNeeds, _ inventory: InstalledInventory) -> VideoParts {
@@ -317,17 +333,27 @@ enum CreationPresetPlanner {
         }
         // max(by:) keeps the last of equals: reversed, the first listed wins.
         let ditModel = candidates.reversed().max { score($0) < score($1) }
-        func first(_ fits: (InstalledInventory.VideoModel) -> Bool) -> String? {
-            if let ditModel, fits(ditModel) { return ditModel.name }
-            return trusted.first(where: fits)?.name
+        func model(_ fits: (InstalledInventory.VideoModel) -> Bool) -> InstalledInventory.VideoModel? {
+            if let ditModel, fits(ditModel) { return ditModel }
+            return trusted.first(where: fits)
         }
+        func first(_ fits: (InstalledInventory.VideoModel) -> Bool) -> String? { model(fits)?.name }
         var parts = VideoParts(ditModel: ditModel, importsNewModel: ditModel == nil)
-        if needs.ref2va { parts.ref2vaFrom = first { ditFits($0.ref2va) } }
+        parts.local.dit = ditModel?.id
+        if needs.ref2va {
+            parts.ref2vaFrom = first { ditFits($0.ref2va) }
+            parts.local.ref2va = model { ditFits($0.ref2va) }?.id
+        }
         if let rank = needs.encoderRank {
             parts.encoderFrom = first { ($0.encoderRank ?? 0) >= rank }
             parts.visionFrom = first { ($0.encoderRank ?? 0) >= rank && $0.vision }
+            parts.local.vision = model { ($0.encoderRank ?? 0) >= rank && $0.vision }?.id
+            // The speed setup lists one part for both (an encoder holding its
+            // vision part); the quality setup lists the vision part apart.
+            parts.local.encoder = needs.ref2va ? model { ($0.encoderRank ?? 0) >= rank }?.id : parts.local.vision
         }
         parts.vaeFrom = first { $0.vae }
+        parts.local.shared = model { $0.vae }?.id
         // The DiT's own folder must hold the encoder and VAEs too; else a new
         // model is imported from the parts (cloned on the same disk). A
         // missing Ref2VA can be added to the folder (「Ref2VAを追加…」).
@@ -371,6 +397,7 @@ enum CreationPresetPlanner {
     private static func usedModelNote(_ plan: inout PresetPlan, _ parts: VideoParts) {
         plan.videoModel = parts.ditModel?.name
         plan.importsNewModel = parts.importsNewModel
+        plan.local = parts.local
     }
 
     // MARK: The four setups
