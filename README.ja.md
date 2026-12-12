@@ -2,9 +2,22 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-**文章や写真から、音声付きのAI動画と静止画をMacだけで作れるアプリです。** [MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3)とその画像モデルを利用し、モデルをダウンロードしたあとはMac上で生成します。文章から静止画を描き、その画像や文章から動きと音のある動画を作れます（静止画はv0.10.0から）。クラウドの生成サービスやPython、複雑な設定は必要ありません。
+**文章や写真から、音声付きのAI動画と静止画をMacだけで。**
+
+H3cAppは、[MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3)とその画像モデルを、Apple SiliconのMac上でMetalとMPSGraphを使って動かすmacOSネイティブアプリです。モデルをダウンロードしたあとは、Mac上で生成します。
+
+- **Macの中で生成** — クラウドの生成サービスは不要です。
+- **メモリ24GBのMacで動作を確認しています。**
+- **ターミナル操作・Python・PyTorch・ComfyUIは不要です。**
+- **署名・公証済み** — ダウンロードして、アプリケーションフォルダに入れるだけです。
+
+[macOS版をダウンロード](https://github.com/JunzoKamahara/H3cApp/releases/latest) | [はじめ方](https://junzokamahara.github.io/H3cApp/getting-started.html)
+
+⭐ 使ってみて気に入ったら、このページ上部の「Star」を押していただけるとうれしいです。ほかの方に見つけてもらうきっかけになり、開発の励みにもなります。
 
 **Powered by MiniMax H3** — H3cAppはMiniMaxの公式製品ではなく、独立したアプリです。
+
+文章から静止画を描き、その画像や文章から動きと音のある動画を作れます（静止画はv0.10.0から）。
 
 ![H3cAppの画面](docs/assets/images/app-window.jpg)
 
