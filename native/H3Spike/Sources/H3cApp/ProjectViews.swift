@@ -510,16 +510,23 @@ struct ProjectVideosPanel: View {
     }
 
     private var scopePicker: some View {
+        // On the label and on the pop-up itself: a tooltip set on the row
+        // around them does not reach the pop-up button.
         HStack(spacing: 6) {
             Text("表示する範囲").font(.caption).foregroundStyle(.secondary)
                 .fixedSize()
+                .help(scopeHelp)
             Picker("表示する範囲", selection: $scope) {
                 ForEach(GalleryScope.allCases) { Text($0.label).tag($0) }
             }
             .labelsHidden()
             .fixedSize()
+            .help(scopeHelp)
         }
-        .help("ほかのプロジェクトの動画・画像を、このプロジェクトで使えます（使うとこのプロジェクトにコピーされます）。ほかのプロジェクトは、最近開いたもの、既定の保存先（ムービー › H3cApp）にあるもの、無題のプロジェクトから探します")
+    }
+
+    private var scopeHelp: Text {
+        Text("ほかのプロジェクトの動画・画像を、このプロジェクトで使えます（使うとこのプロジェクトにコピーされます）。ほかのプロジェクトは、最近開いたもの、既定の保存先（ムービー › H3cApp）にあるもの、無題のプロジェクトから探します")
     }
 
     private var filterPicker: some View {
