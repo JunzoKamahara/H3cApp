@@ -27,6 +27,8 @@ struct SharedChangeInput: Equatable {
         case registered(UUID)
         /// A verified file not registered yet: the change adds it last.
         case new(name: String, path: String, steps: Int)
+        /// The setup runs without pi-H3: every pi-H3 adapter goes off.
+        case none
     }
 
     /// A pi-H3 entry among the registered ones, with what it runs as.
@@ -64,8 +66,9 @@ struct SharedChangeDiff: Equatable {
     var after: [SharedLoRARow]
     var turnOff: [String]
     var turnOn: [String]
-    /// The adapter's file is registered by the change.
+    /// The adapter's file is registered by the change: its name and path.
     var added: String?
+    var addedPath: String?
     var targetName: String?
     var stepsFrom: Int
     var stepsTo: Int
@@ -130,14 +133,18 @@ enum SharedChangePlanner {
         var after = before
         var turnOff: [String] = [], turnOn: [String] = []
         var added: String?
+        var addedPath: String?
         var adapterID: UUID?
         switch input.adapter {
         case .registered(let id):
             adapterID = id
-        case .new(let name, _, let steps):
+        case .new(let name, let path, let steps):
             added = name
+            addedPath = path
             turnOn.append(label(.init(version: .v1_5, steps: steps), name: name))
             after.append(SharedLoRARow(entryID: nil, name: name, enabled: true, strength: "", recommendedSteps: steps))
+        case .none:
+            break
         }
         for index in after.indices {
             guard let id = after[index].entryID else { continue }
@@ -162,12 +169,17 @@ enum SharedChangePlanner {
         for entry in after where entry.enabled {
             guard let id = entry.entryID, id != adapterID, input.piH3[id] == nil,
                   let steps = entry.recommendedSteps, steps != input.proposedSteps else { continue }
-            blocked.append(String(localized: "有効な追加モデル「\(entry.name)」は\(steps)ステップ用で、pi-H3（\(input.proposedSteps)ステップ）と一緒には使えません。モデル管理で「\(entry.name)」をオフにするか、推奨ステップ数を確かめてから確かめ直してください。"))
+            blocked.append(input.adapter == .none
+                ? String(localized: "有効な追加モデル「\(entry.name)」は\(steps)ステップ用で、この設定（\(input.proposedSteps)ステップ）では使えません。モデル管理で「\(entry.name)」をオフにしてから確かめ直してください。")
+                : String(localized: "有効な追加モデル「\(entry.name)」は\(steps)ステップ用で、pi-H3（\(input.proposedSteps)ステップ）と一緒には使えません。モデル管理で「\(entry.name)」をオフにするか、推奨ステップ数を確かめてから確かめ直してください。"))
         }
-        let impacts = before == after ? [] : input.others
+        // Windows at another count cannot run pi-H3 once it is on; turning
+        // it off leaves them able to generate.
+        let impacts = before == after || input.adapter == .none ? [] : input.others
             .filter { $0.steps != input.proposedSteps }
             .map { SharedChangeDiff.Impact(name: $0.name, steps: $0.steps) }
         return SharedChangeDiff(before: before, after: after, turnOff: turnOff, turnOn: turnOn, added: added,
+                                addedPath: addedPath,
                                 targetName: input.targetName, stepsFrom: input.targetSteps,
                                 stepsTo: input.proposedSteps, impacts: impacts, blocked: blocked,
                                 enabledAfter: enabledAfter)
@@ -215,6 +227,17 @@ final class RecordingSharedChangeApplier: SharedChangeApplying {
     func apply(_ diff: SharedChangeDiff) {
         calls.append(diff)
         log.notice("guide shared change: test apply called (\(self.calls.count, privacy: .public)); off \(diff.turnOff, privacy: .public), on \(diff.turnOn, privacy: .public), steps \(diff.stepsFrom, privacy: .public)->\(diff.stepsTo, privacy: .public); nothing changed")
+    }
+}
+
+/// Stage 3: hands an accepted change to the guide's apply, which checks
+/// everything again and changes all of it or nothing.
+@MainActor
+final class GuideSharedChangeApplier: SharedChangeApplying {
+    var perform: ((SharedChangeDiff) -> Void)?
+
+    func apply(_ diff: SharedChangeDiff) {
+        perform?(diff)
     }
 }
 
@@ -397,15 +420,11 @@ struct SharedLoRATable: View {
 // MARK: The app's input
 
 extension SharedChangeConfirmation {
-    /// The 2B test apply is reachable from screen ② only with this set;
-    /// otherwise the video apply stays off until stage 3.
-    static var testApplyEnabled: Bool {
-        ProcessInfo.processInfo.environment["H3C_GUIDE_SHARED_CHANGE_TEST"] == "1"
-    }
 
     /// The diff and context for the guide's target, from the inventory's
     /// pi-H3 entries and the library as it is now.
-    static func current(target: CreationGuideTarget, inventory: InstalledInventory?, proposedSteps: Int) -> Shown? {
+    static func current(target: CreationGuideTarget, inventory: InstalledInventory?, proposedSteps: Int,
+                        piH3 usesPiH3: Bool = true) -> Shown? {
         guard let model = target.live, let session = AppModels.shared.session(of: model) else { return nil }
         let library = model.library
         var piH3: [UUID: SharedChangeInput.PiH3] = [:]
@@ -423,7 +442,10 @@ extension SharedChangeConfirmation {
         let release = PiH3Release.v15TwoStep
         let adapter: SharedChangeInput.Adapter
         let dependencyPath: String
-        if let id = inventory?.piH3AdapterID, let entry = library.loras.first(where: { $0.id == id }) {
+        if !usesPiH3 {
+            adapter = .none
+            dependencyPath = ""
+        } else if let id = inventory?.piH3AdapterID, let entry = library.loras.first(where: { $0.id == id }) {
             adapter = .registered(id)
             dependencyPath = entry.path
         } else {

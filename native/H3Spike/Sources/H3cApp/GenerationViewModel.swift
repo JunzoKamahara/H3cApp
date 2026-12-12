@@ -942,6 +942,10 @@ final class GenerationViewModel: ObservableObject {
             .scan((previous: Int?.none, current: Int?.none)) { ($0.current, $1) }
             .sink { [weak self] change in
                 guard let self, self.modelFamily.can(.lora) else { return }
+                // The creation guide's shared change sets its own window's
+                // steps; the other windows keep theirs (its confirmation
+                // said which of them then need another count).
+                if let guide = Self.guideSharedChange, guide.target != ObjectIdentifier(self) { return }
                 if let steps = change.current {
                     self.steps = steps
                 } else if let previous = change.previous, self.steps == previous {
@@ -949,6 +953,14 @@ final class GenerationViewModel: ObservableObject {
                 }
             }
     }
+
+    /// Set while the creation guide applies a shared LoRA change for one
+    /// window: the others do not follow its step count.
+    static var guideSharedChange: (target: ObjectIdentifier, until: Date)? {
+        get { guideChange.flatMap { $0.until > Date() ? $0 : nil } }
+        set { guideChange = newValue }
+    }
+    private static var guideChange: (target: ObjectIdentifier, until: Date)?
 
     private static func sweepStaleTempFiles() {
         let directory = NSTemporaryDirectory()
@@ -983,21 +995,33 @@ final class GenerationViewModel: ObservableObject {
         engineState = .loading
         deviceLine = String(localized: "モデルを準備しています…")
         do {
-            let engine = try H3Engine(modelDirectory: modelDir)
-            self.engine = engine
-            adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
-            if let device = engine.device {
-                deviceLine = "\(device.name) · \(device.architecture)"
-                supportsInt8Cache = device.hasTensorHardware
-                if !supportsInt8Cache { computeMode = .ssdStreaming }
-            } else {
-                deviceLine = String(localized: "モデルは読み込めましたが、GPU情報が取得できませんでした")
-            }
-            engineState = .ready
+            install(try H3Engine(modelDirectory: modelDir), modelDirectory: modelDir)
         } catch {
             deviceLine = String(localized: "モデルの読み込みに失敗しました")
             engineState = .failed(error.localizedDescription)
         }
+    }
+
+    private func install(_ engine: H3Engine, modelDirectory modelDir: String) {
+        self.engine = engine
+        adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
+        if let device = engine.device {
+            deviceLine = "\(device.name) · \(device.architecture)"
+            supportsInt8Cache = device.hasTensorHardware
+            if !supportsInt8Cache { computeMode = .ssdStreaming }
+        } else {
+            deviceLine = String(localized: "モデルは読み込めましたが、GPU情報が取得できませんでした")
+        }
+        engineState = .ready
+    }
+
+    /// The creation guide's apply: the model `id`, whose engine was made
+    /// (and so checked) before anything was changed.
+    func switchModel(to id: UUID, loaded engine: H3Engine) {
+        guard let entry = library.models.first(where: { $0.id == id }) else { return }
+        library.selectModel(id: id)
+        modelDirectory = entry.path
+        install(engine, modelDirectory: entry.path)
     }
 
     /// Moves the draft's steps onto the new model's choices: a HyperFlow

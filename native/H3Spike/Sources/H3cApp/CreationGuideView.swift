@@ -106,7 +106,7 @@ struct CreationGuideView: View {
                     ProgressView().controlSize(.small)
                     Text("手元のモデルを調べています…").font(.footnote).foregroundStyle(.secondary)
                 } else {
-                    Text("試作：選んでも、まだ何もダウンロード・変更しません。")
+                    Text("確かめて押すまで、何もダウンロード・変更しません。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -387,15 +387,39 @@ private struct PresetReview: View {
     /// What the table shows for the still-image setup, kept from when the
     /// screen opened: applying changes only what is still as shown.
     @State private var proposal: ImageSetupProposal?
+    /// The same for a video setup (stage 3).
+    @State private var videoProposal: VideoSetupProposal?
     @State private var message: String?
-    /// §5: the shared change's confirmation (2B: a test apply only).
-    @StateObject private var confirmation = SharedChangeConfirmation(applier: RecordingSharedChangeApplier(),
-                                                                     current: { nil })
+    /// §5: the shared change's confirmation; accepting it applies.
+    private let sharedApplier: GuideSharedChangeApplier
+    @StateObject private var confirmation: SharedChangeConfirmation
 
-    /// The shared LoRA change the video setup needs, as it is now.
+    init(preset: CreationPreset, plan: PresetPlan, mac: MacProfile, installedPiH3: String?,
+         stillImageEntry: H3ModelEntry?, inventory: InstalledInventory?, internalFree: Int64?,
+         back: @escaping () -> Void, prepare: @escaping () -> Void,
+         model: GenerationViewModel, library: ModelLibrary) {
+        self.preset = preset
+        self.plan = plan
+        self.mac = mac
+        self.installedPiH3 = installedPiH3
+        self.stillImageEntry = stillImageEntry
+        self.inventory = inventory
+        self.internalFree = internalFree
+        self.back = back
+        self.prepare = prepare
+        self.model = model
+        self.library = library
+        let applier = GuideSharedChangeApplier()
+        sharedApplier = applier
+        _confirmation = StateObject(wrappedValue: SharedChangeConfirmation(applier: applier, current: { nil }))
+    }
+
+    /// The shared LoRA change the video setup needs, as it is now: pi-H3
+    /// turned on (and any other version off), or off for a setup without it.
     private var sharedChange: SharedChangeConfirmation.Shown? {
-        guard let video = plan.video, video.piH3, hasTarget else { return nil }
-        return SharedChangeConfirmation.current(target: target, inventory: inventory, proposedSteps: video.steps)
+        guard let video = plan.video, hasTarget else { return nil }
+        return SharedChangeConfirmation.current(target: target, inventory: inventory, proposedSteps: video.steps,
+                                                piH3: video.piH3)
     }
 
     private var hasTarget: Bool { target.live === model }
@@ -421,7 +445,11 @@ private struct PresetReview: View {
         if !hasTarget { return .noTarget }
         if short { return .checkStorage }
         if !plan.hasEverything || plan.importsNewModel { return .prepare }
-        guard preset == .image else { return .videoLater }
+        if preset != .image {
+            guard let videoProposal else { return .prepare }
+            let sharedEmpty = sharedChange?.diff.sharedIsEmpty ?? true
+            return videoProposal.reconcile(VideoSetupState(of: model)) == .nothing && sharedEmpty ? .backToWindow : .apply
+        }
         guard let proposal else { return .prepare }
         return proposal.reconcile(ImageSetupState(of: model)) == .nothing ? .backToWindow : .apply
     }
@@ -461,10 +489,6 @@ private struct PresetReview: View {
                         ForEach(shared.diff.sentences, id: \.self) { Text($0) }
                         ForEach(shared.diff.blocked, id: \.self) { reason in
                             Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                        }
-                        if SharedChangeConfirmation.testApplyEnabled {
-                            Button("共有変更の確認（テスト用の適用）", action: confirmShared)
-                                .padding(.top, 4)
                         }
                     }
                     .font(.callout)
@@ -529,6 +553,7 @@ private struct PresetReview: View {
         }
         .onAppear(perform: propose)
         .onChange(of: stillImageEntry) { propose() }
+        .onChange(of: plan) { propose() }
         .sheet(isPresented: Binding(get: { confirmation.shown != nil },
                                     set: { if !$0 { confirmation.cancel() } })) {
             SharedChangeConfirmView(confirmation: confirmation, accept: acceptShared)
@@ -547,8 +572,20 @@ private struct PresetReview: View {
     }
 
     private func propose() {
-        guard preset == .image, let entry = stillImageEntry else { return }
-        proposal = .make(from: ImageSetupState(of: model), entry: entry)
+        if preset == .image {
+            guard let entry = stillImageEntry else { return }
+            proposal = .make(from: ImageSetupState(of: model), entry: entry)
+            return
+        }
+        videoProposal = nil
+        guard let video = plan.video, hasTarget, plan.hasEverything, !plan.importsNewModel,
+              let id = plan.local.dit else { return }
+        if let entry = library.models.first(where: { $0.id == id }) {
+            videoProposal = .make(from: VideoSetupState(of: model), video: video, entry: entry, registers: false)
+        } else if let job = GuideVideoSetup.shared.record.prepared.first(where: { $0.modelID == id && $0.stage == .done }) {
+            videoProposal = .make(from: VideoSetupState(of: model), video: video,
+                                  entry: H3ModelEntry(id: job.modelID, name: job.name, path: job.root), registers: true)
+        }
     }
 
     private var actionTitle: String {
@@ -596,8 +633,17 @@ private struct PresetReview: View {
         case .apply, .videoLater:
             break
         }
-        guard action == .apply, let proposal else { return }
-        switch CreationGuideApplier.applyImage(proposal, target: target) {
+        guard action == .apply else { return }
+        if preset != .image {
+            applyVideo()
+            return
+        }
+        guard let proposal else { return }
+        show(CreationGuideApplier.applyImage(proposal, target: target))
+    }
+
+    private func show(_ outcome: CreationGuideApplier.Outcome) {
+        switch outcome {
         case .applied, .nothingToChange:
             finish()
         case .targetGone:
@@ -612,35 +658,41 @@ private struct PresetReview: View {
         }
     }
 
-    /// 2B: opens the shared change's confirmation; accepting calls the
-    /// test apply, which changes nothing.
-    private func confirmShared() {
-        guard let steps = plan.video?.steps else { return }
-        let target = target, inventory = inventory
-        confirmation.current = {
-            SharedChangeConfirmation.current(target: target, inventory: inventory, proposedSteps: steps)
-        }
+    /// Stage 3: a video setup. With a shared change, the confirmation
+    /// comes first and accepting it applies; otherwise it applies now.
+    private func applyVideo() {
+        guard let proposal = videoProposal, let video = plan.video else { return }
         message = nil
-        switch confirmation.request() {
-        case .targetGone:
+        let target = target, inventory = inventory
+        let current = {
+            SharedChangeConfirmation.current(target: target, inventory: inventory, proposedSteps: video.steps,
+                                             piH3: video.piH3)
+        }
+        guard let shown = current(), !shown.diff.sharedIsEmpty else {
+            finishVideo(CreationGuideApplier.applyVideo(proposal, shared: nil, target: target), proposal)
+            return
+        }
+        sharedApplier.perform = { diff in
+            finishVideo(CreationGuideApplier.applyVideo(proposal, shared: diff, target: target), proposal)
+        }
+        confirmation.current = current
+        if confirmation.request() == .targetGone {
             message = String(localized: "ガイドを開いた制作画面が閉じたか、別のプロジェクトに変わりました。何も変更していません。")
-        case .nothingShared:
-            message = String(localized: "ほかの制作画面に反映される変更はありません。")
-        default:
-            break
         }
     }
 
     private func acceptShared() {
-        switch confirmation.accept() {
-        case .applied:
-            let count = (confirmation.applier as? RecordingSharedChangeApplier)?.calls.count ?? 0
-            message = String(localized: "テスト用の適用を呼びました（\(count)回目）。共有設定と制作画面の設定は変えていません。")
-        case .targetGone:
+        if confirmation.accept() == .targetGone {
             message = String(localized: "ガイドを開いた制作画面が閉じたか、別のプロジェクトに変わりました。何も変更していません。")
-        default:
-            break
         }
+    }
+
+    private func finishVideo(_ outcome: CreationGuideApplier.Outcome, _ proposal: VideoSetupProposal) {
+        if outcome == .applied, proposal.registers {
+            let setup = GuideVideoSetup.shared
+            if let job = setup.record.prepared.first(where: { $0.modelID == proposal.entry.id }) { setup.forget(job) }
+        }
+        show(outcome)
     }
 
     private func finish() {
@@ -713,6 +765,7 @@ private struct PresetReview: View {
             ]
         }
         let none = String(localized: "なし")
+        if let videoProposal { return rows(videoProposal, video) }
         var rows: [ChangeTable.Row] = [
             .init(label: String(localized: "動画モデル"),
                   current: library.activeModel?.name ?? none,
@@ -728,6 +781,28 @@ private struct PresetReview: View {
         }
         rows.append(.init(label: String(localized: "計算方式"), current: model.computeMode.label, proposed: video.computeMode.label))
         rows.append(.init(label: String(localized: "注意の計算"), current: currentAttention, proposed: attentionLabel(video.attention, video.solStrength)))
+        return rows
+    }
+
+    /// The rows applying compares with: as the screen opened.
+    private func rows(_ proposal: VideoSetupProposal, _ video: VideoProposal) -> [ChangeTable.Row] {
+        let before = proposal.before, after = proposal.proposed
+        let modelName = library.models.first { $0.id == before.modelID }?.name ?? String(localized: "なし")
+        var rows: [ChangeTable.Row] = [
+            .init(label: String(localized: "動画モデル"), current: modelName, proposed: proposal.entry.name),
+            .init(label: String(localized: "テキストエンコーダ"), current: before.encoder.label, proposed: after.encoder.label),
+            .init(label: String(localized: "追加モデル（pi-H3）"),
+                  current: model.piH3Adapter?.name ?? String(localized: "オフ"),
+                  proposed: video.piH3 ? (installedPiH3 ?? String(localized: "pi-H3 1.5（2ステップ）")) : String(localized: "オフ")),
+            .init(label: String(localized: "生成ステップ数"), current: "\(before.steps)", proposed: "\(after.steps)"),
+        ]
+        if proposal.fields.contains(.speed) {
+            rows.append(.init(label: String(localized: "速度"), current: before.speed.label, proposed: after.speed.label))
+        }
+        rows.append(.init(label: String(localized: "計算方式"), current: before.computeMode.label, proposed: after.computeMode.label))
+        rows.append(.init(label: String(localized: "注意の計算"),
+                          current: attentionLabel(before.attention, before.attention == .sol ? before.solStrength : nil),
+                          proposed: attentionLabel(after.attention, after.attention == .sol ? after.solStrength : nil)))
         return rows
     }
 
