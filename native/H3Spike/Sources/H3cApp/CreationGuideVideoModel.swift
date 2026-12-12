@@ -269,6 +269,22 @@ final class GuideVideoSetup: ObservableObject {
         await task.value
     }
 
+    /// Given when a video model download starts (the MiniMax H3 Community License).
+    private static let licenseAcceptedKey = "h3c-app.guideVideoModelLicenseAcceptedAt"
+    static var licenseAcceptedAt: Date? {
+        get { UserDefaults.standard.object(forKey: licenseAcceptedKey) as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: licenseAcceptedKey) }
+    }
+
+    /// The recorded preparation is given up (another place was chosen);
+    /// its files stay where they are.
+    func abandon() {
+        guard task == nil else { return }
+        record.current = nil
+        record.save(recordPath)
+        phase = .idle
+    }
+
     /// Returns when the running preparation ends (stopped or not).
     func finished() async {
         await task?.value

@@ -16,6 +16,7 @@ struct CreationGuideView: View {
     @ObservedObject private var imageSetup = StillImagePreparation.setup
     @ObservedObject private var encoderSetup = TextEncoderSetup.shared
     @ObservedObject private var piH3Setup = PiH3Setup.shared
+    @ObservedObject private var videoSetup = GuideVideoSetup.shared
     @State private var inventory: InstalledInventory?
     @State private var internalFree: Int64?
 
@@ -33,7 +34,7 @@ struct CreationGuideView: View {
                     refreshes += 1
                 }, library: source.library)
             } else if let reviewing, preparing {
-                VideoPreparationView(preset: reviewing, plan: plan(reviewing), back: {
+                VideoPreparationView(preset: reviewing, plan: plan(reviewing), models: source.library.models, back: {
                     preparing = false
                     refreshes += 1
                 })

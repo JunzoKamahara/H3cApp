@@ -77,7 +77,10 @@ enum VideoPreparation {
 
     /// Going on now, or left part-way (files on disk, or a failed try).
     @MainActor static var status: Status {
-        if TextEncoderSetup.shared.isBusy || PiH3Setup.shared.isBusy { return .running }
+        let video = GuideVideoSetup.shared
+        if let job = video.current, let preset = CreationPreset(rawValue: job.preset) { self.preset = preset }
+        if TextEncoderSetup.shared.isBusy || PiH3Setup.shared.isBusy || video.isBusy { return .running }
+        if video.current != nil { return .resumable }
         if case .failed = PiH3Setup.shared.phase { return .resumable }
         if case .failed = TextEncoderSetup.shared.phase, TextEncoderSetup.shared.choice != nil { return .resumable }
         let release = PiH3Release.v15TwoStep
@@ -92,15 +95,20 @@ enum VideoPreparation {
 struct VideoPreparationView: View {
     let preset: CreationPreset
     let plan: PresetPlan
+    /// The registered video models (parts a new model can take).
+    let models: [H3ModelEntry]
     /// Screen ②.
     let back: () -> Void
     @ObservedObject private var encoders = TextEncoderSetup.shared
     @ObservedObject private var encoderDownloader = TextEncoderSetup.shared.downloader
     @ObservedObject private var piH3 = PiH3Setup.shared
     @ObservedObject private var piH3Downloader = PiH3Setup.shared.downloader
+    @ObservedObject private var video = GuideVideoSetup.shared
     @ObservedObject private var target = CreationGuideTarget.shared
     @State private var agreed = false
     @State private var message: String?
+    /// Where a new model's folder goes (the folder is named after the setup).
+    @State private var parent = importedModelsDirectory
     /// Re-read the disk after a stop (files part-way).
     @State private var reads = 0
 
@@ -114,33 +122,79 @@ struct VideoPreparationView: View {
     }
     private var wantsPiH3: Bool { plan.guideFetches.contains { $0.source == .piH3 } || piH3.isBusy }
 
-    private var busy: Bool { encoders.isBusy || piH3.isBusy }
+    // MARK: The video model (2C)
+
+    /// A new model's folder: named after the setup, not one in use.
+    private var newRoot: String {
+        let base = parent + "/" + String(localized: "MiniMax-H3（\(preset.name)）")
+        var candidate = base
+        var number = 2
+        let taken = Set(video.record.prepared.map(\.root))
+        while FileManager.default.fileExists(atPath: candidate) || taken.contains(candidate) {
+            candidate = base + " \(number)"
+            number += 1
+        }
+        return candidate
+    }
+
+    /// The recorded preparation of another setup, when there is one.
+    private var otherJob: GuideVideoJob? {
+        guard let current = video.current, current.preset != preset.rawValue else { return nil }
+        return current
+    }
+
+    /// This setup's video model preparation: the recorded one (resumed),
+    /// or the one its plan needs; nil when nothing is left to make.
+    private var videoJob: GuideVideoJob? {
+        _ = reads
+        if let current = video.current, current.preset == preset.rawValue { return current }
+        if video.phase == .done, video.record.prepared.last?.preset == preset.rawValue { return nil }
+        // The guide's candidates count as models here (their cache is made
+        // under their id).
+        let candidates = video.record.prepared.map { H3ModelEntry(id: $0.modelID, name: $0.name, path: $0.root) }
+        return GuideVideoJob.make(preset: preset, plan: plan, models: models + candidates, root: newRoot)
+    }
+    private var videoDone: Bool { videoJob == nil }
+
+    private var busy: Bool { encoders.isBusy || piH3.isBusy || video.isBusy }
     /// A stopped download has not finished writing yet.
     private var writing: Bool {
         [encoderDownloader.state, piH3Downloader.state].contains { $0 == .downloading || $0 == .listing }
     }
     private var encoderDone: Bool { encoder.map { $0.isReady } ?? true }
     private var piH3Done: Bool { !wantsPiH3 || release.verified() }
-    private var allDone: Bool { encoderDone && piH3Done && !busy }
+    private var allDone: Bool { encoderDone && piH3Done && videoDone && !busy }
 
+    private var videoLicenseNeeded: Bool {
+        guard let job = videoJob, job.kind == .newModel, !job.downloads.isEmpty || job.downloadsShared else { return false }
+        return GuideVideoSetup.licenseAcceptedAt == nil
+    }
     private var encoderLicenseAgreed: Bool { encoder == nil || TextEncoderSetup.licenseAcceptedAt != nil }
     private var piH3LicenseAgreed: Bool { !wantsPiH3 || PiH3Setup.licenseAcceptedAt != nil }
-    private var licensesAgreed: Bool { (encoderLicenseAgreed && piH3LicenseAgreed) || agreed }
+    private var licensesAgreed: Bool { (encoderLicenseAgreed && piH3LicenseAgreed && !videoLicenseNeeded) || agreed }
 
-    private var needs: [GuideVolumeNeed] {
+    private var spaces: [GuideVolumeSpace] {
         _ = reads
-        var items: [(location: String, remaining: Int64, later: Int64)] = []
+        var writes: [GuideWrite] = []
         if let encoder, !encoderDone {
-            items.append((TextEncoderComponent.root, encoder.missingBytes, 0))
+            writes.append(GuideWrite(location: TextEncoderComponent.root, bytes: encoder.missingBytes, kind: .download))
         }
         if wantsPiH3, !piH3Done {
-            items.append((PiH3Release.directory, release.estimate().remainingBytes ?? release.bytes, 0))
+            writes.append(GuideWrite(location: PiH3Release.directory,
+                                     bytes: release.estimate().remainingBytes ?? release.bytes, kind: .download))
         }
-        let caches = plan.cachesToMake.reduce(Int64(0)) { $0 + $1.missingBytes }
-        if caches > 0 { items.append((h3AppSupportDirectory + "/cache", 0, caches)) }
-        return GuideVolumeNeed.group(items, probe: .live)
+        var recorded: [String: GuidePlace] = [:]
+        if let job = videoJob {
+            writes += job.writes(probe: .live)
+            if let place = job.place {
+                recorded[job.root] = place
+                recorded[job.root + "/" + importDownloadFolderName] = place
+            }
+        }
+        return GuideVolumeSpace.sum(writes, recorded: recorded, probe: .live)
     }
-    private var fits: Bool { needs.allSatisfy { $0.remaining == 0 || $0.fits } }
+    private var placeProblem: GuidePlaceProblem? { spaces.compactMap(\.problem).first }
+    private var fits: Bool { spaces.allSatisfy(\.fits) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -169,7 +223,7 @@ struct VideoPreparationView: View {
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 if busy {
-                    Text("このウィンドウを閉じても、ダウンロードは続きます。")
+                    Text("このウィンドウを閉じても、準備は続きます。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 mainButton
@@ -191,35 +245,45 @@ struct VideoPreparationView: View {
                     }
                 }
             }
+            if let job = videoJob, job.kind == .newModel {
+                Divider()
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("新しいモデルの保存先").foregroundStyle(.secondary)
+                        Text(verbatim: job.root).font(.caption).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("保存先を選び直す", action: chooseParent)
+                        .disabled(busy)
+                }
+            }
             Divider()
-            ForEach(needs) { need in
+            ForEach(spaces) { space in
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(need.locations, id: \.self) { location in
+                    ForEach(space.locations, id: \.self) { location in
                         Text(verbatim: location)
                             .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let problem = need.problem {
-                        Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    if let problem = space.problem {
+                        Text(problem.message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("空き \(need.free.map(guideGigabytes) ?? "—")・必要な空き容量 \(guideGigabytes(need.requiredFree))（余裕2 GiBを含む）")
+                        Text("空き \(space.free.map(guideGigabytes) ?? "—")・必要な空き容量 \(guideGigabytes(space.requiredFree))（余裕2 GiBを含む）")
                             .monospacedDigit()
-                        if need.later > 0 {
-                            // 2B-13: made after the import, not part of this download.
-                            Text("高速化用キャッシュ：約\(guideGigabytes(need.later))（取り込みのあとで作ります。上の必要な空き容量には含めていません）")
-                                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if need.remaining > 0 && !need.fits {
-                            Text("このディスクには入りません。").foregroundStyle(.red)
-                        } else if need.later > 0 && !need.fitsWithLater {
-                            Text("後で作る高速化用キャッシュ（約\(guideGigabytes(need.later))）まで含めると、このディスクの空きが足りません。")
-                                .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        Text(breakdown(space)).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !space.fits {
+                            Text(space.holdsCacheOnly
+                                 ? String(localized: "高速化用キャッシュ（約\(guideGigabytes(space.cache))）を作る空きが、このディスクに足りません（あと\(guideGigabytes(space.shortBy ?? 0))）。")
+                                 : String(localized: "このディスクには入りません（あと\(guideGigabytes(space.shortBy ?? 0))必要です）。"))
+                                .foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
             }
-            if plan.videoModelMissing {
-                Label("動画モデルの取得と取り込みは、まだこのガイドからできません。モデル管理の「ダウンロード」を使ってください（その画面は閉じると止まります）。",
+            if let other = otherJob {
+                Label(String(localized: "「\(CreationPreset(rawValue: other.preset)?.name ?? other.preset)」の準備が途中です。その準備を終えるか、そちらの画面で続けてください。"),
                       systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -229,6 +293,16 @@ struct VideoPreparationView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+    }
+
+    /// What makes up a disk's peak: the download, copies, conversion, cache.
+    private func breakdown(_ space: GuideVolumeSpace) -> String {
+        var items: [String] = []
+        if space.download > 0 { items.append(String(localized: "ダウンロード \(guideGigabytes(space.download))")) }
+        if space.copy > 0 { items.append(String(localized: "別のディスクからの複製 \(guideGigabytes(space.copy))")) }
+        if space.convert > 0 { items.append(String(localized: "取り込みでの書き出し \(guideGigabytes(space.convert))")) }
+        if space.cache > 0 { items.append(String(localized: "高速化用キャッシュ \(guideGigabytes(space.cache))")) }
+        return items.joined(separator: "・")
     }
 
     private func state(of part: PresetPart) -> String {
@@ -252,22 +326,45 @@ struct VideoPreparationView: View {
             }
             return String(localized: "取得 \(guideGigabytes(remaining))")
         case .cache:
-            return String(localized: "後で作ります（内蔵ディスクに約\(guideGigabytes(part.missingBytes))、取り込みのあと）")
-        case .videoModel, .stillImage:
-            return String(localized: "このガイドではまだ取得できません（約\(guideGigabytes(part.missingBytes))）")
+            if videoDone { return String(localized: "作成済み") }
+            return String(localized: "作ります（約\(guideGigabytes(part.missingBytes))、取り込みのあと）")
+        case .videoModel:
+            if videoDone { return String(localized: "取得・取り込み済み（登録は適用のときに行います）") }
+            return String(localized: "取得して取り込みます（約\(guideGigabytes(part.missingBytes))）")
+        case .stillImage:
+            return String(localized: "取得 \(guideGigabytes(part.missingBytes))")
         }
+    }
+
+    private func chooseParent() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: parent, isDirectory: true)
+        panel.prompt = String(localized: "ここに保存")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        parent = url.path
+        message = nil
+        // A recorded preparation elsewhere is left as it is (its files stay);
+        // the next start makes a new one here.
+        if let current = video.current, current.preset == preset.rawValue, !current.root.hasPrefix(parent + "/") {
+            video.abandon()
+        }
+        reads += 1
     }
 
     // MARK: Licenses
 
     @ViewBuilder private var licenses: some View {
-        if !encoderLicenseAgreed || !piH3LicenseAgreed {
+        if !encoderLicenseAgreed || !piH3LicenseAgreed || videoLicenseNeeded {
             VStack(alignment: .leading, spacing: 8) {
                 if let encoder, !encoderLicenseAgreed {
                     TextEncoderLicenseNotice(choice: encoder)
                 }
-                if !piH3LicenseAgreed {
-                    PiH3LicenseNotice()
+                if videoLicenseNeeded || !piH3LicenseAgreed {
+                    MiniMaxLicenseNotice(videoModel: videoLicenseNeeded, piH3: !piH3LicenseAgreed)
                 }
                 Toggle(isOn: $agreed) {
                     Text("上の説明とライセンスの本文を読みました。対象外の地域では使わず、その条件に従って使います")
@@ -276,7 +373,7 @@ struct VideoPreparationView: View {
                 }
                 .disabled(busy)
             }
-        } else if encoder != nil || wantsPiH3 {
+        } else if encoder != nil || wantsPiH3 || videoJob?.kind == .newModel {
             Label("ライセンス：同意済み", systemImage: "checkmark.seal").font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -305,19 +402,58 @@ struct VideoPreparationView: View {
                 failure(String(localized: "pi-H3の準備が止まりました"), reason)
             default: EmptyView()
             }
-            if allDone && (encoder != nil || wantsPiH3 || plan.guideFetches.isEmpty) {
-                Label(plan.videoModelMissing || !plan.cachesToMake.isEmpty
-                      ? String(localized: "取得完了。次に取り込みとキャッシュ作成が必要です。")
-                      : String(localized: "部品の取得が完了しました。"),
+            if otherJob == nil { videoProgress }
+            if allDone {
+                Label(String(localized: "準備が完了しました。「変更内容を確認」で、制作画面に適用する設定を確かめてください。"),
                       systemImage: "checkmark.circle.fill")
                     .font(.callout).foregroundStyle(.green)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    @ViewBuilder private var videoProgress: some View {
+        switch video.phase {
+        case .listing:
+            row(String(localized: "動画モデル：共通部品の一覧を読んでいます…"), 0, 0)
+        case .downloading(let done, let total):
+            row(String(localized: "動画モデル：取得中　\(guideGigabytes(done)) / \(guideGigabytes(total))"), done, total)
+        case .verifying(let done, let total):
+            row(String(localized: "動画モデル：照合中（SHA-256）　\(guideGigabytes(done)) / \(guideGigabytes(total))"), done, total)
+        case .importing(let step, let fraction):
+            VStack(alignment: .leading, spacing: 4) {
+                if let fraction { ProgressView(value: fraction) } else { ProgressView().progressViewStyle(.linear) }
+                Text(step.isEmpty ? String(localized: "動画モデル：取り込み中…") : String(localized: "動画モデル：取り込み中　\(step)"))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        case .caching(let done, let total):
+            row(String(localized: "高速化用キャッシュ：作成中　\(done) / \(total) ブロック"), Int64(done), Int64(total))
+        case .stopped:
+            if video.current != nil {
+                Label(String(localized: "動画モデルの準備を中断しています（\(stageName(video.current?.stage))から再開します）。"),
+                      systemImage: "pause.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        case .failed(let stage, let reason):
+            failure(String(localized: "動画モデルの準備が止まりました（\(stageName(stage))）"), reason)
+        case .idle, .done:
+            EmptyView()
+        }
+    }
+
+    private func stageName(_ stage: GuideVideoJob.Stage?) -> String {
+        switch stage {
+        case .download?: return String(localized: "取得")
+        case .verify?: return String(localized: "照合")
+        case .importModel?: return String(localized: "取り込み")
+        case .cache?: return String(localized: "キャッシュ作成")
+        case .done?, nil: return String(localized: "完了")
         }
     }
 
     private func row(_ text: String, _ done: Int64, _ total: Int64) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if total > 0 { ProgressView(value: Double(done), total: Double(total)) } else { ProgressView().progressViewStyle(.linear) }
+            if total > 0 { ProgressView(value: Double(min(done, total)), total: Double(total)) } else { ProgressView().progressViewStyle(.linear) }
             Text(text).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
         }
     }
@@ -340,7 +476,7 @@ struct VideoPreparationView: View {
     }
     private var startTitle: String {
         if redownload { return String(localized: "この部品をもう一度ダウンロード") }
-        return resumable ? String(localized: "取得済みのファイルを確認して再開") : String(localized: "準備を開始")
+        return resumable ? String(localized: "準備を再開") : String(localized: "準備を開始")
     }
 
     @ViewBuilder private var mainButton: some View {
@@ -348,22 +484,28 @@ struct VideoPreparationView: View {
             Button("中止") {
                 encoders.cancel()
                 piH3.cancel()
+                Task { await video.stop() }
             }
         } else if allDone {
             Button("変更内容を確認", action: back)
                 .keyboardShortcut(.defaultAction)
+        } else if placeProblem != nil, videoJob?.kind == .newModel {
+            Button("保存先を選び直す", action: chooseParent)
+                .keyboardShortcut(.defaultAction)
         } else {
             Button(startTitle, action: start)
                 .keyboardShortcut(.defaultAction)
-                .disabled(!licensesAgreed || !fits || writing)
+                .disabled(!licensesAgreed || !fits || writing || otherJob != nil)
         }
     }
 
     private func start() {
-        guard !busy, !writing else { return }
+        guard !busy, !writing, otherJob == nil else { return }
         message = nil
+        // Checked again right before starting (spec 2C-2).
+        reads += 1
         guard fits else {
-            message = needs.first { $0.problem != nil }?.problem ?? String(localized: "このディスクには入りません。")
+            message = placeProblem?.message ?? String(localized: "このディスクには入りません。")
             return
         }
         if encoders.isBusy, let choice = encoders.choice, choice != encoder {
@@ -374,6 +516,60 @@ struct VideoPreparationView: View {
         // Each records its license date (if new) as it starts.
         if let encoder, !encoder.isReady { encoders.start(encoder) }
         if wantsPiH3, !release.verified() { piH3.start(release) }
+        if let job = videoJob {
+            if job.kind == .newModel { GuideVideoSetup.licenseAcceptedAt = GuideVideoSetup.licenseAcceptedAt ?? Date() }
+            video.start(job)
+        }
+    }
+}
+
+/// The MiniMax H3 Community License, said plainly: the video model
+/// (unsloth's GGUF of MiniMax H3) and pi-H3 (Lakonik/pi-H3) come under it.
+struct MiniMaxLicenseNotice: View {
+    var videoModel: Bool
+    var piH3: Bool
+
+    private var subject: String {
+        switch (videoModel, piH3) {
+        case (true, true): return String(localized: "動画モデル（MiniMax H3）とpi-H3（Lakonik/pi-H3）")
+        case (true, false): return String(localized: "動画モデル（MiniMax H3、unslothのGGUF）")
+        default: return String(localized: "pi-H3（Lakonik/pi-H3）")
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "doc.text.magnifyingglass").foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(subject)には、「MiniMax H3 Community License Agreement」が適用されます。おもな条件は次のとおりです。")
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("・EU、英国、韓国、米国では使えません（日本は対象地域に含まれます）。")
+                    Text("・商用の製品やサービスの年間売上が2,000万米ドルを超える場合は、MiniMaxの事前の書面許諾が必要です。")
+                    Text("・このモデルを使った製品やサービスには「Powered by MiniMax H3」と表示します。")
+                    Text("・つくった動画を公開するときは、機械が生成したものであることを明示します。")
+                    Text("・ほかのAIモデルの改良には使えません。禁止されている用途（付属書A）があります。")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Text("これは要約で、契約の全文ではありません。あなたの利用にどの条件が当てはまるかは、本文を読んで、利用者自身（必要なら専門家）が判断してください。")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    if videoModel {
+                        Link("動画モデルのライセンス本文", destination: GuideVideoSources.licenseURL)
+                        Link("配布元（Hugging Face）", destination: GuideVideoSources.sourceURL)
+                    }
+                    if piH3 {
+                        Link("pi-H3のライセンス本文", destination: PiH3Release.licenseURL)
+                        if !videoModel { Link("配布元（Hugging Face）", destination: PiH3Release.sourceURL) }
+                    }
+                }
+            }
+            .font(.caption)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 }
 

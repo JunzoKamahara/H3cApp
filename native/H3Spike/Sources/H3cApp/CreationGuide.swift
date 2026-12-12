@@ -74,6 +74,16 @@ enum CreationPreset: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The title as a string (a folder name, a message).
+    var name: String {
+        switch self {
+        case .easyStart: return String(localized: "まず試す")
+        case .speed: return String(localized: "速度優先")
+        case .quality: return String(localized: "画質優先")
+        case .image: return String(localized: "静止画")
+        }
+    }
+
     var tagline: LocalizedStringKey {
         switch self {
         case .easyStart: return "ダウンロードを小さく抑えて、すぐに動画を作ってみる"
