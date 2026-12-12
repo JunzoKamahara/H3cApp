@@ -345,4 +345,18 @@ final class GuideVideoSetupTests: XCTestCase {
         XCTAssertEqual(left.downloadBytes, 0)
         XCTAssertEqual(left.cachesToMake.count, 1)
     }
+
+    /// 2C-4: with only pi-H3 1.0 registered, 「まず試す」 still fetches 1.5
+    /// (PiH3Setup, not this preparation), and preparing changes no LoRA.
+    func testEasyStartDoesNotTakePiH3OneZeroForOneFive() throws {
+        var inventory = InstalledInventory()
+        inventory.piH3Older = "pi_h3_2step_dwd_adapter_int8_convrot.safetensors"
+        inventory.piH3Estimate = GuideDownloadEstimate(fullBytes: PiH3Release.v15TwoStep.bytes, reusableBytes: 0, free: .max)
+        let plan = CreationPresetPlanner.plan(.easyStart, on: m5, have: inventory)
+        XCTAssertTrue(plan.guideFetches.contains { $0.source == .piH3 })
+        XCTAssertTrue(plan.notes.contains { $0.contains("1.0") })
+        let job = try XCTUnwrap(GuideVideoJob.make(preset: .easyStart, plan: plan, models: [], root: folder + "/E"))
+        XCTAssertEqual(job.downloads.map(\.path), [GuideVideoSources.ditQ4K.path], "pi-H3 is not part of the video model")
+        XCTAssertFalse(job.downloads.contains { $0.path.contains("pi_h3") })
+    }
 }
