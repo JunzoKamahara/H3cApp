@@ -49,16 +49,21 @@ struct AppActivity: Hashable {
 
 @MainActor
 final class AppWork: ObservableObject {
-    static let shared = AppWork(sources: AppWork.liveSources)
+    static let shared = AppWork(sources: AppWork.liveSources,
+                                onReopen: { ProjectStore.shared.dropKeptForUpdate() })
 
     /// From 保存して更新・再起動 until the app quits (or the update fails):
     /// nothing new starts.
     @Published private(set) var isClosingForUpdate = false
 
     private let sources: [() -> [AppActivity]]
+    /// Undoes what closing for the update set up (untitled projects kept
+    /// for the relaunch: UpdateKeep).
+    private let onReopen: () -> Void
 
-    init(sources: [() -> [AppActivity]]) {
+    init(sources: [() -> [AppActivity]], onReopen: @escaping () -> Void = {}) {
         self.sources = sources
+        self.onReopen = onReopen
     }
 
     /// What quitting would interrupt now, each piece once.
@@ -96,13 +101,13 @@ final class AppWork: ObservableObject {
         isClosingForUpdate = true
         let failures = save()
         if !failures.isEmpty {
-            isClosingForUpdate = false
+            reopen()
             return .saveFailed(failures)
         }
         // Saving may have started copying a reference into a project.
         let after = activities()
         guard after.isEmpty else {
-            isClosingForUpdate = false
+            reopen()
             return .busy(after)
         }
         return .ready
@@ -112,6 +117,7 @@ final class AppWork: ObservableObject {
     /// refused): work goes on in this version.
     func reopen() {
         isClosingForUpdate = false
+        onReopen()
     }
 
     // MARK: The app's own work
@@ -141,9 +147,21 @@ final class AppWork: ObservableObject {
 
     /// Every model's projects saved; the names of those that could not be.
     static func saveAllDrafts() -> [String] {
-        AppModels.shared.allModels.compactMap { model in
+        let models = AppModels.shared.allModels
+        let failed = models.compactMap { model in
             model.saveProjectForUpdate() ? nil : (model.project?.name ?? String(localized: "無題のプロジェクト"))
         }
+        guard failed.isEmpty else { return failed }
+        // Front window first; a model with no window (the API's) last.
+        let order = NSApp.orderedWindows
+        let ranked = models.sorted { a, b in
+            let ia = AppModels.shared.window(of: a).flatMap { order.firstIndex(of: $0) } ?? Int.max
+            let ib = AppModels.shared.window(of: b).flatMap { order.firstIndex(of: $0) } ?? Int.max
+            return ia < ib
+        }
+        let plan = UpdateKeep.plan(ranked.compactMap(\.updateKeepEntry))
+        ProjectStore.shared.keepForUpdate(plan.keep, reopen: plan.reopen)
+        return []
     }
 }
 
@@ -215,5 +233,46 @@ final class H3cAppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             QuitGuard.reply(work: AppWork.shared, ask: QuitGuard.askWithAlert)
         }
+    }
+}
+
+/// 保存して更新・再起動 must not lose what was typed. An untitled project
+/// with no video or image goes when its window closes or the app quits
+/// (GenerationViewModel.closeProject); the update's quit is not one the user
+/// chose, so an untitled project whose form changed since it was made or
+/// opened is kept, and the front window's project reopens after the
+/// relaunch.
+enum UpdateKeep {
+    struct Entry: Equatable {
+        let url: URL
+        let untitled: Bool
+        let hasOutput: Bool
+        /// The form differs from when the untitled project was made or
+        /// opened.
+        let changed: Bool
+
+        /// Still there after the quit without being kept.
+        var survives: Bool { !untitled || hasOutput }
+        var needsKeeping: Bool { untitled && !hasOutput && changed }
+    }
+
+    /// - entries: the open projects, front window first.
+    /// - Returns: the untitled projects to keep, and the project to reopen
+    ///   at launch (the front one that will still be there).
+    static func plan(_ entries: [Entry]) -> (keep: [URL], reopen: URL?) {
+        let keep = entries.filter(\.needsKeeping).map(\.url)
+        let reopen = entries.first { $0.survives || $0.needsKeeping }?.url
+        return (keep, reopen)
+    }
+}
+
+extension GenerationViewModel {
+    /// This window's project as UpdateKeep sees it (nil: none open).
+    var updateKeepEntry: UpdateKeep.Entry? {
+        guard let project, let saved = lastSavedProjectFile else { return nil }
+        let changed = untitledHeldInput
+            || (untitledBaseline.map { $0.draft != saved.draft || $0.image != saved.imageDraft } ?? false)
+        return UpdateKeep.Entry(url: project.url, untitled: project.untitled,
+                                hasOutput: ProjectFiles.containsOutput(project.url), changed: changed)
     }
 }

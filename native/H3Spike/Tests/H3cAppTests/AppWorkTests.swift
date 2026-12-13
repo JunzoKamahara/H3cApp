@@ -216,4 +216,39 @@ final class AppWorkTests: XCTestCase {
         XCTAssertEqual(model.activities(), [])
         XCTAssertTrue(model.saveProjectForUpdate())
     }
+
+    // MARK: Untitled projects through the update's quit (UpdateKeep)
+
+    func testEveryWayBackToWorkUndoesTheKeeping() {
+        var undone = 0
+        let work = AppWork(sources: [{ [unowned self] in self.running }], onReopen: { undone += 1 })
+        _ = work.closeForUpdate(save: { ["作品B"] })
+        XCTAssertEqual(undone, 1)
+        _ = work.closeForUpdate(save: { [unowned self] in self.running = [generating]; return [] })
+        XCTAssertEqual(undone, 2)
+        running = []
+        XCTAssertEqual(work.closeForUpdate(save: { [] }), .ready)
+        XCTAssertEqual(undone, 2)
+        work.reopen()
+        XCTAssertEqual(undone, 3)
+    }
+
+    private func entry(_ name: String, untitled: Bool = true, output: Bool = false, changed: Bool = false) -> UpdateKeep.Entry {
+        UpdateKeep.Entry(url: URL(fileURLWithPath: "/p/" + name), untitled: untitled, hasOutput: output, changed: changed)
+    }
+
+    func testOnlyChangedUntitledProjectsWithoutOutputAreKept() {
+        let plan = UpdateKeep.plan([entry("typed", changed: true), entry("blank"), entry("made", output: true, changed: true),
+                                    entry("named", untitled: false, changed: true)])
+        XCTAssertEqual(plan.keep.map(\.lastPathComponent), ["typed"])
+        XCTAssertEqual(plan.reopen?.lastPathComponent, "typed")
+    }
+
+    func testTheFrontProjectThatStaysReopens() {
+        // A blank untitled project in front goes; the next one reopens.
+        XCTAssertEqual(UpdateKeep.plan([entry("blank"), entry("named", untitled: false)]).reopen?.lastPathComponent, "named")
+        XCTAssertEqual(UpdateKeep.plan([entry("blank"), entry("made", output: true)]).reopen?.lastPathComponent, "made")
+        XCTAssertNil(UpdateKeep.plan([entry("blank")]).reopen)
+        XCTAssertTrue(UpdateKeep.plan([entry("blank")]).keep.isEmpty)
+    }
 }

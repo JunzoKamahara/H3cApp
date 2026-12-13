@@ -855,6 +855,10 @@ final class GenerationViewModel: ObservableObject {
     var temporaryResultRecord: ProjectVideoRecord?
     var projectAutosave: AnyCancellable?
     var lastSavedProjectFile: ProjectFile?
+    /// An untitled project's form as it was made or opened (UpdateKeep).
+    var untitledBaseline: (draft: ProjectDraft, image: ImageDraft?)?
+    /// This untitled project was kept by an update and opened again.
+    var untitledHeldInput = false
     /// Outside references being copied into the project (startReferenceImport).
     var referenceImportTask: Task<Void, Never>?
     /// "project path\nfile path" of copies that failed (e.g. a source in a
