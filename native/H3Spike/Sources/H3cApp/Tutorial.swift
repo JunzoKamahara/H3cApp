@@ -55,7 +55,7 @@ enum Tutorials {
     static var menuGroups: [[Tutorial]] {
         [[basics],
          [videoResult, videoFromImage, continuation, lipSync, projectList, advancedSettings, modelManager],
-         [images, upscale, previews]]
+         [images, upscale, previews, guideAndUpdates]]
     }
 
     /// Tours for a feature someone uses for the first time, by the control
@@ -201,6 +201,17 @@ enum Tutorials {
         ])
     }
 
+    /// 0.14.0: the creation setup guide and update checks, both opened
+    /// from the app menu (nothing on the window to point at).
+    static var guideAndUpdates: Tutorial {
+        Tutorial(id: "guide-updates-0.14", title: String(localized: "制作設定ガイドとアップデート"), steps: [
+            TutorialStep(anchor: nil, title: String(localized: "新機能：制作設定ガイド"),
+                         body: String(localized: "H3cAppメニューの「制作設定ガイド…」で、このMacに合った典型の設定（まず試す・速度優先・画質優先・静止画）を選べます。足りないモデルの準備と、制作画面への設定の適用まで案内します。")),
+            TutorialStep(anchor: nil, title: String(localized: "新機能：アップデート"),
+                         body: String(localized: "このバージョンから、H3cAppメニューの「アップデートを確認…」で新しいバージョンを確かめて、アプリの中で更新できます。全体設定の「アップデート」タブで、自動で確認するようにもできます（初めはオフ）。インストールは毎回あなたが選びます。")),
+        ])
+    }
+
     /// For people who used an earlier version: the API now starts off.
     static var apiOff: Tutorial {
         Tutorial(id: "api-off-0.10", title: String(localized: "APIについてのお知らせ"), steps: [
@@ -304,7 +315,7 @@ final class TutorialController: ObservableObject {
             pending.append(Tutorials.basics)
         }
         if Self.showsNewFeatureTours {
-            pending += [Tutorials.images, Tutorials.upscale, Tutorials.previews]
+            pending += [Tutorials.images, Tutorials.upscale, Tutorials.previews, Tutorials.guideAndUpdates]
         }
         // (Not if they have turned it on already.)
         if isNewUser || APIHost.shared.isEnabled {
