@@ -173,6 +173,18 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/choose-model.html"/>
   </url>
   <url>
+    <loc>https://junzokamahara.github.io/H3cApp/agent-skill.html</loc>
+    <lastmod>2026-12-13</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/agent-skill.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/agent-skill.html"/>
+  </url>
+  <url>
+    <loc>https://junzokamahara.github.io/H3cApp/en/agent-skill.html</loc>
+    <lastmod>2026-12-13</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/agent-skill.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/agent-skill.html"/>
+  </url>
+  <url>
     <loc>https://junzokamahara.github.io/H3cApp/creation-guide.html</loc>
     <lastmod>2026-12-13</lastmod>
     <xhtml:link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/creation-guide.html"/>

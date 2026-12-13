@@ -1,0 +1,144 @@
+---
+name: h3capp
+description: Generate videos and still images on this Mac with H3cApp (MiniMax H3) through its local HTTP API - start a job, follow it to the end, handle "busy", and find the output file. Use when the user asks to make, batch or script a video or picture with H3cApp, or to check what H3cApp is doing. Needs H3cApp running with its API turned on by the user.
+---
+
+# H3cApp local API
+
+H3cApp is a macOS app that generates videos (with sound) and still images
+with MiniMax H3, on the Mac itself. While it runs with its API on, it answers
+plain JSON at `http://127.0.0.1:8420`. The full reference is `docs/API.md`
+in the H3cApp repository (<https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md>);
+this skill covers the common path.
+
+Use `scripts/h3capp.py` (next to this file; Python 3, standard library only)
+for every call. It reads the token for you and never puts it on a command
+line.
+
+## Rules
+
+- **The API is off by default and only the user turns it on**: H3cApp >
+  General Settings… (⌥⌘,) > API > Use the API (in Japanese: 全体設定… > API >
+  APIを使う). Never turn it on yourself (no
+  editing preferences, no UI scripting). If the script exits with code 4,
+  tell the user the app is not running or the API is off, and stop.
+- **The token stays out of sight.** The app writes a new token at each launch
+  to `~/Library/Application Support/H3cApp/api-token` (mode 0600) and deletes
+  it on quit. Read it each time (the script does); never print it, paste it
+  into chat, put it in a command line or URL, or save a copy. Exit code 5
+  (401) means the token changed: just run the command again.
+- **Licenses are the user's to accept.** The video model is under the MiniMax
+  H3 Community License; MiniMax H3 Image is under a different agreement (it
+  excludes the EU, the UK, the Republic of Korea and the USA for the model and
+  the images made); the light text encoders and upscalers have their own.
+  Never send `"confirm_license": true` to any `.../setup` endpoint, and do not
+  download, add or remove models for the user: tell them what is missing and
+  let them set it up in the app (Model Manager, or the setup sheets). The
+  script's `post` command refuses such a body.
+- **One job at a time, shared with the user's window.** Generating replaces
+  the form in the window (prompt and settings) with your request, and the
+  result goes into the project open in the window. Before a batch, say what
+  you will run. Do not cancel a job you did not start.
+- Paths in requests and replies are paths on the Mac running H3cApp.
+
+## Check first
+
+```sh
+S=path/to/skills/h3capp/scripts/h3capp.py
+python3 "$S" status          # engine_state, is_generating, project, job_id
+python3 "$S" capabilities    # active model, ranges, which text encoders are ready
+python3 "$S" project         # the open project's folder and its videos/images
+```
+
+`capabilities` tells you what the active model takes: `video_model.family`
+(`hyperflow` needs 4, 6 or 8 steps and no LoRA), whether it has the standard
+text encoder, and per text encoder `ready` and `can`. Use `validate` to check
+a video request without generating (`valid`, `problems`, `memory.verdict`).
+
+## Generate and wait
+
+```sh
+python3 "$S" generate --wait \
+  --prompt-file prompt.txt --size landscape-medium --seconds 5 --steps 20
+```
+
+- `--wait` polls `GET /api/jobs/{id}` until the job is `completed`, `failed`,
+  `cancelled` or `interrupted`, prints progress to stderr, then the job record
+  as JSON on stdout. Exit 0 = completed, 1 = it ended otherwise (read
+  `message`).
+- **The output file** is the job's `result` (absolute path of the mp4 or
+  png); every file the job made is in `outputs[].path`, inside
+  `project_path`. Use those paths directly. Only when the app runs on another
+  machine, `fetch-video OUT.mp4` downloads the current result.
+- Without `--wait` it prints `{job_id, state}` at once; follow it later with
+  `python3 "$S" wait JOB_ID` (add `--timeout SECONDS` to stop waiting; the job
+  goes on in the app). `jobs` lists recent jobs, `job JOB_ID` shows one.
+- Every request gets a `client_request_id` (a new UUID, or yours with
+  `--client-request-id`). Sending the same ID and body again starts nothing
+  and returns the same job (`"duplicate": true`), so resending after a lost
+  reply is safe.
+- For more fields (references, first/last frames, LoRAs, joined clips, speed
+  settings…) write the whole body as JSON and pass `--json body.json`; flags
+  given as well override it. Field names and ranges are in `docs/API.md`. A
+  value out of range is a `400` that names the range; nothing is clamped.
+
+Sizes: `square-small`, `landscape-medium`, `portrait-large`… (add `-x2` for 2x
+upscaled output), or `custom-<W>x<H>` (multiples of 32, 256–1344 a side, at
+most 600,000 pixels; `custom-256x256` is the quickest test). Seconds 1–15 in
+one generation, 16–90 by joined generation (needs an open project). Steps
+2–40, default 20. Time grows with size, length and steps: on an M5 a
+256x256, 2 s, 8-step video takes about 40 s; 5 s at 768x768 with 20 steps
+takes minutes.
+
+Still images: `--kind image --image-size 1024x1024 --prompt …`; an edit adds
+`--reference /path/or/project-image.png` (repeatable), and the prompt names
+them `<Picture 1>`, `<Picture 2>` in order. Needs an image model the user has
+set up.
+
+## When it answers 409 (busy)
+
+`409` means it cannot start now: a generation, enlargement or RefMod is
+running (from the window or another client), H3cApp Prompt Helper's local LLM
+holds the GPU, or the request conflicts (a text encoder not set up, wrong
+steps for a pi-H3 LoRA, a reused `client_request_id` with another body). The
+script exits 3 and prints the reason.
+
+- If the reason is that something is running, wait and retry:
+  `generate --wait-busy 600 …` retries for up to that many seconds while
+  `status` shows the app busy. Do not cancel the other job.
+- Otherwise read the reason, fix the request or tell the user what to set up.
+
+## Prompt tips for MiniMax H3
+
+- Write in English. Describe, in short concrete sentences: what is there, how
+  it moves, the camera, and the sound. Example: `A small orange cat plays
+  with a ball of yarn on a wooden floor, gentle movement. Static camera. Soft
+  room ambience, no speech, no music.`
+- The model makes sound too. Say what you hear; say "no speech" and "no
+  music" when you want neither.
+- Start with the style and the framing (`Live-action, cinematic, a
+  medium-wide shot of…`). Give camera moves as type + amount + speed (`The
+  camera pushes in with small amplitude at slow speed toward…`; types:
+  static, push, pan, tilt, truck, pedestal, arc, tracking, zoom, shake, POV,
+  roll).
+- Spoken lines go word for word in the original language inside
+  `<d>[English] …</d>` or `<d>[Japanese] …</d>`, with the speaker described
+  before. Text shown on screen goes in double quotes, as written. Everything
+  else stays in English.
+- With the standard text encoder, Japanese prose is followed loosely; the
+  light encoder `qwen3.5-9b` reads Japanese better, but write Japanese
+  dialogue for it in kana (it misreads kanji).
+- Introduce each person once by their looks and keep that wording. For the
+  picture, write what happens rather than what does not; one clear action per
+  few seconds.
+- With first/last frames or references, describe the motion and the change,
+  not what the picture already shows.
+- MiniMax's own guide:
+  <https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md>
+
+## Other calls
+
+`cancel [JOB_ID]` stops your running job. `get PATH` and `post PATH --json
+FILE` reach any other endpoint in `docs/API.md` (projects, enlarging,
+RefMods…). Exit codes: 0 ok, 1 job failed, 2 usage or HTTP error, 3 busy
+(409), 4 unreachable / API off, 5 token refused.
