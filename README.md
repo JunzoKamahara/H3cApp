@@ -2,9 +2,22 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-**Create AI videos with sound, and still images, directly on your Mac.** H3cApp uses [MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) and its image models to draw pictures from text and to turn text, images and other media into short videos (still images from v0.10.0). After downloading a model, generation takes place on your Mac—no cloud generation service, Python, or complicated setup required.
+**Create AI videos with sound and still images directly on your Mac.**
+
+H3cApp is a native macOS app that runs [MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) and its image models on Apple Silicon using Metal and MPSGraph. After you download a model, generation runs on your Mac.
+
+- **Local generation** — no cloud generation service.
+- **Tested on a Mac with 24 GB of unified memory.**
+- **No Terminal, Python, PyTorch, or ComfyUI required.**
+- **Signed and notarized** — download, drag to Applications, and launch.
+
+[Download for macOS](https://github.com/JunzoKamahara/H3cApp/releases/latest) | [Getting Started](https://junzokamahara.github.io/H3cApp/en/getting-started.html)
+
+⭐ If you enjoy H3cApp, a star on GitHub helps others find it and encourages further development.
 
 **Powered by MiniMax H3** — an independent app, not an official MiniMax product.
+
+It draws pictures from text and turns text, images and other media into short videos (still images from v0.10.0).
 
 ![H3cApp application window](docs/assets/images/app-window-en.jpg)
 
