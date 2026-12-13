@@ -159,15 +159,30 @@ struct UpdateFailure: Equatable {
 
     static let sparkleDomain = "SUSparkleErrorDomain"
 
+    /// Sparkle's own words for an error: its description, then what to do
+    /// when it says (running from a disk image, 1003, or from where it was
+    /// downloaded, 1005: move H3cApp to the Applications folder).
+    static func sparkleText(_ error: Error) -> String {
+        let error = error as NSError
+        let description = error.localizedDescription
+        guard let suggestion = error.localizedRecoverySuggestion, !suggestion.isEmpty,
+              !description.contains(suggestion) else { return description }
+        return description + "\n" + suggestion
+    }
+
     /// - feedSignatureText: Sparkle's own description of a feed that failed
     ///   its signature check, in the language Sparkle used (it reports that
     ///   failure with the same code as an unreadable feed).
-    static func of(_ error: Error, feedSignatureText: String?) -> UpdateFailure {
+    /// - downloading: the update itself was being downloaded. Sparkle's
+    ///   SUDownloadError (2001) also stands for a feed that could not be
+    ///   fetched (SUAppcastDriver) and for release notes, so the code alone
+    ///   does not say which step failed.
+    static func of(_ error: Error, feedSignatureText: String?, downloading: Bool = false) -> UpdateFailure {
         let error = error as NSError
         guard error.domain == sparkleDomain else { return UpdateFailure(phase: .check, text: nil) }
         switch error.code {
         case 2000..<3000:
-            return UpdateFailure(phase: .download, text: nil)
+            return UpdateFailure(phase: downloading ? .download : .check, text: nil)
         case 3000..<5000:
             // SUSignatureError 3001, SUValidationError 3002, anywhere in the
             // chain (an installer error wraps them).

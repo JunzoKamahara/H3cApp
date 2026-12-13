@@ -141,6 +141,12 @@ final class UpdateSession: ObservableObject {
     }
 
     @Published private(set) var stage: Stage = .idle
+
+    /// The update itself is being downloaded (UpdateFailure).
+    var isDownloading: Bool {
+        if case .downloading = stage { return true }
+        return false
+    }
     /// Bumped when a decision's phase changes (the decision is a class).
     @Published private(set) var revision = 0
     /// Why 保存して更新・再起動 did not install (作業中の保護): work still
@@ -440,13 +446,14 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
 
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         MainActor.assumeIsolated {
-            let failure = UpdateFailure.of(error, feedSignatureText: Self.feedSignatureText)
+            let failure = UpdateFailure.of(error, feedSignatureText: Self.feedSignatureText,
+                                           downloading: session.isDownloading)
             let kind: UpdateSession.Message.Kind = switch failure.phase {
             case .check: .error
             case .download: .downloadFailed
             case .install: .installFailed
             }
-            session.showMessage(kind, detail: failure.text ?? error.localizedDescription, acknowledge: acknowledgement)
+            session.showMessage(kind, detail: failure.text ?? UpdateFailure.sparkleText(error), acknowledge: acknowledgement)
         }
     }
 

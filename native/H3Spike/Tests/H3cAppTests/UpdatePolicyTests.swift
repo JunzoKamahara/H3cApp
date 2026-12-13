@@ -165,11 +165,25 @@ final class UpdatePolicyTests: XCTestCase {
     }
 
     func testOtherFailuresAreToldByTheirPhase() {
-        XCTAssertEqual(UpdateFailure.of(sparkle(2001), feedSignatureText: nil), UpdateFailure(phase: .download, text: nil))
+        XCTAssertEqual(UpdateFailure.of(sparkle(2001), feedSignatureText: nil, downloading: true),
+                       UpdateFailure(phase: .download, text: nil))
+        // SUAppcastDriver reports a feed it could not fetch as 2001 too.
+        XCTAssertEqual(UpdateFailure.of(sparkle(2001), feedSignatureText: nil), UpdateFailure(phase: .check, text: nil))
         XCTAssertEqual(UpdateFailure.of(sparkle(4012), feedSignatureText: nil), UpdateFailure(phase: .install, text: nil))
         XCTAssertEqual(UpdateFailure.of(sparkle(3000), feedSignatureText: nil), UpdateFailure(phase: .install, text: nil))
         XCTAssertEqual(UpdateFailure.of(sparkle(4), feedSignatureText: nil), UpdateFailure(phase: .check, text: nil))
         let other = NSError(domain: NSURLErrorDomain, code: 3002)
         XCTAssertEqual(UpdateFailure.of(other, feedSignatureText: nil), UpdateFailure(phase: .check, text: nil))
+    }
+
+    func testSparklesTextKeepsWhatToDo() {
+        // SPUBasicUpdateDriver: running from a disk image (1003).
+        let error = NSError(domain: "SUSparkleErrorDomain", code: 1003, userInfo: [
+            NSLocalizedDescriptionKey: "H3cApp can’t be updated because it was opened from a read-only or a temporary location.",
+            NSLocalizedRecoverySuggestionErrorKey: "Use Finder to copy H3cApp to the Applications folder, relaunch it from there, and try again."])
+        XCTAssertEqual(UpdateFailure.of(error, feedSignatureText: nil), UpdateFailure(phase: .check, text: nil))
+        XCTAssertEqual(UpdateFailure.sparkleText(error),
+                       "H3cApp can’t be updated because it was opened from a read-only or a temporary location.\nUse Finder to copy H3cApp to the Applications folder, relaunch it from there, and try again.")
+        XCTAssertEqual(UpdateFailure.sparkleText(sparkle(2001, "x")), "x")
     }
 }
