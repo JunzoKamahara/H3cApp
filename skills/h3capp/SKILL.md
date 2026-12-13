@@ -20,8 +20,9 @@ line.
 - **The API is off by default and only the user turns it on**: H3cApp >
   General Settings… (⌥⌘,) > API > Use the API (in Japanese: 全体設定… > API >
   APIを使う). Never turn it on yourself (no
-  editing preferences, no UI scripting). If the script exits with code 4,
-  tell the user the app is not running or the API is off, and stop.
+  editing preferences, no UI scripting). Exit 4 means a missing token file,
+  connection failure or timeout. Check the error and stop. A generation may
+  still be running if the reply was lost.
 - **The token stays out of sight.** The app writes a new token at each launch
   to `~/Library/Application Support/H3cApp/api-token` (mode 0600) and deletes
   it on quit. Read it each time (the script does); never print it, paste it
@@ -31,14 +32,18 @@ line.
   H3 Community License; MiniMax H3 Image is under a different agreement (it
   excludes the EU, the UK, the Republic of Korea and the USA for the model and
   the images made); the light text encoders and upscalers have their own.
-  Never send `"confirm_license": true` to any `.../setup` endpoint, and do not
-  download, add or remove models for the user: tell them what is missing and
-  let them set it up in the app (Model Manager, or the setup sheets). The
-  script's `post` command refuses such a body.
+  Never send the `confirm_license` field. The script refuses it on every
+  POST regardless of its value. Do not download, add or remove models for
+  the user. Tell them what is missing and let them set it up in the app.
 - **One job at a time, shared with the user's window.** Generating replaces
   the form in the window (prompt and settings) with your request, and the
   result goes into the project open in the window. Before a batch, say what
-  you will run. Do not cancel a job you did not start.
+  you will run. Keep the `job_id` returned by your own generation. Never
+  cancel a job based on an ID you found in `status` or `jobs`.
+- **Other copies can run concurrently.** Before generating, check whether
+  another H3cApp copy or GPU benchmark is running on the same Mac. If so,
+  coordinate with its operator first. Neither an idle API nor low CPU use
+  shows that the GPU is free.
 - Paths in requests and replies are paths on the Mac running H3cApp.
 
 ## Check first
@@ -54,6 +59,8 @@ python3 "$S" project         # the open project's folder and its videos/images
 (`hyperflow` needs 4, 6 or 8 steps and no LoRA), whether it has the standard
 text encoder, and per text encoder `ready` and `can`. Use `validate` to check
 a video request without generating (`valid`, `problems`, `memory.verdict`).
+On `valid: false`, the script prints the report and exits 2. Correct the
+problems before generating.
 
 ## Generate and wait
 
@@ -73,10 +80,10 @@ python3 "$S" generate --wait \
 - Without `--wait` it prints `{job_id, state}` at once; follow it later with
   `python3 "$S" wait JOB_ID` (add `--timeout SECONDS` to stop waiting; the job
   goes on in the app). `jobs` lists recent jobs, `job JOB_ID` shows one.
-- Every request gets a `client_request_id` (a new UUID, or yours with
-  `--client-request-id`). Sending the same ID and body again starts nothing
-  and returns the same job (`"duplicate": true`), so resending after a lost
-  reply is safe.
+- `generate` takes `--client-request-id` first, then `client_request_id` from
+  JSON, otherwise a new UUID. After a lost reply, check `jobs` first. If
+  retrying, use the same ID and body so the app can return the recorded job
+  (`"duplicate": true`). A new ID can start a second generation.
 - For more fields (references, first/last frames, LoRAs, joined clips, speed
   settings…) write the whole body as JSON and pass `--json body.json`; flags
   given as well override it. Field names and ranges are in `docs/API.md`. A
@@ -105,7 +112,8 @@ script exits 3 and prints the reason.
 
 - If the reason is that something is running, wait and retry:
   `generate --wait-busy 600 …` retries for up to that many seconds while
-  `status` shows the app busy. Do not cancel the other job.
+  `status` shows the app busy. After the deadline it exits 3 without
+  starting another retry. Do not cancel the other job.
 - Otherwise read the reason, fix the request or tell the user what to set up.
 
 ## Prompt tips for MiniMax H3
@@ -138,7 +146,12 @@ script exits 3 and prints the reason.
 
 ## Other calls
 
-`cancel [JOB_ID]` stops your running job. `get PATH` and `post PATH --json
-FILE` reach any other endpoint in `docs/API.md` (projects, enlarging,
-RefMods…). Exit codes: 0 ok, 1 job failed, 2 usage or HTTP error, 3 busy
-(409), 4 unreachable / API off, 5 token refused.
+`cancel JOB_ID` requires the ID from your own generation. The generic
+`post /api/cancel` also requires a nonempty `job_id`. The API checks which
+job is running but cannot verify who started it.
+
+`get PATH` and `post PATH --json FILE` reach other endpoints in `docs/API.md`.
+Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job,
+2 for invalid input, failed validation or another HTTP error, 3 for a
+conflict (409) or wait limit, 4 for an unreachable API or transport timeout
+and 5 for a refused token.
