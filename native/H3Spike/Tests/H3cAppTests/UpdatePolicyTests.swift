@@ -134,4 +134,42 @@ final class UpdatePolicyTests: XCTestCase {
         decision.later()
         XCTAssertEqual(replies(), [])
     }
+
+    // UpdateFailure: Sparkle's codes as in SUErrors.h of 2.10.1.
+    private func sparkle(_ code: Int, _ text: String = "x", under: NSError? = nil) -> NSError {
+        var info: [String: Any] = [NSLocalizedDescriptionKey: text]
+        if let under { info[NSUnderlyingErrorKey] = under }
+        return NSError(domain: "SUSparkleErrorDomain", code: code, userInfo: info)
+    }
+
+    func testAFeedThatFailsItsSignatureGetsOurText() {
+        let failure = UpdateFailure.of(sparkle(1000, "feed improperly signed"), feedSignatureText: "feed improperly signed")
+        XCTAssertEqual(failure.phase, .check)
+        XCTAssertNotNil(failure.text)
+    }
+
+    func testAnUnreadableFeedKeepsSparklesText() {
+        XCTAssertEqual(UpdateFailure.of(sparkle(1000, "parse error"), feedSignatureText: "feed improperly signed"),
+                       UpdateFailure(phase: .check, text: nil))
+        XCTAssertEqual(UpdateFailure.of(sparkle(1000, "x"), feedSignatureText: nil).text, nil)
+    }
+
+    func testADownloadedUpdateThatFailsItsCheckIsAnInstallFailure() {
+        // SPUInstallerDriver: SUInstallationError over the installer's error
+        // over SUValidationError.
+        let error = sparkle(4005, under: sparkle(4005, under: sparkle(3002)))
+        let failure = UpdateFailure.of(error, feedSignatureText: "feed")
+        XCTAssertEqual(failure.phase, .install)
+        XCTAssertNotNil(failure.text)
+        XCTAssertNotNil(UpdateFailure.of(sparkle(3001), feedSignatureText: nil).text)
+    }
+
+    func testOtherFailuresAreToldByTheirPhase() {
+        XCTAssertEqual(UpdateFailure.of(sparkle(2001), feedSignatureText: nil), UpdateFailure(phase: .download, text: nil))
+        XCTAssertEqual(UpdateFailure.of(sparkle(4012), feedSignatureText: nil), UpdateFailure(phase: .install, text: nil))
+        XCTAssertEqual(UpdateFailure.of(sparkle(3000), feedSignatureText: nil), UpdateFailure(phase: .install, text: nil))
+        XCTAssertEqual(UpdateFailure.of(sparkle(4), feedSignatureText: nil), UpdateFailure(phase: .check, text: nil))
+        let other = NSError(domain: NSURLErrorDomain, code: 3002)
+        XCTAssertEqual(UpdateFailure.of(other, feedSignatureText: nil), UpdateFailure(phase: .check, text: nil))
+    }
 }

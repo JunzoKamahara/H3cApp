@@ -2028,3 +2028,7 @@
 "終了すると、次の処理が中断されます：%@。開いているプロジェクトは保存されます。" = "Quitting stops this work: %@. Your open projects are saved.";
 "終了しない" = "Don’t Quit";
 "中断して終了" = "Stop and Quit";
+"アップデートをダウンロードできませんでした" = "Could not download the update";
+"アップデートをインストールできませんでした" = "Could not install the update";
+"ダウンロードした更新の署名を確かめられなかったため、インストールしていません。いまのH3cAppはそのまま使えます。時間をおいてから、もう一度お試しください。" = "The downloaded update could not be verified, so it was not installed. You can keep using H3cApp as it is. Please try again later.";
+"更新情報の署名を確かめられなかったため、更新を案内していません。いまのH3cAppはそのまま使えます。時間をおいてから、もう一度確かめてください。" = "The update information could not be verified, so no update is offered. You can keep using H3cApp as it is. Please check again later.";

@@ -146,3 +146,43 @@ final class UpdateDecision {
         reply?(choice)
     }
 }
+
+/// How a failed update is told: by the phase Sparkle failed in (its error
+/// codes, SUErrors.h of Sparkle 2.10.1), not by its wording. Sparkle has no
+/// Japanese for a feed that fails its signature check, and calls a
+/// downloaded update that fails its own check a failure to check.
+struct UpdateFailure: Equatable {
+    enum Phase: Equatable { case check, download, install }
+    let phase: Phase
+    /// Our own explanation; nil keeps Sparkle's.
+    let text: String?
+
+    static let sparkleDomain = "SUSparkleErrorDomain"
+
+    /// - feedSignatureText: Sparkle's own description of a feed that failed
+    ///   its signature check, in the language Sparkle used (it reports that
+    ///   failure with the same code as an unreadable feed).
+    static func of(_ error: Error, feedSignatureText: String?) -> UpdateFailure {
+        let error = error as NSError
+        guard error.domain == sparkleDomain else { return UpdateFailure(phase: .check, text: nil) }
+        switch error.code {
+        case 2000..<3000:
+            return UpdateFailure(phase: .download, text: nil)
+        case 3000..<5000:
+            // SUSignatureError 3001, SUValidationError 3002, anywhere in the
+            // chain (an installer error wraps them).
+            var next: NSError? = error
+            while let current = next {
+                if current.domain == sparkleDomain && (current.code == 3001 || current.code == 3002) {
+                    return UpdateFailure(phase: .install, text: String(localized: "ダウンロードした更新の署名を確かめられなかったため、インストールしていません。いまのH3cAppはそのまま使えます。時間をおいてから、もう一度お試しください。"))
+                }
+                next = current.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+            return UpdateFailure(phase: .install, text: nil)
+        case 1000 where feedSignatureText != nil && error.localizedDescription == feedSignatureText:
+            return UpdateFailure(phase: .check, text: String(localized: "更新情報の署名を確かめられなかったため、更新を案内していません。いまのH3cAppはそのまま使えます。時間をおいてから、もう一度確かめてください。"))
+        default:
+            return UpdateFailure(phase: .check, text: nil)
+        }
+    }
+}

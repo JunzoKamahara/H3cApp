@@ -121,7 +121,9 @@ final class UpdateSession: ObservableObject {
     }
 
     struct Message {
-        enum Kind { case upToDate, error, installed, unavailable }
+        /// error: checking failed (the feed); downloadFailed, installFailed:
+        /// a later step (UpdateFailure).
+        enum Kind { case upToDate, error, downloadFailed, installFailed, installed, unavailable }
         let kind: Kind
         let detail: String?
         let acknowledge: () -> Void
@@ -278,7 +280,7 @@ final class UpdateSession: ObservableObject {
             self?.showInstalling(retry: nil)
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                self?.showMessage(.error, detail: String(localized: "試験用の更新のため、インストールしていません。")) {}
+                self?.showMessage(.installFailed, detail: String(localized: "試験用の更新のため、インストールしていません。")) {}
             }
         })
         present(activate: true)
@@ -430,9 +432,21 @@ final class UpdateUserDriver: NSObject, SPUUserDriver {
         }
     }
 
+    /// Sparkle's description of a feed that fails its signature check, as
+    /// Sparkle words it for this user (UpdateFailure tells it apart).
+    nonisolated static let feedSignatureText = Bundle(for: SPUUpdater.self).localizedString(
+        forKey: "The update feed is improperly signed and could not be validated. Please try again later or contact the app developer.",
+        value: nil, table: "Sparkle")
+
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         MainActor.assumeIsolated {
-            session.showMessage(.error, detail: error.localizedDescription, acknowledge: acknowledgement)
+            let failure = UpdateFailure.of(error, feedSignatureText: Self.feedSignatureText)
+            let kind: UpdateSession.Message.Kind = switch failure.phase {
+            case .check: .error
+            case .download: .downloadFailed
+            case .install: .installFailed
+            }
+            session.showMessage(kind, detail: failure.text ?? error.localizedDescription, acknowledge: acknowledgement)
         }
     }
 
@@ -829,6 +843,8 @@ private struct MessageView: View {
         switch message.kind {
         case .upToDate: "お使いのH3cAppは最新です"
         case .error: "アップデートを確認できませんでした"
+        case .downloadFailed: "アップデートをダウンロードできませんでした"
+        case .installFailed: "アップデートをインストールできませんでした"
         case .installed: "H3cAppを更新しました"
         case .unavailable: "このビルドではアップデートを確認できません"
         }
