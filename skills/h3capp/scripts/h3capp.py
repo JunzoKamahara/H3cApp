@@ -15,21 +15,26 @@ Commands (run with -h for the options of each):
   generate ...              POST /api/generate (optionally --wait)
   validate ...              POST /api/validate (video bodies only)
   wait ID                   poll a job until it finishes
-  cancel [ID]               POST /api/cancel
+  cancel ID                 POST /api/cancel (only a job you started)
   fetch-video OUT.mp4       GET /api/result/video into a file
   get PATH / post PATH      any other endpoint
 
 Exit codes: 0 done, 1 the job failed / was cancelled / was interrupted,
-2 bad usage or an HTTP error, 3 busy (409), 4 the API is not reachable
-(off, or the app is not running), 5 the token was refused (401).
+2 invalid input (including a failed validation) or an HTTP error,
+3 conflict (409) or wait limit reached, 4 API unreachable or transport
+timeout, 5 the token was refused (401).
 """
 
 import argparse
+import http.client
 import json
+import math
 import os
+import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -52,6 +57,20 @@ def eprint(*args):
     print(*args, file=sys.stderr, flush=True)
 
 
+def seconds(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("expected a finite, nonnegative number of seconds")
+    return number
+
+
+def interval_seconds(value):
+    number = seconds(value)
+    if number == 0:
+        raise argparse.ArgumentTypeError("the polling interval must be positive")
+    return number
+
+
 def read_token(args):
     if args.token_stdin:
         token = sys.stdin.readline().strip()
@@ -72,6 +91,21 @@ def read_token(args):
     return token
 
 
+def checked_post_body(url, body):
+    # Apply the same rules to the shortcuts and to generic POSTs. The app
+    # splits off the query before percent-decoding the path.
+    if isinstance(body, dict) and "confirm_license" in body:
+        eprint("Refused: only the user may accept licenses in the app. Omit confirm_license.")
+        sys.exit(EXIT_ERROR)
+    if urllib.parse.unquote(urllib.parse.urlsplit(url).path) == "/api/cancel":
+        job_id = body.get("job_id") if isinstance(body, dict) else None
+        if not isinstance(job_id, str) or not job_id.strip():
+            eprint("Refused: cancellation requires the job_id of a job you started.")
+            sys.exit(EXIT_ERROR)
+        return {"job_id": job_id}
+    return {} if body is None else body
+
+
 class Client:
     def __init__(self, base_url, token, timeout=60):
         self.base_url = base_url.rstrip("/")
@@ -81,15 +115,26 @@ class Client:
     def request(self, method, path, body=None, raw=False):
         if not path.startswith("/"):
             path = "/" + path
+        url = self.base_url + path
+        if method == "POST":
+            body = checked_post_body(url, body)
         data = None
         headers = {"Authorization": f"Bearer {self.token}"}
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        elif method == "POST":
-            data = b"{}"
-            headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(self.base_url + path, data=data, headers=headers, method=method)
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            return self._send(req, raw)
+        except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, http.client.IncompleteRead) as err:
+            eprint(f"API connection failed ({err}). Check H3cApp and its API settings.")
+            if isinstance(body, dict) and body.get("client_request_id"):
+                eprint(f"Check jobs before retrying. Reuse client_request_id {body['client_request_id']} "
+                       "with the same request if the reply was lost.")
+            sys.exit(EXIT_UNREACHABLE)
+
+    def _send(self, req, raw):
+        # Reading either a successful response or an HTTP error can time out.
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 payload = resp.read()
@@ -97,17 +142,14 @@ class Client:
                     return resp.status, payload
                 return resp.status, json.loads(payload) if payload else None
         except urllib.error.HTTPError as err:
-            payload = err.read()
+            with err:
+                payload = err.read()
             try:
                 parsed = json.loads(payload) if payload else None
             except ValueError:
                 parsed = None
-            message = (parsed or {}).get("error") if isinstance(parsed, dict) else None
+            message = parsed.get("error") if isinstance(parsed, dict) else None
             raise APIError(err.code, message or payload.decode("utf-8", "replace") or err.reason, parsed)
-        except urllib.error.URLError as err:
-            eprint(f"Cannot reach {self.base_url} ({err.reason}). H3cApp is not running or its API is off: "
-                   "the user turns it on in H3cApp > General Settings > API.")
-            sys.exit(EXIT_UNREACHABLE)
 
     def get(self, path):
         return self.request("GET", path)[1]
@@ -183,8 +225,14 @@ def load_body(args):
 
 def wait_for_job(client, job_id, interval, timeout, quiet):
     start = time.monotonic()
+    deadline = start + timeout if timeout else math.inf
     last_line = None
+    state = "waiting"
     while True:
+        if time.monotonic() >= deadline:
+            eprint(f"Last state: {state}. Stopped waiting after {timeout} s without cancelling. "
+                   f"Wait again with: wait {job_id}")
+            sys.exit(EXIT_BUSY)
         try:
             job = client.get(f"/api/jobs/{job_id}")
         except APIError as err:
@@ -214,11 +262,7 @@ def wait_for_job(client, job_id, interval, timeout, quiet):
             if line != last_line:
                 eprint(f"[{time.monotonic() - start:6.0f} s] {line}")
                 last_line = line
-        if timeout and time.monotonic() - start > timeout:
-            eprint(f"Still {state} after {timeout} s; the job keeps running in the app. "
-                   f"Wait again with: wait {job_id}")
-            sys.exit(EXIT_BUSY)
-        time.sleep(interval)
+        time.sleep(min(interval, max(0, deadline - time.monotonic())))
 
 
 def finish(job):
@@ -236,26 +280,31 @@ def finish(job):
 def cmd_generate(client, args):
     body = load_body(args)
     if args.endpoint == "validate":
-        try:
-            print_json(client.post("/api/validate", body)[1])
-        except APIError as err:
-            fail_on_api_error(err)
-        return EXIT_OK
-    body.setdefault("client_request_id", args.client_request_id or f"agent-{uuid.uuid4()}")
-    deadline = time.monotonic() + (args.wait_busy or 0)
+        report = client.post("/api/validate", body)[1]
+        print_json(report)
+        return EXIT_OK if isinstance(report, dict) and report.get("valid") is True else EXIT_ERROR
+    if args.client_request_id is not None:
+        body["client_request_id"] = args.client_request_id
+    elif "client_request_id" not in body:
+        body["client_request_id"] = f"agent-{uuid.uuid4()}"
+    deadline = time.monotonic() + args.wait_busy
     announced = False
     while True:
         try:
-            status, reply = client.post("/api/generate", body)
+            _, reply = client.post("/api/generate", body)
             break
         except APIError as err:
-            if err.status == 409 and args.wait_busy and time.monotonic() < deadline and app_is_busy(client):
-                if not announced:
-                    eprint(f"409: {err.message} - waiting for the app to be free (up to {args.wait_busy} s)")
-                    announced = True
-                time.sleep(args.interval)
-                continue
-            fail_on_api_error(err)
+            if err.status != 409 or time.monotonic() >= deadline or not app_is_busy(client):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            if not announced:
+                eprint(f"409: {err.message} - waiting for the app to be free (up to {args.wait_busy} s)")
+                announced = True
+            time.sleep(min(args.interval, remaining))
+            if time.monotonic() >= deadline:
+                raise
     if not args.wait:
         print_json(reply)
         return EXIT_OK
@@ -281,11 +330,11 @@ def main():
     p.add_argument("job_id")
     p = sub.add_parser("wait")
     p.add_argument("job_id")
-    p.add_argument("--interval", type=float, default=5)
-    p.add_argument("--timeout", type=float, default=0, help="give up waiting after this many seconds (0: never)")
+    p.add_argument("--interval", type=interval_seconds, default=5)
+    p.add_argument("--timeout", type=seconds, default=0, help="give up waiting after this many seconds (0: never)")
     p.add_argument("--quiet", action="store_true")
     p = sub.add_parser("cancel")
-    p.add_argument("job_id", nargs="?")
+    p.add_argument("job_id", help="ID returned when you started the job")
     p = sub.add_parser("fetch-video")
     p.add_argument("output")
     p = sub.add_parser("get")
@@ -315,10 +364,10 @@ def main():
         if name == "generate":
             p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
             p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
-            p.add_argument("--wait-busy", type=float, default=0,
+            p.add_argument("--wait-busy", type=seconds, default=0,
                            help="on 409 while the app is busy, keep trying for this many seconds")
-            p.add_argument("--interval", type=float, default=5)
-            p.add_argument("--timeout", type=float, default=0)
+            p.add_argument("--interval", type=interval_seconds, default=5)
+            p.add_argument("--timeout", type=seconds, default=0)
             p.add_argument("--quiet", action="store_true")
 
     args = parser.parse_args()
@@ -338,7 +387,7 @@ def main():
         elif args.command == "wait":
             return finish(wait_for_job(client, args.job_id, args.interval, args.timeout, args.quiet))
         elif args.command == "cancel":
-            print_json(client.post("/api/cancel", {"job_id": args.job_id} if args.job_id else {})[1])
+            print_json(client.post("/api/cancel", {"job_id": args.job_id})[1])
         elif args.command == "fetch-video":
             _, data = client.request("GET", "/api/result/video", raw=True)
             with open(args.output, "wb") as f:
@@ -357,15 +406,14 @@ def main():
                 else:
                     with open(args.json, encoding="utf-8") as f:
                         body = json.load(f)
-            if isinstance(body, dict) and body.get("confirm_license") is True:
-                eprint("Refused: confirm_license accepts a model license on the user's behalf. "
-                       "The user accepts licenses themselves, in the app.")
-                return EXIT_ERROR
             print_json(client.post(args.path, body)[1])
         else:
             return cmd_generate(client, args)
     except APIError as err:
         fail_on_api_error(err)
+    except (ValueError, OSError) as err:
+        eprint(f"Error: {err}")
+        return EXIT_ERROR
     return EXIT_OK
 
 
