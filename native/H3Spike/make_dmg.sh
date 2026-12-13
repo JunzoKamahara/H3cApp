@@ -38,3 +38,16 @@ if [ -n "${H3C_SIGN_IDENTITY:-}" ]; then
 fi
 
 echo "Created $dmg_path"
+
+# A release DMG (notarized) gets the distribution checks of
+# CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md 6.6 at once, on the release Mac's
+# reviewed profile (H3C_RELEASE_ENV, from macos_release_environment.sh
+# --record). make_appcast.py refuses a DMG without their passing summary.
+if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then
+    if [ -z "${H3C_RELEASE_ENV:-}" ]; then
+        echo "A release DMG needs H3C_RELEASE_ENV (the reviewed release Mac profile) for its checks" >&2
+        exit 1
+    fi
+    sh "$script_dir/../../tools/release/verify_dmg.sh" "$dmg_path" "$script_dir/.build/verify" \
+        --expect-env "$H3C_RELEASE_ENV"
+fi

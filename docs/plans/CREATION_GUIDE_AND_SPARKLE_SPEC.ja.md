@@ -350,6 +350,21 @@
 
 `spctl -t install` はAppleがインストーラパッケージ（.pkg）向けに指定する検査。H3cAppのDMGには上表の `-t open` を使う。検査が一つでも失敗した場合は、当該DMGを参照するappcastを公開しない。
 
+**実装（第4段階の3、2026年12月13日）配布の検査とフィードの生成**
+- `tools/release/verify_dmg.sh`：最終DMGに上表の検査を行う。DMGは読み取り専用でマウントし、コピーしたアプリを検査する。あわせて、Sparkleの各ヘルパー・framework・アプリのTeam ID、Developer ID Application、Hardened Runtime、タイムスタンプ、entitlementsなしを照合する。Info.plistの更新設定、2.10.1の同梱物、XPCサービスなしも照合する。一つが失敗しても残りを続け、各コマンドの出力と終了状態を `verify-<SHA-256>.log`、結果を `.json` に残す。公証するDMGでは `make_dmg.sh` が続けて実行し、配布Macの記録（`H3C_RELEASE_ENV`）がなければ止まる。
+- `tools/release/make_appcast.py`：合格した記録のあるDMGだけを受け付ける。記録はSHA-256で照合する。DMGの最終バイト列からenclosureの署名と長さを作る。前回の公開フィードの最新項目から修正境界と説明を引き継ぐ。新しいセキュリティ版では日英の説明を必須にする。`check_appcast.py` を通してから `sign_update` で署名し、署名を検証する。URLは版付きのGitHub Releasesに限る。試験用（`--test`）は公証なしのDMGを受け付けるが、配布鍵と配布ホストは拒む。
+- `tools/release/verify_published.sh`：公開後に配信中のフィードとDMGを取得し、手元の最終バイト列と比べ、フィードの署名を検証する。
+- 手順と配布鍵の控えの作り方は `tools/release/README.md`。控えの作成（秘密鍵の書き出し）は配布担当者が行う。
+- 単体テスト：配布側は21件（新規7件、`sign_update` は代わりの実行ファイル）が通過。
+- 実地（2026年12月13日、このMac、試験用bundle ID・試験鍵、Developer ID署名で公証なし、0.99.2・ビルド9003のDMG）：
+  - 正規のDMGは、公証に関わる4項目（DMGとアプリのチケット、Gatekeeper、`syspolicy_check` の「Notary Ticket Missing」）だけが失敗した。ほかの36項目は通った。
+  - U8の不整合コピー（DMG内の `Autoupdate` を1バイト変更）は `codesign --deep --strict` が「invalid signature … In subcomponent: …/Autoupdate」で検出し、結果はFAILになった。
+  - 配布用の既定値で試験用DMGを検査すると、bundle ID・公開鍵・フィードURLの違いを検出した。
+  - 生成した試験フィード（前回分は以前の署名済みフィード、境界9002を引き継ぎ）を、署名済みのビルド9002が読んだ。通常の更新として案内し、DMGを取得・検証して「インストールの準備ができました」になった。「あとで」→終了で、同じ場所のアプリがビルド9003に置き換わり、署名は有効だった。9003での手動確認は「最新です」。
+  - 配信中のフィードの1か所（`sparkle:version`）を変えると、アプリは「アップデートを確認できませんでした」で案内に進まなかった。`verify_published.sh` も不一致で止まった。戻すと合格した。
+  - 未了：公証した正規のDMGでの全項目合格（最初の対応版で確かめる）、U3、U4の未知重要度・DMG改変・別鍵、U6の失敗系、U7。
+- 気づいたこと：フィード署名の失敗時、Sparkleの説明文は日本語表示でも英語（“The update feed is improperly signed…”）。モデル登録のシートが開いていると、AppleScriptの終了要求が取り消され、終了時のインストールも始まらなかった。
+
 ## 7　新規ブランチでの実装順序
 
 | 段階 | 変更範囲 | 終了条件 |
