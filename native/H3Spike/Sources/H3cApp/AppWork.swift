@@ -1,5 +1,7 @@
-import Foundation
+import AppKit
 import Combine
+import Foundation
+import os
 
 // 作業中の保護 (docs/plans/CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md §6.4):
 // what quitting the app would interrupt now, across every creation window,
@@ -171,5 +173,47 @@ extension GenerationViewModel {
     func saveProjectForUpdate() -> Bool {
         guard project != nil else { return true }
         return saveProjectIfChanged(force: true, importingReferences: false)
+    }
+}
+
+// MARK: Quitting while work runs
+
+/// 作業中の保護 for a quit the user asks for (⌘Q, the menu, logging out):
+/// while something is running, ask first; the safe answer is to keep the
+/// app open. A quit an update asked for after 保存して更新・再起動 (the app
+/// already closed to new work) goes ahead.
+@MainActor
+enum QuitGuard {
+    enum Answer: Equatable { case quit, stay }
+
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "H3cApp", category: "work")
+
+    static func reply(work: AppWork, ask: ([AppActivity]) -> Answer) -> NSApplication.TerminateReply {
+        if work.isClosingForUpdate { return .terminateNow }
+        let running = work.activities()
+        guard !running.isEmpty else { return .terminateNow }
+        let answer = ask(running)
+        log.notice("quit asked while running \(running.map(\.label).joined(separator: ", "), privacy: .public): \(answer == .quit ? "quit" : "stay", privacy: .public)")
+        return answer == .quit ? .terminateNow : .terminateCancel
+    }
+
+    static func askWithAlert(_ running: [AppActivity]) -> Answer {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "作業中の処理があります")
+        alert.informativeText = String(localized: "終了すると、次の処理が中断されます：\(ListFormatter.localizedString(byJoining: running.map(\.label)))。開いているプロジェクトは保存されます。")
+        alert.addButton(withTitle: String(localized: "終了しない"))
+        let quit = alert.addButton(withTitle: String(localized: "中断して終了"))
+        quit.hasDestructiveAction = true
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn ? .quit : .stay
+    }
+}
+
+final class H3cAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            QuitGuard.reply(work: AppWork.shared, ask: QuitGuard.askWithAlert)
+        }
     }
 }

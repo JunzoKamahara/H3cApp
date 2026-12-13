@@ -3,6 +3,9 @@ import SwiftUI
 
 @main
 struct H3cApp: App {
+    /// Asks before quitting while work runs (AppWork.swift, QuitGuard).
+    @NSApplicationDelegateAdaptor(H3cAppDelegate.self) private var appDelegate
+
     init() {
         // libh3.a resolves "h3_shaders.metal" relative to the process's
         // working directory (see h3.c). When running from inside an .app

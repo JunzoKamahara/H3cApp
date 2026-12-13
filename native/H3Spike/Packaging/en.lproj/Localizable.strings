@@ -2024,3 +2024,7 @@
 "画像モデルの準備" = "preparing an image model";
 "pi-H3の準備" = "preparing pi-H3";
 "制作設定ガイドの準備" = "the Creation Setup Guide's preparation";
+"作業中の処理があります" = "Work is in progress";
+"終了すると、次の処理が中断されます：%@。開いているプロジェクトは保存されます。" = "Quitting stops this work: %@. Your open projects are saved.";
+"終了しない" = "Don’t Quit";
+"中断して終了" = "Stop and Quit";

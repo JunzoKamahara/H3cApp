@@ -183,6 +183,34 @@ final class AppWorkTests: XCTestCase {
         XCTAssertFalse(session.stillRunning)
     }
 
+    func testQuittingWhileIdleDoesNotAsk() {
+        var asked = 0
+        let reply = QuitGuard.reply(work: makeWork()) { _ in asked += 1; return .stay }
+        XCTAssertEqual(reply, .terminateNow)
+        XCTAssertEqual(asked, 0)
+    }
+
+    func testQuittingWhileBusyAsksAndStayingIsTheSafeAnswer() {
+        let work = makeWork()
+        running = [generating]
+        var shown: [AppActivity] = []
+        XCTAssertEqual(QuitGuard.reply(work: work) { shown = $0; return .stay }, .terminateCancel)
+        XCTAssertEqual(shown, [generating])
+        XCTAssertEqual(QuitGuard.reply(work: work) { _ in .quit }, .terminateNow)
+    }
+
+    func testTheUpdatesOwnQuitIsNotAsked() {
+        let work = makeWork()
+        XCTAssertEqual(work.closeForUpdate(save: { [] }), .ready)
+        // Something the closed app could not refuse (it cannot start new
+        // work, but say a download sheet's resumed one) does not hold the
+        // update's quit.
+        running = [AppActivity(kind: .download, place: nil)]
+        var asked = 0
+        XCTAssertEqual(QuitGuard.reply(work: work) { _ in asked += 1; return .stay }, .terminateNow)
+        XCTAssertEqual(asked, 0)
+    }
+
     func testAWindowWithNothingRunningListsNothingAndSavesWithoutAProject() {
         let model = GenerationViewModel()
         XCTAssertEqual(model.activities(), [])
