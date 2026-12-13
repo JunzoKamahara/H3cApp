@@ -1971,7 +1971,7 @@
 "作ります（約%@、取り込みのあと）" = "Made here (about %@, after the import)";
 "取得・取り込み済み（登録は適用のときに行います）" = "Downloaded and imported (registered when you apply it)";
 "取得して取り込みます（約%@）" = "Downloaded and imported here (about %@)";
-"準備が完了しました。「変更内容を確認」で、制作画面に適用する設定を確かめてください。" = "Preparation is complete. Use Review Changes to check the settings to apply to the creation window.";
+"準備が完了しました。「変更内容を確認」で、制作画面に適用する設定を確かめてください。" = "Preparation is complete. Use Review the Changes to check the settings to apply to the creation window.";
 "動画モデル：共通部品の一覧を読んでいます…" = "Video model: reading the list of shared components…";
 "動画モデル：取得中　%@ / %@" = "Video model: downloading  %1$@ / %2$@";
 "動画モデル：照合中（SHA-256）　%@ / %@" = "Video model: checking (SHA-256)  %1$@ / %2$@";

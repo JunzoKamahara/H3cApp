@@ -36,6 +36,28 @@ the DMG and a signed `docs/appcast.xml`. Order of
    docs/appcast.xml native/H3Spike/.build/H3cApp-X.dmg` compares the served
    feed and DMG with the local bytes and checks the served feed's signature.
 
+## Keep the Creation Setup Guide in step
+
+Every release, and every change that touches models, settings or presets,
+also checks the Creation Setup Guide (制作設定ガイド), so that it never
+recommends something the app no longer does:
+
+- **The guide's data**: the four setups and the per-Mac table
+  (`CreationGuide*.swift`; the spec, chapter 「4つの設定」), sizes,
+  file names and checksums of what it downloads, the times it estimates,
+  and what each setup can make. A new model, quantization, encoder, add-on
+  model, compute mode or attention option means deciding whether a setup
+  changes; a removed or renamed one must leave no setup pointing at it.
+- **The guide's text**: card texts, 「なぜこの設定？」, the license notes,
+  and the new-feature card in `Tutorial.swift` (ja and en strings).
+- **The site page** `docs/creation-guide.html` and `docs/en/creation-guide.html`
+  (tables, button names, screenshots `docs/assets/images/app-guide-*.jpg`),
+  and the pages that link to it (getting-started, choose-model, settings,
+  faq, gguf, index).
+- **The Help menu** (`AppMenus.swift`) still opens the right page.
+
+A combination not tried on a real Mac stays marked 「未確認」 (Untested).
+
 ## The EdDSA keys
 
 The private keys are only in the release Mac's login keychain (accounts
