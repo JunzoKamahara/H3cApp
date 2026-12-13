@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import sys
+import tempfile
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
@@ -14,6 +15,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "skills/h3capp/scripts/h3capp.py"
 spec = importlib.util.spec_from_file_location("h3capp", SCRIPT)
 cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
+READ_TOKEN = cli.read_token
 
 
 def response(body, status=200):
@@ -95,6 +97,45 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(self.invoke("generate", body=body), 0)
         self.assertEqual(self.invoke("generate", "--client-request-id", "from-flag", body=body), 0)
         self.assertEqual([b["client_request_id"] for b in self.posted()], ["from-file", "from-flag"])
+
+    def test_reference_flag_replaces_the_json_list(self):
+        self.http.side_effect = [response({"job_id": "j"}, 202), response({"job_id": "k"}, 202)]
+        self.assertEqual(self.invoke("generate", "--reference", "/b.png",
+                                     body={"prompt": "test", "reference_paths": ["/a.png"]}), 0)
+        self.assertEqual(self.invoke("generate", "--kind", "image", "--reference", "/b.png", "--reference", "/c.png",
+                                     body={"prompt": "test", "references": ["/a.png"]}), 0)
+        video, image = self.posted()
+        self.assertEqual(video["reference_paths"], ["/b.png"])
+        self.assertEqual(image["references"], ["/b.png", "/c.png"])
+
+    def test_token_with_a_second_line_is_refused_without_showing_it(self):
+        cli.read_token.side_effect = READ_TOKEN
+        with tempfile.NamedTemporaryFile("w", suffix=".token") as f:
+            f.write("test-only\nsecond line\n")
+            f.flush()
+            self.assertEqual(self.invoke("--token-file", f.name, "status"), 2)
+        self.assertEqual(self.posted(), [])
+        self.assertNotIn("second line", self.stderr)
+
+    def test_unreadable_token_file_is_an_input_error(self):
+        cli.read_token.side_effect = READ_TOKEN
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(self.invoke("--token-file", folder, "status"), 2)
+        self.assertNotIn("Traceback", self.stderr)
+        self.assertIn("Cannot read the token file", self.stderr)
+
+    def test_wait_deadline_caps_requests_in_flight(self):
+        timeouts = []
+
+        def slow(req, timeout):
+            timeouts.append(timeout)
+            self.now += timeout
+            raise TimeoutError("timed out")
+        self.http.side_effect = slow
+        self.assertEqual(self.invoke("wait", "mine", "--timeout", "1", "--quiet"), 3)
+        self.assertEqual(timeouts, [1])
+        self.assertIn("without cancelling", self.stderr)
+        self.assertEqual(self.posted(), [])
 
     def test_busy_deadline_shorter_than_poll_interval(self):
         self.http.side_effect = [response({"error": "busy"}, 409), response({"is_generating": True})]

@@ -85,8 +85,19 @@ def read_token(args):
             eprint(f"No token file at {path}. The API is off or H3cApp is not running: "
                    "the user turns it on in H3cApp > General Settings > API (Use the API).")
             sys.exit(EXIT_UNREACHABLE)
+        except (OSError, UnicodeDecodeError) as err:
+            # The message names the path, never the file's contents.
+            eprint(f"Cannot read the token file {path}: {getattr(err, 'strerror', None) or type(err).__name__}.")
+            sys.exit(EXIT_ERROR)
     if not token:
         eprint(f"The token from {source} is empty.")
+        sys.exit(EXIT_ERROR)
+    # One line of visible ASCII, as the app writes it. Anything else (a second
+    # line, spaces, control characters) would make the HTTP library reject the
+    # header with an error that quotes it, token included.
+    if any(not ("!" <= ch <= "~") for ch in token):
+        eprint(f"The token from {source} is not a single line of visible characters; "
+               "read it again from H3cApp's token file.")
         sys.exit(EXIT_ERROR)
     return token
 
@@ -106,13 +117,19 @@ def checked_post_body(url, body):
     return {} if body is None else body
 
 
+class WaitLimit(Exception):
+    """The wait's own deadline passed while a request was in flight."""
+
+
 class Client:
     def __init__(self, base_url, token, timeout=60):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
 
-    def request(self, method, path, body=None, raw=False):
+    def request(self, method, path, body=None, raw=False, deadline=None):
+        """deadline (a time.monotonic() value) caps this request's timeout; a
+        transport error once it has passed raises WaitLimit instead of exiting."""
         if not path.startswith("/"):
             path = "/" + path
         url = self.base_url + path
@@ -124,19 +141,27 @@ class Client:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        timeout = self.timeout
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise WaitLimit()
+            timeout = min(timeout, remaining)
         try:
-            return self._send(req, raw)
+            return self._send(req, raw, timeout)
         except (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, http.client.IncompleteRead) as err:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise WaitLimit() from None
             eprint(f"API connection failed ({err}). Check H3cApp and its API settings.")
             if isinstance(body, dict) and body.get("client_request_id"):
                 eprint(f"Check jobs before retrying. Reuse client_request_id {body['client_request_id']} "
                        "with the same request if the reply was lost.")
             sys.exit(EXIT_UNREACHABLE)
 
-    def _send(self, req, raw):
+    def _send(self, req, raw, timeout):
         # Reading either a successful response or an HTTP error can time out.
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 payload = resp.read()
                 if raw:
                     return resp.status, payload
@@ -151,8 +176,8 @@ class Client:
             message = parsed.get("error") if isinstance(parsed, dict) else None
             raise APIError(err.code, message or payload.decode("utf-8", "replace") or err.reason, parsed)
 
-    def get(self, path):
-        return self.request("GET", path)[1]
+    def get(self, path, deadline=None):
+        return self.request("GET", path, deadline=deadline)[1]
 
     def post(self, path, body=None):
         return self.request("POST", path, body)
@@ -215,8 +240,10 @@ def load_body(args):
     if getattr(args, "seed", None) is not None:
         body["seed"] = str(args.seed)
     if getattr(args, "reference", None):
+        # Like every other flag, --reference replaces what the JSON had, so
+        # the pictures and their <Picture N> order are exactly the flags'.
         key = "references" if body.get("kind") == "image" else "reference_paths"
-        body[key] = list(body.get(key, [])) + args.reference
+        body[key] = list(args.reference)
     if "prompt" not in body and not body.get("from_form"):
         eprint("A prompt is needed: --prompt, --prompt-file or \"prompt\" in --json.")
         sys.exit(EXIT_ERROR)
@@ -228,13 +255,20 @@ def wait_for_job(client, job_id, interval, timeout, quiet):
     deadline = start + timeout if timeout else math.inf
     last_line = None
     state = "waiting"
+    limit = None if math.isinf(deadline) else deadline
+
+    def stop():
+        eprint(f"Last state: {state}. Stopped waiting after {timeout} s without cancelling. "
+               f"Wait again with: wait {job_id}")
+        sys.exit(EXIT_BUSY)
+
     while True:
         if time.monotonic() >= deadline:
-            eprint(f"Last state: {state}. Stopped waiting after {timeout} s without cancelling. "
-                   f"Wait again with: wait {job_id}")
-            sys.exit(EXIT_BUSY)
+            stop()
         try:
-            job = client.get(f"/api/jobs/{job_id}")
+            job = client.get(f"/api/jobs/{job_id}", deadline=limit)
+        except WaitLimit:
+            stop()
         except APIError as err:
             fail_on_api_error(err)
         state = job.get("state")
@@ -242,7 +276,9 @@ def wait_for_job(client, job_id, interval, timeout, quiet):
             return job
         if not quiet:
             try:
-                st = client.get("/api/status")
+                st = client.get("/api/status", deadline=limit)
+            except WaitLimit:
+                stop()
             except APIError:
                 st = {}
             if st.get("job_id") == job_id:
@@ -361,7 +397,7 @@ def main():
         p.add_argument("--text-encoder")
         p.add_argument("--first-frame", help="first frame image path")
         p.add_argument("--last-frame", help="last frame image path")
-        p.add_argument("--reference", action="append", help="reference path (repeat for several)")
+        p.add_argument("--reference", action="append", help="reference path (repeat for several; replaces the list in --json)")
         p.add_argument("--continue-from", help="file name of a project video to continue")
         if name == "generate":
             p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
@@ -373,9 +409,9 @@ def main():
             p.add_argument("--quiet", action="store_true")
 
     args = parser.parse_args()
-    client = Client(args.url, read_token(args))
 
     try:
+        client = Client(args.url, read_token(args))
         if args.command == "status":
             print_json(client.get("/api/status"))
         elif args.command == "capabilities":

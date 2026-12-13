@@ -113,7 +113,8 @@ one generation, 16–90 by joined generation (needs an open project). Steps
 takes minutes.
 
 Still images: `--kind image --image-size 1024x1024 --prompt …`; an edit adds
-`--reference /path/or/project-image.png` (repeatable), and the prompt names
+`--reference /path/or/project-image.png` (repeatable; replaces any list in
+`--json`), and the prompt names
 them `<Picture 1>`, `<Picture 2>` in order. Needs an image model the user has
 set up.
 
