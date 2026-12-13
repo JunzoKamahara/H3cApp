@@ -422,8 +422,15 @@ private struct PresetReview: View {
     @State private var sheetOutcome: CreationGuideApplier.Outcome?
     @State private var message: String?
     /// §5: the shared change's confirmation; accepting it applies.
-    private let sharedApplier: GuideSharedChangeApplier
     @StateObject private var confirmation: SharedChangeConfirmation
+    /// The applier the confirmation calls. SwiftUI makes this view again on
+    /// every update but keeps the state object from the first time, so the
+    /// applier is always read from it, never kept apart: an applier made by
+    /// a later init was not the one the confirmation called, and its apply
+    /// came to nothing without a word.
+    private var sharedApplier: GuideSharedChangeApplier {
+        confirmation.applier as! GuideSharedChangeApplier
+    }
 
     init(preset: CreationPreset, plan: PresetPlan, mac: MacProfile, installedPiH3: String?,
          stillImageEntry: H3ModelEntry?, inventory: InstalledInventory?, internalFree: Int64?,
@@ -440,9 +447,8 @@ private struct PresetReview: View {
         self.prepare = prepare
         self.model = model
         self.library = library
-        let applier = GuideSharedChangeApplier()
-        sharedApplier = applier
-        _confirmation = StateObject(wrappedValue: SharedChangeConfirmation(applier: applier, current: { nil }))
+        _confirmation = StateObject(wrappedValue: SharedChangeConfirmation(applier: GuideSharedChangeApplier(),
+                                                                            current: { nil }))
     }
 
     /// The shared LoRA change the video setup needs, as it is now: pi-H3
