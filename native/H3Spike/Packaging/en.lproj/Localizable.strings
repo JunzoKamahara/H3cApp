@@ -2032,3 +2032,6 @@
 "アップデートをインストールできませんでした" = "Could not install the update";
 "ダウンロードした更新の署名を確かめられなかったため、インストールしていません。いまのH3cAppはそのまま使えます。時間をおいてから、もう一度お試しください。" = "The downloaded update could not be verified, so it was not installed. You can keep using H3cApp as it is. Please try again later.";
 "更新情報の署名を確かめられなかったため、更新を案内していません。いまのH3cAppはそのまま使えます。時間をおいてから、もう一度確かめてください。" = "The update information could not be verified, so no update is offered. You can keep using H3cApp as it is. Please check again later.";
+"まずはここから" = "Start here";
+"起動時に制作設定ガイドを開く" = "Open the Creation Setup Guide at launch";
+"オンにすると、起動するたびに制作設定ガイドを開きます。モデルをまだ入れていないときは、オフでも最初の起動で開きます。H3cAppメニューの「制作設定ガイド…」からいつでも開けます。" = "When on, the Creation Setup Guide opens every time H3cApp starts. Until a model is installed, it opens at the first launch even when off. You can always open it with Creation Setup Guide… in the H3cApp menu.";

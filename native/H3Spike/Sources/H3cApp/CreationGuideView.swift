@@ -73,6 +73,17 @@ struct CreationGuideView: View {
         }
     }
 
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    /// No video or still-image model: まず試す is where to begin.
+    private var nothingInstalled: Bool {
+        source.library.models.isEmpty && source.library.imageModels.isEmpty
+    }
+
+    private func closeGuide() {
+        dismissWindow(id: creationGuideWindowID)
+    }
+
     /// The window the guide works for; the primary one to read from when
     /// there is none (nothing is applied then).
     private var source: GenerationViewModel { target.live ?? AppModels.shared.primary }
@@ -88,7 +99,8 @@ struct CreationGuideView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(CreationPreset.allCases) { preset in
                     PresetCard(preset: preset, plan: plan(preset), checkedParts: inventory != nil,
-                               internalFree: internalFree, selected: selection == preset) {
+                               internalFree: internalFree, selected: selection == preset,
+                               startHere: nothingInstalled && preset == .easyStart) {
                         selection = preset
                     }
                 }
@@ -110,6 +122,10 @@ struct CreationGuideView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if target.openedAtLaunch {
+                    Button("あとで") { closeGuide() }
+                        .keyboardShortcut(.cancelAction)
+                }
                 Button("次へ") { reviewing = selection }
                     .keyboardShortcut(.defaultAction)
                     .disabled(selection.map { plan($0).status == .notOffered } ?? true)
@@ -217,6 +233,8 @@ private struct PresetCard: View {
     let checkedParts: Bool
     let internalFree: Int64?
     let selected: Bool
+    /// Nothing is installed: the setup to begin with.
+    var startHere = false
     let choose: () -> Void
 
     private var offered: Bool { plan.status != .notOffered }
@@ -230,6 +248,12 @@ private struct PresetCard: View {
                     Text(preset.title).font(.headline)
                         .foregroundStyle(offered ? .primary : .tertiary)
                     Spacer()
+                    if startHere {
+                        Text("まずはここから")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.2), in: Capsule())
+                    }
                     if plan.status == .unverified {
                         Text("未確認")
                             .font(.caption.bold())

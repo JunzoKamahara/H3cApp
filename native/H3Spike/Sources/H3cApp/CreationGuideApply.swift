@@ -43,8 +43,12 @@ final class CreationGuideTarget: ObservableObject {
     /// from screen ① and reads the Mac's models again.
     @Published private(set) var opening = UUID()
 
-    func open(from model: GenerationViewModel?) {
+    /// Opened by itself at launch: 「あとで」 closes it.
+    @Published private(set) var openedAtLaunch = false
+
+    func open(from model: GenerationViewModel?, atLaunch: Bool = false) {
         capture(model)
+        openedAtLaunch = atLaunch
         opening = UUID()
     }
 

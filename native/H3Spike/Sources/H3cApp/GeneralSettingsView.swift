@@ -97,9 +97,17 @@ private struct VideoSettingsTab: View {
 private struct TutorialSettingsTab: View {
     @AppStorage(TutorialController.showsFirstUseToursKey) private var showsFirstUseTours = true
     @AppStorage(TutorialController.showsNewFeatureToursKey) private var showsNewFeatureTours = true
+    @AppStorage(LaunchOffer.opensGuideKey) private var opensGuideAtLaunch = false
 
     var body: some View {
         Form {
+            Section {
+                Toggle("起動時に制作設定ガイドを開く", isOn: $opensGuideAtLaunch)
+                    .toggleStyle(.switch)
+                Text("オンにすると、起動するたびに制作設定ガイドを開きます。モデルをまだ入れていないときは、オフでも最初の起動で開きます。H3cAppメニューの「制作設定ガイド…」からいつでも開けます。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section {
                 Toggle("初めて使う機能のチュートリアルを表示する", isOn: $showsFirstUseTours)
                     .toggleStyle(.switch)
