@@ -321,6 +321,14 @@ set_up() {
         signed=$(codesign --force --sign - "$app" 2>&1) || die "could not sign the copy of the app: $signed"
     fi
     cp -f -- "$shader" "$appdir/"
+    # From v0.14.0 the app links Sparkle.framework (@rpath, @loader_path is
+    # one of the paths): the copy gets it next to itself.
+    local sparkle=${$(executable):h}/Sparkle.framework
+    [[ -n $bundle ]] && sparkle=$bundle/Contents/Frameworks/Sparkle.framework
+    rm -rf -- "$appdir/Sparkle.framework"
+    if [[ -d $sparkle ]]; then
+        ditto "$sparkle" "$appdir/Sparkle.framework" || die "cannot copy Sparkle.framework"
+    fi
     for folder in Previews Upscalers en.lproj ja.lproj; do
         rm -rf -- "$appdir/$folder"
         [[ -d $folders/$folder ]] && cp -R -- "$folders/$folder" "$appdir/$folder"
