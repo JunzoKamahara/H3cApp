@@ -195,6 +195,7 @@ extension GenerationViewModel {
 
     /// Why an image cannot be generated now (shown under the prompt).
     var imageValidationMessage: String? {
+        if let closing = AppWork.closingMessage { return closing }
         if isImportingImages { return String(localized: "画像を取り込んでいます…") }
         if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return busy }
         guard let model = library.activeImageModel else {

@@ -29,5 +29,21 @@
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <!-- App updates (AppUpdater.swift). Automatic checks stay off until the
+         user turns them on in 全体設定, and nothing installs by itself. The
+         feed and every update must be signed; package_app.sh adds
+         SUPublicEDKey. -->
+    <key>SUFeedURL</key>
+    <string>https://junzokamahara.github.io/H3cApp/appcast.xml</string>
+    <key>SUEnableAutomaticChecks</key>
+    <false/>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SUSignedFeedFailureExpirationInterval</key>
+    <integer>0</integer>
 </dict>
 </plist>

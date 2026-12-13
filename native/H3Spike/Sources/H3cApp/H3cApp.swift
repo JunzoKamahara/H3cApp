@@ -3,6 +3,9 @@ import SwiftUI
 
 @main
 struct H3cApp: App {
+    /// Asks before quitting while work runs (AppWork.swift, QuitGuard).
+    @NSApplicationDelegateAdaptor(H3cAppDelegate.self) private var appDelegate
+
     init() {
         // libh3.a resolves "h3_shaders.metal" relative to the process's
         // working directory (see h3.c). When running from inside an .app
@@ -28,6 +31,10 @@ struct H3cApp: App {
         // last stopped (SharedTextEncoder): finished, or put back.
         Task.detached(priority: .utility) { SharedTextEncoder.finishInterruptedSwitches() }
         _ = AppModels.shared
+        // App updates (AppUpdater.swift): one updater for the app; it
+        // checks only when asked, or on its schedule once the user has
+        // turned automatic checks on.
+        AppUpdater.shared.start()
     }
 
     var body: some Scene {
@@ -41,6 +48,8 @@ struct H3cApp: App {
         }
         .commands {
             AboutCommand()
+            UpdateCommands()
+            CreationGuideCommands()
             GeneralSettingsCommand()
             ProjectCommands()
             VideoCommands()
@@ -59,6 +68,18 @@ struct H3cApp: App {
 
         Window("全体設定", id: generalSettingsWindowID) {
             GeneralSettingsView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
+        Window("制作設定ガイド", id: creationGuideWindowID) {
+            CreationGuideView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
+        Window("アップデート", id: updateWindowID) {
+            UpdateView(session: AppUpdater.shared.session)
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)

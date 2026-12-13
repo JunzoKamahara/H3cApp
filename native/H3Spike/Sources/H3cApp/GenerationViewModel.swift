@@ -717,7 +717,8 @@ final class GenerationViewModel: ObservableObject {
     private var cacheBuildTask: Task<Void, Never>?
 
     func buildMissingAttentionCache() {
-        guard let engine, !isBuildingCache, let model = library.activeModel else { return }
+        guard let engine, !isBuildingCache, let model = library.activeModel,
+              !AppWork.shared.isClosingForUpdate else { return }
         isBuildingCache = true
         cacheBuildProgress = nil
         cacheBuildError = nil
@@ -878,6 +879,10 @@ final class GenerationViewModel: ObservableObject {
     var temporaryResultRecord: ProjectVideoRecord?
     var projectAutosave: AnyCancellable?
     var lastSavedProjectFile: ProjectFile?
+    /// An untitled project's form as it was made or opened (UpdateKeep).
+    var untitledBaseline: (draft: ProjectDraft, image: ImageDraft?)?
+    /// This untitled project was kept by an update and opened again.
+    var untitledHeldInput = false
     /// Outside references being copied into the project (startReferenceImport).
     var referenceImportTask: Task<Void, Never>?
     /// "project path\nfile path" of copies that failed (e.g. a source in a
@@ -902,6 +907,7 @@ final class GenerationViewModel: ObservableObject {
     // server for the app (APIHost); this is what it says about this window,
     // set when a window shows this model (AppModels).
     @Published var apiServerStatus: String = String(localized: "起動しています…")
+    private var closingWatch: AnyCancellable?
 
     init() {
         // Hold the GPU lock (shared) while anything here uses the GPU, so
@@ -914,6 +920,12 @@ final class GenerationViewModel: ObservableObject {
                 guard let self else { return }
                 if busy { self.gpuLease.holdShared() } else { self.gpuLease.release() }
             }
+        // 作業中の保護: the forms say why nothing starts while the app is
+        // getting ready to update and restart.
+        closingWatch = AppWork.shared.$isClosingForUpdate
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }
         // Sweep anything a previous run left behind (crash, force quit) -
         // generated previews are meant to be throwaway unless the user
         // explicitly exports, which copies them out.
@@ -966,6 +978,10 @@ final class GenerationViewModel: ObservableObject {
             .scan((previous: Int?.none, current: Int?.none)) { ($0.current, $1) }
             .sink { [weak self] change in
                 guard let self, self.modelFamily.can(.lora) else { return }
+                // The creation guide's shared change sets its own window's
+                // steps; the other windows keep theirs (its confirmation
+                // said which of them then need another count).
+                if let guide = Self.guideSharedChange, guide.target != ObjectIdentifier(self) { return }
                 if let steps = change.current {
                     self.steps = steps
                 } else if let previous = change.previous, self.steps == previous {
@@ -973,6 +989,14 @@ final class GenerationViewModel: ObservableObject {
                 }
             }
     }
+
+    /// Set while the creation guide applies a shared LoRA change for one
+    /// window: the others do not follow its step count.
+    static var guideSharedChange: (target: ObjectIdentifier, until: Date)? {
+        get { guideChange.flatMap { $0.until > Date() ? $0 : nil } }
+        set { guideChange = newValue }
+    }
+    private static var guideChange: (target: ObjectIdentifier, until: Date)?
 
     private static func sweepStaleTempFiles() {
         let directory = NSTemporaryDirectory()
@@ -1007,21 +1031,33 @@ final class GenerationViewModel: ObservableObject {
         engineState = .loading
         deviceLine = String(localized: "モデルを準備しています…")
         do {
-            let engine = try H3Engine(modelDirectory: modelDir)
-            self.engine = engine
-            adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
-            if let device = engine.device {
-                deviceLine = "\(device.name) · \(device.architecture)"
-                supportsInt8Cache = device.hasTensorHardware
-                if !supportsInt8Cache { computeMode = .ssdStreaming }
-            } else {
-                deviceLine = String(localized: "モデルは読み込めましたが、GPU情報が取得できませんでした")
-            }
-            engineState = .ready
+            install(try H3Engine(modelDirectory: modelDir), modelDirectory: modelDir)
         } catch {
             deviceLine = String(localized: "モデルの読み込みに失敗しました")
             engineState = .failed(error.localizedDescription)
         }
+    }
+
+    private func install(_ engine: H3Engine, modelDirectory modelDir: String) {
+        self.engine = engine
+        adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
+        if let device = engine.device {
+            deviceLine = "\(device.name) · \(device.architecture)"
+            supportsInt8Cache = device.hasTensorHardware
+            if !supportsInt8Cache { computeMode = .ssdStreaming }
+        } else {
+            deviceLine = String(localized: "モデルは読み込めましたが、GPU情報が取得できませんでした")
+        }
+        engineState = .ready
+    }
+
+    /// The creation guide's apply: the model `id`, whose engine was made
+    /// (and so checked) before anything was changed.
+    func switchModel(to id: UUID, loaded engine: H3Engine) {
+        guard let entry = library.models.first(where: { $0.id == id }) else { return }
+        library.selectModel(id: id)
+        modelDirectory = entry.path
+        install(engine, modelDirectory: entry.path)
     }
 
     /// Moves the draft's steps onto the new model's choices: a HyperFlow
@@ -1207,6 +1243,7 @@ final class GenerationViewModel: ObservableObject {
     var validationMessage: String? {
         // Images have their own model and engine: nothing below applies.
         if generationKind == .image { return imageValidationMessage }
+        if let closing = AppWork.closingMessage { return closing }
         guard case .ready = engineState else { return nil } // covered by engine status instead
         if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return busy }
         // The form is set to continue the video only once it is in.
@@ -1395,8 +1432,13 @@ final class GenerationViewModel: ObservableObject {
     /// Starts generating. With a project open, `count` videos (default: the
     /// form's 本数) are made one after another with the same request and
     /// different seeds; without one, a single video.
+    /// Generations started in any window or for the API: a consent to a
+    /// shared change shown before one started is not used (制作設定ガイド).
+    static private(set) var jobStarts = 0
+
     func generate(count: Int? = nil) {
         guard engine != nil, canGenerate else { return }
+        Self.jobStarts += 1
         // A project first gets copies of the references and the form saved,
         // so the request points at files inside it. Copying runs in the
         // background; wait for it rather than block the window.

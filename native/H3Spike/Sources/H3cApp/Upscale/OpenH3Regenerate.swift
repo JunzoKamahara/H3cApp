@@ -162,6 +162,7 @@ extension GenerationViewModel {
         guard OpenH3Model.ready, let turboPath = OpenH3Model.turboPath else {
             throw VideoUpscale.UpscaleError.unavailable(VideoUpscaler.openH3.unavailableReason ?? "Open-H3")
         }
+        if AppWork.shared.isClosingForUpdate { throw VideoUpscale.UpscaleError.closingForUpdate }
         upscalingVideoName = video.url.lastPathComponent
         upscalingFactor = factor
         upscaleProgress = 0

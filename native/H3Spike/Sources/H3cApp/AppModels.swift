@@ -18,6 +18,10 @@ final class AppModels {
 
     private struct WeakModel {
         weak var model: GenerationViewModel?
+        /// New with each acquire, gone at release: the primary model shown
+        /// again in a new window is a new session (制作設定ガイド's target).
+        var session = UUID()
+        weak var window: NSWindow?
     }
 
     private init() {
@@ -41,6 +45,7 @@ final class AppModels {
         }
         shown[ObjectIdentifier(model)] = WeakModel(model: model)
         refreshAPIStatus()
+        CreationGuideTarget.shared.windowOpened(model)
         return (model, fresh)
     }
 
@@ -64,8 +69,32 @@ final class AppModels {
         !GenerationViewModel.imageGenerators.isEmpty
     }
 
+    /// The models windows show now (制作設定ガイド: the other works a shared
+    /// change reaches).
+    var shownModels: [GenerationViewModel] { shown.values.compactMap(\.model) }
+
+    /// The primary model (the API's, shown or not) and every window's.
+    var allModels: [GenerationViewModel] {
+        [primary] + shownModels.filter { $0 !== primary }
+    }
+
     func isShown(_ model: GenerationViewModel) -> Bool {
         shown[ObjectIdentifier(model)]?.model != nil
+    }
+
+    /// The window session showing `model`, nil once it closed.
+    func session(of model: GenerationViewModel) -> UUID? {
+        guard let entry = shown[ObjectIdentifier(model)], entry.model === model else { return nil }
+        return entry.session
+    }
+
+    func noteWindow(_ window: NSWindow, for model: GenerationViewModel) {
+        shown[ObjectIdentifier(model)]?.window = window
+    }
+
+    func window(of model: GenerationViewModel) -> NSWindow? {
+        guard let entry = shown[ObjectIdentifier(model)], entry.model === model else { return nil }
+        return entry.window
     }
 
     func refreshAPIStatus() {
@@ -92,7 +121,8 @@ struct WindowRoot: View {
 
     var body: some View {
         ContentView(viewModel: slot.model, fresh: slot.fresh)
-            .background(WindowCloseObserver { AppModels.shared.release(slot.model) })
+            .background(WindowCloseObserver(onWindow: { AppModels.shared.noteWindow($0, for: slot.model) },
+                                            onClose: { AppModels.shared.release(slot.model) }))
             .modifier(FullScreenToolbarAutoHide())
     }
 }

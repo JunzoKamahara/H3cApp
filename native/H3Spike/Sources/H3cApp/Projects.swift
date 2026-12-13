@@ -224,6 +224,9 @@ struct OpenProject: Equatable {
     var createdAt: Date
     /// 無題のプロジェクト: kept in the app's own folder until saved.
     var untitled = false
+    /// New each time a project is opened, even the same file again: work
+    /// started for one opening (制作設定ガイド) is not applied to a later one.
+    var openID = UUID()
 }
 
 struct ProjectVideo: Identifiable, Equatable {
@@ -283,6 +286,9 @@ final class ProjectStore: ObservableObject {
 
     private static let recentsKey = "h3c-app.recentProjects"
     private static let lastOpenKey = "h3c-app.lastProjectPath"
+    /// Untitled projects 保存して更新・再起動 keeps (UpdateKeep) until each
+    /// is opened again.
+    private static let keptForUpdateKey = "h3c-app.keptForUpdate"
     private static let maxRecents = 10
 
     @Published private(set) var recents: [URL]
@@ -328,7 +334,42 @@ final class ProjectStore: ObservableObject {
         recents = Array(recents.prefix(Self.maxRecents))
         UserDefaults.standard.set(recents.map(\.path), forKey: Self.recentsKey)
         UserDefaults.standard.set(url.path, forKey: Self.lastOpenKey)
+        let kept = keptForUpdatePaths
+        let path = url.standardizedFileURL.path
+        if kept.contains(path) { setKeptForUpdate(kept.filter { $0 != path }) }
     }
+
+    private var keptForUpdatePaths: [String] {
+        UserDefaults.standard.stringArray(forKey: Self.keptForUpdateKey) ?? []
+    }
+
+    private func setKeptForUpdate(_ paths: [String]) {
+        if paths.isEmpty { UserDefaults.standard.removeObject(forKey: Self.keptForUpdateKey) }
+        else { UserDefaults.standard.set(paths, forKey: Self.keptForUpdateKey) }
+    }
+
+    func isKeptForUpdate(_ url: URL) -> Bool {
+        keptForUpdatePaths.contains(url.standardizedFileURL.path)
+    }
+
+    /// 保存して更新・再起動 (UpdateKeep): these untitled projects stay when
+    /// their windows close and at the next launch; `reopen` opens first.
+    func keepForUpdate(_ urls: [URL], reopen: URL?) {
+        let paths = urls.map(\.standardizedFileURL.path)
+        setKeptForUpdate(Array(Set(keptForUpdatePaths + paths)).sorted())
+        if let reopen { UserDefaults.standard.set(reopen.path, forKey: Self.lastOpenKey) }
+        pendingKept = paths
+    }
+
+    /// The update did not quit the app: projects kept only for it go back
+    /// to the usual rule (an earlier update's, not yet reopened, stay).
+    func dropKeptForUpdate() {
+        let pending = Set(pendingKept)
+        pendingKept = []
+        setKeptForUpdate(keptForUpdatePaths.filter { !pending.contains($0) })
+    }
+
+    private var pendingKept: [String] = []
 
     func noteClosed(_ url: URL, explicitly: Bool) {
         openOwners[url.standardizedFileURL.path] = nil
@@ -461,7 +502,7 @@ final class ProjectStore: ObservableObject {
             for name in names where !name.hasPrefix(".") {
                 let url = folder.appendingPathComponent(name, isDirectory: true)
                 guard url.standardizedFileURL.path != lastOpened?.standardizedFileURL.path,
-                      !ProjectFiles.containsOutput(url) else { continue }
+                      !isKeptForUpdate(url), !ProjectFiles.containsOutput(url) else { continue }
                 try? FileManager.default.removeItem(at: url)
                 forget(url)
             }
@@ -1080,6 +1121,9 @@ extension GenerationViewModel {
         project = OpenProject(url: url, name: file.name, createdAt: file.createdAt,
                               untitled: file.isUntitled)
         lastSavedProjectFile = file
+        untitledBaseline = file.isUntitled ? (file.draft, file.imageDraft) : nil
+        // Kept by an update for what was typed in it: still worth keeping.
+        untitledHeldInput = file.isUntitled && ProjectStore.shared.isKeptForUpdate(url)
         ProjectStore.shared.noteOpened(url, by: self)
         reloadProjectVideos()
         startProjectAutosave()
@@ -1107,7 +1151,8 @@ extension GenerationViewModel {
         // An untitled project with no video or image made in it has nothing
         // to keep: it goes. One with any stays, listed under 最近のプロジェクト.
         if project.untitled, !isGenerating, !isUpscalingVideo, !isImportingVideo, !isExportingJoined,
-           !isImportingImages, !ProjectFiles.containsOutput(project.url) {
+           !isImportingImages, !ProjectFiles.containsOutput(project.url),
+           !ProjectStore.shared.isKeptForUpdate(project.url) {
             ProjectStore.shared.forget(project.url)
             let references = project.url.appendingPathComponent(ProjectFiles.referencesFolder, isDirectory: true)
             if ((try? FileManager.default.contentsOfDirectory(atPath: references.path)) ?? []).isEmpty {
@@ -1122,6 +1167,8 @@ extension GenerationViewModel {
             }
         }
         self.project = nil
+        untitledBaseline = nil
+        untitledHeldInput = false
         projectVideos = []
         projectImages = []
         lastSavedProjectFile = nil
@@ -1146,6 +1193,9 @@ extension GenerationViewModel {
             try ProjectFiles.write(file, to: url)
             try attachProject(url: url, file: file, applyingDraft: false)
             saveProjectIfChanged(force: true)
+            // As stored (paths relative to the folder), so only what the
+            // user changes counts.
+            untitledBaseline = lastSavedProjectFile.map { ($0.draft, $0.imageDraft) }
         } catch {
             try? FileManager.default.removeItem(at: url)
             projectMessage = String(localized: "無題のプロジェクトを作れませんでした（詳細: \(error.localizedDescription)）")
@@ -1315,8 +1365,10 @@ extension GenerationViewModel {
     /// Writes project.json when something changed. References from outside
     /// the project are copied into it in the background (startReferenceImport),
     /// which saves again with the copies once done.
-    func saveProjectIfChanged(force: Bool = false, importingReferences: Bool = true) {
-        guard let project, var file = lastSavedProjectFile else { return }
+    /// False only when writing failed (作業中の保護 checks it before an update).
+    @discardableResult
+    func saveProjectIfChanged(force: Bool = false, importingReferences: Bool = true) -> Bool {
+        guard let project, var file = lastSavedProjectFile else { return true }
         if importingReferences { startReferenceImport() }
         var draft = currentDraft()
         draft.firstFrame = draft.firstFrame.map { ProjectFiles.stored($0, in: project.url) }
@@ -1327,7 +1379,7 @@ extension GenerationViewModel {
         draft = draft.mappingClipPaths { ProjectFiles.stored($0, in: project.url) }
         let imageDraft = currentImageDraft()
         guard force || draft != file.draft || batchCount != file.batchCount
-                || storedGenerationKind != file.generationKind || imageDraft != file.imageDraft else { return }
+                || storedGenerationKind != file.generationKind || imageDraft != file.imageDraft else { return true }
         file.draft = draft
         file.batchCount = batchCount
         file.generationKind = storedGenerationKind
@@ -1336,8 +1388,10 @@ extension GenerationViewModel {
         do {
             try ProjectFiles.write(file, to: project.url)
             lastSavedProjectFile = file
+            return true
         } catch {
             projectMessage = String(localized: "プロジェクトを保存できませんでした（詳細: \(error.localizedDescription)）")
+            return false
         }
     }
 

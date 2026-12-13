@@ -34,6 +34,13 @@ extension GenerationViewModel {
     }
 
     func handleAPIRequest(_ request: HTTPRequest) async -> HTTPResponse {
+        // 作業中の保護: while the app gets ready to update and restart,
+        // nothing new starts or changes; reading and cancelling still work.
+        if request.method == "POST", AppWork.shared.isClosingForUpdate,
+           !["/api/cancel", "/api/upscale/cancel", "/api/validate",
+             "/api/image-models/setup/cancel"].contains(request.path) {
+            return .error(503, "H3cApp is getting ready to update and restart; try again once it has restarted")
+        }
         if request.method == "GET", request.path == "/api/jobs" || request.path.hasPrefix("/api/jobs/") {
             return handleJobsRequest(request)
         }
@@ -693,6 +700,8 @@ extension GenerationViewModel {
             "job_id": apiJobs.activeID.map { $0 as Any } ?? NSNull(),
             "device": deviceLine,
             "is_generating": isGenerating,
+            // 作業中の保護: an update is about to restart the app.
+            "closing_for_update": AppWork.shared.isClosingForUpdate,
             // The text encoder the form uses (GET /api/text-encoders).
             "text_encoder": textEncoder.rawValue,
             // 2倍に拡大 (project video or file): running, how far, and the

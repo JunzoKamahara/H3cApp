@@ -7,12 +7,14 @@ let generalSettingsWindowID = "general-settings"
 /// per window), one tab each - 生成 for what every generation does, 保存画質
 /// for how videos are saved, API for its addresses and token and whether
 /// other devices may use it, チュートリアル for whether tours of new
-/// features start by themselves.
+/// features start by themselves, アップデート for checking for new versions
+/// (AppUpdater.swift).
 struct GeneralSettingsView: View {
-    @AppStorage("H3cApp.generalSettingsTab") private var tab = Tab.generation
+    static let tabKey = "H3cApp.generalSettingsTab"
+    @AppStorage(GeneralSettingsView.tabKey) private var tab = Tab.generation
 
     enum Tab: String {
-        case generation, video, api, tutorials
+        case generation, video, api, tutorials, updates
     }
 
     var body: some View {
@@ -29,8 +31,11 @@ struct GeneralSettingsView: View {
             TutorialSettingsTab()
                 .tabItem { Label("チュートリアル", systemImage: "lightbulb") }
                 .tag(Tab.tutorials)
+            UpdateSettingsTab()
+                .tabItem { Label("アップデート", systemImage: "arrow.down.circle") }
+                .tag(Tab.updates)
         }
-        .frame(width: 560)
+        .frame(width: 640)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -92,9 +97,17 @@ private struct VideoSettingsTab: View {
 private struct TutorialSettingsTab: View {
     @AppStorage(TutorialController.showsFirstUseToursKey) private var showsFirstUseTours = true
     @AppStorage(TutorialController.showsNewFeatureToursKey) private var showsNewFeatureTours = true
+    @AppStorage(LaunchOffer.opensGuideKey) private var opensGuideAtLaunch = false
 
     var body: some View {
         Form {
+            Section {
+                Toggle("起動時に制作設定ガイドを開く", isOn: $opensGuideAtLaunch)
+                    .toggleStyle(.switch)
+                Text("オンにすると、起動するたびに制作設定ガイドを開きます。モデルをまだ入れていないときは、オフでも最初の起動で開きます。H3cAppメニューの「制作設定ガイド…」からいつでも開けます。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section {
                 Toggle("初めて使う機能のチュートリアルを表示する", isOn: $showsFirstUseTours)
                     .toggleStyle(.switch)

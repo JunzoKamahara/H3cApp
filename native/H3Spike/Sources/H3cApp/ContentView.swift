@@ -7,6 +7,7 @@ import SwiftUI
 // from the preset used last, unless it picks up the primary model.
 struct ContentView: View {
     @ObservedObject var viewModel: GenerationViewModel
+    @Environment(\.openWindow) private var openWindow
     /// False when this window picks up the primary model where its last
     /// window left it.
     let fresh: Bool
@@ -24,10 +25,9 @@ struct ContentView: View {
     /// text encoder to open it with, 32B left out (for a script that
     /// photographs it); nil otherwise.
     @State private var downloadWizardLight: TextEncoderChoice?
-    // Auto-offer the download wizard once per launch when the engine can't
-    // load a model - not on every relaunch attempt the user might trigger
-    // via "もう一度試す", and not re-shown after they dismiss it once.
-    @State private var hasOfferedDownloadWizard = false
+    // The download wizard and the guide open by themselves at most once
+    // per launch, in one window (LaunchOffers): not on every relaunch
+    // attempt via "もう一度試す", nor again after they are dismissed.
 
     /// モデル管理, as its own property: the body's chain of modifiers is as
     /// long as the type checker takes.
@@ -326,12 +326,23 @@ struct ContentView: View {
             // a 無題のプロジェクト (a project chosen above replaces it, and
             // an empty one goes when it does).
             if !viewModel.isGenerating { viewModel.startUntitledProject() }
+            let library = viewModel.library
+            let offer = LaunchOffers.shared.firstWindow(
+                videoModels: library.models.count, imageModels: library.imageModels.count,
+                opensGuideAtLaunch: UserDefaults.standard.bool(forKey: LaunchOffer.opensGuideKey))
+            if case .guide = offer {
+                // Once the window is up, so the guide's target is this window.
+                DispatchQueue.main.async {
+                    CreationGuideTarget.shared.open(from: viewModel, atLaunch: true)
+                    openWindow(id: creationGuideWindowID)
+                }
+            }
         }
         // initial: the engine can already have failed (no model registered)
         // before this window's first frame.
         .onChange(of: viewModel.engineState, initial: true) { _, newValue in
-            if case .failed = newValue, !hasOfferedDownloadWizard {
-                hasOfferedDownloadWizard = true
+            if case .failed = newValue,
+               LaunchOffers.shared.downloadWizard(videoModels: viewModel.library.models.count, engineFailed: true) {
                 showingDownloadWizard = true
             }
         }
@@ -340,19 +351,24 @@ struct ContentView: View {
 
 /// Calls `onClose` when the window holding this view is about to close.
 struct WindowCloseObserver: NSViewRepresentable {
+    /// The window the view went into.
+    var onWindow: ((NSWindow) -> Void)? = nil
     let onClose: () -> Void
 
     func makeNSView(context: Context) -> ObserverView {
         let view = ObserverView()
+        view.onWindow = onWindow
         view.onClose = onClose
         return view
     }
 
     func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onWindow = onWindow
         nsView.onClose = onClose
     }
 
     final class ObserverView: NSView {
+        var onWindow: ((NSWindow) -> Void)?
         var onClose: (() -> Void)?
         private var token: NSObjectProtocol?
 
@@ -361,6 +377,7 @@ struct WindowCloseObserver: NSViewRepresentable {
             if let token { NotificationCenter.default.removeObserver(token) }
             token = nil
             guard let window else { return }
+            onWindow?(window)
             token = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
             ) { [weak self] _ in

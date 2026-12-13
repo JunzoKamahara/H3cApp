@@ -52,6 +52,12 @@ if let ccvDir {
 let package = Package(
     name: "H3Spike",
     platforms: [.macOS("15.0")],
+    // App updates (docs/plans/CREATION_GUIDE_AND_SPARKLE_SPEC.ja.md section 6).
+    // Pinned: the update UI is written against this version's SPUUserDriver
+    // and appcast parsing. Only the app links it, not the engine or the CLIs.
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+    ],
     targets: [
         .target(
             name: "CH3",
@@ -77,9 +83,15 @@ let package = Package(
         ),
         .executableTarget(
             name: "H3cApp",
-            dependencies: ["H3Engine", "H3Upscale"],
+            dependencies: [
+                "H3Engine", "H3Upscale",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
             path: "Sources/H3cApp",
-            linkerSettings: h3LinkerSettings
+            // package_app.sh puts Sparkle.framework in Contents/Frameworks.
+            linkerSettings: h3LinkerSettings + [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
+            ]
         ),
         // Run with CFFIXED_USER_HOME set to an empty folder: the tests
         // make the app's models, which use its Application Support folder

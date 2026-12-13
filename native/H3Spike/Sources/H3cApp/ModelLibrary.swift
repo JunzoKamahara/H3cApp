@@ -211,6 +211,11 @@ struct LoRAProvenance: Equatable {
 @MainActor
 final class ModelLibrary: ObservableObject {
     @Published private(set) var models: [H3ModelEntry] = []
+    /// When this window's library was made (see heldFromOpenWindows).
+    private let openedAt = Date()
+    /// Models the creation guide registered for its target window, and
+    /// when: windows open before then do not select them by themselves.
+    static var heldFromOpenWindows: [UUID: Date] = [:]
     @Published private(set) var activeModelID: UUID?
     /// The still-image models, in a list of their own: versions from before
     /// images read `models` and would load every entry there as a video model.
@@ -337,13 +342,15 @@ final class ModelLibrary: ObservableObject {
     /// every entry for it the user's, and the API adding it again after
     /// that keeps it so. An entry of unknown origin (nil) stays unknown
     /// until then.
-    func addModel(path: String, name: String? = nil, throughAPI: Bool = false) {
+    /// `id`: the creation guide registers the model it prepared under the
+    /// id its cache was made for.
+    func addModel(path: String, name: String? = nil, throughAPI: Bool = false, id: UUID = UUID()) {
         let folder = Self.folderIdentity(path)
         let onlyAPI = throughAPI && !models.contains {
             $0.addedThroughAPI == false && Self.folderIdentity($0.path) == folder
         }
         if !throughAPI { markUserRegistered(path: path) }
-        let entry = H3ModelEntry(name: name ?? (path as NSString).lastPathComponent, path: path,
+        let entry = H3ModelEntry(id: id, name: name ?? (path as NSString).lastPathComponent, path: path,
                                  addedThroughAPI: onlyAPI)
         models.append(entry)
         if activeModelID == nil {
@@ -382,7 +389,7 @@ final class ModelLibrary: ObservableObject {
     }
 
     /// The folder a path names: standardized, with symbolic links resolved.
-    private static func folderIdentity(_ path: String) -> String {
+    nonisolated static func folderIdentity(_ path: String) -> String {
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 
@@ -461,7 +468,8 @@ final class ModelLibrary: ObservableObject {
 
     // MARK: LoRA
 
-    func addLoRA(path: String, name: String? = nil) {
+    @discardableResult
+    func addLoRA(path: String, name: String? = nil) -> UUID {
         let listed = LoRAEntry.listedName(forFileAt: path)
         let entry = LoRAEntry(name: name ?? listed, path: path,
                               recommendedSteps: LoRAEntry.detectedSteps(fromFileName: listed))
@@ -469,6 +477,7 @@ final class ModelLibrary: ObservableObject {
         persistLoRAs()
         requestLoRAInfo(path: path)
         requestLoRAHash(entry)
+        return entry.id
     }
 
     /// The recorded origin of an entry's file, when its SHA-256 is known
@@ -837,7 +846,14 @@ final class ModelLibrary: ObservableObject {
         // model was removed elsewhere): then it takes the one last chosen.
         if activeModel == nil {
             let stored = UUID(uuidString: defaults.string(forKey: Self.activeModelKey) ?? "")
-            activeModelID = models.first { $0.id == stored }?.id ?? models.first?.id
+            // A model the creation guide registered for one window is not
+            // taken up by the windows that were open then (it would load
+            // there too); windows opened later take it as usual.
+            let usable = models.filter { entry in
+                guard let held = Self.heldFromOpenWindows[entry.id] else { return true }
+                return openedAt > held
+            }
+            activeModelID = usable.first { $0.id == stored }?.id ?? usable.first?.id
         }
         imageModels = Self.decodeArray(H3ModelEntry.self, key: Self.imageModelsKey)
         if activeImageModel == nil { activeImageModelID = Self.storedImageModelID(in: imageModels) }
