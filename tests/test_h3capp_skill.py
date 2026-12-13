@@ -1,0 +1,185 @@
+"""Offline CLI checks. Run with python3 tests/test_h3capp_skill.py."""
+
+import importlib.util
+import io
+import json
+import sys
+import unittest
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "skills/h3capp/scripts/h3capp.py"
+spec = importlib.util.spec_from_file_location("h3capp", SCRIPT)
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+
+
+def response(body, status=200):
+    stream = io.BytesIO(json.dumps(body).encode())
+    if status >= 400:
+        return urllib.error.HTTPError("http://localhost/", status, "Error", {}, stream)
+    stream.status = status
+    return stream
+
+
+class SkillCLI(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.http = self.replace(cli.urllib.request, "urlopen")
+        self.http.side_effect = AssertionError("unexpected request")
+        self.replace(cli.time, "monotonic", side_effect=lambda: self.now)
+        self.replace(cli.time, "sleep", side_effect=self.advance)
+        self.replace(cli, "read_token", return_value="test-only")
+
+    def replace(self, obj, name, **kwargs):
+        p = patch.object(obj, name, **kwargs)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def advance(self, delta):
+        self.now += delta
+
+    def invoke(self, *args, body=None):
+        out, err = io.StringIO(), io.StringIO()
+        argv = [str(SCRIPT), *args]
+        if body is not None:
+            argv.extend(["--json", "-"])
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdin", io.StringIO(json.dumps(body))):
+            with redirect_stdout(out), redirect_stderr(err):
+                try:
+                    code = cli.main()
+                except SystemExit as exc:
+                    code = exc.code
+        self.assertNotIn("test-only", out.getvalue() + err.getvalue())
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
+        return code
+
+    def posted(self):
+        return [json.loads(call.args[0].data) for call in self.http.call_args_list
+                if call.args[0].get_method() == "POST"]
+
+    def test_cancel_requires_an_id(self):
+        self.assertEqual(self.invoke("cancel"), 2)
+        self.assertEqual(self.invoke("cancel", " "), 2)
+        for path in ("/api/cancel", "api/cancel?source=cli", "/api/%63ancel"):
+            for body in (None, {}, [], {"job_id": 1}, {"job_id": None}, {"job_id": " "}):
+                with self.subTest(path=path, body=body):
+                    self.assertEqual(self.invoke("post", path, body=body), 2)
+        self.http.assert_not_called()
+
+    def test_cancel_a_specific_job(self):
+        self.http.side_effect = [response({"ok": True}), response({"error": "already done"}, 409)]
+        self.assertEqual(self.invoke("cancel", "mine"), 0)
+        self.assertEqual(self.invoke("post", "/api/cancel", body={"job_id": "mine"}), 3)
+        self.assertEqual(self.posted(), [{"job_id": "mine"}] * 2)
+
+    def test_license_field_is_rejected_regardless_of_value(self):
+        for value in (True, 1, False, None, "true"):
+            with self.subTest(value=value):
+                self.assertEqual(self.invoke("post", "/api/image-models/setup", body={"confirm_license": value}), 2)
+                self.assertIn("confirm_license", self.stderr)
+        for command in ("generate", "validate"):
+            self.assertEqual(self.invoke(command, body={"prompt": "test", "confirm_license": 1}), 2)
+        self.http.assert_not_called()
+
+    def test_ordinary_post(self):
+        self.http.side_effect = [response({"ok": True})]
+        self.assertEqual(self.invoke("post", "/api/draft", body={"prompt": "test"}), 0)
+        self.assertEqual(self.posted(), [{"prompt": "test"}])
+
+    def test_id_precedence(self):
+        self.http.side_effect = [response({"job_id": "j"}, 202), response({"job_id": "k"}, 202)]
+        body = {"prompt": "test", "client_request_id": "from-file"}
+        self.assertEqual(self.invoke("generate", body=body), 0)
+        self.assertEqual(self.invoke("generate", "--client-request-id", "from-flag", body=body), 0)
+        self.assertEqual([b["client_request_id"] for b in self.posted()], ["from-file", "from-flag"])
+
+    def test_busy_deadline_shorter_than_poll_interval(self):
+        self.http.side_effect = [response({"error": "busy"}, 409), response({"is_generating": True})]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "1"), 3)
+        self.assertEqual(self.now, 1)
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_busy_status_can_consume_remaining_time(self):
+        def delayed(req, timeout):
+            if req.get_method() == "POST":
+                raise response({"error": "busy"}, 409)
+            self.advance(2)
+            return response({"is_generating": True})
+
+        self.http.side_effect = delayed
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "1"), 3)
+        self.assertEqual(self.now, 2)
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_busy_retry_keeps_id_and_waits_for_the_job(self):
+        job = {"job_id": "j", "state": "completed", "result": "/example.mp4"}
+        self.http.side_effect = [response({"error": "busy"}, 409), response({"upscaling_video": True}),
+                                 response({"job_id": "j"}, 202), response(job)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10", "--wait"), 0)
+        first, retry = self.posted()
+        self.assertTrue(first["client_request_id"])
+        self.assertEqual(first, retry)
+        self.assertEqual(json.loads(self.stdout), job)
+        self.assertEqual(self.now, 5)
+
+    def test_update_in_progress_is_retried_with_the_same_id(self):
+        self.http.side_effect = [response({"error": "getting ready to update"}, 503),
+                                 response({"job_id": "j", "state": "running"}, 202)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 0)
+        first, retry = self.posted()
+        self.assertEqual(first, retry)
+        self.assertEqual(self.now, 5)
+
+    def test_update_in_progress_without_wait_busy_fails(self):
+        self.http.side_effect = [response({"error": "getting ready to update"}, 503)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test"), 2)
+        self.assertEqual(len(self.posted()), 1)
+
+    def test_conflict_without_work_does_not_retry(self):
+        self.http.side_effect = [response({"error": "conflict"}, 409), response({"is_generating": False})]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 3)
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.now, 0)
+
+    def test_wait_timeout_never_cancels(self):
+        self.http.side_effect = [response({"state": "running"})]
+        self.assertEqual(self.invoke("wait", "mine", "--timeout", "1", "--quiet"), 3)
+        self.assertEqual(self.now, 1)
+        self.assertEqual(self.posted(), [])
+
+    def test_invalid_wait_options(self):
+        for option, value in (("--interval", "0"), ("--timeout", "-1"), ("--wait-busy", "nan")):
+            self.assertEqual(self.invoke("generate", "--prompt", "test", option, value), 2)
+        self.http.assert_not_called()
+
+    def test_validation_preserves_report(self):
+        for valid, code in ((False, 2), (True, 0)):
+            report = {"valid": valid, "problems": [] if valid else ["invalid size"]}
+            self.http.side_effect = [response(report)]
+            self.assertEqual(self.invoke("validate", "--prompt", "test"), code)
+            self.assertEqual(json.loads(self.stdout), report)
+
+    def test_transport_timeout_shows_request_id_without_resubmitting(self):
+        self.http.side_effect = TimeoutError("timed out")
+        self.assertEqual(self.invoke("generate", "--prompt", "test"), 4)
+        request, = self.posted()
+        self.assertIn(request["client_request_id"], self.stderr)
+        self.assertNotIn("Traceback", self.stderr)
+
+    def test_timeout_while_reading_error_body(self):
+        error = response({}, 409)
+        self.http.side_effect = [error]
+        with patch.object(error, "read", side_effect=TimeoutError("timed out")):
+            self.assertEqual(self.invoke("status"), 4)
+
+    def test_unreachable_and_unauthorized(self):
+        self.http.side_effect = [urllib.error.URLError("connection refused"), response({"error": "denied"}, 401)]
+        self.assertEqual(self.invoke("status"), 4)
+        self.assertEqual(self.invoke("status"), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()
