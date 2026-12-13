@@ -48,7 +48,7 @@
   <main id="main">
     <div class="page-head">
       <h1>どのモデルを選ぶか（はじめての方へ）</h1>
-      <p class="lead">H3cAppで動画をつくるには、MiniMax H3の「モデル」（AIの重みのファイル）を別にダウンロードします。選び方はいくつかありますが、<strong>迷ったら、初めて起動したときの画面で最初に選ばれている「おすすめ」のままで大丈夫です。</strong>このページでは、ディスクの容量・生成にかかる時間・仕上がりのどれを重視するかで、選び方をまとめます。</p>
+      <p class="lead">H3cAppで動画をつくるには、MiniMax H3の「モデル」（AIの重みのファイル）を別にダウンロードします。選び方はいくつかありますが、<strong>迷ったら、初めて起動したときに開く<a href="creation-guide.html">制作設定ガイド</a>で、「まずはここから」の印が付いた設定を選べば大丈夫です。</strong>このページでは、ディスクの容量・生成にかかる時間・仕上がりのどれを重視するかで、選び方をまとめます。</p>
       <nav class="toc" aria-label="このページの目次">
         <p>このページの内容</p>
         <ol>
@@ -68,7 +68,7 @@
       <div class="note">
         <p><strong>おすすめ：GGUF（量子化）の標準の組み合わせ</strong>（ダウンロード約45GB）</p>
         <ul>
-          <li>初めて起動したときに開く「<span class="ui">MiniMax-H3 モデルの用意</span>」の画面で、「<span class="ui">GGUF（量子化）と必要な部品</span>」のタブが最初から選ばれています。そのまま「<span class="ui">ダウンロードして取り込む</span>」を押します。</li>
+          <li>v0.14.0からは、初めて起動したときに<a href="creation-guide.html">制作設定ガイド</a>が開きます。作りたいものを選ぶと、このMacに合った組み合わせ（下の表とは別に、枝刈り版のGGUFなど）を準備します。ファイルを自分で選ぶときは、「<span class="ui">モデル管理</span>」の「<span class="ui">ダウンロードして追加…</span>」で開く「<span class="ui">MiniMax-H3 モデルの用意</span>」の画面で、「<span class="ui">GGUF（量子化）と必要な部品</span>」のタブが最初から選ばれています。そのまま「<span class="ui">ダウンロードして取り込む</span>」を押します。</li>
           <li>公式のモデル（約145GB）の3分の1以下の容量です。公式の重みとの差は、量子化の誤差ていどです。</li>
           <li>文章からの動画、最初・最後の画像からの動画、続きの生成など、ほとんどの機能が使えます。</li>
           <li>メモリ24GBのM5のMacで、512×512・5秒の動画が約6分（20ステップ）でできます。</li>
@@ -157,7 +157,7 @@
     <section class="section section-narrow" id="where" aria-labelledby="where-title">
       <h2 id="where-title">アプリのどこで選ぶか</h2>
       <ol class="steps">
-        <li><strong>初めて起動したとき</strong>に「<span class="ui">MiniMax-H3 モデルの用意</span>」が開きます。上のタブで「<span class="ui">GGUF（量子化）と必要な部品</span>」（おすすめ）か「<span class="ui">公式のモデル（BF16）</span>」を選びます。</li>
+        <li><strong>初めて起動したとき</strong>は<a href="creation-guide.html">制作設定ガイド</a>が開き、4つの典型の設定から選べます。ファイルを自分で選ぶときは、「<span class="ui">モデル管理</span>」の「<span class="ui">ダウンロードして追加…</span>」で「<span class="ui">MiniMax-H3 モデルの用意</span>」を開きます。上のタブで「<span class="ui">GGUF（量子化）と必要な部品</span>」（おすすめ）か「<span class="ui">公式のモデル（BF16）</span>」を選びます。</li>
         <li>GGUFでは、部品ごとにファイルを選べます（最初はおすすめの組み合わせが入っています）。参照画像などを使うなら「<span class="ui">Ref2VA も含める</span>」、容量を減らすなら「<span class="ui">標準のテキストエンコーダ（Qwen3-VL-32B）を入れない</span>」をオンにして、使う軽量のテキストエンコーダを選びます。</li>
         <li>ボタンに、ダウンロードの合計と、保存先の空き容量が表示されます。足りないときは押せません。</li>
         <li><strong>あとから</strong>は、「<span class="ui">モデル管理</span>」で、別のモデルの追加・Ref2VAの追加・追加モデル（pi-H3、Turbo LoRA）の登録ができます。軽量のテキストエンコーダは、詳細設定の「<span class="ui">基本</span>」タブで選べます。</li>

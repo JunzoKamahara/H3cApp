@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ja" data-alt-href="en/creation-guide.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="assets/js/lang.js"></script>
+  <title>制作設定ガイドの使い方 — H3cApp</title>
+  <meta name="description" content="H3cAppの制作設定ガイドの使い方。作りたいものを4つの典型の設定から選ぶと、このMacに合ったモデルの準備と、制作画面への設定の適用までを案内します。">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/creation-guide.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/creation-guide.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/creation-guide.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/creation-guide.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="制作設定ガイドの使い方 — H3cApp">
+  <meta property="og:description" content="4つの典型の設定から選んで、モデルの準備と設定の適用まで。">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/creation-guide.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="サイト内">
+        <ul>
+          <li><a href="./#examples">生成例</a></li>
+          <li><a href="./#requirements">動作条件</a></li>
+          <li><a href="getting-started.html" aria-current="page">はじめ方</a></li>
+          <li><a href="guide.html">使い方</a></li>
+          <li><a href="image.html">静止画</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">困ったとき</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="en/creation-guide.html?lang=en" hreflang="en" lang="en">English</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>制作設定ガイドの使い方</h1>
+      <p class="lead">制作設定ガイド（v0.14.0から）は、作りたいものを4つの典型の設定から選ぶと、このMacに合ったモデルと設定をまとめて案内する画面です。足りないモデルのダウンロードと、制作画面への設定の適用まで進められます。<strong>確かめて押すまで、何もダウンロード・変更しません。</strong></p>
+      <nav class="toc" aria-label="このページの目次">
+        <p>このページの内容</p>
+        <ol>
+          <li><a href="#open">開き方</a></li>
+          <li><a href="#choose">画面①：作りたいものを選ぶ</a></li>
+          <li><a href="#presets">4つの設定の中身</a></li>
+          <li><a href="#review">画面②：変わる設定を確かめて適用する</a></li>
+          <li><a href="#prepare">画面③：足りないモデルを準備する</a></li>
+          <li><a href="#resume">止めたとき・外付けディスクのとき</a></li>
+          <li><a href="#manual">自分でモデルを選びたいとき</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="open" aria-labelledby="open-title">
+      <h2 id="open-title">開き方</h2>
+      <ul>
+        <li><strong>初めて起動したとき</strong>：動画のモデルも静止画のモデルもまだ入っていなければ、起動すると自動で開きます。「<span class="ui">まず試す</span>」に「<span class="ui">まずはここから</span>」の印が付きます。</li>
+        <li><strong>いつでも</strong>：アプリのメニュー（H3cApp）の「<span class="ui">制作設定ガイド…</span>」で開きます。</li>
+        <li><strong>毎回開く</strong>：全体設定（⌥⌘,）の「<span class="ui">チュートリアル</span>」タブで「<span class="ui">起動時に制作設定ガイドを開く</span>」をオンにします（既定はオフ）。</li>
+      </ul>
+      <p>ガイドが設定を適用するのは、ガイドを開いたときに前面にあった制作画面（「<span class="ui">適用先</span>」として表示されます）だけです。ほかのウィンドウを前に出しても、適用先は変わりません。適用先がないときは、「<span class="ui">新しい制作画面を開く</span>」から始めます。閉じるときは「<span class="ui">あとで</span>」を押します。</p>
+    </section>
+
+    <section class="section section-narrow" id="choose" aria-labelledby="choose-title">
+      <h2 id="choose-title">画面①：作りたいものを選ぶ</h2>
+      <figure class="shot">
+        <img src="assets/images/app-guide-1.jpg" width="1020" height="849" loading="lazy" alt="制作設定ガイドの最初の画面。上に「このMacで何を作りますか？」とMacの種類・メモリ・内蔵ディスクの空き。下に「まず試す」「速度優先」「画質優先」「静止画」の4枚のカードがあり、それぞれ追加で使う容量が書かれている。「まず試す」には「まずはここから」と「未確認」の印。">
+        <figcaption>画面①（v0.14.0、M5・24 GBのMacで、モデルをまだ入れていない状態）。「まず試す」を選ぶと、下に作れるものと「なぜこの設定？」が出ます。</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><strong>上の行で、このMacを確かめます。</strong>チップ、メモリ、内蔵ディスクの空きが出ます。カードの中身は、この3つで変わります。</li>
+        <li><strong>カードを1つ選びます。</strong>カードには「<span class="ui">追加で使う容量</span>」が出ます。すでに入っているモデルや部品は差し引いて数えるので、「手元のモデルを使うので、新しく入れる場合より少なくなります」と出ることもあります。</li>
+        <li><strong>「<span class="ui">なぜこの設定？</span>」を開くと、</strong>使うモデルの名前と形式、計算方式、注意の計算が出ます。</li>
+        <li><strong>「<span class="ui">次へ</span>」を押します。</strong></li>
+      </ol>
+      <ul>
+        <li><strong>「<span class="ui">未確認</span>」の印</strong>：その組み合わせを、まだ実機で確かめていないという意味です。使えないという意味ではありません。</li>
+        <li><strong>赤い注意</strong>（例：「内蔵ディスクには入りません（外付けに置けます）」）：そのままでは置き場所が足りないことを示します。画面③で外付けのディスクを選べます。</li>
+        <li>このMacで使えない設定は、カードに出ません（例：メモリ16 GBのMacでは「速度優先」と「画質優先」を出さず、「まず試す」を案内します。メモリ8 GBのMacでは、どの設定も出しません）。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="presets" aria-labelledby="presets-title">
+      <h2 id="presets-title">4つの設定の中身</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col"></th><th scope="col">まず試す</th><th scope="col">速度優先</th><th scope="col">画質優先</th><th scope="col">静止画</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">ねらい</th><td>ダウンロードを小さく抑えて、すぐに動画を作ってみる</td><td>速さを優先して、何本も作って選ぶ</td><td>時間がかかっても、いちばんきれいな動画を作る</td><td>静止画を作る・写真を直す</td></tr>
+            <tr><th scope="row">作れるもの</th><td>文章から、または写真を最初の場面にして動画</td><td>同左</td><td>同左と、写真・動画・音声を見本にした動画（Ref2VA）、続きの生成</td><td>静止画の生成と編集（参照8枚まで）</td></tr>
+            <tr><th scope="row">動画モデル</th><td>FL2VA 枝刈り版 Q4_K</td><td>FL2VA 枝刈り版 Q8_0</td><td>FL2VAとRef2VA 枝刈り版 Q8_0</td><td>P-H3-Image</td></tr>
+            <tr><th scope="row">テキストエンコーダ</th><td>軽量（Qwen3-VL-4B＋行列。16 GBのMacでは2B）</td><td>標準（Qwen3-VL-32B、H3専用 Q4_K_M）</td><td>標準（Q8_0）</td><td>P-H3-Image付属</td></tr>
+            <tr><th scope="row">追加モデル・ステップ</th><td>pi-H3 1.5（2ステップ）</td><td>pi-H3 1.5（2ステップ）</td><td>なし、20ステップ</td><td>既定</td></tr>
+            <tr><th scope="row">ダウンロードの目安</th><td>約29 GB</td><td>約48 GB</td><td>約85 GB</td><td>約29 GB</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><strong>Macによる違い</strong>：M5のMacでは、動画モデルをint8で動かし、「まず試す」と「速度優先」では注意の計算にSol-Attn（速い）を使います。メモリが32 GB未満のM5では、高速化用のint8キャッシュ（1つ約19.3 GB）を内蔵ディスクに作ります。M1〜M4のMacでは、注意の計算は「標準」で、メモリが64 GB未満ならSSDストリーミングで動かします（M1〜M4の組み合わせは未確認です）。</li>
+        <li><strong>「画質優先」の容量</strong>：エンコーダを取り込むときに使う層だけに切り詰めるため、ダウンロードとは別に約27 GBの書き出し領域が要ります。</li>
+        <li>各設定の細かい値は<a href="settings.html">詳細設定と全体設定の解説</a>を、モデルの違いは<a href="choose-model.html">どのモデルを選ぶか</a>をご覧ください。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="review" aria-labelledby="review-title">
+      <h2 id="review-title">画面②：変わる設定を確かめて適用する</h2>
+      <figure class="shot">
+        <img src="assets/images/app-guide-2.jpg" width="1020" height="939" loading="lazy" alt="画面②。「まず試す」の見出しの下に適用先「無題のプロジェクト」。残りのダウンロード28.7 GB、高速化用のキャッシュ、生成時間の目安。その下に「ほかの制作画面にも反映される変更」と、「制作画面で変わる設定」の、いまとこの設定の比べ。右下に「準備内容を確認」のボタン。">
+        <figcaption>画面②（「まず試す」、モデルをまだ入れていない状態）。足りない部品があるので、ボタンは「準備内容を確認」です。</figcaption>
+      </figure>
+      <ul>
+        <li><strong>上の欄</strong>：残りのダウンロード、高速化用のキャッシュ、生成時間の目安が出ます。</li>
+        <li><strong>「<span class="ui">ほかの制作画面にも反映される変更</span>」</strong>：追加モデルの登録やpi-H3のオンのように、アプリ全体で共有している設定です。開いているほかのウィンドウにも効きます。</li>
+        <li><strong>「<span class="ui">制作画面で変わる設定</span>」</strong>：適用先の制作画面の「<span class="ui">いま</span>」と「<span class="ui">この設定</span>」を並べます。変わる項目は青く出ます。</li>
+      </ul>
+      <p>右下のボタンは、状態によって変わります。</p>
+      <ul>
+        <li><strong>「<span class="ui">準備内容を確認</span>」</strong>：足りない部品があります。画面③に進みます。</li>
+        <li><strong>「<span class="ui">（作品名）に適用</span>」</strong>：部品がそろっています。押すと、共有の設定を変えるときは確認の窓が出ます（「<span class="ui">変更して適用</span>」で適用、「<span class="ui">戻る</span>」かEscで何も変えずに戻ります）。</li>
+        <li><strong>「<span class="ui">制作画面に戻る</span>」</strong>：すでにこの設定になっています。</li>
+      </ul>
+      <p>適用で変わるのは、適用先の制作画面の設定だけです。プロンプトや参照画像など、入力した内容はそのまま残ります。画面②を開いている間に制作画面で設定を変えたときは、適用せずに新しい内容で画面②を出し直すので、確かめてからもう一度押してください。</p>
+    </section>
+
+    <section class="section section-narrow" id="prepare" aria-labelledby="prepare-title">
+      <h2 id="prepare-title">画面③：足りないモデルを準備する</h2>
+      <figure class="shot">
+        <img src="assets/images/app-guide-3.jpg" width="1020" height="1204" loading="lazy" alt="画面③「動画を作る準備」。動画モデル、軽量エンコーダ、エンコーダの行列、VAE、追加モデル、int8キャッシュのそれぞれの取得量。新しいモデルの保存先と「保存先を選び直す」のボタン。空き容量と必要な空き容量。その下にライセンスの要点と、同意のチェックボックス、「準備を開始」のボタン。">
+        <figcaption>画面③（「まず試す」）。保存先のフォルダの表示はぼかしています。</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><strong>取得するものを確かめます。</strong>部品ごとに、ダウンロードするか、手元のものを使うか、キャッシュを作るかが出ます。</li>
+        <li><strong>保存先を確かめます。</strong>新しいモデルは、既定ではアプリのフォルダに置きます。外付けのディスクに置くときは「<span class="ui">保存先を選び直す</span>」を押します。空き容量は、ディスクごとに必要な量と並べて出ます。足りないときは始められません。</li>
+        <li><strong>ライセンスの要点を読み、本文を確かめます。</strong>動画モデル（MiniMax H3）とpi-H3には「MiniMax H3 Community License Agreement」が適用されます。リンクから本文を開けます。</li>
+        <li><strong>同意のチェックボックスにチェックを入れ、「<span class="ui">準備を開始</span>」を押します。</strong></li>
+      </ol>
+      <p>ダウンロードと取り込みには時間がかかります。このウィンドウを閉じても、準備は続きます。終わると「準備が完了しました」と出て、ボタンが「<span class="ui">変更内容を確認</span>」になります。押すと画面②に戻り、「<span class="ui">（作品名）に適用</span>」で設定を適用できます。モデルの登録は、このときに行います。</p>
+      <p>「静止画」では、同じ流れの「<span class="ui">静止画を使う準備</span>」の画面になります。</p>
+    </section>
+
+    <section class="section section-narrow" id="resume" aria-labelledby="resume-title">
+      <h2 id="resume-title">止めたとき・外付けディスクのとき</h2>
+      <ul>
+        <li><strong>中止したとき</strong>：準備中は「<span class="ui">中止</span>」で止められます。ダウンロード済みの分は残り、ガイドの最初の画面に「動画の準備が途中です」と「<span class="ui">準備を再開</span>」が出ます。再開すると、途中のファイルの続きから取得します。</li>
+        <li><strong>外付けディスクを外したとき</strong>：準備を始めたディスクがつながっていないと、「保存先のディスク「（名前）」がつながっていません。つなぎ直すか、保存先を選び直してください。」と出ます。ほかのディスクの空きで代えて数えることはしません。</li>
+        <li><strong>同じ名前の別のディスクをつないだとき</strong>：準備を始めたときとは別のディスクであることを示し、そのディスクには書き込みません。</li>
+        <li>つなぎ直すと、画面を開いたままでも元の表示に戻り、「<span class="ui">準備を再開</span>」で続きから進めます。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="manual" aria-labelledby="manual-title">
+      <h2 id="manual-title">自分でモデルを選びたいとき</h2>
+      <p>ガイドを使わずに、ファイルを1つずつ選んでダウンロードすることもできます。ツールバーの「<span class="ui">モデル管理</span>」を開き、「<span class="ui">ダウンロードして追加…</span>」で「<span class="ui">MiniMax-H3 モデルの用意</span>」の画面を開きます。手順は<a href="getting-started.html#models">はじめ方</a>と<a href="choose-model.html">どのモデルを選ぶか</a>にあります。手元のGGUFやフォルダを登録するときも「<span class="ui">モデル管理</span>」を使います（<a href="gguf.html">GGUFを使う</a>）。</p>
+      <p>ガイドで準備したモデルも、ほかのモデルと同じく「<span class="ui">モデル管理</span>」に並び、あとから設定を変えられます。</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">不具合の報告（Issues）</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.ja.md">README</a></li>
+        <li><a href="faq.html#license">ライセンス</a></li>
+        <li><a href="en/creation-guide.html?lang=en" hreflang="en" lang="en">English</a></li>
+      </ul>
+      <p>H3cApp：大阪成蹊大学データサイエンス学部 鎌原淳三／Junzo Kamahara</p>
+      <p class="small muted">H3cAppは、Salvatore Sanfilippo氏（antirez）による<a href="https://github.com/antirez/h3.c">h3.c</a>をもとにしたmacOSアプリです（MIT License）。動画の生成にはMiniMaxの動画生成モデル<a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>を使っています。モデルにはMiniMax H3独自のライセンス（MiniMax H3 Community License）が適用されます。</p>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

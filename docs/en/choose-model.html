@@ -48,7 +48,7 @@
   <main id="main">
     <div class="page-head">
       <h1>Which model to choose (for first-time users)</h1>
-      <p class="lead">To make videos with H3cApp, you download a MiniMax H3 “model” (the AI's weight files) separately. There are a few ways to set it up, but <strong>if you are unsure, keep the recommended choice that the window shown at first launch already has selected.</strong> This page sorts the choices by what matters most to you: disk space, the time a video takes, or the result.</p>
+      <p class="lead">To make videos with H3cApp, you download a MiniMax H3 “model” (the AI's weight files) separately. There are a few ways to set it up, but <strong>if you are unsure, choose the setup marked Start here in the <a href="creation-guide.html">Creation Setup Guide</a>, which opens at first launch.</strong> This page sorts the choices by what matters most to you: disk space, the time a video takes, or the result.</p>
       <nav class="toc" aria-label="Contents">
         <p>On this page</p>
         <ol>
@@ -68,7 +68,7 @@
       <div class="note">
         <p><strong>Recommended: the standard GGUF (quantized) set</strong> (about 45 GB to download)</p>
         <ul>
-          <li>In “<span class="ui">Set Up the MiniMax-H3 Model</span>”, the window that opens at first launch, the “<span class="ui">GGUF (quantized) and needed parts</span>” tab is already selected. Just press “<span class="ui">Download and Import</span>”.</li>
+          <li>From v0.14.0, the <a href="creation-guide.html">Creation Setup Guide</a> opens at first launch. Choose what you want to make, and it prepares a set that suits this Mac (such as pruned GGUF files, apart from the table below). To choose the files yourself, open “<span class="ui">Set Up the MiniMax-H3 Model</span>” with “<span class="ui">Download and Add…</span>” in “<span class="ui">Model Manager</span>”; the “<span class="ui">GGUF (quantized) and needed parts</span>” tab is already selected. Just press “<span class="ui">Download and Import</span>”.</li>
           <li>It is under a third of the official model's size (about 145 GB). Its difference from the official weights is about the size of the quantization error.</li>
           <li>Almost everything works: video from text, from a first and last image, continuing a clip, and more.</li>
           <li>On an M5 Mac with 24 GB of memory, a 512x512 video of 5 seconds takes about 6 minutes (20 steps).</li>
@@ -157,7 +157,7 @@
     <section class="section section-narrow" id="where" aria-labelledby="where-title">
       <h2 id="where-title">Where to choose in the app</h2>
       <ol class="steps">
-        <li><strong>At first launch</strong>, “<span class="ui">Set Up the MiniMax-H3 Model</span>” opens. Choose “<span class="ui">GGUF (quantized) and needed parts</span>” (recommended) or “<span class="ui">Official model (BF16)</span>” at the top.</li>
+        <li><strong>At first launch</strong>, the <a href="creation-guide.html">Creation Setup Guide</a> opens and offers four typical setups. To choose the files yourself, open “<span class="ui">Set Up the MiniMax-H3 Model</span>” with “<span class="ui">Download and Add…</span>” in “<span class="ui">Model Manager</span>”. Choose “<span class="ui">GGUF (quantized) and needed parts</span>” (recommended) or “<span class="ui">Official model (BF16)</span>” at the top.</li>
         <li>With GGUF you can choose the file of each part (it starts with the recommended, checked set). For reference images, turn on “<span class="ui">Include Ref2VA</span>”; to save space, turn on “<span class="ui">Leave out the standard text encoder (Qwen3-VL-32B)</span>” and choose the light text encoder to use.</li>
         <li>The button shows the total download and the free space where it goes; it cannot be pressed when there is not enough.</li>
         <li><strong>Later</strong>, the <span class="ui">Model Manager</span> adds another model, adds Ref2VA, and registers add-on models (pi-H3, Turbo LoRA). A light text encoder is chosen on the <span class="ui">Basics</span> tab of the Advanced Settings.</li>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:h3c="https://junzokamahara.github.io/H3cApp/xmlns/updates/1" version="2.0">
+<channel>
+<title>H3cApp</title>
+<link>https://junzokamahara.github.io/H3cApp/</link>
+<description>H3cApp updates</description>
+<item>
+<title>H3cApp 0.14.0</title>
+<pubDate>Sun, 13 Dec 2026 22:30:23 +0900</pubDate>
+<sparkle:version>51</sparkle:version>
+<sparkle:shortVersionString>0.14.0</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.14.0</h2>
+<ul>
+<li><strong>制作設定ガイド</strong>（H3cApp ＞ 制作設定ガイド…）：「まず試す」「速度優先」「画質優先」「静止画」から選ぶと、この Mac に合ったモデルの準備と、制作画面の設定までを案内します。確かめて押すまで、何もダウンロード・変更しません。</li>
+<li><strong>アプリからのアップデート</strong>（H3cApp ＞ アップデートを確認…）：自動の確認は初めはオフで、全体設定の「アップデート」でオンにできます。インストールは毎回あなたが選びます。</li>
+<li>「プロジェクトの動画と画像」を、ウィンドウの左に付けるか浮かせて、開いたままにできるパネルにしました。</li>
+<li>モデル管理で、ダウンロードの状況を常に下に表示します。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.0">リリースノートの全文</a>・<a href="https://junzokamahara.github.io/H3cApp/creation-guide.html">制作設定ガイドの使い方</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.14.0</h2>
+<ul>
+<li><strong>Creation Setup Guide</strong> (H3cApp &gt; Creation Setup Guide…): choose Easy Start, Speed First, Quality or Still Images, and it walks you through getting the models that suit this Mac and setting up the creation window. Nothing is downloaded or changed until you check it and press the button.</li>
+<li><strong>Updates from the app</strong> (H3cApp &gt; Check for Updates…): automatic checks are off at first; turn them on in General Settings &gt; Updates. You choose each install.</li>
+<li>Project videos and images is now a panel that stays open, docked at the window's left or floating.</li>
+<li>Model Manager keeps the download status at the bottom.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.0">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/creation-guide.html">Using the Creation Setup Guide</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.0/H3cApp-0.14.0.dmg" length="29948320" type="application/x-apple-diskimage" sparkle:edSignature="jIjMERhfLfM9FUTRz0M0bfkVEdow/+VxbhM950XoeN5gLdr5p5NA0Xk75axwuToEXaT3EBACJDcypoS9xQxRAA=="></enclosure>
+</item>
+</channel>
+</rss><!-- sparkle-signatures:
+edSignature: gbMlFCDN3dX1c1zc4HxuC/C0I4O/ZKtRygiSucq0McVs+HabCSRFf+YT2peDZCwlH+XpDNV5Uq1tVf5P8W6KAA==
+length: 3329
+-->

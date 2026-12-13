@@ -67,7 +67,7 @@
           <strong>Macの条件を確認します。</strong>Appleメニューの「このMacについて」で、チップが「Apple M…」であること、macOSが15（Sequoia）以降であることを確かめます。Intel Mac、macOS 14以前では使えません。
         </li>
         <li>
-          <strong>DMGをダウンロードします。</strong><a href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.13.4/H3cApp-0.13.4.dmg">最新版のDMG</a>（<code>H3cApp-0.13.4.dmg</code>、約26.8MB。版によって数字が変わります）をクリックすると、ダウンロードが始まります。<a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>からも選べます。「Source code」と書かれたファイルは開発者向けで、インストールには使いません。
+          <strong>DMGをダウンロードします。</strong><a href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.0/H3cApp-0.14.0.dmg">最新版のDMG</a>（<code>H3cApp-0.14.0.dmg</code>、約28.6MB。版によって数字が変わります）をクリックすると、ダウンロードが始まります。<a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>からも選べます。「Source code」と書かれたファイルは開発者向けで、インストールには使いません。
         </li>
         <li>
           <strong>DMGを開きます。</strong>ダウンロードしたDMGファイルをダブルクリックすると、H3cAppのアイコンが入ったウィンドウが開きます。
@@ -97,7 +97,8 @@
         <p><strong>容量を減らしたいときは、量子化モデル（GGUF）も使えます。</strong>v0.6.0からは、公式のモデルの代わりに約35〜45GBの量子化モデルをダウンロードして使えます。くわしくは<a href="gguf.html">GGUF（量子化モデル）を使う</a>を参照してください。</p>
         <p><strong>さらに約18GB減らせます（試験的）。</strong>v0.13.0からは、GGUFのダウンロードで「<span class="ui">標準のテキストエンコーダ（Qwen3-VL-32B）を入れない</span>」をオンにすると、代わりに使う<a href="settings.html#text-encoder">軽量のテキストエンコーダ</a>を選べ、モデルと一緒に準備されます。参照の動画・音声、続きの生成、つなげて生成、音声の指定は使えません。</p>
       </div>
-      <p>モデルが登録されていない状態でH3cAppを起動すると、「<span class="ui">MiniMax-H3 モデルの用意</span>」という画面が開きます。最初は「<span class="ui">GGUF（量子化）と必要な部品</span>」（おすすめ、約45GB）が選ばれていて、そのまま「<span class="ui">ダウンロードして取り込む</span>」を押せば準備できます（<a href="gguf.html#wizard">GGUFを使う</a>）。どれを選ぶか迷ったら、<a href="choose-model.html">モデルの選び方</a>をご覧ください。下の手順は、「<span class="ui">公式のモデル（BF16）</span>」を選んだ場合です。</p>
+      <p>v0.14.0からは、モデルがまだ入っていない状態でH3cAppを起動すると、<strong>制作設定ガイド</strong>が開きます。「<span class="ui">まず試す</span>」「<span class="ui">速度優先</span>」「<span class="ui">画質優先</span>」「<span class="ui">静止画</span>」から作りたいものを選ぶと、このMacに合ったモデルの準備から制作画面の設定までを案内します。迷ったら「<span class="ui">まずはここから</span>」の印が付いた「<span class="ui">まず試す</span>」（ダウンロード約29GB）を選んでください。使い方は<a href="creation-guide.html">制作設定ガイドの使い方</a>にあります。</p>
+      <p>ファイルを自分で選んでダウンロードするときは、ガイドを「<span class="ui">あとで</span>」で閉じ、ウィンドウ右上の「<span class="ui">モデル管理</span>」から「<span class="ui">ダウンロードして追加…</span>」を選ぶと、「<span class="ui">MiniMax-H3 モデルの用意</span>」の画面が開きます。最初は「<span class="ui">GGUF（量子化）と必要な部品</span>」（約45GB）が選ばれていて、そのまま「<span class="ui">ダウンロードして取り込む</span>」を押せば準備できます（<a href="gguf.html#wizard">GGUFを使う</a>）。どれを選ぶか迷ったら、<a href="choose-model.html">モデルの選び方</a>をご覧ください。下の手順は、「<span class="ui">公式のモデル（BF16）</span>」を選んだ場合です。</p>
 
       <h3>ダウンロードする場合</h3>
       <ol class="steps">

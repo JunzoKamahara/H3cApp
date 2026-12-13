@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en" data-alt-href="../creation-guide.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="../assets/js/lang.js"></script>
+  <title>Using the Creation Setup Guide — H3cApp</title>
+  <meta name="description" content="How to use H3cApp's Creation Setup Guide: pick one of four typical setups for what you want to make, and it walks you through getting the models that suit this Mac and applying the settings to a creation window.">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/en/creation-guide.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/creation-guide.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/creation-guide.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/creation-guide.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="Using the Creation Setup Guide — H3cApp">
+  <meta property="og:description" content="Pick one of four typical setups, then get the models and apply the settings.">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/en/creation-guide.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="../assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="../assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="./#examples">Examples</a></li>
+          <li><a href="./#requirements">Requirements</a></li>
+          <li><a href="getting-started.html" aria-current="page">Getting started</a></li>
+          <li><a href="guide.html">Guide</a></li>
+          <li><a href="image.html">Images</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">Troubleshooting</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="../creation-guide.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>Using the Creation Setup Guide</h1>
+      <p class="lead">The Creation Setup Guide (from v0.14.0) lets you pick one of four typical setups for what you want to make, and shows the models and settings that suit this Mac. It can go on to download the models you are missing and apply the settings to a creation window. <strong>Nothing is downloaded or changed until you check it and press the button.</strong></p>
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#open">Opening the guide</a></li>
+          <li><a href="#choose">Screen ①: choose what to make</a></li>
+          <li><a href="#presets">What the four setups contain</a></li>
+          <li><a href="#review">Screen ②: check the changes and apply them</a></li>
+          <li><a href="#prepare">Screen ③: get the missing models</a></li>
+          <li><a href="#resume">Stopping, and external disks</a></li>
+          <li><a href="#manual">Choosing models yourself</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="open" aria-labelledby="open-title">
+      <h2 id="open-title">Opening the guide</h2>
+      <ul>
+        <li><strong>At the first launch</strong>: if no video model and no still-image model is installed yet, the guide opens when H3cApp starts, with <span class="ui">Start here</span> on <span class="ui">Easy Start</span>.</li>
+        <li><strong>Any time</strong>: choose <span class="ui">Creation Setup Guide…</span> in the app menu (H3cApp).</li>
+        <li><strong>Every time</strong>: turn on <span class="ui">Open the Creation Setup Guide at launch</span> in the <span class="ui">Tutorials</span> tab of General Settings (⌥⌘,). It is off by default.</li>
+      </ul>
+      <p>The guide applies settings only to the creation window that was in front when you opened it (shown as <span class="ui">Applies to</span>). Bringing another window to the front does not change it. With no such window, start with <span class="ui">Open a New Creation Window</span>. Press <span class="ui">Later</span> to close the guide.</p>
+    </section>
+
+    <section class="section section-narrow" id="choose" aria-labelledby="choose-title">
+      <h2 id="choose-title">Screen ①: choose what to make</h2>
+      <figure class="shot">
+        <img src="../assets/images/app-guide-1-en.jpg" width="1020" height="876" loading="lazy" alt="The first screen of the Creation Setup Guide. At the top, “What would you like to make on this Mac?” with the Mac's chip, memory and free space on the internal disk. Below, four cards: Easy Start, Speed First, Quality and Still Images, each with the additional storage it needs. Easy Start has the Start here and Untested labels.">
+        <figcaption>Screen ① (v0.14.0, an M5 Mac with 24 GB and no model installed yet). Choosing Easy Start shows what it makes and Why this setup? below.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><strong>Check this Mac on the top line:</strong> the chip, the memory and the free space on the internal disk. The cards change with these three.</li>
+        <li><strong>Choose a card.</strong> Each card shows its <span class="ui">Additional storage</span>. Models and parts already on this Mac are not counted again, so a card may say it needs less than a new install.</li>
+        <li><strong>Open <span class="ui">Why this setup?</span></strong> to see the names and formats of the models, the compute mode and the attention.</li>
+        <li><strong>Press <span class="ui">Next</span>.</strong></li>
+      </ol>
+      <ul>
+        <li><strong>The <span class="ui">Untested</span> label</strong> means the combination has not been tried on a real Mac yet. It does not mean it does not work.</li>
+        <li><strong>A red note</strong> (for example, “Does not fit on the internal disk (an external disk can hold it)”) means there is not enough room where it would go. You can choose an external disk on screen ③.</li>
+        <li>Setups this Mac cannot run are not shown (on a Mac with 16 GB, for example, Speed First and Quality are left out and Easy Start is suggested; on a Mac with 8 GB, none is shown).</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="presets" aria-labelledby="presets-title">
+      <h2 id="presets-title">What the four setups contain</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col"></th><th scope="col">Easy Start</th><th scope="col">Speed First</th><th scope="col">Quality</th><th scope="col">Still Images</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">For</th><td>Trying a video right away with a small download</td><td>Speed, to make several and pick the ones you like</td><td>The best-looking videos, even if they take longer</td><td>Making still images and editing photos</td></tr>
+            <tr><th scope="row">Makes</th><td>Videos from text, or starting from a photo</td><td>The same</td><td>The same, and videos that follow a photo, video or sound (Ref2VA), and continuing a clip</td><td>Still images, made and edited (up to 8 references)</td></tr>
+            <tr><th scope="row">Video model</th><td>FL2VA pruned, Q4_K</td><td>FL2VA pruned, Q8_0</td><td>FL2VA and Ref2VA pruned, Q8_0</td><td>P-H3-Image</td></tr>
+            <tr><th scope="row">Text encoder</th><td>Light (Qwen3-VL-4B with matrices; 2B on a 16 GB Mac)</td><td>Standard (Qwen3-VL-32B, H3's Q4_K_M)</td><td>Standard (Q8_0)</td><td>The one that comes with P-H3-Image</td></tr>
+            <tr><th scope="row">Add-on model, steps</th><td>pi-H3 1.5 (2 steps)</td><td>pi-H3 1.5 (2 steps)</td><td>None, 20 steps</td><td>Default</td></tr>
+            <tr><th scope="row">Download, about</th><td>29 GB</td><td>48 GB</td><td>85 GB</td><td>29 GB</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li><strong>Differences between Macs</strong>: on an M5 Mac the video model runs in int8, and Easy Start and Speed First use Sol-Attn (fast) for the attention. On an M5 with less than 32 GB of memory, an int8 cache for speed (about 19.3 GB each) is made on the internal disk. On M1 to M4 Macs the attention is Standard, and with less than 64 GB of memory the model is streamed from the SSD (these combinations are untested).</li>
+        <li><strong>Space for Quality</strong>: the encoder is cut down to the layers used when it is imported, which needs about 27 GB more on top of the download.</li>
+        <li>For the values of each setting see <a href="settings.html">Advanced and general settings</a>; for how the models differ, <a href="choose-model.html">Which model to choose</a>.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="review" aria-labelledby="review-title">
+      <h2 id="review-title">Screen ②: check the changes and apply them</h2>
+      <figure class="shot">
+        <img src="../assets/images/app-guide-2-en.jpg" width="1020" height="962" loading="lazy" alt="Screen ②. Under the Easy Start heading, Applies to “Untitled Project”. The remaining download of 28.7 GB, the cache for speed and the estimated generation time. Below, Changes that also apply to other creation windows, and Settings that change in the creation window, comparing Now with This setup. At the bottom right, the Review What to Prepare button.">
+        <figcaption>Screen ② (Easy Start, with no model installed yet). Parts are missing, so the button is Review What to Prepare.</figcaption>
+      </figure>
+      <ul>
+        <li><strong>The top box</strong> shows the remaining download, the cache for speed and the estimated generation time.</li>
+        <li><strong><span class="ui">Changes that also apply to other creation windows</span></strong>: settings the whole app shares, such as registering an add-on model or turning pi-H3 on. They affect the other open windows too.</li>
+        <li><strong><span class="ui">Settings that change in the creation window</span></strong>: <span class="ui">Now</span> and <span class="ui">This setup</span> side by side for the window it applies to. What changes is shown in blue.</li>
+      </ul>
+      <p>The button at the bottom right depends on the state:</p>
+      <ul>
+        <li><strong><span class="ui">Review What to Prepare</span></strong>: some parts are missing. It goes on to screen ③.</li>
+        <li><strong><span class="ui">Apply to “(project name)”</span></strong>: everything is there. If shared settings change, a sheet asks first (<span class="ui">Apply Changes</span> applies; <span class="ui">Back</span> or Esc goes back with nothing changed).</li>
+        <li><strong><span class="ui">Back to the Creation Window</span></strong>: the window already has this setup.</li>
+      </ul>
+      <p>Applying changes only the settings of the window it applies to. Your prompt, reference images and other input stay as they are. If you change that window's settings while screen ② is open, the guide shows screen ② again with the new state instead of applying; check it and press the button again.</p>
+    </section>
+
+    <section class="section section-narrow" id="prepare" aria-labelledby="prepare-title">
+      <h2 id="prepare-title">Screen ③: get the missing models</h2>
+      <figure class="shot">
+        <img src="../assets/images/app-guide-3-en.jpg" width="1020" height="1224" loading="lazy" alt="Screen ③, Preparing to make videos. What is fetched for the video model, the light text encoder, the encoder matrices, the VAE, the add-on model and the int8 cache. Where the new model goes, with a Choose Another Location button. Free space and the space needed. Below, the license notes, the agreement checkbox and the Start Preparing button.">
+        <figcaption>Screen ③ (Easy Start). The folder paths are blurred.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><strong>Check what will be fetched.</strong> For each part it says whether it is downloaded, taken from this Mac or made here (the cache).</li>
+        <li><strong>Check where it goes.</strong> A new model goes in the app's folder by default. To put it on an external disk, press <span class="ui">Choose Another Location</span>. The free space is shown per disk next to what is needed there; without enough, you cannot start.</li>
+        <li><strong>Read the license notes and the license text.</strong> The video model (MiniMax H3) and pi-H3 come under the “MiniMax H3 Community License Agreement”; the links open the full text.</li>
+        <li><strong>Tick the agreement checkbox and press <span class="ui">Start Preparing</span>.</strong></li>
+      </ol>
+      <p>Downloading and importing take a while. Closing this window does not stop the preparation. When it is done, it says the preparation is complete and the button becomes <span class="ui">Review the Changes</span>, which takes you back to screen ②, where <span class="ui">Apply to “(project name)”</span> applies the settings. The model is registered then.</p>
+      <p>Still Images goes through the same steps on <span class="ui">Getting Ready for Still Images</span>.</p>
+    </section>
+
+    <section class="section section-narrow" id="resume" aria-labelledby="resume-title">
+      <h2 id="resume-title">Stopping, and external disks</h2>
+      <ul>
+        <li><strong>If you stop it</strong>: <span class="ui">Cancel</span> stops the preparation. What was downloaded stays, and the guide's first screen shows “Video preparation is unfinished” with <span class="ui">Resume Preparing</span>, which goes on from where the files were left.</li>
+        <li><strong>If the external disk is unplugged</strong>: it says “The disk “(name)” is not connected. Connect it again, or choose another location.” It does not count the free space of another disk instead.</li>
+        <li><strong>If another disk with the same name is connected</strong>: it says this is not the disk the preparation started on, and writes nothing to it.</li>
+        <li>Once the disk is connected again, the screen goes back to normal, even while it is open, and <span class="ui">Resume Preparing</span> goes on from where it stopped.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="manual" aria-labelledby="manual-title">
+      <h2 id="manual-title">Choosing models yourself</h2>
+      <p>You can also choose and download the files one by one without the guide. Open <span class="ui">Model Manager</span> in the toolbar and choose <span class="ui">Download and Add…</span>, which opens <span class="ui">Set Up the MiniMax-H3 Model</span>. The steps are in <a href="getting-started.html#models">Getting started</a> and <a href="choose-model.html">Which model to choose</a>. To register a GGUF or a folder you already have, also use <span class="ui">Model Manager</span> (<a href="gguf.html">Using GGUF</a>).</p>
+      <p>Models the guide prepares are listed in <span class="ui">Model Manager</span> like any other, and their settings can be changed later.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">Report a problem (Issues)</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.md">README</a></li>
+        <li><a href="faq.html#license">License</a></li>
+        <li><a href="../creation-guide.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+      </ul>
+      <p>H3cApp by Junzo Kamahara, Faculty of Data Science, Osaka Seikei University</p>
+      <p class="small muted">H3cApp is a macOS app based on <a href="https://github.com/antirez/h3.c">h3.c</a> by Salvatore Sanfilippo (antirez) (MIT License). Videos are generated with <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>, a video generation model by MiniMax, which comes under its own license, the MiniMax H3 Community License.</p>
+    </div>
+  </footer>
+  <script src="../assets/js/main.js" defer></script>
+</body>
+</html>

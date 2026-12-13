@@ -142,7 +142,13 @@
 
     <section class="section section-narrow" id="update" aria-labelledby="q9">
       <h2 id="q9">Updating from an earlier version</h2>
-      <p>Open the new DMG and drag H3cApp into Applications to replace the old one. Settings, presets and registered models carry over. Up to v0.3.0 the app was called “h3c-app”, so once you have v0.4.0 or later installed you can delete the old <code>h3c-app.app</code>. In v0.6.0 the folder for models and caches is renamed too, from <code>~/Library/Application Support/h3c-app</code> to <code>H3cApp</code>. The app renames it on its first launch and updates the locations of registered models and LoRAs, so there is nothing to move by hand.</p>
+      <p><strong>From v0.14.0</strong>: choose “<span class="ui">Check for Updates…</span>” in the app menu (H3cApp) to see whether a new version is out, then download and install it from there. You choose each install yourself. Turning on “<span class="ui">Automatically check for updates</span>” in the “<span class="ui">Updates</span>” tab of General Settings (⌥⌘,) makes it check now and then (it starts off). While a video is being made or a model prepared, the install waits until it ends or you stop it.</p>
+      <ul>
+        <li>An update is installed only after both Apple's code signature and H3cApp's own release key signature are checked.</li>
+        <li>If the app is run from the DMG or the Downloads folder instead of Applications, the update cannot be installed there. Move it to Applications first.</li>
+        <li>The check sends only what opening an ordinary web page sends (the app's and macOS's versions). No prompts or videos are sent.</li>
+      </ul>
+      <p><strong>From v0.13.4 or earlier</strong> (to get to v0.14.0), or when the menu cannot update: open the new DMG and drag H3cApp into Applications to replace the old one. Settings, presets and registered models carry over. Up to v0.3.0 the app was called “h3c-app”, so once you have v0.4.0 or later installed you can delete the old <code>h3c-app.app</code>. In v0.6.0 the folder for models and caches is renamed too, from <code>~/Library/Application Support/h3c-app</code> to <code>H3cApp</code>. The app renames it on its first launch and updates the locations of registered models and LoRAs, so there is nothing to move by hand.</p>
     </section>
 
     <section class="section section-narrow" id="report" aria-labelledby="q10">
