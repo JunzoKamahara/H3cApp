@@ -77,7 +77,7 @@
     <section class="section section-narrow" id="need" aria-labelledby="need-title">
       <h2 id="need-title">What you need</h2>
       <ul>
-        <li>H3cApp (checked with v0.14.0) and a video model, set up by you in the app (<a href="choose-model.html">Which model to choose</a>).</li>
+        <li>H3cApp (checked with v0.13.4) and a video model, set up by you in the app (<a href="choose-model.html">Which model to choose</a>).</li>
         <li>H3cApp running, with “<span class="ui">Use the API</span>” on in the “<span class="ui">API</span>” tab of “<span class="ui">General Settings…</span>” (⌥⌘,).</li>
         <li>A coding agent that reads skills (Claude Code, Codex and others).</li>
         <li>Python 3. On macOS it comes with the Xcode Command Line Tools (<code>xcode-select --install</code>).</li>
@@ -150,7 +150,13 @@ no speech, no music." \
 
     <section class="section section-narrow" id="checked" aria-labelledby="checked-title">
       <h2 id="checked-title">What was checked</h2>
-      <p>On an M5 Mac with 24 GB of memory, with H3cApp v0.14.0 and a GGUF model, the script made a 256×256, 2-second, 8-step video (about 40 seconds). Also checked: the 409 while another generation runs, that resending the same <code>client_request_id</code> starts nothing new, and the exit codes when the token file is missing, the API cannot be reached and the token is wrong.</p>
+      <p>Checked on an M5 Mac with 24 GB of memory, with H3cApp v0.13.4 and a GGUF model.</p>
+      <ul>
+        <li><strong>Codex</strong> (codex-cli 0.144.1): with the skill in <code>.agents/skills/h3capp</code> of a test repository, it was asked in Japanese to “make a video of a paper boat floating slowly on a quiet pond in H3cApp; it is a test, so 256x256, 2 seconds, 8 steps”. Codex found and read the skill by itself, checked the app's state and model, wrote an English prompt, checked it with <code>validate</code>, generated, and gave back the video's path (about 1 minute 45 seconds from the request; the generation itself about 35 seconds).</li>
+        <li><strong>Claude</strong>: a Claude Code subagent (Sonnet), given where SKILL.md was, was asked the same way for “a small lighthouse's lamp coming on by the sea at dusk”. It followed SKILL.md, checked the app's state, generated, and gave back the path (about 1 minute). Claude Code finding the skill by itself has not been checked yet.</li>
+        <li><strong>The script</strong>: made a 256×256, 2-second, 8-step video (about 40 seconds).</li>
+      </ul>
+      <p> Also checked: the 409 while another generation runs, that resending the same <code>client_request_id</code> starts nothing new, and the exit codes when the token file is missing, the API cannot be reached and the token is wrong. The API of v0.14.0 is the same as v0.13.4's, except that it answers 503 while getting ready to install an update.</p>
       <p>Videos you generate come under the license of the model used (the MiniMax H3 Community License). See also <a href="faq.html#license">the license notes</a>.</p>
     </section>
   </main>

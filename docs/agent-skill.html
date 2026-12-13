@@ -77,7 +77,7 @@
     <section class="section section-narrow" id="need" aria-labelledby="need-title">
       <h2 id="need-title">必要なもの</h2>
       <ul>
-        <li>H3cApp（v0.14.0で確かめました）と、動画のモデル。モデルは、ご自分でアプリから用意してください（<a href="choose-model.html">どのモデルを選ぶか</a>）。</li>
+        <li>H3cApp（v0.13.4で確かめました）と、動画のモデル。モデルは、ご自分でアプリから用意してください（<a href="choose-model.html">どのモデルを選ぶか</a>）。</li>
         <li>H3cAppが起動していて、「<span class="ui">全体設定…</span>」（⌥⌘,）の「<span class="ui">API</span>」タブで「<span class="ui">APIを使う</span>」がオンになっていること。</li>
         <li>スキルを読めるコーディングエージェント（Claude Code、Codexなど）。</li>
         <li>Python 3。macOSでは、Xcodeのコマンドラインツールを入れると使えます（<code>xcode-select --install</code>）。</li>
@@ -150,7 +150,13 @@ no speech, no music." \
 
     <section class="section section-narrow" id="checked" aria-labelledby="checked-title">
       <h2 id="checked-title">確かめたこと</h2>
-      <p>メモリ24GBのM5のMacで、H3cApp v0.14.0とGGUFのモデルを使い、スクリプトから256×256・2秒・8ステップの動画を作りました（約40秒）。ほかの生成が実行中のときの409、同じ <code>client_request_id</code> を送り直したときに新しい生成が始まらないこと、トークンのファイルが無いとき・APIに届かないとき・トークンが違うときの終了コードも確かめています。</p>
+      <p>メモリ24GBのM5のMacで、H3cApp v0.13.4とGGUFのモデルを使って確かめました。</p>
+      <ul>
+        <li><strong>Codex</strong>（codex-cli 0.144.1）：試験用のリポジトリの <code>.agents/skills/h3capp</code> にスキルを置き、「H3cAppで、紙の船が静かな池にゆっくり浮かんでいる動画を作ってください。試験なので256x256、2秒、8ステップでお願いします。」と日本語で頼みました。Codexはスキルを自分で見つけて読み、状態とモデルを確かめ、英語のプロンプトを書いて <code>validate</code> で確かめてから生成し、できた動画のパスを返しました（頼んでから約1分45秒、生成そのものは約35秒）。</li>
+        <li><strong>Claude</strong>：Claude Codeのサブエージェント（Sonnet）にSKILL.mdの場所を渡し、「夕暮れの海辺で小さな灯台の明かりがともる動画」を同じ条件で頼みました。SKILL.mdの通りに状態を確かめて生成し、パスを返しました（約1分）。Claude Codeがスキルを自分で見つけるところは、まだ確かめていません。</li>
+        <li><strong>スクリプト</strong>：256×256・2秒・8ステップの動画を作りました（約40秒）。</li>
+      </ul>
+      <p>ほかの生成が実行中のときの409、同じ <code>client_request_id</code> を送り直したときに新しい生成が始まらないこと、トークンのファイルが無いとき・APIに届かないとき・トークンが違うときの終了コードも確かめています。v0.14.0のAPIは、更新を入れる準備のあいだ503を返すことのほかは、v0.13.4と同じです。</p>
       <p>生成した動画には、使ったモデルのライセンス（MiniMax H3 Community License）が適用されます。<a href="faq.html#license">ライセンスの要点</a>もご覧ください。</p>
     </section>
   </main>

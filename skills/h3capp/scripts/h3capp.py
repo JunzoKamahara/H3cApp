@@ -249,9 +249,10 @@ def cmd_generate(client, args):
             status, reply = client.post("/api/generate", body)
             break
         except APIError as err:
-            if err.status == 409 and args.wait_busy and time.monotonic() < deadline and app_is_busy(client):
+            if (args.wait_busy and time.monotonic() < deadline
+                    and (err.status == 503 or (err.status == 409 and app_is_busy(client)))):
                 if not announced:
-                    eprint(f"409: {err.message} - waiting for the app to be free (up to {args.wait_busy} s)")
+                    eprint(f"{err.status}: {err.message} - waiting for the app to be free (up to {args.wait_busy} s)")
                     announced = True
                 time.sleep(args.interval)
                 continue
@@ -316,7 +317,7 @@ def main():
             p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
             p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
             p.add_argument("--wait-busy", type=float, default=0,
-                           help="on 409 while the app is busy, keep trying for this many seconds")
+                           help="on 409 while the app is busy, or 503 while it gets ready to update, keep trying for this many seconds")
             p.add_argument("--interval", type=float, default=5)
             p.add_argument("--timeout", type=float, default=0)
             p.add_argument("--quiet", action="store_true")

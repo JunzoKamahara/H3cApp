@@ -11,9 +11,11 @@ plain JSON at `http://127.0.0.1:8420`. The full reference is `docs/API.md`
 in the H3cApp repository (<https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md>);
 this skill covers the common path.
 
-Use `scripts/h3capp.py` (next to this file; Python 3, standard library only)
-for every call. It reads the token for you and never puts it on a command
-line.
+Use `scripts/h3capp.py` in this skill's folder (Python 3, standard library
+only) for every call, for example `~/.claude/skills/h3capp/scripts/h3capp.py`,
+`.claude/skills/h3capp/scripts/h3capp.py` in a project, or
+`~/.agents/skills/h3capp/scripts/h3capp.py` for Codex: wherever this SKILL.md
+is. It reads the token for you and never puts it on a command line.
 
 ## Rules
 
@@ -44,7 +46,7 @@ line.
 ## Check first
 
 ```sh
-S=path/to/skills/h3capp/scripts/h3capp.py
+S=<this skill's folder>/scripts/h3capp.py
 python3 "$S" status          # engine_state, is_generating, project, job_id
 python3 "$S" capabilities    # active model, ranges, which text encoders are ready
 python3 "$S" project         # the open project's folder and its videos/images
@@ -55,11 +57,24 @@ python3 "$S" project         # the open project's folder and its videos/images
 text encoder, and per text encoder `ready` and `can`. Use `validate` to check
 a video request without generating (`valid`, `problems`, `memory.verdict`).
 
+`status.form` and `validate`'s `normalized` show the window's whole form, so
+they can still hold an old prompt, a `first_frame` / `firstFrame` or an
+`imageInputMode` from earlier work: with `creation_method` `text` those are
+not used, and your request replaces the prompt and settings anyway. A request
+without frames or references makes a video from text; the record saved next
+to the video (`<name>.json`, `draft`) shows what was used. Phase and stage
+texts (`stage_title`, the progress lines) are in the app's language, often
+Japanese (準備中 preparing, ノイズ除去 denoising, 映像への変換 decoding).
+
 ## Generate and wait
+
+Write the prompt in English, following the prompt tips below, even when the
+user asks in another language. Pass a short one with `--prompt "…"`; put a
+long one in a temporary file (`P=$(mktemp)`), not in the user's project.
 
 ```sh
 python3 "$S" generate --wait \
-  --prompt-file prompt.txt --size landscape-medium --seconds 5 --steps 20
+  --prompt-file "$P" --size landscape-medium --seconds 5 --steps 20
 ```
 
 - `--wait` polls `GET /api/jobs/{id}` until the job is `completed`, `failed`,
@@ -107,6 +122,11 @@ script exits 3 and prints the reason.
   `generate --wait-busy 600 …` retries for up to that many seconds while
   `status` shows the app busy. Do not cancel the other job.
 - Otherwise read the reason, fix the request or tell the user what to set up.
+
+`503` (from v0.14.0) means H3cApp is getting ready to install an update and
+restart: nothing new starts until it has restarted. Run the command again
+once `status` answers (exit 4 while the app is down); each run reads the new
+token. A job running when the app quits ends `interrupted`.
 
 ## Prompt tips for MiniMax H3
 
