@@ -138,26 +138,32 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(self.posted(), [])
 
     def test_busy_deadline_shorter_than_poll_interval(self):
-        self.http.side_effect = [response({"error": "busy"}, 409), response({"is_generating": True})]
+        self.http.side_effect = [response({"error": "a generation is already running"}, 409)]
         self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "1"), 3)
         self.assertEqual(self.now, 1)
         self.assertEqual(len(self.posted()), 1)
 
-    def test_busy_status_can_consume_remaining_time(self):
-        def delayed(req, timeout):
-            if req.get_method() == "POST":
-                raise response({"error": "busy"}, 409)
-            self.advance(2)
-            return response({"is_generating": True})
+    def test_retry_in_flight_stops_at_the_busy_deadline(self):
+        timeouts = []
 
-        self.http.side_effect = delayed
-        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "1"), 3)
-        self.assertEqual(self.now, 2)
-        self.assertEqual(len(self.posted()), 1)
+        def slow(req, timeout):
+            timeouts.append(timeout)
+            if len(timeouts) == 1:
+                raise response({"error": "a generation is already running"}, 409)
+            self.advance(timeout)
+            raise TimeoutError("timed out")
+
+        self.http.side_effect = slow
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "7", "--interval", "5"), 3)
+        first, retry = self.posted()
+        self.assertEqual(first, retry)
+        self.assertEqual(timeouts, [60, 2])
+        self.assertEqual(self.now, 7)
+        self.assertIn(first["client_request_id"], self.stderr)
 
     def test_busy_retry_keeps_id_and_waits_for_the_job(self):
         job = {"job_id": "j", "state": "completed", "result": "/example.mp4"}
-        self.http.side_effect = [response({"error": "busy"}, 409), response({"upscaling_video": True}),
+        self.http.side_effect = [response({"error": "A video is being enlarged. Generate once it's done"}, 409),
                                  response({"job_id": "j"}, 202), response(job)]
         self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10", "--wait"), 0)
         first, retry = self.posted()
@@ -206,8 +212,18 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(len(self.posted()), 2)
         self.assertEqual([c.args[0].get_method() for c in self.http.call_args_list], ["POST", "POST"])
 
+    def test_conflict_while_another_job_runs_is_not_retried(self):
+        # The status would say busy; the 409 itself says the request is wrong.
+        message = "client_request_id same was already used for a different request (job j)"
+        self.http.side_effect = [response({"error": message}, 409)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--client-request-id", "same",
+                                     "--wait-busy", "10"), 3)
+        self.assertEqual(len(self.posted()), 1)
+        self.assertEqual(self.http.call_count, 1)
+        self.assertEqual(self.now, 0)
+
     def test_conflict_without_work_does_not_retry(self):
-        self.http.side_effect = [response({"error": "conflict"}, 409), response({"is_generating": False})]
+        self.http.side_effect = [response({"error": "conflict"}, 409)]
         self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 3)
         self.assertEqual(len(self.posted()), 1)
         self.assertEqual(self.now, 0)

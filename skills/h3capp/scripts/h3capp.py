@@ -179,8 +179,8 @@ class Client:
     def get(self, path, deadline=None):
         return self.request("GET", path, deadline=deadline)[1]
 
-    def post(self, path, body=None):
-        return self.request("POST", path, body)
+    def post(self, path, body=None, deadline=None):
+        return self.request("POST", path, body, deadline=deadline)
 
 
 def fail_on_api_error(err):
@@ -199,31 +199,26 @@ def print_json(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
-def app_is_busy(client):
-    """True while a generation, an enlargement or a RefMod runs in the app."""
-    try:
-        st = client.get("/api/status")
-    except APIError:
-        return False
-    return bool(st.get("is_generating") or st.get("upscaling_video") or st.get("refmod_extracting"))
-
-
-# 409 texts (English and Japanese, as the app is localized) that only say the
-# slot is taken for now: another generation, a video being brought in or
-# enlarged, the app getting ready to update, or H3cApp Prompt Helper's local
-# LLM holding the GPU (that one is not in /api/status, so the text is all
-# there is). Any other 409 is a conflict in the request itself.
+# The 409 texts (the app speaks English and Japanese) that only say the slot
+# is taken for now: another generation (also a cache build or files being
+# moved), a video or images being brought in, an enlargement, the app getting
+# ready to update, or H3cApp Prompt Helper's local LLM holding the GPU, which
+# /api/status does not show. Only these are retried. Any other 409 is a
+# conflict in the request itself (a client_request_id reused with another
+# body, a text encoder not set up, ...) and is never retried, even while
+# something else happens to be running.
 TRANSIENT_409 = (
     "a generation is already running",
     "Bringing in the video", "動画を取り込んでいます",
+    "Importing images", "画像を取り込んでいます",
     "is being enlarged", "を拡大しています",
     "getting ready to update", "更新して再起動する準備",
 )
 
 
-def is_transient_busy(err, client):
+def is_transient_busy(err):
     """True for an answer that waiting can clear: 503 while the app gets ready
-    to update, or a 409 that says the app (or the GPU) is busy."""
+    to update, or a 409 whose text says the app (or the GPU) is busy."""
     if err.status == 503:
         return True
     if err.status != 409:
@@ -231,9 +226,7 @@ def is_transient_busy(err, client):
     message = err.message or ""
     if any(text in message for text in TRANSIENT_409):
         return True
-    if "Prompt Helper" in message and "GPU" in message:
-        return True
-    return app_is_busy(client)
+    return "Prompt Helper" in message and "GPU" in message
 
 
 def load_body(args):
@@ -353,14 +346,23 @@ def cmd_generate(client, args):
         body["client_request_id"] = f"agent-{uuid.uuid4()}"
     deadline = time.monotonic() + args.wait_busy
     announced = False
+    # The first request runs with the usual timeout; retries are bounded by
+    # the --wait-busy deadline, even while one is in flight.
+    attempt_deadline = None
     while True:
         try:
-            _, reply = client.post("/api/generate", body)
+            _, reply = client.post("/api/generate", body, deadline=attempt_deadline)
             break
+        except WaitLimit:
+            eprint(f"Stopped at the --wait-busy limit ({args.wait_busy:g} s) while a retry was in flight. "
+                   f"It may have reached the app: check jobs, and resend with client_request_id "
+                   f"{body['client_request_id']} to get that job without starting another.")
+            return EXIT_BUSY
         except APIError as err:
             # Without --wait-busy, or for a real conflict, report it as is.
-            if not args.wait_busy or not is_transient_busy(err, client):
+            if not args.wait_busy or not is_transient_busy(err):
                 raise
+            attempt_deadline = deadline
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 if not announced:

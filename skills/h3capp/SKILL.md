@@ -128,10 +128,12 @@ script exits 3 and prints the reason.
 
 - If the reason is that something is running, wait and retry:
   `generate --wait-busy 600 …` retries for up to that many seconds while the
-  409 says the app or the GPU is busy (another generation, a video being
-  brought in or enlarged, Prompt Helper's LLM holding the GPU) or `status`
-  shows work running, and on a 503. Once the deadline passes it exits 3
-  without starting another retry. Do not cancel the other job.
+  409 says the app or the GPU is busy (another generation, a video or images
+  being brought in or enlarged, Prompt Helper's LLM holding the GPU), and on a
+  503. Any other 409 is not retried, even while something else runs. Once the
+  deadline passes it exits 3 without starting another retry; if a retry was
+  still in flight, check `jobs` and resend with the same `client_request_id`.
+  Do not cancel the other job.
 - Otherwise read the reason, fix the request or tell the user what to set up.
 
 `503` (from v0.14.0) means H3cApp is getting ready to install an update and
