@@ -179,6 +179,33 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(self.invoke("generate", "--prompt", "test"), 2)
         self.assertEqual(len(self.posted()), 1)
 
+    def test_persistent_update_ends_at_the_wait_limit(self):
+        self.http.side_effect = [response({"error": "getting ready to update"}, 503) for _ in range(3)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 3)
+        self.assertEqual(len(self.posted()), 2)
+        self.assertEqual(self.now, 10)
+        self.assertIn("nothing was started", self.stderr)
+
+    def test_prompt_helper_holding_the_gpu_is_retried(self):
+        # /api/status shows nothing busy: the helper's LLM is outside the app.
+        for message in ("H3cApp Prompt Helper's local LLM is using the GPU. Quit the LLM, then start again",
+                        "H3cApp Prompt Helper のローカルの LLM が GPU を使っています。LLM を終了してから始めてください"):
+            self.now = 0
+            self.http.reset_mock()
+            self.http.side_effect = [response({"error": message}, 409),
+                                     response({"job_id": "j", "state": "running"}, 202)]
+            self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 0)
+            first, retry = self.posted()
+            self.assertEqual(first, retry)
+
+    def test_generation_running_is_retried_even_if_it_just_ended(self):
+        # The 409 says a generation runs; no status call is needed to retry.
+        self.http.side_effect = [response({"error": "a generation is already running"}, 409),
+                                 response({"job_id": "j", "state": "running"}, 202)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 0)
+        self.assertEqual(len(self.posted()), 2)
+        self.assertEqual([c.args[0].get_method() for c in self.http.call_args_list], ["POST", "POST"])
+
     def test_conflict_without_work_does_not_retry(self):
         self.http.side_effect = [response({"error": "conflict"}, 409), response({"is_generating": False})]
         self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 3)

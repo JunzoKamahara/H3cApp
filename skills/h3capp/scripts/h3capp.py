@@ -208,6 +208,34 @@ def app_is_busy(client):
     return bool(st.get("is_generating") or st.get("upscaling_video") or st.get("refmod_extracting"))
 
 
+# 409 texts (English and Japanese, as the app is localized) that only say the
+# slot is taken for now: another generation, a video being brought in or
+# enlarged, the app getting ready to update, or H3cApp Prompt Helper's local
+# LLM holding the GPU (that one is not in /api/status, so the text is all
+# there is). Any other 409 is a conflict in the request itself.
+TRANSIENT_409 = (
+    "a generation is already running",
+    "Bringing in the video", "動画を取り込んでいます",
+    "is being enlarged", "を拡大しています",
+    "getting ready to update", "更新して再起動する準備",
+)
+
+
+def is_transient_busy(err, client):
+    """True for an answer that waiting can clear: 503 while the app gets ready
+    to update, or a 409 that says the app (or the GPU) is busy."""
+    if err.status == 503:
+        return True
+    if err.status != 409:
+        return False
+    message = err.message or ""
+    if any(text in message for text in TRANSIENT_409):
+        return True
+    if "Prompt Helper" in message and "GPU" in message:
+        return True
+    return app_is_busy(client)
+
+
 def load_body(args):
     """The request body: --json FILE (or - for stdin), then the flags on top."""
     body = {}
@@ -330,19 +358,19 @@ def cmd_generate(client, args):
             _, reply = client.post("/api/generate", body)
             break
         except APIError as err:
-            # 409 while the app is busy, or 503 while it gets ready to update.
-            if time.monotonic() >= deadline or not (
-                    err.status == 503 or (err.status == 409 and app_is_busy(client))):
+            # Without --wait-busy, or for a real conflict, report it as is.
+            if not args.wait_busy or not is_transient_busy(err, client):
                 raise
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise
-            if not announced:
-                eprint(f"{err.status}: {err.message} - waiting for the app to be free (up to {args.wait_busy} s)")
-                announced = True
-            time.sleep(min(args.interval, remaining))
+            if remaining > 0:
+                if not announced:
+                    eprint(f"{err.status}: {err.message} - waiting for the app to be free (up to {args.wait_busy:g} s)")
+                    announced = True
+                time.sleep(min(args.interval, remaining))
             if time.monotonic() >= deadline:
-                raise
+                eprint(f"{err.status}: {err.message} - still not free after {args.wait_busy:g} s; "
+                       "nothing was started.")
+                return EXIT_BUSY
     if not args.wait:
         print_json(reply)
         return EXIT_OK
