@@ -267,6 +267,15 @@ class SkillCLI(unittest.TestCase):
         self.assertIn("wait j", self.stderr)
         self.assertIn("do not generate again", self.stderr)
 
+    def test_token_change_seen_by_the_progress_check(self):
+        # The job poll passes, the progress check is refused, and the wait
+        # limit would come next: the answer is still exit 5 and wait.
+        self.http.side_effect = [response({"job_id": "j", "state": "running"}),
+                                 response({"error": "unauthorized"}, 401)]
+        self.assertEqual(self.invoke("wait", "j", "--timeout", "1"), 5)
+        self.assertIn("wait j", self.stderr)
+        self.assertEqual(self.posted(), [])
+
     def test_token_refused_on_generate_names_the_request_id(self):
         self.http.side_effect = [response({"error": "unauthorized"}, 401)]
         self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 5)

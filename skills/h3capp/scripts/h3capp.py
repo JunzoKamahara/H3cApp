@@ -283,6 +283,13 @@ def wait_for_job(client, job_id, interval, timeout, quiet):
                f"Wait again with: wait {job_id}")
         sys.exit(EXIT_BUSY)
 
+    def token_changed():
+        # The job was accepted and goes on; only the token changed.
+        # Generating again would start a second one.
+        eprint(f"401: the token changed while waiting. Job {job_id} was accepted and goes on in the "
+               f"app; follow it with: wait {job_id} (do not generate again).")
+        sys.exit(EXIT_UNAUTHORIZED)
+
     while True:
         if time.monotonic() >= deadline:
             stop()
@@ -292,11 +299,7 @@ def wait_for_job(client, job_id, interval, timeout, quiet):
             stop()
         except APIError as err:
             if err.status == 401:
-                # The job was accepted and goes on; only the token changed.
-                # Generating again would start a second one.
-                eprint(f"401: the token changed while waiting. Job {job_id} was accepted and goes on in the "
-                       f"app; follow it with: wait {job_id} (do not generate again).")
-                sys.exit(EXIT_UNAUTHORIZED)
+                token_changed()
             fail_on_api_error(err)
         state = job.get("state")
         if state in TERMINAL_STATES:
@@ -306,7 +309,11 @@ def wait_for_job(client, job_id, interval, timeout, quiet):
                 st = client.get("/api/status", deadline=limit)
             except WaitLimit:
                 stop()
-            except APIError:
+            except APIError as err:
+                # Progress is optional, but a refused token is not: say so
+                # now, with exit 5, rather than at the next poll or not at all.
+                if err.status == 401:
+                    token_changed()
                 st = {}
             if st.get("job_id") == job_id:
                 parts = [state]
