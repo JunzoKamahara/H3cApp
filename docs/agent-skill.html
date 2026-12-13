@@ -126,7 +126,7 @@ curl -fsSL "$B/scripts/h3capp.py" -o "$D/scripts/h3capp.py"</code></pre>
         <li><strong>APIをオンにしない。</strong>APIがオフなら、オンにしてほしいと伝えて止まります。</li>
         <li><strong>トークンを見せない。</strong>トークンは毎回ファイル（<code>~/Library/Application Support/H3cApp/api-token</code>）から読み、画面に出したり、コマンドラインやURLに載せたり、どこかに保存したりしません。</li>
         <li><strong>ライセンスに同意しない。</strong>動画のモデルにはMiniMax H3 Community License、MiniMax H3 Imageにはそれとは別の契約が適用されます。モデルのダウンロードや、ライセンスへの同意（APIの <code>confirm_license</code>）は、利用者ご自身がアプリで行うものです。エージェントは足りないものを伝えるだけで、モデルの追加や削除もしません。スクリプトも、<code>confirm_license</code> を含むリクエストを送りません。</li>
-        <li><strong>人の生成を止めない。</strong>自分で始めたジョブだけを取り消せます。</li>
+        <li><strong>人の生成を止めない。</strong>取り消すときは、自分が生成を始めたときに受け取ったジョブIDを指定します。APIはジョブの開始者までは確認できません。</li>
       </ul>
     </section>
 
@@ -142,9 +142,12 @@ no speech, no music." \
   --size custom-256x256 --seconds 2 --steps 8</code></pre>
       <ul>
         <li><code>generate --wait</code> は、ジョブが終わるまで進み具合を表示し、最後にジョブの記録（JSON）を出します。できたファイルは <code>result</code> にあります。</li>
-        <li>ほかの生成が実行中で409が返ったとき、<code>--wait-busy 600</code> を付けると、空くまで（最長600秒）待ってからやり直します。</li>
+        <li>同じアプリでほかの生成が実行中なら、<code>--wait-busy 600</code> で600秒間を上限に再試行します。同じMacで別のH3cAppやGPUの性能試験が動いている場合は、生成前にその担当者に確認してください。APIの状態やCPU使用率だけでは判断できません。</li>
+        <li>取り消すには <code>cancel JOB_ID</code> を使います。<code>post /api/cancel</code> でも本文に <code>job_id</code> が必要です。</li>
+        <li>通信が途切れた場合は、まず <code>jobs</code> で受付状況を確認します。再送するときは、同じ本文と同じ <code>client_request_id</code> を使います。<code>--client-request-id</code> を指定すると、JSON内の値より優先されます。</li>
         <li>参照画像やLoRAなど細かい指定は、リクエストの本文をJSONファイルに書いて <code>--json body.json</code> で渡します。項目は<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIの説明</a>にあります。</li>
-        <li>終了コードは、0が成功、1がジョブの失敗・取り消し、3が実行中（409）、4がAPIに届かない（オフまたはアプリが起動していない）、5がトークンの不一致です。</li>
+        <li><code>validate</code> は動画の生成条件を確認します。<code>valid: false</code> の場合も結果をJSONで表示し、終了コード2を返します。</li>
+        <li>終了コードは、0が成功、1がジョブの失敗・取り消し・中断、2が入力・検証エラーやその他のHTTPエラー、3が競合（409）または待機期限の到達、4がAPIへの接続失敗や通信タイムアウト、5がトークンの不一致です。</li>
       </ul>
     </section>
 
@@ -153,7 +156,6 @@ no speech, no music." \
       <p>メモリ24GBのM5のMacで、H3cApp v0.14.0とGGUFのモデルを使い、スクリプトから256×256・2秒・8ステップの動画を作りました（約40秒）。ほかの生成が実行中のときの409、同じ <code>client_request_id</code> を送り直したときに新しい生成が始まらないこと、トークンのファイルが無いとき・APIに届かないとき・トークンが違うときの終了コードも確かめています。</p>
       <p>生成した動画には、使ったモデルのライセンス（MiniMax H3 Community License）が適用されます。<a href="faq.html#license">ライセンスの要点</a>もご覧ください。</p>
     </section>
-  </main>
   </main>
 
   <footer class="site-footer">
