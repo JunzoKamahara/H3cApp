@@ -71,6 +71,9 @@ struct CreationGuideView: View {
         .onChange(of: encoderSetup.isBusy || piH3Setup.isBusy) { _, busy in
             if !busy { refreshes += 1 }
         }
+        // A disk connected or removed changes the space and the places
+        // shown on every screen.
+        .onVolumesChange { refreshes += 1 }
     }
 
     @Environment(\.dismissWindow) private var dismissWindow

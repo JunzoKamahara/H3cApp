@@ -236,6 +236,9 @@ struct VideoPreparationView: View {
             }
         }
         .onChange(of: busy) { _, now in if !now { reads += 1 } }
+        // A disk connected or removed while this screen is open: its place
+        // and space are read again.
+        .onVolumesChange { reads += 1 }
     }
 
     // MARK: Parts

@@ -58,10 +58,15 @@ struct StillImagePreparationView: View {
     @State private var candidate: String?
     @State private var agreed = false
     @State private var message: String?
+    /// Counts disks connected or removed while this screen is open.
+    @State private var volumes = 0
 
     private var model: H3ImageModel { StillImagePreparation.model }
     private var location: String { candidate ?? model.location }
-    private var estimate: GuideDownloadEstimate { StillImagePreparation.estimate(at: location) }
+    private var estimate: GuideDownloadEstimate {
+        _ = volumes
+        return StillImagePreparation.estimate(at: location)
+    }
     private var status: StillImagePreparation.Status { StillImagePreparation.status }
     /// The license was agreed to before (the date is kept), or just now.
     private var licenseAgreed: Bool { model.licenseAcceptedAt != nil || agreed }
@@ -102,6 +107,8 @@ struct StillImagePreparationView: View {
                 mainButton
             }
         }
+        // A disk connected or removed: the place and space are read again.
+        .onVolumesChange { volumes += 1 }
     }
 
     // MARK: Figures

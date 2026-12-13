@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 // 制作設定ガイド, screen ③ (spec 2C-2): where a preparation writes, checked
 // on the disk itself, and the space it takes there. A place is recorded
@@ -176,5 +177,16 @@ struct GuideVolumeSpace: Equatable, Identifiable {
             }
         }
         return disks
+    }
+}
+
+extension View {
+    /// Runs `action` when a disk is connected, removed or renamed, so a
+    /// screen that shows a place's disk reads it again while it is open.
+    func onVolumesChange(_ action: @escaping () -> Void) -> some View {
+        let center = NSWorkspace.shared.notificationCenter
+        return onReceive(center.publisher(for: NSWorkspace.didMountNotification)) { _ in action() }
+            .onReceive(center.publisher(for: NSWorkspace.didUnmountNotification)) { _ in action() }
+            .onReceive(center.publisher(for: NSWorkspace.didRenameVolumeNotification)) { _ in action() }
     }
 }
