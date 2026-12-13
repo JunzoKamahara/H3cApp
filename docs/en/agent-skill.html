@@ -126,7 +126,7 @@ curl -fsSL "$B/scripts/h3capp.py" -o "$D/scripts/h3capp.py"</code></pre>
         <li><strong>It does not turn the API on.</strong> If the API is off, it asks you to turn it on and stops.</li>
         <li><strong>It does not show the token.</strong> It reads the token from its file (<code>~/Library/Application Support/H3cApp/api-token</code>) each time, and never prints it, puts it on a command line or in a URL, or saves it anywhere.</li>
         <li><strong>It does not accept licenses.</strong> The video model comes under the MiniMax H3 Community License, and MiniMax H3 Image under a different agreement. Downloading a model and accepting its license (<code>confirm_license</code> in the API) are for you to do in the app. The agent only tells you what is missing, and does not add or remove models. The script refuses to send a request with <code>confirm_license</code> in it.</li>
-        <li><strong>It does not stop other people's generations.</strong> It cancels only the jobs it started.</li>
+        <li><strong>It does not stop other people's generations.</strong> It uses only the job ID it received when starting its own generation. The API cannot verify who started a job.</li>
       </ul>
     </section>
 
@@ -142,9 +142,12 @@ no speech, no music." \
   --size custom-256x256 --seconds 2 --steps 8</code></pre>
       <ul>
         <li><code>generate --wait</code> shows the progress until the job ends, then prints the job's record as JSON. The output file is in <code>result</code>.</li>
-        <li>When another generation is running and the app answers 409, <code>--wait-busy 600</code> waits until it is free (up to 600 seconds) and tries again.</li>
+        <li>If the same app is busy, <code>--wait-busy 600</code> retries for up to 600 seconds. If another copy of H3cApp or a GPU benchmark is running on this Mac, check with its operator first. An idle API or low CPU use cannot tell you whether the GPU is free.</li>
+        <li>To cancel your own job, use <code>cancel JOB_ID</code>. The generic <code>post /api/cancel</code> also requires a <code>job_id</code> in the body.</li>
+        <li>After a lost reply, check <code>jobs</code> first. If you retry, use the same body and <code>client_request_id</code>. The <code>--client-request-id</code> option takes precedence over the JSON value.</li>
         <li>For references, LoRAs and other details, write the request body in a JSON file and pass it with <code>--json body.json</code>. The fields are in the <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md#api">API reference</a>.</li>
-        <li>Exit codes: 0 success, 1 the job failed or was cancelled, 3 busy (409), 4 the API cannot be reached (off, or the app is not running), 5 the token was refused.</li>
+        <li><code>validate</code> checks a video request. When <code>valid</code> is false it still prints the JSON report and exits with code 2.</li>
+        <li>Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job, 2 for invalid input, failed validation or another HTTP error, 3 for a conflict (409) or wait limit, 4 for an unreachable API or transport timeout and 5 for a refused token.</li>
       </ul>
     </section>
 
@@ -153,7 +156,6 @@ no speech, no music." \
       <p>On an M5 Mac with 24 GB of memory, with H3cApp v0.14.0 and a GGUF model, the script made a 256×256, 2-second, 8-step video (about 40 seconds). Also checked: the 409 while another generation runs, that resending the same <code>client_request_id</code> starts nothing new, and the exit codes when the token file is missing, the API cannot be reached and the token is wrong.</p>
       <p>Videos you generate come under the license of the model used (the MiniMax H3 Community License). See also <a href="faq.html#license">the license notes</a>.</p>
     </section>
-  </main>
   </main>
 
   <footer class="site-footer">
