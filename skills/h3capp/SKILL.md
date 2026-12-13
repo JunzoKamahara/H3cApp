@@ -29,7 +29,11 @@ is. It reads the token for you and never puts it on a command line.
   to `~/Library/Application Support/H3cApp/api-token` (mode 0600) and deletes
   it on quit. Read it each time (the script does); never print it, paste it
   into chat, put it in a command line or URL, or save a copy. Exit code 5
-  (401) means the token changed: just run the command again.
+  (401) means the token changed (the app relaunched, or the user made a new
+  one). A read or `wait JOB_ID` can simply be run again. For `generate`, look
+  at what it printed: after `Accepted job …` the job goes on, so follow it
+  with `wait JOB_ID` and never generate again; if it was refused before that,
+  nothing started, so resend with the `client_request_id` it names.
 - **Licenses are the user's to accept.** The video model is under the MiniMax
   H3 Community License; MiniMax H3 Image is under a different agreement (it
   excludes the EU, the UK, the Republic of Korea and the USA for the model and

@@ -291,6 +291,12 @@ def wait_for_job(client, job_id, interval, timeout, quiet):
         except WaitLimit:
             stop()
         except APIError as err:
+            if err.status == 401:
+                # The job was accepted and goes on; only the token changed.
+                # Generating again would start a second one.
+                eprint(f"401: the token changed while waiting. Job {job_id} was accepted and goes on in the "
+                       f"app; follow it with: wait {job_id} (do not generate again).")
+                sys.exit(EXIT_UNAUTHORIZED)
             fail_on_api_error(err)
         state = job.get("state")
         if state in TERMINAL_STATES:
@@ -359,6 +365,11 @@ def cmd_generate(client, args):
                    f"{body['client_request_id']} to get that job without starting another.")
             return EXIT_BUSY
         except APIError as err:
+            if err.status == 401:
+                eprint(f"401: the token was refused, so nothing was started. Resend with --client-request-id "
+                       f"{body['client_request_id']} and the same request: if an earlier try did start a job, "
+                       "the app returns it instead of starting another.")
+                return EXIT_UNAUTHORIZED
             # Without --wait-busy, or for a real conflict, report it as is.
             if not args.wait_busy or not is_transient_busy(err):
                 raise

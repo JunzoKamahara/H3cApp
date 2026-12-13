@@ -259,6 +259,21 @@ class SkillCLI(unittest.TestCase):
         with patch.object(error, "read", side_effect=TimeoutError("timed out")):
             self.assertEqual(self.invoke("status"), 4)
 
+    def test_token_change_while_waiting_points_to_wait_not_generate(self):
+        self.http.side_effect = [response({"job_id": "j", "state": "running"}, 202),
+                                 response({"error": "unauthorized"}, 401)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait", "--quiet"), 5)
+        self.assertEqual(len(self.posted()), 1)
+        self.assertIn("wait j", self.stderr)
+        self.assertIn("do not generate again", self.stderr)
+
+    def test_token_refused_on_generate_names_the_request_id(self):
+        self.http.side_effect = [response({"error": "unauthorized"}, 401)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 5)
+        request, = self.posted()
+        self.assertIn(request["client_request_id"], self.stderr)
+        self.assertIn("nothing was started", self.stderr)
+
     def test_unreachable_and_unauthorized(self):
         self.http.side_effect = [urllib.error.URLError("connection refused"), response({"error": "denied"}, 401)]
         self.assertEqual(self.invoke("status"), 4)
