@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ja" data-alt-href="en/agent-skill.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="assets/js/lang.js"></script>
+  <title>コーディングエージェントから使う（エージェントスキル） — H3cApp</title>
+  <meta name="description" content="Claude CodeやCodexなどのコーディングエージェントから、H3cAppのAPIで動画や静止画をつくるためのスキル。入れ方、頼み方、エージェントがしないこと（APIをオンにしない、トークンを見せない、ライセンスに同意しない）。">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/agent-skill.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/agent-skill.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/agent-skill.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/agent-skill.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="コーディングエージェントから使う（エージェントスキル） — H3cApp">
+  <meta property="og:description" content="Claude CodeやCodexに、H3cAppでの動画づくりを頼めるようにするスキル。">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/agent-skill.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="サイト内">
+        <ul>
+          <li><a href="./#examples">生成例</a></li>
+          <li><a href="./#requirements">動作条件</a></li>
+          <li><a href="getting-started.html">はじめ方</a></li>
+          <li><a href="guide.html">使い方</a></li>
+          <li><a href="image.html">静止画</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">困ったとき</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="en/agent-skill.html?lang=en" hreflang="en" lang="en">English</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+
+  <main id="main">
+    <div class="page-head">
+      <h1>コーディングエージェントから使う（エージェントスキル）</h1>
+      <p class="lead">Claude CodeやCodexのようなコーディングエージェントに「H3cAppでこんな動画を作って」と頼めるようにする、小さな「スキル」を用意しました。エージェントはH3cAppの<a href="settings.html#api">API</a>を使って、生成を始め、終わるまで待ち、できたファイルの場所を教えてくれます。<strong>APIは既定でオフです。使うときは、ご自分で全体設定からオンにしてください。</strong></p>
+      <nav class="toc" aria-label="このページの目次">
+        <p>このページの内容</p>
+        <ol>
+          <li><a href="#what">できること</a></li>
+          <li><a href="#need">必要なもの</a></li>
+          <li><a href="#install">入れ方</a></li>
+          <li><a href="#use">頼み方</a></li>
+          <li><a href="#rules">エージェントがしないこと</a></li>
+          <li><a href="#script">スクリプトだけで使う</a></li>
+          <li><a href="#checked">確かめたこと</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">できること</h2>
+      <p>スキルは、リポジトリの <code>skills/h3capp</code> フォルダです。中身は2つのファイルだけです。</p>
+      <ul>
+        <li><strong>SKILL.md</strong>：エージェントへの説明書です。いつ使うか、トークンの読み方、生成の始め方と終わるまでの待ち方、「実行中」（409）のときの扱い、できたファイルの探し方、MiniMax H3向けのプロンプトの書き方をまとめています。</li>
+        <li><strong>scripts/h3capp.py</strong>：よく使うAPIの呼び出しをまとめた小さなスクリプトです（Python 3の標準ライブラリだけで動きます）。トークンはファイルか標準入力から読み、コマンドラインには載せません。</li>
+      </ul>
+      <p>MCPサーバーは使いません。エージェントは、ふつうのコマンドとしてスクリプトを実行します。</p>
+    </section>
+
+    <section class="section section-narrow" id="need" aria-labelledby="need-title">
+      <h2 id="need-title">必要なもの</h2>
+      <ul>
+        <li>H3cApp（v0.13.4で確かめました）と、動画のモデル。モデルは、ご自分でアプリから用意してください（<a href="choose-model.html">どのモデルを選ぶか</a>）。</li>
+        <li>H3cAppが起動していて、「<span class="ui">全体設定…</span>」（⌥⌘,）の「<span class="ui">API</span>」タブで「<span class="ui">APIを使う</span>」がオンになっていること。</li>
+        <li>スキルを読めるコーディングエージェント（Claude Code、Codexなど）。</li>
+        <li>Python 3。macOSでは、Xcodeのコマンドラインツールを入れると使えます（<code>xcode-select --install</code>）。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">入れ方</h2>
+      <p><code>skills/h3capp</code> フォルダを、エージェントがスキルを探すフォルダに、<code>h3capp</code> という名前のままコピーします。リポジトリを手元に置いていない場合は、次のように2つのファイルだけを取ってこられます（Claude Codeの例）。</p>
+      <pre><code>D=~/.claude/skills/h3capp
+mkdir -p "$D/scripts"
+B=https://raw.githubusercontent.com/JunzoKamahara/H3cApp/main/skills/h3capp
+curl -fsSL "$B/SKILL.md" -o "$D/SKILL.md"
+curl -fsSL "$B/scripts/h3capp.py" -o "$D/scripts/h3capp.py"</code></pre>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">エージェント</th><th scope="col">置き場所</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Claude Code</th><td><code>~/.claude/skills/h3capp/</code>（すべてのプロジェクトで使う）、またはプロジェクトの <code>.claude/skills/h3capp/</code></td></tr>
+            <tr><th scope="row">Codex</th><td><code>~/.agents/skills/h3capp/</code>、またはリポジトリの <code>.agents/skills/h3capp/</code>。古い版では <code>~/.codex/skills/</code> を読むものがあるので、お使いの版の説明を確かめてください。</td></tr>
+            <tr><th scope="row">ほかのエージェント</th><td>SKILL.mdはふつうのMarkdownです。スキルの仕組みがないエージェントには、「<code>SKILL.md</code> を読んでその通りにH3cAppを使って」と頼めば使えます。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">ほかのエージェント（Antigravityなど）のスキルの形式は、まだ確かめていません。</p>
+    </section>
+
+    <section class="section section-narrow" id="use" aria-labelledby="use-title">
+      <h2 id="use-title">頼み方</h2>
+      <p>H3cAppを起動してAPIをオンにしてから、エージェントにふつうの言葉で頼みます。</p>
+      <ul>
+        <li>「H3cAppで、子猫が毛糸で遊ぶ5秒の動画を作って。」</li>
+        <li>「このプロンプトでシードを変えて3本作って、終わったらファイルの場所を教えて。」</li>
+        <li>「H3cAppはいま何をしている？」</li>
+      </ul>
+      <p>エージェントは、状態とモデルの情報を確かめ、プロンプトを英語で書き、生成を始め、終わるまで待ちます。できた動画は、ウィンドウで開いているプロジェクトのフォルダに入り、エージェントはそのファイルの場所を返します。ほかの生成が実行中のときは、待ってからやり直します。</p>
+      <div class="note">
+        <p><strong>ウィンドウのフォームが置き換わります。</strong>生成はウィンドウと同じ1つの枠で動くので、APIで生成すると、ウィンドウのプロンプトと設定がその内容になります。いま書きかけのプロンプトがあるときは、先にプロジェクトに保存しておくか、別のプロジェクトを開いておいてください。</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="rules" aria-labelledby="rules-title">
+      <h2 id="rules-title">エージェントがしないこと</h2>
+      <p>SKILL.mdには、エージェントが守る決まりとして次のことを書いています。</p>
+      <ul>
+        <li><strong>APIをオンにしない。</strong>APIがオフなら、オンにしてほしいと伝えて止まります。</li>
+        <li><strong>トークンを見せない。</strong>トークンは毎回ファイル（<code>~/Library/Application Support/H3cApp/api-token</code>）から読み、画面に出したり、コマンドラインやURLに載せたり、どこかに保存したりしません。</li>
+        <li><strong>ライセンスに同意しない。</strong>動画のモデルにはMiniMax H3 Community License、MiniMax H3 Imageにはそれとは別の契約が適用されます。モデルのダウンロードや、ライセンスへの同意（APIの <code>confirm_license</code>）は、利用者ご自身がアプリで行うものです。エージェントは足りないものを伝えるだけで、モデルの追加や削除もしません。スクリプトも、<code>confirm_license</code> を含むリクエストを送りません。</li>
+        <li><strong>人の生成を止めない。</strong>取り消すときは、自分が生成を始めたときに受け取ったジョブIDを指定します。APIはジョブの開始者までは確認できません。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="script" aria-labelledby="script-title">
+      <h2 id="script-title">スクリプトだけで使う</h2>
+      <p><code>h3capp.py</code> は、エージェントなしでも使えます。</p>
+      <pre><code>S=~/.claude/skills/h3capp/scripts/h3capp.py
+python3 "$S" status
+python3 "$S" generate --wait \
+  --prompt "A small orange cat plays with a ball of yarn
+on a wooden floor. Static camera. Soft room ambience,
+no speech, no music." \
+  --size custom-256x256 --seconds 2 --steps 8</code></pre>
+      <ul>
+        <li><code>generate --wait</code> は、ジョブが終わるまで進み具合を表示し、最後にジョブの記録（JSON）を出します。できたファイルは <code>result</code> にあります。</li>
+        <li>同じアプリでほかの生成が実行中なら、<code>--wait-busy 600</code> で600秒間を上限に再試行します。同じMacで別のH3cAppやGPUの性能試験が動いている場合は、生成前にその担当者に確認してください。APIの状態やCPU使用率だけでは判断できません。</li>
+        <li>取り消すには <code>cancel JOB_ID</code> を使います。<code>post /api/cancel</code> でも本文に <code>job_id</code> が必要です。</li>
+        <li>通信が途切れた場合は、まず <code>jobs</code> で受付状況を確認します。再送するときは、同じ本文と同じ <code>client_request_id</code> を使います。<code>--client-request-id</code> を指定すると、JSON内の値より優先されます。</li>
+        <li>参照画像やLoRAなど細かい指定は、リクエストの本文をJSONファイルに書いて <code>--json body.json</code> で渡します。項目は<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIの説明</a>にあります。</li>
+        <li><code>validate</code> は動画の生成条件を確認します。<code>valid: false</code> の場合も結果をJSONで表示し、終了コード2を返します。</li>
+        <li>終了コードは、0が成功、1がジョブの失敗・取り消し・中断、2が入力・検証エラーやその他のHTTPエラー、3が競合（409）または待機期限の到達、4がAPIへの接続失敗や通信タイムアウト、5がトークンの不一致です。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="checked" aria-labelledby="checked-title">
+      <h2 id="checked-title">確かめたこと</h2>
+      <p>メモリ24GBのM5のMacで、H3cApp v0.13.4とGGUFのモデルを使って確かめました。</p>
+      <ul>
+        <li><strong>Codex</strong>（codex-cli 0.144.1）：試験用のリポジトリの <code>.agents/skills/h3capp</code> にスキルを置き、「H3cAppで、紙の船が静かな池にゆっくり浮かんでいる動画を作ってください。試験なので256x256、2秒、8ステップでお願いします。」と日本語で頼みました。Codexはスキルを自分で見つけて読み、状態とモデルを確かめ、英語のプロンプトを書いて <code>validate</code> で確かめてから生成し、できた動画のパスを返しました（頼んでから約1分45秒、生成そのものは約35秒）。</li>
+        <li><strong>Claude</strong>：Claude Codeのサブエージェント（Sonnet）にSKILL.mdの場所を渡し、「夕暮れの海辺で小さな灯台の明かりがともる動画」を同じ条件で頼みました。SKILL.mdの通りに状態を確かめて生成し、パスを返しました（約1分）。Claude Codeがスキルを自分で見つけるところは、まだ確かめていません。</li>
+        <li><strong>スクリプト</strong>：256×256・2秒・8ステップの動画を作りました（約40秒）。</li>
+      </ul>
+      <p>ほかの生成が実行中のときの409、同じ <code>client_request_id</code> を送り直したときに新しい生成が始まらないこと、トークンのファイルが無いとき・APIに届かないとき・トークンが違うときの終了コードも確かめています。v0.14.0のAPIは、更新を入れる準備のあいだ503を返すことのほかは、v0.13.4と同じです。</p>
+      <p>生成した動画には、使ったモデルのライセンス（MiniMax H3 Community License）が適用されます。<a href="faq.html#license">ライセンスの要点</a>もご覧ください。</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">不具合の報告（Issues）</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.ja.md">README</a></li>
+        <li><a href="faq.html#license">ライセンス</a></li>
+        <li><a href="en/agent-skill.html?lang=en" hreflang="en" lang="en">English</a></li>
+      </ul>
+      <p>H3cApp：大阪成蹊大学データサイエンス学部 鎌原淳三／Junzo Kamahara</p>
+      <p class="small muted">H3cAppは、Salvatore Sanfilippo氏（antirez）による<a href="https://github.com/antirez/h3.c">h3.c</a>をもとにしたmacOSアプリです（MIT License）。動画の生成にはMiniMaxの動画生成モデル<a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>を使っています。モデルにはMiniMax H3独自のライセンス（MiniMax H3 Community License）が適用されます。</p>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

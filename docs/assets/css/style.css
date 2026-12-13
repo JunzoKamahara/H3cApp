@@ -272,6 +272,11 @@ code {
   padding: 0.05em 0.3em;
 }
 
+pre {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
 /* ---------- Buttons ---------- */
 
 .cta-row {

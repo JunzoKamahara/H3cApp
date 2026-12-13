@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en" data-alt-href="../agent-skill.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="../assets/js/lang.js"></script>
+  <title>Using H3cApp from coding agents (agent skill) — H3cApp</title>
+  <meta name="description" content="A skill that lets coding agents such as Claude Code and Codex make videos and images with H3cApp through its API: installing it, asking for videos, and what the agent will not do (turn the API on, show the token, accept licenses).">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/en/agent-skill.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/agent-skill.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/agent-skill.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/agent-skill.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="Using H3cApp from coding agents (agent skill) — H3cApp">
+  <meta property="og:description" content="A skill that lets Claude Code and Codex make videos with H3cApp.">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/en/agent-skill.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="../assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="../assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="./#examples">Examples</a></li>
+          <li><a href="./#requirements">Requirements</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="guide.html">Guide</a></li>
+          <li><a href="image.html">Images</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">Troubleshooting</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="../agent-skill.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+
+  <main id="main">
+    <div class="page-head">
+      <h1>Using H3cApp from coding agents (agent skill)</h1>
+      <p class="lead">A small “skill” lets coding agents such as Claude Code and Codex take a request like “make this video with H3cApp”. The agent uses H3cApp's <a href="settings.html#api">API</a> to start the generation, waits until it is done and tells you where the file is. <strong>The API is off by default: turn it on yourself in General Settings when you want to use it.</strong></p>
+      <nav class="toc" aria-label="Contents">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#what">What it does</a></li>
+          <li><a href="#need">What you need</a></li>
+          <li><a href="#install">Installing it</a></li>
+          <li><a href="#use">Asking the agent</a></li>
+          <li><a href="#rules">What the agent will not do</a></li>
+          <li><a href="#script">Using the script alone</a></li>
+          <li><a href="#checked">What was checked</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">What it does</h2>
+      <p>The skill is the <code>skills/h3capp</code> folder of the repository. It holds two files:</p>
+      <ul>
+        <li><strong>SKILL.md</strong>: the instructions for the agent: when to use it, how the token is read, how to start a generation and wait for it, what to do when the app is busy (409), where the output file is, and how to write prompts for MiniMax H3.</li>
+        <li><strong>scripts/h3capp.py</strong>: a small script that wraps the common API calls (Python 3, standard library only). It reads the token from a file or from standard input, never from the command line.</li>
+      </ul>
+      <p>No MCP server is involved: the agent runs the script like any other command.</p>
+    </section>
+
+    <section class="section section-narrow" id="need" aria-labelledby="need-title">
+      <h2 id="need-title">What you need</h2>
+      <ul>
+        <li>H3cApp (checked with v0.13.4) and a video model, set up by you in the app (<a href="choose-model.html">Which model to choose</a>).</li>
+        <li>H3cApp running, with “<span class="ui">Use the API</span>” on in the “<span class="ui">API</span>” tab of “<span class="ui">General Settings…</span>” (⌥⌘,).</li>
+        <li>A coding agent that reads skills (Claude Code, Codex and others).</li>
+        <li>Python 3. On macOS it comes with the Xcode Command Line Tools (<code>xcode-select --install</code>).</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Installing it</h2>
+      <p>Copy the <code>skills/h3capp</code> folder, keeping its name <code>h3capp</code>, into the folder where your agent looks for skills. Without a copy of the repository, you can fetch just the two files (the Claude Code example):</p>
+      <pre><code>D=~/.claude/skills/h3capp
+mkdir -p "$D/scripts"
+B=https://raw.githubusercontent.com/JunzoKamahara/H3cApp/main/skills/h3capp
+curl -fsSL "$B/SKILL.md" -o "$D/SKILL.md"
+curl -fsSL "$B/scripts/h3capp.py" -o "$D/scripts/h3capp.py"</code></pre>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Agent</th><th scope="col">Where it goes</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Claude Code</th><td><code>~/.claude/skills/h3capp/</code> (for every project), or a project's <code>.claude/skills/h3capp/</code></td></tr>
+            <tr><th scope="row">Codex</th><td><code>~/.agents/skills/h3capp/</code>, or a repository's <code>.agents/skills/h3capp/</code>. Some older versions read <code>~/.codex/skills/</code> instead; check the documentation of yours.</td></tr>
+            <tr><th scope="row">Other agents</th><td>SKILL.md is plain Markdown. An agent without skills can still use it when you ask it to “read <code>SKILL.md</code> and use H3cApp as it says”.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">The skill formats of other agents (Antigravity and others) have not been checked yet.</p>
+    </section>
+
+    <section class="section section-narrow" id="use" aria-labelledby="use-title">
+      <h2 id="use-title">Asking the agent</h2>
+      <p>Start H3cApp and turn the API on, then ask the agent in your own words:</p>
+      <ul>
+        <li>“Make a 5-second video of a kitten playing with yarn in H3cApp.”</li>
+        <li>“Make three videos from this prompt with different seeds, and tell me where the files are when they are done.”</li>
+        <li>“What is H3cApp doing right now?”</li>
+      </ul>
+      <p>The agent checks the app's state and model, writes the prompt in English, starts the generation and waits for it. The video goes into the folder of the project open in the window, and the agent gives you its path. If another generation is running, it waits and tries again.</p>
+      <div class="note">
+        <p><strong>The window's form is replaced.</strong> Generations run in the same single slot as the window, so a generation started over the API puts its prompt and settings into the window. If you have a prompt in progress, save it in a project first or open another project.</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="rules" aria-labelledby="rules-title">
+      <h2 id="rules-title">What the agent will not do</h2>
+      <p>SKILL.md gives the agent these rules:</p>
+      <ul>
+        <li><strong>It does not turn the API on.</strong> If the API is off, it asks you to turn it on and stops.</li>
+        <li><strong>It does not show the token.</strong> It reads the token from its file (<code>~/Library/Application Support/H3cApp/api-token</code>) each time, and never prints it, puts it on a command line or in a URL, or saves it anywhere.</li>
+        <li><strong>It does not accept licenses.</strong> The video model comes under the MiniMax H3 Community License, and MiniMax H3 Image under a different agreement. Downloading a model and accepting its license (<code>confirm_license</code> in the API) are for you to do in the app. The agent only tells you what is missing, and does not add or remove models. The script refuses to send a request with <code>confirm_license</code> in it.</li>
+        <li><strong>It does not stop other people's generations.</strong> It uses only the job ID it received when starting its own generation. The API cannot verify who started a job.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="script" aria-labelledby="script-title">
+      <h2 id="script-title">Using the script alone</h2>
+      <p><code>h3capp.py</code> works without an agent too:</p>
+      <pre><code>S=~/.claude/skills/h3capp/scripts/h3capp.py
+python3 "$S" status
+python3 "$S" generate --wait \
+  --prompt "A small orange cat plays with a ball of yarn
+on a wooden floor. Static camera. Soft room ambience,
+no speech, no music." \
+  --size custom-256x256 --seconds 2 --steps 8</code></pre>
+      <ul>
+        <li><code>generate --wait</code> shows the progress until the job ends, then prints the job's record as JSON. The output file is in <code>result</code>.</li>
+        <li>If the same app is busy, <code>--wait-busy 600</code> retries for up to 600 seconds. If another copy of H3cApp or a GPU benchmark is running on this Mac, check with its operator first. An idle API or low CPU use cannot tell you whether the GPU is free.</li>
+        <li>To cancel your own job, use <code>cancel JOB_ID</code>. The generic <code>post /api/cancel</code> also requires a <code>job_id</code> in the body.</li>
+        <li>After a lost reply, check <code>jobs</code> first. If you retry, use the same body and <code>client_request_id</code>. The <code>--client-request-id</code> option takes precedence over the JSON value.</li>
+        <li>For references, LoRAs and other details, write the request body in a JSON file and pass it with <code>--json body.json</code>. The fields are in the <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md#api">API reference</a>.</li>
+        <li><code>validate</code> checks a video request. When <code>valid</code> is false it still prints the JSON report and exits with code 2.</li>
+        <li>Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job, 2 for invalid input, failed validation or another HTTP error, 3 for a conflict (409) or wait limit, 4 for an unreachable API or transport timeout and 5 for a refused token.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="checked" aria-labelledby="checked-title">
+      <h2 id="checked-title">What was checked</h2>
+      <p>Checked on an M5 Mac with 24 GB of memory, with H3cApp v0.13.4 and a GGUF model.</p>
+      <ul>
+        <li><strong>Codex</strong> (codex-cli 0.144.1): with the skill in <code>.agents/skills/h3capp</code> of a test repository, it was asked in Japanese to “make a video of a paper boat floating slowly on a quiet pond in H3cApp; it is a test, so 256x256, 2 seconds, 8 steps”. Codex found and read the skill by itself, checked the app's state and model, wrote an English prompt, checked it with <code>validate</code>, generated, and gave back the video's path (about 1 minute 45 seconds from the request; the generation itself about 35 seconds).</li>
+        <li><strong>Claude</strong>: a Claude Code subagent (Sonnet), given where SKILL.md was, was asked the same way for “a small lighthouse's lamp coming on by the sea at dusk”. It followed SKILL.md, checked the app's state, generated, and gave back the path (about 1 minute). Claude Code finding the skill by itself has not been checked yet.</li>
+        <li><strong>The script</strong>: made a 256×256, 2-second, 8-step video (about 40 seconds).</li>
+      </ul>
+      <p> Also checked: the 409 while another generation runs, that resending the same <code>client_request_id</code> starts nothing new, and the exit codes when the token file is missing, the API cannot be reached and the token is wrong. The API of v0.14.0 is the same as v0.13.4's, except that it answers 503 while getting ready to install an update.</p>
+      <p>Videos you generate come under the license of the model used (the MiniMax H3 Community License). See also <a href="faq.html#license">the license notes</a>.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">Report a problem (Issues)</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.md">README</a></li>
+        <li><a href="faq.html#license">License</a></li>
+        <li><a href="../agent-skill.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+      </ul>
+      <p>H3cApp by Junzo Kamahara, Faculty of Data Science, Osaka Seikei University</p>
+      <p class="small muted">H3cApp is a macOS app based on <a href="https://github.com/antirez/h3.c">h3.c</a> by Salvatore Sanfilippo (antirez) (MIT License). Videos are generated with <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>, a video generation model by MiniMax, which comes under its own license, the MiniMax H3 Community License.</p>
+    </div>
+  </footer>
+  <script src="../assets/js/main.js" defer></script>
+</body>
+</html>
