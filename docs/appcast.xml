@@ -7,7 +7,7 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <description>H3cApp updates</description>
 <item>
 <title>H3cApp 0.14.0</title>
-<pubDate>Sun, 13 Dec 2026 22:30:23 +0900</pubDate>
+<pubDate>Mon, 14 Dec 2026 00:24:00 +0900</pubDate>
 <sparkle:version>51</sparkle:version>
 <sparkle:shortVersionString>0.14.0</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
@@ -28,10 +28,10 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <li>Model Manager keeps the download status at the bottom.</li>
 </ul>
 <p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.0">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/creation-guide.html">Using the Creation Setup Guide</a></p>]]></description>
-<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.0/H3cApp-0.14.0.dmg" length="29948320" type="application/x-apple-diskimage" sparkle:edSignature="jIjMERhfLfM9FUTRz0M0bfkVEdow/+VxbhM950XoeN5gLdr5p5NA0Xk75axwuToEXaT3EBACJDcypoS9xQxRAA=="></enclosure>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.0/H3cApp-0.14.0.dmg" length="29948252" type="application/x-apple-diskimage" sparkle:edSignature="RhHr9TwvOfAeBo/wTHlZQvlHsV+CmfoYu8Yt5S63QsUaaxMyZ7H8LX2rz80j56kIndnF82ntcXh7Sq0bevGkDw=="></enclosure>
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: gbMlFCDN3dX1c1zc4HxuC/C0I4O/ZKtRygiSucq0McVs+HabCSRFf+YT2peDZCwlH+XpDNV5Uq1tVf5P8W6KAA==
+edSignature: CZYjWaC1x5EvkClsQVncl/mPt54spx8yfq7WMrlBZuw73DG/iyX/PJp0Q2THEhuBwMf+pZv2VgPRm4XqYrTGDA==
 length: 3329
 -->
