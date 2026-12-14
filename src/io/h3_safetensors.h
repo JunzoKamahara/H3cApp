@@ -54,6 +54,12 @@ typedef struct {
      * are skipped, not stored. */
     h3_st_metadata_entry *metadata;
     size_t metadata_count;
+    /* A whole H3 DiT saved by ComfyUI under its model's prefix
+     * ("model.diffusion_model.blocks.0...."): h3_st_read_header takes the
+     * prefix off every tensor name, so the names are the engine's, and
+     * notes it here (a static string; NULL when nothing was taken off).
+     * ComfyUI keeps fused QKV rows as [all Q; all K; all V] in such files. */
+    const char *name_prefix;
 } h3_st_header;
 
 int h3_st_read_header(const char *path, h3_st_header *header,
@@ -70,6 +76,13 @@ const h3_st_tensor *h3_st_find(const h3_st_header *header, const char *name);
  * if the header has no metadata object or the key is absent/non-string. */
 const char *h3_st_metadata(const h3_st_header *header, const char *key);
 uint64_t h3_st_tensor_elements(const h3_st_tensor *tensor);
+/* The ComfyUI quantization record of the linear whose weight is
+ * `weight_name` ("<layer>.weight"): its "<layer>.comfy_quant" U8 tensor in
+ * this file, or else the layer's entry in the file's
+ * "_quantization_metadata" (h3_comfy_quant_from_metadata). Writes the JSON
+ * to json, NUL-terminated; 0 when there is none. */
+int h3_st_comfy_quant(const h3_st_header *header, const char *weight_name,
+                      char *json, size_t json_size);
 int h3_st_read_data(const h3_st_header *header, const h3_st_tensor *tensor,
                     void *data, size_t bytes, char *error, size_t error_size);
 size_t h3_dtype_size(h3_dtype dtype);

@@ -2,6 +2,8 @@
  * blocks, a synthetic GGUF file read through the weight store, and the GPU
  * expansion (h3_gpu_dequantize) against the reference for every format on
  * random blocks. */
+#include "h3.h"
+#include "h3_adaln_curve.h"
 #include "h3_gpu.h"
 #include "h3_quant.h"
 #include "h3_safetensors.h"
@@ -680,6 +682,245 @@ static void test_comfy_int8(h3_gpu *gpu) {
     CHECK(rmdir(root) == 0);
 }
 
+/* Writes a safetensors file with the given metadata object body (without
+ * braces; may be empty) and tensors. */
+static void write_safetensors_meta(const char *path, const char *metadata,
+                                   const st_entry *entries, size_t count) {
+    size_t capacity = 65536 + strlen(metadata);
+    char *json = malloc(capacity);
+    CHECK(json != NULL);
+    size_t used = (size_t)snprintf(json, capacity, "{\"__metadata__\":{%s}",
+                                   metadata);
+    uint64_t offset = 0;
+    for (size_t i = 0; i < count; i++) {
+        char shape[64];
+        if (entries[i].ndim == 2)
+            snprintf(shape, sizeof(shape), "%llu,%llu",
+                     (unsigned long long)entries[i].shape[0],
+                     (unsigned long long)entries[i].shape[1]);
+        else
+            snprintf(shape, sizeof(shape), "%llu",
+                     (unsigned long long)entries[i].shape[0]);
+        used += (size_t)snprintf(json + used, capacity - used,
+            ",\"%s\":{\"dtype\":\"%s\",\"shape\":[%s],\"data_offsets\":[%llu,%llu]}",
+            entries[i].name, entries[i].dtype, shape, (unsigned long long)offset,
+            (unsigned long long)(offset + entries[i].bytes));
+        offset += entries[i].bytes;
+        CHECK(used < capacity - 16);
+    }
+    json[used++] = '}';
+    while (used % 8) json[used++] = ' ';
+    FILE *file = fopen(path, "wb");
+    CHECK(file != NULL);
+    write_u64(file, used);
+    write_bytes(file, json, used);
+    for (size_t i = 0; i < count; i++)
+        write_bytes(file, entries[i].data, entries[i].bytes);
+    CHECK(fclose(file) == 0);
+    free(json);
+}
+
+static void test_comfy_quant_metadata(void) {
+    static const char metadata[] =
+        "{\"format_version\": \"1.0\", \"layers\": {"
+        "\"blocks.11.mlp.fc1\": {\"format\": \"int8_tensorwise\"}, "
+        "\"blocks.1.mlp.fc1\": {\"format\": \"int8_tensorwise\", \"convrot\": true, "
+        "\"convrot_groupsize\": 256, \"note\": \"a } in a string\"}}}";
+    char json[256];
+    uint32_t group = 0;
+    CHECK(h3_comfy_quant_from_metadata(metadata, "blocks.1.mlp.fc1", json,
+                                       sizeof(json)));
+    CHECK(h3_comfy_quant_parse(json, &group) && group == 256);
+    CHECK(json[strlen(json) - 1] == '}' && strstr(json, "a } in a string"));
+    CHECK(h3_comfy_quant_from_metadata(metadata, "blocks.11.mlp.fc1", json,
+                                       sizeof(json)));
+    CHECK(h3_comfy_quant_parse(json, &group) && group == 0);
+    CHECK(!h3_comfy_quant_from_metadata(metadata, "blocks.1.mlp", json, sizeof(json)));
+    CHECK(!h3_comfy_quant_from_metadata(metadata, "mlp.fc1", json, sizeof(json)));
+    CHECK(!h3_comfy_quant_from_metadata(metadata, "blocks.1.mlp.fc1", json, 16));
+    CHECK(!h3_comfy_quant_from_metadata("{\"format\": \"pt\"}", "blocks.1.mlp.fc1",
+                                        json, sizeof(json)));
+}
+
+/* Third-party H3 merges in the layouts the importer and the engine take
+ * for published third-party files:
+ *  - every name under ComfyUI's "model.diffusion_model.";
+ *  - the AdaLN table in BF16;
+ *  - the int8 records in the file's _quantization_metadata instead of
+ *    comfy_quant tensors;
+ *  - block 0 left in BF16, block 1 int8 ConvRot.
+ * Also a whole BF16 file, and a shard of one, which is not a DiT. */
+static void test_third_party_dit(h3_gpu *gpu) {
+    enum { ROWS = 768, COLUMNS = 256, GRID = 3, RANK = 8 };
+    static const char *linears[4] = {"attn.qkv_proj", "attn.out_proj",
+                                      "mlp.fc1", "mlp.fc2"};
+    const char *prefix = "model.diffusion_model.";
+    /* Values: block 1's int8 weights rotated with ConvRot 256. */
+    float *original = malloc(sizeof(float) * ROWS * COLUMNS);
+    int8_t *quantized = malloc((size_t)ROWS * COLUMNS);
+    float *scales = malloc(sizeof(float) * ROWS);
+    uint16_t *bf16 = malloc(sizeof(uint16_t) * ROWS * COLUMNS);
+    float row[COLUMNS];
+    CHECK(original && quantized && scales && bf16);
+    for (uint32_t i = 0; i < ROWS * COLUMNS; i++) {
+        original[i] = lcg_float() * (1.0f + (float)(i / COLUMNS % 3));
+        uint32_t bits;
+        memcpy(&bits, &original[i], sizeof(bits));
+        bf16[i] = (uint16_t)(bits >> 16);
+    }
+    for (uint32_t r = 0; r < ROWS; r++) {
+        memcpy(row, original + (size_t)r * COLUMNS, sizeof(row));
+        CHECK(h3_convrot_rotate(row, COLUMNS, 256));
+        float peak = 0.0f;
+        for (uint32_t c = 0; c < COLUMNS; c++) peak = fmaxf(peak, fabsf(row[c]));
+        scales[r] = peak / 127.0f;
+        for (uint32_t c = 0; c < COLUMNS; c++)
+            quantized[(size_t)r * COLUMNS + c] = (int8_t)lrintf(row[c] / scales[r]);
+    }
+    uint16_t table[GRID * RANK];
+    for (unsigned i = 0; i < GRID * RANK; i++)
+        table[i] = (uint16_t)(0x3f80 + i); /* 1.0 and the next BF16 values */
+    float small[8] = {0};
+    char names[16][96];
+    st_entry entries[16];
+    size_t count = 0;
+#define NAME(...) (snprintf(names[count], sizeof(names[count]), __VA_ARGS__), names[count])
+    entries[count] = (st_entry){NAME("%sadaln_t_table", prefix), "BF16", {GRID, RANK}, 2,
+                                table, sizeof(table)}; count++;
+    entries[count] = (st_entry){NAME("%svideo_patch_proj.weight", prefix), "F32", {1, 8}, 2,
+                                small, sizeof(small)}; count++;
+    entries[count] = (st_entry){NAME("%saudio_patch_proj.weight", prefix), "F32", {1, 8}, 2,
+                                small, sizeof(small)}; count++;
+    entries[count] = (st_entry){NAME("%sfinal_layer.video_out.weight", prefix), "F32", {1, 8}, 2,
+                                small, sizeof(small)}; count++;
+    for (unsigned l = 0; l < 4; l++) {
+        entries[count] = (st_entry){NAME("%sblocks.0.%s.weight", prefix, linears[l]), "BF16",
+                                    {ROWS, COLUMNS}, 2, bf16, sizeof(uint16_t) * ROWS * COLUMNS};
+        count++;
+    }
+    for (unsigned l = 0; l < 4; l++) {
+        entries[count] = (st_entry){NAME("%sblocks.1.%s.weight", prefix, linears[l]), "I8",
+                                    {ROWS, COLUMNS}, 2, quantized, (size_t)ROWS * COLUMNS};
+        count++;
+        entries[count] = (st_entry){NAME("%sblocks.1.%s.weight_scale", prefix, linears[l]), "F32",
+                                    {ROWS, 1}, 2, scales, sizeof(float) * ROWS};
+        count++;
+    }
+#undef NAME
+    /* The records are keyed with ComfyUI's prefix, as the converter saw
+     * the names. */
+    char metadata[2048];
+    size_t used = (size_t)snprintf(metadata, sizeof(metadata),
+        "\"format\":\"pt\",\"_quantization_metadata\":\"{\\\"format_version\\\": \\\"1.0\\\", \\\"layers\\\": {");
+    for (unsigned l = 0; l < 4; l++)
+        used += (size_t)snprintf(metadata + used, sizeof(metadata) - used,
+            "%s\\\"%sblocks.1.%s\\\": {\\\"format\\\": \\\"int8_tensorwise\\\", "
+            "\\\"convrot\\\": true, \\\"convrot_groupsize\\\": 256}",
+            l ? ", " : "", prefix, linears[l]);
+    snprintf(metadata + used, sizeof(metadata) - used, "}}\"");
+
+    char root[] = "/tmp/h3_third_party_XXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    char path[256], error[512] = "";
+    snprintf(path, sizeof(path), "%s/model.safetensors", root);
+    write_safetensors_meta(path, metadata, entries, count);
+
+    h3_st_header header;
+    CHECK(h3_st_read_header(path, &header, error, sizeof(error)));
+    CHECK(header.name_prefix && !strcmp(header.name_prefix, prefix));
+    CHECK(h3_st_find(&header, "blocks.1.mlp.fc2.weight") != NULL);
+    char json[256];
+    CHECK(h3_st_comfy_quant(&header, "blocks.1.mlp.fc2.weight", json, sizeof(json)));
+    CHECK(!h3_st_comfy_quant(&header, "blocks.0.mlp.fc2.weight", json, sizeof(json)));
+    h3_st_free_header(&header);
+
+    h3_gguf_info info;
+    CHECK(h3_gguf_inspect(path, &info, error, sizeof(error)));
+    if (!info.role) fprintf(stderr, "inspect: %s\n", error);
+    CHECK(info.role == H3_GGUF_DIT && info.comfy_int8 == 2 && info.curve_adaln &&
+          info.dit_blocks == 2 && info.int8_blocks == 1 && !info.still_image &&
+          !strcmp(info.main_type, "INT8 ConvRot"));
+
+    h3_weight_store *store = h3_weight_store_open(root, error, sizeof(error));
+    CHECK(store != NULL);
+    h3_adaln_curve *curve = h3_adaln_curve_from_store(store, error, sizeof(error));
+    if (!curve) fprintf(stderr, "curve: %s\n", error);
+    CHECK(curve && h3_adaln_curve_grid(curve) == GRID &&
+          h3_adaln_curve_rank(curve) == RANK);
+    /* The grid points (t = 0, 1/2, 1) are the BF16 values, widened. */
+    float times[GRID] = {0.0f, 0.5f, 1.0f}, rows[GRID * RANK];
+    h3_adaln_curve_coordinates(curve, times, GRID, rows);
+    for (unsigned i = 0; i < GRID * RANK; i++)
+        CHECK(rows[i] == bf16_value(table[i]));
+    h3_adaln_curve_free(curve);
+    const h3_st_tensor *qkv = h3_weight_find(store, "blocks.1.attn.qkv_proj.weight", NULL);
+    CHECK(qkv && h3_weight_is_comfy_int8(store, qkv));
+    uint32_t inner = 0, head_dim = 0;
+    /* The prefix marks ComfyUI's [Q; K; V] rows, for BF16 blocks too. */
+    CHECK(h3_weight_qkv_reorder(store, "blocks.0.attn.qkv_proj.weight",
+                                h3_weight_find(store, "blocks.0.attn.qkv_proj.weight", NULL),
+                                &inner, &head_dim) && inner == ROWS / 3);
+    for (unsigned l = 0; gpu && l < 4; l++) {
+        char name[64];
+        snprintf(name, sizeof(name), "blocks.1.%s.weight", linears[l]);
+        uint64_t shape[2] = {ROWS, COLUMNS};
+        h3_gpu_tensor *f32 = h3_weight_load_f32(store, gpu, name, 2, shape,
+                                                error, sizeof(error));
+        if (!f32) fprintf(stderr, "%s\n", error);
+        CHECK(f32 != NULL);
+        float *got = malloc(sizeof(float) * ROWS * COLUMNS);
+        CHECK(got && h3_gpu_tensor_read_f32(f32, got, (size_t)ROWS * COLUMNS));
+        for (uint32_t r = 0; r < ROWS; r++) {
+            uint32_t destination = r;
+            if (l == 0) {
+                uint32_t part = r / (ROWS / 3), within = r % (ROWS / 3);
+                destination = within / 128 * 384 + part * 128 + within % 128;
+            }
+            double square = 0.0;
+            for (uint32_t c = 0; c < COLUMNS; c++) {
+                double d = (double)original[(size_t)r * COLUMNS + c] -
+                           got[(size_t)destination * COLUMNS + c];
+                square += d * d;
+            }
+            CHECK(sqrt(square) <= 0.5 * scales[r] * sqrt((double)COLUMNS) * 1.001 + 1e-6);
+        }
+        free(got);
+        h3_gpu_tensor_free(f32);
+    }
+    h3_weight_store_free(store);
+    CHECK(unlink(path) == 0);
+
+    /* A whole BF16 checkpoint in one file: both blocks BF16. */
+    for (unsigned i = 0; i < count; i++)
+        if (!strcmp(entries[i].dtype, "I8")) {
+            entries[i].dtype = "BF16";
+            entries[i].data = bf16;
+            entries[i].bytes = sizeof(uint16_t) * ROWS * COLUMNS;
+        }
+    st_entry whole[16];
+    size_t kept = 0;
+    for (unsigned i = 0; i < count; i++)
+        if (!strstr(entries[i].name, "weight_scale")) whole[kept++] = entries[i];
+    write_safetensors_meta(path, "\"format\":\"pt\"", whole, kept);
+    CHECK(h3_gguf_inspect(path, &info, error, sizeof(error)));
+    CHECK(info.role == H3_GGUF_DIT && !info.comfy_int8 && info.int8_blocks == 0 &&
+          info.dit_blocks == 2 && !strcmp(info.main_type, "BF16"));
+    CHECK(unlink(path) == 0);
+    /* A shard of it (block 1's MLP elsewhere) is not a DiT on its own. */
+    st_entry shard[16];
+    size_t shard_count = 0;
+    for (unsigned i = 0; i < kept; i++)
+        if (!strstr(whole[i].name, "blocks.1.mlp")) shard[shard_count++] = whole[i];
+    write_safetensors_meta(path, "\"format\":\"pt\"", shard, shard_count);
+    CHECK(!h3_gguf_inspect(path, &info, error, sizeof(error)));
+    CHECK(unlink(path) == 0);
+    CHECK(rmdir(root) == 0);
+    free(original);
+    free(quantized);
+    free(scales);
+    free(bf16);
+}
+
 int main(void) {
     test_reference();
     test_convrot_reference();
@@ -688,6 +929,8 @@ int main(void) {
     if (!gpu) fprintf(stderr, "skip: no Metal device (%s)\n", error);
     test_gguf(gpu);
     test_comfy_int8(gpu);
+    test_comfy_quant_metadata();
+    test_third_party_dit(gpu);
     if (gpu) {
         test_gpu_matches_reference(gpu);
         h3_gpu_free(gpu);

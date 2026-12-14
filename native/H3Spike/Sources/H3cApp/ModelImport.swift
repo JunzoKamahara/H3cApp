@@ -70,6 +70,24 @@ struct ModelImportManifest: Codable {
     }
 }
 
+/// What a safetensors DiT is, for the import screens and the model
+/// details: ComfyUI's int8 (some blocks may be BF16), or a whole BF16 /
+/// FP16 checkpoint in one file. Nil for a GGUF DiT.
+func safetensorsDiTNote(_ info: H3GGUFInfo) -> String? {
+    if info.comfyInt8 {
+        var text = String(localized: "ComfyUIのint8形式（safetensors）です。読み込むときに通常の重みに戻して使います。")
+        // HyperFlow's low-rank blocks are BF16 by design; its own line says so.
+        if !info.hyperflow && info.int8Blocks < info.ditBlocks {
+            text += String(localized: "\(info.ditBlocks)ブロックのうち\(info.int8Blocks)ブロックがint8で、残りはBF16のまま入っています。")
+        }
+        return text
+    }
+    if info.mainType == "BF16" || info.mainType == "F16" {
+        return String(localized: "量子化していないDiT（1ファイルのsafetensors）です。同じモデルのint8版の約2倍の大きさです。")
+    }
+    return nil
+}
+
 /// One picked file and what h3_gguf_inspect found in it.
 struct ImportPick: Equatable, Identifiable {
     let path: String
@@ -104,7 +122,7 @@ struct ImportPick: Equatable, Identifiable {
         if stillImage {
             return String(localized: "静止画用のモデル（MiniMax H3 Image）なので、動画モデルには使いません。画像モードの「画像モデルのフォルダを追加…」から追加してください")
         }
-        return isSafetensors ? String(localized: "ComfyUIのint8形式のDiTではないので使いません（safetensorsで取り込めるのはこの形式だけです）")
+        return isSafetensors ? String(localized: "MiniMax H3のDiTとして読めないので使いません（safetensorsで取り込めるのは、ComfyUIのint8形式か、BF16・FP16で1ファイルにまとまったDiTです）")
                       : String(localized: "GGUFとして読めないので使いません")
     }
 
@@ -591,7 +609,7 @@ struct ImportPlan {
         for file in files {
             guard file.info != nil else {
                 notes.append(file.isSafetensors
-                    ? String(localized: "\(label(file)) はComfyUIのint8形式のDiTではないので使いません")
+                    ? String(localized: "\(label(file)) はMiniMax H3のDiTとして読めないので使いません")
                     : String(localized: "\(label(file)) はGGUFとして読めないので使いません"))
                 unused[file.path] = file.unreadableReason
                 continue
@@ -678,8 +696,8 @@ struct ImportPlan {
             if let info = file.info, info.hyperflow {
                 text += "\n" + String(localized: "HyperFlow H3 Flash（\(info.ditBlocks)ブロック、うち\(info.factoredBlocks)ブロックが低ランク）。4・6・8ステップで生成し、LoRAと速度の設定は使いません。")
             }
-            if let info = file.info, info.comfyInt8 {
-                text += "\n" + String(localized: "ComfyUIのint8形式（safetensors）です。読み込むときに通常の重みに戻して使います。")
+            if let info = file.info {
+                text += safetensorsDiTNote(info).map { "\n" + $0 } ?? ""
             }
             return text
         }
@@ -1110,7 +1128,7 @@ struct ModelImportView: View {
     private func fileDescription(_ file: ImportPick) -> String {
         guard let info = file.info else {
             return file.isSafetensors
-                ? String(localized: "ComfyUIのint8形式のDiTではありません")
+                ? String(localized: "MiniMax H3のDiTとして読めません")
                 : String(localized: "GGUFとして読めません")
         }
         let size = ByteCountFormatter.string(fromByteCount: Int64(info.fileBytes), countStyle: .file)

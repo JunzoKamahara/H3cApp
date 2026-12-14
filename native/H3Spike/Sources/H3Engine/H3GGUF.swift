@@ -27,11 +27,15 @@ public struct H3GGUFInfo: Sendable, Equatable {
     public var hyperflow = false
     public var ditBlocks = 0
     public var factoredBlocks = 0
-    /// DiT in a single ComfyUI safetensors file with int8 linears (the one
-    /// safetensors layout `inspect` reads); `convRot` when they are also
-    /// rotated (mainType "INT8 ConvRot").
+    /// DiT in a single ComfyUI safetensors file with int8 linears;
+    /// `convRot` when they are also rotated (mainType "INT8 ConvRot").
+    /// A safetensors DiT without them is a whole BF16 / FP16 checkpoint in
+    /// one file (mainType "BF16" / "F16").
     public var comfyInt8 = false
     public var convRot = false
+    /// comfyInt8: the blocks whose linears are all int8 - fewer than
+    /// ditBlocks when the file keeps some blocks in BF16.
+    public var int8Blocks = 0
     /// DiT: the file says it is a merge serving as both FL2VA and Ref2VA.
     public var bothTransformers = false
     /// A still-image DiT (MiniMax H3 Image): not a video model.
@@ -66,6 +70,7 @@ public struct H3GGUFInfo: Sendable, Equatable {
         result.factoredBlocks = Int(info.factored_blocks)
         result.comfyInt8 = info.comfy_int8 != 0
         result.convRot = info.comfy_int8 == 2
+        result.int8Blocks = Int(info.int8_blocks)
         result.bothTransformers = info.both_transformers != 0
         result.stillImage = info.still_image != 0
         return result

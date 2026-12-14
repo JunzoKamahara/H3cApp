@@ -15,6 +15,7 @@
 #include "h3_adaln_curve.h"
 
 #include "h3_dit_schedule.h"
+#include "h3_quant.h"
 
 #include <Accelerate/Accelerate.h>
 #include <errno.h>
@@ -177,7 +178,12 @@ h3_adaln_curve *h3_adaln_curve_from_store(const h3_weight_store *store,
     const h3_st_header *header = NULL;
     const h3_st_tensor *table = store ?
         h3_weight_find(store, CURVE_TABLE, &header) : NULL;
-    if (!table || !header || table->dtype != H3_DTYPE_F32 || table->ndim != 2 ||
+    /* Some merges keep the table in BF16 (or FP16): it is widened to F32
+     * as it is read, exactly (every BF16 and FP16 value is an F32 one). */
+    int narrow = table && (table->dtype == H3_DTYPE_BF16 ||
+                           table->dtype == H3_DTYPE_F16);
+    if (!table || !header ||
+        (table->dtype != H3_DTYPE_F32 && !narrow) || table->ndim != 2 ||
         table->shape[0] < 2 || table->shape[0] > UINT32_MAX ||
         !table->shape[1] || table->shape[1] > H3_DIT_TIME_DIM) {
         fail(error, error_size, "the checkpoint has no usable %s", CURVE_TABLE);
@@ -194,13 +200,26 @@ h3_adaln_curve *h3_adaln_curve_from_store(const h3_weight_store *store,
     size_t count = (size_t)curve->grid * curve->rank;
     char detail[384];
     curve->table = malloc(count * sizeof(*curve->table));
+    /* The 16-bit values are read into the upper half of the table and
+     * widened from the front, each before its F32 slot is written. */
+    uint16_t *bits = curve->table ?
+        (uint16_t *)curve->table + count : NULL;
     if (!curve->table ||
-        !h3_st_read_data(header, table, curve->table, count * sizeof(float),
+        !h3_st_read_data(header, table, narrow ? (void *)bits : curve->table,
+                         count * (narrow ? sizeof(uint16_t) : sizeof(float)),
                          detail, sizeof(detail))) {
         fail(error, error_size, "cannot read %s: %s", CURVE_TABLE,
              curve->table ? detail : "out of memory");
         h3_adaln_curve_free(curve);
         return NULL;
+    }
+    for (size_t index = 0; narrow && index < count; index++) {
+        if (table->dtype == H3_DTYPE_F16) {
+            curve->table[index] = h3_half_to_float(bits[index]);
+        } else {
+            uint32_t widened = (uint32_t)bits[index] << 16;
+            memcpy(&curve->table[index], &widened, sizeof(widened));
+        }
     }
     for (size_t index = 0; index < count; index++) {
         if (!isfinite(curve->table[index])) {

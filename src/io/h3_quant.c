@@ -440,6 +440,45 @@ int h3_comfy_quant_parse(const char *json, uint32_t *group) {
     return 1;
 }
 
+int h3_comfy_quant_from_metadata(const char *metadata, const char *layer,
+                                 char *out, size_t out_size) {
+    if (!metadata || !layer || !*layer || !out || !out_size) return 0;
+    out[0] = '\0';
+    const char *layers = strstr(metadata, "\"layers\"");
+    if (!layers) return 0;
+    /* The key with its quotes, so "blocks.1.mlp.fc1" never matches inside
+     * "blocks.11.mlp.fc1" or a longer name. */
+    size_t length = strlen(layer);
+    for (const char *at = strchr(layers + 8, '"'); at; at = strchr(at + 1, '"')) {
+        if (strncmp(at + 1, layer, length) || at[1 + length] != '"') continue;
+        const char *value = at + 2 + length;
+        value += strspn(value, " \t\r\n");
+        if (*value != ':') continue;
+        value++;
+        value += strspn(value, " \t\r\n");
+        if (*value != '{') return 0;
+        int depth = 0, quoted = 0;
+        for (const char *end = value; *end; end++) {
+            if (quoted) {
+                if (*end == '\\' && end[1]) end++;
+                else if (*end == '"') quoted = 0;
+            } else if (*end == '"') {
+                quoted = 1;
+            } else if (*end == '{') {
+                depth++;
+            } else if (*end == '}' && !--depth) {
+                size_t bytes = (size_t)(end - value) + 1;
+                if (bytes >= out_size) return 0;
+                memcpy(out, value, bytes);
+                out[bytes] = '\0';
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
 int h3_convrot_rotate(float *values, uint32_t count, uint32_t group) {
     uint32_t power = 4;
     while (power < group && power < 4096) power *= 4;
