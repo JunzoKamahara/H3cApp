@@ -79,6 +79,14 @@ int h3_convrot_rotate(float *values, uint32_t count, uint32_t group);
  * Sets *group to the ConvRot group size (0 without ConvRot); returns 0 for
  * JSON that is not an int8 format this reads. */
 int h3_comfy_quant_parse(const char *json, uint32_t *group);
+/* Some converters write no <layer>.comfy_quant tensors and keep the same
+ * records in the file's "_quantization_metadata" (a JSON string):
+ *   {"format_version": ..., "layers": {"blocks.0.attn.qkv_proj":
+ *    {"format": "int8_tensorwise", "convrot": true, ...}, ...}}
+ * Copies the object of `layer` (its weight's name without ".weight") into
+ * out, NUL-terminated; returns 0 when there is none or it does not fit. */
+int h3_comfy_quant_from_metadata(const char *metadata, const char *layer,
+                                 char *out, size_t out_size);
 /* One row: the int8 values un-rotated (when group != 0), then times the
  * scale - in that order, so the multiply is the only rounding. */
 int h3_comfy_int8_dequantize_row(const int8_t *source, float scale,

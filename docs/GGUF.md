@@ -391,7 +391,9 @@ An int8-quantized DiT distributed for ComfyUI can be imported too: a single
 (`…weight`), a scale per row (`…weight_scale`) and a JSON describing the
 format (`…comfy_quant`). Files with "ConvRot" - the weight's columns rotated
 256 at a time by a Hadamard matrix before quantizing - are read as well.
-This is the only safetensors layout the import takes, and only for the DiT.
+This and an unquantized DiT in one file
+([below](#safetensors-dits-in-other-shapes)) are the only safetensors layouts
+the import takes, and only for the DiT.
 
 - **Importing**: the same steps as a GGUF. Pick the file with "Add Model
   Files…" or "Add from Folder…", or point the wizard's source at the
@@ -449,6 +451,47 @@ LoRAs, 6 steps, Euler, audio shift 3.
   [the section above](#the-int8-file-comfyui-safetensors). A ConvRot group must
   be a power of 4 (up to 256 for SSD streaming). Not yet checked at high
   resolution (1344×768) or at 8 steps.
+
+### safetensors DiTs in other shapes
+
+Merges made for ComfyUI come with the differences below. Each is imported
+as it is ("Add Model Files…", or "Use a File You Have" in "Add Ref2VA…").
+
+- **Some blocks in BF16**: files that keep the linears of the first and last
+  few blocks in BF16 and the rest in int8. The BF16 blocks are read as they
+  are; the import screen says, for example, "45 of the 50 blocks are int8".
+- **Quantization records in the metadata**: no `…comfy_quant` tensors; the
+  same records are in the file's `_quantization_metadata`, under `layers`,
+  one per layer.
+- **AdaLN table in BF16**: `adaln_t_table` in BF16 (or FP16). It is widened
+  to F32 as it is read (the values do not change).
+- **Names under `model.diffusion_model.`**: files with the names ComfyUI
+  saved them under. The prefix comes off when every name has it and the
+  DiT's weights are there.
+- **An unquantized DiT in one file** (BF16, FP16): every block's linears and
+  the final layer in one file. A shard of a split checkpoint is not taken.
+  The format shows as "BF16" or "F16"; the file is about twice the size of
+  the same model in int8.
+
+Files ComfyUI saved (a curve-form AdaLN, `comfy_quant` or
+`_quantization_metadata`, or names under `model.diffusion_model.`) are read
+with their QKV rows in ComfyUI's order (all Q, then all K, then all V). That
+the prefixed BF16 and FP16 files use this order too was checked row by row
+against the int8 files of the same models (correlation 0.9999 or more at
+rows 0, 128, 7168, 14336 and others).
+
+**What was checked**: for 11 third-party merges published on Hugging Face,
+stand-ins with the real header and the real values of the small tensors
+(scales, quantization records, the AdaLN table) passed the engine's import
+check, the AdaLN table and the reading of every int8 matrix's scales and
+record. One int8 file of them (Ref2VA) was also run with all its weights in
+place: two reference pictures, 672x384, 124 frames, 20 and 8 steps, a clean
+video each time.
+The steps, schedule and other generation settings a distributor names are
+not set automatically: set them in the advanced settings.
+
+**Not supported**: W4A8 and W6A8 files, which hold F8 (`F8_E4M3`) tensors,
+and quantizations other than ComfyUI's.
 
 ## Deleting models and disk space
 

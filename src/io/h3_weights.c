@@ -173,6 +173,13 @@ static h3_weight_store *open_paths(char **paths, size_t count,
     for (size_t index = 0; index < count; index++) {
         const h3_st_header *header = &store->headers[index];
         if (has_suffix(header->path, ".gguf")) gguf = 1;
+        /* So are a DiT ComfyUI saved under its model's prefix (whole BF16 /
+         * FP16 checkpoints too: their QKV rows matched the int8 files of
+         * the same models row for row) and one whose quantization records
+         * are in the file's metadata instead of comfy_quant tensors. */
+        if (header->name_prefix ||
+            h3_st_metadata(header, "_quantization_metadata"))
+            comfy_quant = 1;
         for (size_t t = 0; t < header->tensor_count && !comfy_quant; t++)
             comfy_quant = has_suffix(header->tensors[t].name, ".comfy_quant");
     }
@@ -775,6 +782,18 @@ int h3_weight_is_comfy_int8(const h3_weight_store *store,
            comfy_companion(store, tensor, "weight_scale", NULL) != NULL;
 }
 
+/* The shard that holds `tensor`. */
+static const h3_st_header *header_of(const h3_weight_store *store,
+                                     const h3_st_tensor *tensor) {
+    for (size_t index = 0; store && index < store->count; index++) {
+        const h3_st_header *header = &store->headers[index];
+        if (tensor >= header->tensors &&
+            tensor < header->tensors + header->tensor_count)
+            return header;
+    }
+    return NULL;
+}
+
 /* Reads a ComfyUI int8 weight's ConvRot group (0: none) and its scales,
  * one per row (a single tensor-wide scale is repeated); the caller frees
  * *scales. */
@@ -794,10 +813,17 @@ static int comfy_int8_layout(const h3_weight_store *store,
     char detail[256] = "";
     *group = 0;
     *scales = NULL;
+    /* Without a comfy_quant tensor, the record may be in the metadata of
+     * the weight's own file. */
+    int from_metadata = !quant_tensor &&
+        h3_st_comfy_quant(header_of(store, tensor), tensor->name, json,
+                          sizeof(json));
     if (!scale_tensor || scale_tensor->dtype != H3_DTYPE_F32 ||
-        (scale_count != rows && scale_count != 1) || !quant_tensor ||
-        quant_tensor->dtype != H3_DTYPE_U8 || !json_bytes ||
-        json_bytes >= sizeof(json) || !rows || !columns ||
+        (scale_count != rows && scale_count != 1) ||
+        (!from_metadata && (!quant_tensor ||
+                            quant_tensor->dtype != H3_DTYPE_U8 || !json_bytes ||
+                            json_bytes >= sizeof(json))) ||
+        !rows || !columns ||
         columns > UINT32_MAX || rows > UINT32_MAX ||
         rows > SIZE_MAX / columns / sizeof(float) ||
         tensor->data_end - tensor->data_begin != rows * columns) {
@@ -806,8 +832,9 @@ static int comfy_int8_layout(const h3_weight_store *store,
              tensor->name);
         return 0;
     }
-    if (!h3_st_read_data(quant_header, quant_tensor, json, (size_t)json_bytes,
-                         detail, sizeof(detail)) ||
+    if ((!from_metadata &&
+         !h3_st_read_data(quant_header, quant_tensor, json, (size_t)json_bytes,
+                          detail, sizeof(detail))) ||
         !h3_comfy_quant_parse(json, group) || (*group && columns % *group)) {
         fail(error, error_size, "weight %s: unsupported comfy_quant %s",
              tensor->name, detail[0] ? detail : json);

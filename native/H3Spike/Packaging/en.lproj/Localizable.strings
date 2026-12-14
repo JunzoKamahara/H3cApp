@@ -574,11 +574,13 @@
 "選んだファイル（%lld）" = "Chosen files (%lld)";
 "部品" = "Parts";
 "GGUFとして読めないので使いません" = "Cannot be read as GGUF, so it is not used";
-"ComfyUIのint8形式のDiTではないので使いません（safetensorsで取り込めるのはこの形式だけです）" = "Not a DiT in ComfyUI's int8 format, so it is not used (the only safetensors layout that can be imported)";
-"%@ はComfyUIのint8形式のDiTではないので使いません" = "%@ is not a DiT in ComfyUI's int8 format, so it is not used";
+"MiniMax H3のDiTとして読めないので使いません（safetensorsで取り込めるのは、ComfyUIのint8形式か、BF16・FP16で1ファイルにまとまったDiTです）" = "Not readable as a MiniMax H3 DiT, so it is not used (a safetensors file is imported when it is a DiT in ComfyUI's int8 format, or a whole BF16 / FP16 DiT in one file)";
+"%@ はMiniMax H3のDiTとして読めないので使いません" = "%@ is not readable as a MiniMax H3 DiT, so it is not used";
 "ComfyUIのint8形式（safetensors）です。読み込むときに通常の重みに戻して使います。" = "ComfyUI int8 format (safetensors). The weights are restored to their plain form as they are read.";
 "DiT（FL2VA）と同じファイル（%@）を使います。FL2VAとRef2VAを兼ねる融合モデルです（同じディスクなら容量は増えません）。" = "Uses the same file as the DiT (FL2VA): %@. It is a merged model that serves as both FL2VA and Ref2VA (no extra space on the same disk).";
-"ComfyUIのint8形式のDiTではありません" = "Not a DiT in ComfyUI's int8 format";
+"MiniMax H3のDiTとして読めません" = "Not readable as a MiniMax H3 DiT";
+"%lldブロックのうち%lldブロックがint8で、残りはBF16のまま入っています。" = "%2$lld of the %1$lld blocks are int8; the rest are stored in BF16.";
+"量子化していないDiT（1ファイルのsafetensors）です。同じモデルのint8版の約2倍の大きさです。" = "An unquantized DiT (one safetensors file), about twice the size of the same model in int8.";
 "MiniMax H3の部品として認識できないので使いません" = "Not recognized as a MiniMax H3 part, so it is not used";
 "同じ部品の %@ を使うので使いません" = "%@ is used for the same part instead";
 "画像の部分は %@ にも入っているので使いません" = "The vision part is also in %@, so this is not used";

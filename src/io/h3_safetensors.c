@@ -1,4 +1,5 @@
 #include "h3_safetensors.h"
+#include "h3_quant.h"
 #include "h3_json.h"
 
 #include <dirent.h>
@@ -442,6 +443,33 @@ static uint64_t h3_u64_le(const unsigned char bytes[8]) {
     return value;
 }
 
+/* An H3 DiT that ComfyUI saved whole names every tensor under its model's
+ * prefix. With every name under one of these prefixes and the DiT's patch
+ * projection among them, the prefix comes off: the stripped names cannot
+ * collide (they all lost the same text), and the engine, the importer and
+ * the AdaLN reader then find them by their usual names. */
+static void strip_dit_prefix(h3_st_header *header) {
+    static const char *prefixes[] = {"model.diffusion_model.",
+                                     "diffusion_model."};
+    if (!header->tensor_count) return;
+    for (size_t p = 0; p < sizeof(prefixes) / sizeof(*prefixes); p++) {
+        size_t length = strlen(prefixes[p]);
+        int all = 1, dit = 0;
+        for (size_t index = 0; all && index < header->tensor_count; index++) {
+            const char *name = header->tensors[index].name;
+            all = !strncmp(name, prefixes[p], length);
+            if (all && !strcmp(name + length, "video_patch_proj.weight")) dit = 1;
+        }
+        if (!all || !dit) continue;
+        for (size_t index = 0; index < header->tensor_count; index++) {
+            char *name = header->tensors[index].name;
+            memmove(name, name + length, strlen(name + length) + 1);
+        }
+        header->name_prefix = prefixes[p];
+        return;
+    }
+}
+
 int h3_st_read_header(const char *path, h3_st_header *header,
                       char *error, size_t error_size) {
     if (!path || !header) return 0;
@@ -530,6 +558,7 @@ int h3_st_read_header(const char *path, h3_st_header *header,
         goto fail;
     }
     free(json);
+    strip_dit_prefix(header);
     return 1;
 
 fail:
@@ -579,6 +608,42 @@ uint64_t h3_st_tensor_elements(const h3_st_tensor *tensor) {
         elements *= tensor->shape[dimension];
     }
     return elements;
+}
+
+int h3_st_comfy_quant(const h3_st_header *header, const char *weight_name,
+                      char *json, size_t json_size) {
+    static const char weight[] = ".weight";
+    size_t length = weight_name ? strlen(weight_name) : 0;
+    size_t tail = sizeof(weight) - 1;
+    char name[256];
+    if (!header || !json || !json_size || length <= tail ||
+        strcmp(weight_name + length - tail, weight) ||
+        length - tail + sizeof(".comfy_quant") > sizeof(name))
+        return 0;
+    json[0] = '\0';
+    snprintf(name, sizeof(name), "%.*s.comfy_quant", (int)(length - tail),
+             weight_name);
+    const h3_st_tensor *record = h3_st_find(header, name);
+    if (record) {
+        uint64_t bytes = record->data_end - record->data_begin;
+        if (record->dtype != H3_DTYPE_U8 || !bytes || bytes >= json_size ||
+            !h3_st_read_data(header, record, json, (size_t)bytes, NULL, 0))
+            return 0;
+        json[bytes] = '\0';
+        return 1;
+    }
+    const char *metadata = h3_st_metadata(header, "_quantization_metadata");
+    if (!metadata) return 0;
+    snprintf(name, sizeof(name), "%.*s", (int)(length - tail), weight_name);
+    if (h3_comfy_quant_from_metadata(metadata, name, json, json_size)) return 1;
+    /* A file whose tensor names lost ComfyUI's prefix may still key its
+     * records with it. */
+    if (header->name_prefix) {
+        snprintf(name, sizeof(name), "%s%.*s", header->name_prefix,
+                 (int)(length - tail), weight_name);
+        return h3_comfy_quant_from_metadata(metadata, name, json, json_size);
+    }
+    return 0;
 }
 
 int h3_st_read_data(const h3_st_header *header, const h3_st_tensor *tensor,

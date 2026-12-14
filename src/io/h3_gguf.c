@@ -447,22 +447,45 @@ static int contains_nocase(const char *text, const char *word) {
     return 0;
 }
 
-/* A single-file ComfyUI safetensors DiT with int8 (+ ConvRot) block
- * linears (h3_quant.h; h3_weights.c restores them). */
+/* The four dense linears of a DiT block. */
+static const char *const block_linears[4] = {
+    "attn.qkv_proj.weight", "attn.out_proj.weight", "mlp.fc1.weight",
+    "mlp.fc2.weight",
+};
+
+/* A single-file safetensors DiT as ComfyUI-side tools write them (h3_quant.h;
+ * h3_weights.c restores them):
+ *  - int8 (+ ConvRot) block linears, each with its weight_scale and its
+ *    record (a comfy_quant tensor, or the file's _quantization_metadata);
+ *    some files keep a few blocks (often the first and the last ones) in
+ *    BF16, which the engine reads as they are;
+ *  - or a whole BF16 / FP16 checkpoint in one file. Only a file holding
+ *    every block's four linears and the final layer counts: a shard of a
+ *    split checkpoint is not a DiT on its own.
+ * h3_st_read_header has already taken ComfyUI's "model.diffusion_model."
+ * off the names. */
 static int inspect_comfy_dit(const char *path, h3_gguf_info *info,
                              char *error, size_t error_size) {
     h3_st_header header;
     if (!h3_st_read_header(path, &header, error, error_size)) return 0;
     info->file_bytes = header.file_size;
     info->tensors = header.tensor_count;
-    int dit = 0, audio = 0, hyperflow = 0, max_block = -1;
+    int dit = 0, audio = 0, hyperflow = 0, final_layer = 0, max_block = -1;
     uint8_t factored[256] = {0};
+    /* Per block: which of the four linears are present, which are int8. */
+    uint8_t present[256] = {0}, int8[256] = {0};
+    uint64_t bf16_bytes = 0, f16_bytes = 0;
     for (size_t index = 0; index < header.tensor_count; index++) {
         const h3_st_tensor *tensor = &header.tensors[index];
         info->tensor_bytes += tensor->data_end - tensor->data_begin;
         const char *n = tensor->name;
+        if (tensor->dtype == H3_DTYPE_BF16)
+            bf16_bytes += tensor->data_end - tensor->data_begin;
+        if (tensor->dtype == H3_DTYPE_F16)
+            f16_bytes += tensor->data_end - tensor->data_begin;
         if (!strcmp(n, "video_patch_proj.weight")) dit = 1;
         if (!strcmp(n, "audio_patch_proj.weight")) audio = 1;
+        if (!strcmp(n, "final_layer.video_out.weight")) final_layer = 1;
         if (!strcmp(n, "adaln_t_table")) info->curve_adaln = 1;
         if (!strcmp(n, "endpoint_time_embedder.proj_in.weight")) hyperflow = 1;
         if (!strcmp(n, "blocks.0.adaln_proj.linear.weight") &&
@@ -476,41 +499,67 @@ static int inspect_comfy_dit(const char *path, h3_gguf_info *info,
                 size_t length = strlen(end);
                 if (length > 12 && !strcmp(end + length - 12, ".down.weight"))
                     factored[block] = 1;
+                for (unsigned l = 0; l < 4; l++) {
+                    if (strcmp(end + 1, block_linears[l])) continue;
+                    present[block] |= (uint8_t)(1u << l);
+                    if (tensor->dtype == H3_DTYPE_I8)
+                        int8[block] |= (uint8_t)(1u << l);
+                }
             }
         }
     }
-    const h3_st_tensor *weight = h3_st_find(&header, "blocks.0.attn.qkv_proj.weight");
-    const h3_st_tensor *scale = h3_st_find(&header, "blocks.0.attn.qkv_proj.weight_scale");
-    const h3_st_tensor *quant = h3_st_find(&header, "blocks.0.attn.qkv_proj.comfy_quant");
+    /* The first block whose QKV is int8 says how the file is quantized. */
+    int first_int8 = -1, int8_blocks = 0, complete = max_block >= 0;
+    for (int block = 0; block <= max_block; block++) {
+        if (first_int8 < 0 && (int8[block] & 1)) first_int8 = block;
+        if (int8[block] == 0xf) int8_blocks++;
+        if (present[block] != 0xf && !factored[block]) complete = 0;
+    }
     char json[1024] = "";
     uint32_t group = 0;
-    uint64_t json_bytes = quant ? quant->data_end - quant->data_begin : 0;
     int ok = 0;
     if (!dit) {
         set_error(error, error_size,
                   "this safetensors file is not a MiniMax H3 DiT");
-    } else if (!weight || weight->dtype != H3_DTYPE_I8 || !scale || !quant ||
-               !json_bytes || json_bytes >= sizeof(json) ||
-               !h3_st_read_data(&header, quant, json, (size_t)json_bytes,
-                                NULL, 0) ||
-               !h3_comfy_quant_parse(json, &group)) {
+    } else if (first_int8 >= 0) {
+        char name[96];
+        snprintf(name, sizeof(name), "blocks.%d.attn.qkv_proj.weight_scale",
+                 first_int8);
+        const h3_st_tensor *scale = h3_st_find(&header, name);
+        snprintf(name, sizeof(name), "blocks.%d.attn.qkv_proj.weight",
+                 first_int8);
+        if (!scale || !h3_st_comfy_quant(&header, name, json, sizeof(json)) ||
+            !h3_comfy_quant_parse(json, &group)) {
+            set_error(error, error_size,
+                      "the int8 weights of this safetensors DiT have no "
+                      "ComfyUI int8 record (comfy_quant) the engine reads");
+        } else {
+            ok = 1;
+            info->comfy_int8 = group ? 2 : 1;
+            snprintf(info->main_type, sizeof(info->main_type), "%s",
+                     group ? "INT8 ConvRot" : "INT8");
+        }
+    } else if (!complete || !final_layer || (!bf16_bytes && !f16_bytes)) {
         set_error(error, error_size,
-                  "a safetensors DiT is imported only in ComfyUI's int8 "
-                  "format (with or without ConvRot)");
+                  "a safetensors DiT is imported as one file holding the "
+                  "whole checkpoint: ComfyUI's int8 format (with or without "
+                  "ConvRot), BF16 or FP16");
     } else {
         ok = 1;
+        snprintf(info->main_type, sizeof(info->main_type), "%s",
+                 f16_bytes > bf16_bytes ? "F16" : "BF16");
+    }
+    if (ok) {
         /* Every video DiT projects audio rows; a still-image one has none. */
         info->still_image = !audio;
         info->role = H3_GGUF_DIT;
         info->dit_blocks = max_block + 1;
+        info->int8_blocks = int8_blocks;
         /* HyperFlow H3 Flash's int8 file: block 0 is an ordinary int8
          * block in both transformers; the factored linears stay BF16. */
         info->hyperflow = hyperflow;
         for (int block = 0; hyperflow && block <= max_block; block++)
             info->factored_blocks += factored[block];
-        info->comfy_int8 = group ? 2 : 1;
-        snprintf(info->main_type, sizeof(info->main_type), "%s",
-                 group ? "INT8 ConvRot" : "INT8");
         const char *merge = h3_st_metadata(&header, "merge_strategy");
         info->both_transformers = merge && contains_nocase(merge, "fl2va") &&
                                   contains_nocase(merge, "ref2va");

@@ -574,11 +574,13 @@
 "選んだファイル（%lld）" = "選んだファイル（%lld）";
 "部品" = "部品";
 "GGUFとして読めないので使いません" = "GGUFとして読めないので使いません";
-"ComfyUIのint8形式のDiTではないので使いません（safetensorsで取り込めるのはこの形式だけです）" = "ComfyUIのint8形式のDiTではないので使いません（safetensorsで取り込めるのはこの形式だけです）";
-"%@ はComfyUIのint8形式のDiTではないので使いません" = "%@ はComfyUIのint8形式のDiTではないので使いません";
+"MiniMax H3のDiTとして読めないので使いません（safetensorsで取り込めるのは、ComfyUIのint8形式か、BF16・FP16で1ファイルにまとまったDiTです）" = "MiniMax H3のDiTとして読めないので使いません（safetensorsで取り込めるのは、ComfyUIのint8形式か、BF16・FP16で1ファイルにまとまったDiTです）";
+"%@ はMiniMax H3のDiTとして読めないので使いません" = "%@ はMiniMax H3のDiTとして読めないので使いません";
 "ComfyUIのint8形式（safetensors）です。読み込むときに通常の重みに戻して使います。" = "ComfyUIのint8形式（safetensors）です。読み込むときに通常の重みに戻して使います。";
 "DiT（FL2VA）と同じファイル（%@）を使います。FL2VAとRef2VAを兼ねる融合モデルです（同じディスクなら容量は増えません）。" = "DiT（FL2VA）と同じファイル（%@）を使います。FL2VAとRef2VAを兼ねる融合モデルです（同じディスクなら容量は増えません）。";
-"ComfyUIのint8形式のDiTではありません" = "ComfyUIのint8形式のDiTではありません";
+"MiniMax H3のDiTとして読めません" = "MiniMax H3のDiTとして読めません";
+"%lldブロックのうち%lldブロックがint8で、残りはBF16のまま入っています。" = "%lldブロックのうち%lldブロックがint8で、残りはBF16のまま入っています。";
+"量子化していないDiT（1ファイルのsafetensors）です。同じモデルのint8版の約2倍の大きさです。" = "量子化していないDiT（1ファイルのsafetensors）です。同じモデルのint8版の約2倍の大きさです。";
 "MiniMax H3の部品として認識できないので使いません" = "MiniMax H3の部品として認識できないので使いません";
 "同じ部品の %@ を使うので使いません" = "同じ部品の %@ を使うので使いません";
 "画像の部分は %@ にも入っているので使いません" = "画像の部分は %@ にも入っているので使いません";

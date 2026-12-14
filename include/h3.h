@@ -700,6 +700,11 @@ typedef struct {
     /* DiT in a ComfyUI int8 safetensors file: 1 plain int8, 2 with ConvRot
      * (main_type "INT8" / "INT8 ConvRot"). 0 for a GGUF file. */
     int comfy_int8;
+    /* DiT in a safetensors file: blocks whose four dense linears are all
+     * int8. Some int8 files keep a few blocks in BF16 (fewer than
+     * dit_blocks; so do HyperFlow's, whose factored blocks are BF16); 0 for
+     * a BF16 / FP16 file and for GGUF. */
+    int int8_blocks;
     /* DiT: the file says it serves as both transformers (a merge whose
      * "merge_strategy" metadata names FL2VA and Ref2VA) - an importer can
      * place the one file as both. */
@@ -710,9 +715,11 @@ typedef struct {
     int still_image;
 } h3_gguf_info;
 
-/* `path` is a GGUF file, or a single-file ComfyUI safetensors DiT whose
- * block linears are int8 (+ ConvRot) weights - the one safetensors layout
- * an importer takes; any other safetensors file is an error. */
+/* `path` is a GGUF file, or a single-file safetensors DiT: ComfyUI's int8
+ * (+ ConvRot) block linears (a few BF16 blocks allowed), or a whole BF16 /
+ * FP16 checkpoint in one file, names with or without ComfyUI's
+ * "model.diffusion_model." - the safetensors layouts an importer takes;
+ * any other safetensors file is an error. */
 int h3_gguf_inspect(const char *path, h3_gguf_info *info,
                     char *error, size_t error_size);
 
