@@ -16,7 +16,7 @@ enum AppLinks {
     static let taehv = URL(string: "https://github.com/madebyollin/taehv")!
     static let realESRGAN = URL(string: "https://github.com/xinntao/Real-ESRGAN")!
 
-    /// The UI is in Japanese unless the app runs in English.
+    /// The guides are available in Japanese and English. Use English for other UI languages.
     static var isJapanese: Bool { Bundle.main.preferredLocalizations.first?.hasPrefix("ja") ?? true }
 
     /// A page of the project site in the app's language.

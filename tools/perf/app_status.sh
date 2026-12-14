@@ -329,7 +329,7 @@ set_up() {
     if [[ -d $sparkle ]]; then
         ditto "$sparkle" "$appdir/Sparkle.framework" || die "cannot copy Sparkle.framework"
     fi
-    for folder in Previews Upscalers en.lproj ja.lproj; do
+    for folder in Previews Upscalers en.lproj ja.lproj zh-Hans.lproj; do
         rm -rf -- "$appdir/$folder"
         [[ -d $folders/$folder ]] && cp -R -- "$folders/$folder" "$appdir/$folder"
     done

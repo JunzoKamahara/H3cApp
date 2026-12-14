@@ -80,6 +80,8 @@ See [GGUF model details](docs/GGUF.md) for the available model combinations. [Hy
 4. Type a prompt, for example, “A quiet beach at sunset, gentle waves and warm light.” Choose the length and size, then click **Generate**.
 5. Preview the result and use **Export Video…** to save it.
 
+H3cApp follows your Mac’s language by default. To switch to English, Japanese or Simplified Chinese (简体中文), choose **H3cApp > General Settings… > Language** and reopen the app.
+
 For still images, choose **Still Images** in the guide, or choose **Image** with the switch at the top left of the panel and download an image model from the model menu.
 
 Generation can take several minutes or longer depending on the Mac and settings. No Xcode or command-line setup is needed for the downloadable app.

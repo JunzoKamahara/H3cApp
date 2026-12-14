@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lists UI strings that have no entry in Packaging/{en,ja}.lproj/
+# Lists UI strings that have no entry in a declared Packaging/*.lproj/
 # Localizable.strings. The keys are the Japanese strings in the Swift
 # sources: SwiftUI literals (Text("..."), Button("..."), .help("..."), ...)
 # and String(localized: "..."). Interpolations become format specifiers
@@ -21,7 +21,7 @@ swift build --package-path "$script_dir" --scratch-path "$work/build" \
     -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc "$work/keys" >/dev/null
 
 python3 - "$work" "$script_dir/Packaging" <<'EOF'
-import glob, json, subprocess, sys
+import glob, json, plistlib, subprocess, sys
 work, packaging = sys.argv[1], sys.argv[2]
 keys = {}
 for path in sorted(glob.glob(f"{work}/keys/*.stringsdata")):
@@ -31,7 +31,9 @@ for path in sorted(glob.glob(f"{work}/keys/*.stringsdata")):
         if entry["key"]:
             keys.setdefault(entry["key"], source)
 missing = 0
-for lang in ("en", "ja"):
+with open(f"{packaging}/Info.plist", "rb") as info:
+    languages = plistlib.load(info)["CFBundleLocalizations"]
+for lang in languages:
     table = json.loads(subprocess.check_output(
         ["plutil", "-convert", "json", "-o", "-", f"{packaging}/{lang}.lproj/Localizable.strings"]))
     for key, source in keys.items():
