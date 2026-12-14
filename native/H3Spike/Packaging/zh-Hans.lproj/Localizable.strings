@@ -574,11 +574,13 @@
 "選んだファイル（%lld）" = "已选文件（%lld）";
 "部品" = "组件";
 "GGUFとして読めないので使いません" = "无法按 GGUF 格式读取，将跳过";
-"ComfyUIのint8形式のDiTではないので使いません（safetensorsで取り込めるのはこの形式だけです）" = "不是 ComfyUI int8 格式的 DiT，将跳过（仅此格式的 safetensors 文件可导入）";
-"%@ はComfyUIのint8形式のDiTではないので使いません" = "%@ 不是 ComfyUI int8 格式的 DiT，将跳过";
+"MiniMax H3のDiTとして読めないので使いません（safetensorsで取り込めるのは、ComfyUIのint8形式か、BF16・FP16で1ファイルにまとまったDiTです）" = "无法将此文件识别为 MiniMax H3 的 DiT，将跳过（可导入的 safetensors 文件包括 ComfyUI int8 格式的 DiT，以及保存在单个文件中的完整 BF16 或 FP16 DiT）";
+"%@ はMiniMax H3のDiTとして読めないので使いません" = "无法将 %@ 识别为 MiniMax H3 的 DiT，将跳过";
 "ComfyUIのint8形式（safetensors）です。読み込むときに通常の重みに戻して使います。" = "ComfyUI int8 格式（safetensors）。载入时会将权重还原为常规格式。";
 "DiT（FL2VA）と同じファイル（%@）を使います。FL2VAとRef2VAを兼ねる融合モデルです（同じディスクなら容量は増えません）。" = "与 DiT（FL2VA）使用同一文件（%@）。此融合模型兼作 FL2VA 和 Ref2VA（在同一磁盘上不额外占用空间）。";
-"ComfyUIのint8形式のDiTではありません" = "不是 ComfyUI int8 格式的 DiT";
+"MiniMax H3のDiTとして読めません" = "无法将此文件识别为 MiniMax H3 的 DiT";
+"%lldブロックのうち%lldブロックがint8で、残りはBF16のまま入っています。" = "共 %lld 个块，其中 %lld 个采用 int8，其余保留为 BF16。";
+"量子化していないDiT（1ファイルのsafetensors）です。同じモデルのint8版の約2倍の大きさです。" = "这是未经量化的 DiT（单个 safetensors 文件）。文件大小约为同一模型 int8 版本的两倍。";
 "MiniMax H3の部品として認識できないので使いません" = "无法识别为 MiniMax H3 组件，将跳过";
 "同じ部品の %@ を使うので使いません" = "此组件将改用 %@";
 "画像の部分は %@ にも入っているので使いません" = "%@ 中也包含图像组件，因此会跳过此文件";
