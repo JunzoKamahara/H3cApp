@@ -90,17 +90,38 @@
       <div class="warn">
         <p><strong>Before downloading, check the model's license.</strong> MiniMax H3 comes under its own, somewhat unusual license, the MiniMax H3 Community License, separate from the app's MIT License. It differs from typical open-source licenses: for example, it only applies in certain regions. The key points are in <a href="faq.html#license">Licenses and terms</a>; the exact terms are in the <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE">full license</a>.</p>
       </div>
+      <h3 id="guide">Get it with the Creation Setup Guide (recommended)</h3>
+      <p>From v0.14.0, the <strong>Creation Setup Guide</strong> takes you from getting the models that suit this Mac to setting up the creation window, for what you want to make. You don't need to choose files one by one.</p>
+      <figure class="shot">
+        <img src="../assets/images/app-guide-1-en.jpg" width="1020" height="876" loading="lazy" alt="The first screen of the Creation Setup Guide. At the top, “What would you like to make on this Mac?” with the Mac's chip, memory and free space on the internal disk. Below, four cards: Easy Start, Speed First, Quality and Still Images, each with the additional storage it needs. Easy Start has the Start here and Untested labels.">
+        <figcaption>The first screen of the Creation Setup Guide (v0.14.0, an M5 Mac with 24 GB and no model installed yet).</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><strong>Open the guide.</strong> When H3cApp starts with no model installed yet, it opens by itself. Otherwise choose <span class="ui">Creation Setup Guide…</span> in the app menu (H3cApp).</li>
+        <li><strong>Choose what you want to make and press <span class="ui">Next</span>.</strong> The choices are <span class="ui">Easy Start</span>, <span class="ui">Speed First</span>, <span class="ui">Quality</span> and <span class="ui">Still Images</span>. If unsure, choose <span class="ui">Easy Start</span>, marked <span class="ui">Start here</span> (about 29 GB to download). The <span class="ui">Additional storage</span> on each card includes the speed-up cache as well as the download.</li>
+        <li><strong>Check what changes and press <span class="ui">Review What to Prepare</span>.</strong> It shows the remaining download, an estimate of the generation time, and the settings that change in the creation window (now → this setup).</li>
+        <li><strong>Check the location and the license, then press <span class="ui">Start Preparing</span>.</strong> It lists what will be downloaded and what is reused, with the free space each disk needs. To keep the models on an external disk, press <span class="ui">Choose Another Location</span>. Read the license's key points, check the full text, and then tick the agreement checkbox.</li>
+        <li><strong>Wait for the preparation to finish.</strong> It downloads, checks the files, imports them and, on an M5 Mac, makes the speed-up cache, one after another. It goes on if you close the window, and if you stop it, you can resume later from where it stopped.</li>
+        <li><strong>When it says the preparation is complete, press <span class="ui">Review the Changes</span>, then <span class="ui">Apply to “(project name)”</span>.</strong> If it changes a setting shared by other creation windows, such as turning on pi-H3, a confirmation appears: press <span class="ui">Apply Changes</span>. The model is registered, the guide closes and the creation window comes to the front.</li>
+      </ol>
+      <div class="checkpoint">
+        <p><strong>Once the guide has applied the setup, the model and the compute mode are ready.</strong> When the status icon at the top right of the window shows it is ready (<a href="#ready">Is it ready?</a>), go on to <a href="#first-video">4. Make and save your first video</a>.</p>
+      </div>
+      <p>What each screen shows, what the four setups contain, stopping and resuming, and using an external disk are covered in <a href="creation-guide.html">Using the Creation Setup Guide</a>.</p>
+
+      <h3 id="manual">Choosing the files yourself</h3>
+      <p>To choose and download the files yourself instead of using the guide, close the guide with <span class="ui">Later</span>, then choose <span class="ui">Download and Add…</span> in <span class="ui">Model Manager</span> at the top right of the window; “<span class="ui">Set Up the MiniMax-H3 Model</span>” opens. “<span class="ui">GGUF (quantized) and needed parts</span>” (about 45 GB) is selected at first; pressing “<span class="ui">Download and Import</span>” sets it up (<a href="gguf.html#wizard">Using GGUF</a>). Not sure which to choose? See <a href="choose-model.html">Which model to choose</a>. The steps below are for “<span class="ui">Official model (BF16)</span>”.</p>
+
+
       <div class="warn">
-        <p><strong>Start when you have time and disk space to spare.</strong> “FL2VA”, used to generate from text and from first/last images, is about 144.1 GB on its own. Depending on your connection it can take several hours or more.</p>
+        <p><strong>Start when you have time and disk space to spare.</strong> With the official model (BF16), “FL2VA”, used to generate from text and from first/last images, is about 144.1 GB on its own. Depending on your connection it can take several hours or more.</p>
       </div>
       <div class="note">
         <p><strong>To use less disk space, a quantized model (GGUF) works too.</strong> From v0.6.0 you can download and use a quantized model of about 35–45 GB instead of the official one. See <a href="gguf.html">Using GGUF (quantized) models</a>.</p>
         <p><strong>About 18 GB less again (experimental).</strong> From v0.13.0, turning on “<span class="ui">Leave out the standard text encoder (Qwen3-VL-32B)</span>” for the GGUF download lets you choose a <a href="settings.html#text-encoder">light text encoder</a> to use in its place, set up together with the model. Reference videos and audio, continuations, joined generation and given audio then do not work.</p>
       </div>
-      <p>From v0.14.0, when H3cApp starts with no model installed yet, the <strong>Creation Setup Guide</strong> opens. Choose what you want to make from <span class="ui">Easy Start</span>, <span class="ui">Speed First</span>, <span class="ui">Quality</span> and <span class="ui">Still Images</span>, and it walks you through getting the models that suit this Mac and setting up the creation window. If unsure, choose <span class="ui">Easy Start</span>, marked <span class="ui">Start here</span> (about 29 GB to download). See <a href="creation-guide.html">Using the Creation Setup Guide</a>.</p>
-      <p>To choose and download the files yourself, close the guide with <span class="ui">Later</span>, then choose <span class="ui">Download and Add…</span> in <span class="ui">Model Manager</span> at the top right of the window; “<span class="ui">Set Up the MiniMax-H3 Model</span>” opens. “<span class="ui">GGUF (quantized) and needed parts</span>” (about 45 GB) is selected at first; pressing “<span class="ui">Download and Import</span>” sets it up (<a href="gguf.html#wizard">Using GGUF</a>). Not sure which to choose? See <a href="choose-model.html">Which model to choose</a>. The steps below are for “<span class="ui">Official model (BF16)</span>”.</p>
 
-      <h3>To download</h3>
+      <h4>Downloading the official model (BF16)</h4>
       <ol class="steps">
         <li>
           <strong>Choose where to save it.</strong> “<span class="ui">Location</span>” starts at <code>~/Library/Application Support/H3cApp</code> on the internal disk and “<span class="ui">Folder name</span>” at <code>MiniMax-H3</code>. To use another disk, choose the place with “<span class="ui">Browse…</span>” (a folder of that name is created inside it). The model is read during generation, so disk speed affects generation time; an external disk is not necessarily as fast as the internal SSD.
@@ -119,14 +140,14 @@
         </li>
       </ol>
 
-      <h3>If you already have the model</h3>
+      <h4>If you already have the model</h4>
       <p>If you already have a MiniMax-H3 folder containing FL2VA (and optionally Ref2VA), choose it with “<span class="ui">Add Folder…</span>” in the download window to register it without downloading.</p>
 
-      <h3>Downloading later, or adding Ref2VA</h3>
+      <h4>Downloading later, or adding Ref2VA</h4>
       <p>“<span class="ui">Later</span>” closes the download window. To download later, use “<span class="ui">Download and Add…</span>” in “<span class="ui">Model Manager</span>” (the stacked-squares icon at the top right of the window).</p>
       <p>To add Ref2VA later for reference images, videos and audio (from v0.6.1), choose the model's “…” → “<span class="ui">Add Ref2VA…</span>” in “<span class="ui">Model Manager</span>” (shown only for models without Ref2VA). For an official model, only the DiT weights and settings that differ from FL2VA (about 66 GB) are downloaded from the official model; the rest (text encoder, VAEs and so on) is cloned from the model's FL2VA, which takes no extra space on the same disk. For a GGUF model, download a Ref2VA DiT GGUF from Hugging Face or pick a file you have (<a href="gguf.html#after">GGUF page</a>). A stopped download resumes where it left off. Afterwards, to use the “Fast (int8 cache)” compute mode on an M5, build the int8 cache for reference images with “<span class="ui">Build Cache…</span>” on the Performance tab of Advanced Settings.</p>
 
-      <h3>Is it ready?</h3>
+      <h3 id="ready">Is it ready?</h3>
       <p>Check the status icon at the top right of the window.</p>
       <div class="table-wrap">
         <table>
@@ -143,6 +164,9 @@
 
     <section class="section section-narrow" id="compute" aria-labelledby="compute-title">
       <h2 id="compute-title">3. Check the compute mode</h2>
+      <div class="note">
+        <p><strong>If you prepared and applied a setup with the Creation Setup Guide,</strong> the guide has already set the compute mode and made the cache. Just check it here and go on to <a href="#first-video">4</a>.</p>
+      </div>
       <p>The compute mode decides how the model is loaded and computed. Open “<span class="ui">Advanced Settings</span>” at the top right of the panel (or press <kbd>⌘</kbd><kbd>,</kbd>) and look at “<span class="ui">Compute mode</span>”. To begin, the mode the app picked is fine.</p>
       <div class="table-wrap">
         <table>
