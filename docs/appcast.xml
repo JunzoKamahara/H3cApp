@@ -6,6 +6,27 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.14.1</title>
+<pubDate>Mon, 14 Dec 2026 15:59:21 +0900</pubDate>
+<sparkle:version>52</sparkle:version>
+<sparkle:shortVersionString>0.14.1</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.14.1</h2>
+<ul>
+<li>手持ちのファイルで取り込める safetensors の DiT を増やしました。ComfyUI 向けの融合モデルで、一部のブロックが BF16 のもの、量子化の記録がメタデータにあるもの、名前に <code>model.diffusion_model.</code> が付いたもの、量子化していない BF16・FP16 の 1 ファイルのものを、「手元のファイルを使う」で取り込めます。</li>
+<li>配布元が指定するステップ数やシフトは自動では合わせないので、詳細設定で合わせてください。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.1">リリースノートの全文</a>・<a href="https://junzokamahara.github.io/H3cApp/gguf.html">モデルのファイルの取り込み</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.14.1</h2>
+<ul>
+<li>More safetensors DiTs can be imported from a file you have: merged models for ComfyUI with some blocks in BF16, quantization records in the metadata, names under <code>model.diffusion_model.</code>, or an unquantized BF16 or FP16 DiT in one file, through Use a File You Have.</li>
+<li>The steps and shift a distributor recommends are not set automatically: set them in Advanced Settings.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.1">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/gguf.html">Importing model files</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.1/H3cApp-0.14.1.dmg" length="29950368" type="application/x-apple-diskimage" sparkle:edSignature="dh2A5eiYOotyas1o5RtdfnbnKPJMcoBFDUMOOrVqrYdfY7EzQdn9pfBcYpJpZQgfRufYhS8heG9Zp2OwumzaCw=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.14.0</title>
 <pubDate>Mon, 14 Dec 2026 00:24:00 +0900</pubDate>
 <sparkle:version>51</sparkle:version>
@@ -32,6 +53,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: CZYjWaC1x5EvkClsQVncl/mPt54spx8yfq7WMrlBZuw73DG/iyX/PJp0Q2THEhuBwMf+pZv2VgPRm4XqYrTGDA==
-length: 3329
+edSignature: x1M4TUQsO6TdEVi4YYFPeDX+M8m3cXl0NrSq9WcsA5daCQgeQK5cojA6WqewYKDzkvTuu8rmXBAAhiBDxBjMAg==
+length: 5459
 -->
