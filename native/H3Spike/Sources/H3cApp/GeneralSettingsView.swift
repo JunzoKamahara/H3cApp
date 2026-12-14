@@ -7,14 +7,14 @@ let generalSettingsWindowID = "general-settings"
 /// per window), one tab each - 生成 for what every generation does, 保存画質
 /// for how videos are saved, API for its addresses and token and whether
 /// other devices may use it, チュートリアル for whether tours of new
-/// features start by themselves, アップデート for checking for new versions
-/// (AppUpdater.swift).
+/// features start by themselves, 言語 for the interface language and
+/// アップデート for checking for new versions (AppUpdater.swift).
 struct GeneralSettingsView: View {
     static let tabKey = "H3cApp.generalSettingsTab"
     @AppStorage(GeneralSettingsView.tabKey) private var tab = Tab.generation
 
     enum Tab: String {
-        case generation, video, api, tutorials, updates
+        case generation, video, api, tutorials, language, updates
     }
 
     var body: some View {
@@ -31,12 +31,39 @@ struct GeneralSettingsView: View {
             TutorialSettingsTab()
                 .tabItem { Label("チュートリアル", systemImage: "lightbulb") }
                 .tag(Tab.tutorials)
+            LanguageSettingsTab()
+                .tabItem { Label("言語", systemImage: "globe") }
+                .tag(Tab.language)
             UpdateSettingsTab()
                 .tabItem { Label("アップデート", systemImage: "arrow.down.circle") }
                 .tag(Tab.updates)
         }
         .frame(width: 640)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct LanguageSettingsTab: View {
+    @State private var language = AppLanguage.current()
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("表示言語", selection: $language) {
+                    Text("システム設定に従う").tag(AppLanguage.system)
+                    Text(verbatim: "English").tag(AppLanguage.english)
+                    Text(verbatim: "日本語").tag(AppLanguage.japanese)
+                    Text(verbatim: "简体中文").tag(AppLanguage.simplifiedChinese)
+                }
+                .pickerStyle(.radioGroup)
+                .onChange(of: language) { _, choice in choice.save() }
+            } footer: {
+                Text("言語の変更は、次回H3cAppを起動したときに反映されます。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

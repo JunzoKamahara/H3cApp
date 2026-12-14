@@ -110,13 +110,14 @@ CCV_DIR=/path/to/ccv ./package_app.sh
 
 `CCV_DIR`なしでは、これまでどおり高速モードなしでビルドされます。
 
-画面は英語と日本語に対応し、macOSの言語設定に従います。Swiftソース中の
-日本語の文字列がキーで、訳は`native/H3Spike/Packaging/{en,ja}.lproj/Localizable.strings`
+画面は英語・日本語・簡体字中国語に対応し、通常はmacOSの言語設定に従います。
+**H3cApp > 全体設定… > 言語**で選んだ言語は、次回の起動時に反映されます。
+Swiftソース中の日本語の文字列がキーで、訳は`native/H3Spike/Packaging/{en,ja,zh-Hans}.lproj/Localizable.strings`
 にあり、`package_app.sh`がアプリに入れます。翻訳されるのは、SwiftUIの
 リテラル（`Text("…")`、`Button("…")`など）か`String(localized: "…")`として
 画面に渡る文字列だけです。`native/H3Spike`の`./check_localizations.sh`は
-コンパイラでキーを抽出し、どちらかの表に無いものを一覧にします。別の言語で
-試すには`open .build/H3cApp.app --args -AppleLanguages '(en)'`。
+コンパイラでキーを抽出し、`Packaging/Info.plist`に記載した各言語の表を確認します。
+一度だけ簡体字中国語で試すには`open .build/H3cApp.app --args -AppleLanguages '(zh-Hans)'`。
 
 #### コード署名と公証
 

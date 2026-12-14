@@ -1,5 +1,32 @@
 import Foundation
 
+/// Use macOS's per-app preference so menus, SwiftUI and String(localized:)
+/// all pick the same localization at launch.
+enum AppLanguage: String, CaseIterable {
+    case system, english = "en", japanese = "ja", simplifiedChinese = "zh-Hans"
+
+    private static let key = "AppleLanguages"
+
+    static func current(in defaults: UserDefaults = .standard,
+                        domain: String? = Bundle.main.bundleIdentifier) -> Self {
+        // Reading the merged defaults would mistake the system languages for an override.
+        guard let domain, let languages = defaults.persistentDomain(forName: domain)?[key] as? [String],
+              !languages.isEmpty else { return .system }
+        // System Settings can store regional identifiers and fallbacks.
+        let supported = allCases.filter { $0 != .system }.map(\.rawValue)
+        return Bundle.preferredLocalizations(from: supported, forPreferences: languages)
+            .first.flatMap(Self.init(rawValue:)) ?? .english
+    }
+
+    func save(in defaults: UserDefaults = .standard) {
+        if self == .system {
+            defaults.removeObject(forKey: Self.key)
+        } else {
+            defaults.set([rawValue], forKey: Self.key)
+        }
+    }
+}
+
 /// 全体設定 > 生成: the generation preferences every window shares. One copy
 /// here rather than one per window's model, so a change made in 全体設定 (or
 /// through the API) reaches every open window at once.

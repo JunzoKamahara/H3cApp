@@ -39,9 +39,8 @@ cp "$scratch_dir/release/H3cApp" "$app_bundle/Contents/MacOS/H3cApp"
 cp "$repo_root/build/h3_shaders.metal" "$app_bundle/Contents/Resources/h3_shaders.metal"
 cp "$script_dir/Packaging/AppIcon.icns" "$app_bundle/Contents/Resources/AppIcon.icns"
 cp "$script_dir/Packaging/Info.plist" "$app_bundle/Contents/Info.plist"
-# UI strings: Japanese keys, English and Japanese tables (see
-# check_localizations.sh).
-cp -R "$script_dir/Packaging/en.lproj" "$script_dir/Packaging/ja.lproj" "$app_bundle/Contents/Resources/"
+# UI strings: one table per localization (see check_localizations.sh).
+cp -R "$script_dir/Packaging/"*.lproj "$app_bundle/Contents/Resources/"
 # License texts travel with the binary (BSD/MIT/Apache require it for
 # binary redistribution). ccv's COPYING also carries the licenses of the
 # third-party code ccv bundles, so it's included whenever ccv is linked in.

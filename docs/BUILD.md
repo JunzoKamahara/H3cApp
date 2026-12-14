@@ -109,14 +109,17 @@ CCV_DIR=/path/to/ccv ./package_app.sh
 
 Without `CCV_DIR` the app builds as before, without fast mode.
 
-The UI is in English and Japanese, following the macOS language setting.
+The UI supports English, Japanese and Simplified Chinese. It follows macOS
+unless you choose a language in **H3cApp > General Settings… > Language**.
+Changes take effect on the next launch.
 The Japanese strings in the Swift sources are the keys; the tables are
-`native/H3Spike/Packaging/{en,ja}.lproj/Localizable.strings`, copied into the
+`native/H3Spike/Packaging/{en,ja,zh-Hans}.lproj/Localizable.strings`, copied into the
 app by `package_app.sh`. A string reaches the UI translated only as a SwiftUI
 literal (`Text("…")`, `Button("…")`, …) or `String(localized: "…")`.
 `./check_localizations.sh` (in `native/H3Spike`) extracts the keys with the
-compiler and lists any missing from either table. To try the other
-language: `open .build/H3cApp.app --args -AppleLanguages '(en)'`.
+compiler and checks each localization declared in `Packaging/Info.plist`.
+To try Simplified Chinese for one launch, run
+`open .build/H3cApp.app --args -AppleLanguages '(zh-Hans)'`.
 
 #### Code signing and notarization
 

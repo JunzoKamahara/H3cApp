@@ -2055,3 +2055,9 @@
 "H3cAppメニューの「制作設定ガイド…」で、このMacに合った典型の設定（まず試す・速度優先・画質優先・静止画）を選べます。足りないモデルの準備と、制作画面への設定の適用まで案内します。" = "Choose a typical setup that suits this Mac (Easy Start, Speed First, Quality or Still Images) with Creation Setup Guide… in the H3cApp menu. It walks you through getting the models you are missing and applying the settings to a window.";
 "新機能：アップデート" = "New: Updates";
 "このバージョンから、H3cAppメニューの「アップデートを確認…」で新しいバージョンを確かめて、アプリの中で更新できます。全体設定の「アップデート」タブで、自動で確認するようにもできます（初めはオフ）。インストールは毎回あなたが選びます。" = "From this version, Check for Updates… in the H3cApp menu looks for a new version and updates H3cApp from inside the app. In the Updates tab of General Settings you can also have it check automatically (off at first). Installing is always your choice.";
+
+/* GeneralSettingsView.swift (language) */
+"言語" = "Language";
+"表示言語" = "Display language";
+"システム設定に従う" = "System Default";
+"言語の変更は、次回H3cAppを起動したときに反映されます。" = "Language changes take effect the next time you open H3cApp.";
