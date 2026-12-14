@@ -6,6 +6,27 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.14.2</title>
+<pubDate>Mon, 14 Dec 2026 17:58:26 +0900</pubDate>
+<sparkle:version>53</sparkle:version>
+<sparkle:shortVersionString>0.14.2</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.14.2</h2>
+<ul>
+<li>簡体字中国語（简体中文）に対応しました。中国語に設定した Mac では、そのまま中国語で開きます（翻訳は Sycun さんの貢献です）。</li>
+<li>全体設定の「言語」タブで、English・日本語・简体中文から画面の言語を選べます。変更は次に H3cApp を起動したときに反映されます。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.2">リリースノートの全文</a>・<a href="https://junzokamahara.github.io/H3cApp/settings.html#general">全体設定の解説</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.14.2</h2>
+<ul>
+<li>Simplified Chinese (简体中文): on a Mac set to Chinese, H3cApp opens in Chinese (translation contributed by Sycun).</li>
+<li>A Language tab in General Settings chooses English, 日本語 or 简体中文 for the app. The change takes effect the next time you open H3cApp.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.2">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/settings.html#general">General Settings explained</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.2/H3cApp-0.14.2.dmg" length="30048971" type="application/x-apple-diskimage" sparkle:edSignature="j7gLCf8IPTAA55XyvEuLXY9uLtREWFDgNUPR1jQK16xOCa+kJ7S1VADhWXvUThIJJe8t98Qeak4DJ+JT691vBw=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.14.1</title>
 <pubDate>Mon, 14 Dec 2026 15:59:21 +0900</pubDate>
 <sparkle:version>52</sparkle:version>
@@ -53,6 +74,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: x1M4TUQsO6TdEVi4YYFPeDX+M8m3cXl0NrSq9WcsA5daCQgeQK5cojA6WqewYKDzkvTuu8rmXBAAhiBDxBjMAg==
-length: 5459
+edSignature: f5BMIaOtqlTI5bHk5e1UEOBbVkyL+aEzJ0UylS+cG6Cn4NuFPYXa9pT/DmWKZdBcTMaMmRRxTcq5KSVtvwgICg==
+length: 7297
 -->
