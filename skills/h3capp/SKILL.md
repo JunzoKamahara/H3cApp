@@ -110,7 +110,9 @@ python3 "$S" generate --wait \
 
 Sizes: `square-small`, `landscape-medium`, `portrait-large`… (add `-x2` for 2x
 upscaled output), or `custom-<W>x<H>` (multiples of 32, 256–1344 a side, at
-most 600,000 pixels; `custom-256x256` is the quickest test). Seconds 1–15 in
+most 600,000 pixels, or 1,032,192 such as `custom-1344x768` on a Mac with
+64 GB or more - `video.custom_size` in `/api/capabilities`; `custom-256x256`
+is the quickest test). Seconds 1–15 in
 one generation, 16–90 by joined generation (needs an open project). Steps
 2–40, default 20. Time grows with size, length and steps: on an M5 a
 256x256, 2 s, 8-step video takes about 40 s; 5 s at 768x768 with 20 steps

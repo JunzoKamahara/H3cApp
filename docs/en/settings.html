@@ -119,7 +119,7 @@
         <li><strong>Width and height</strong>: enter the width and height of the finished video in pixels. “<span class="ui">Swap</span>” swaps them.</li>
         <li><strong>Generate at half size and upscale 2x</strong>: generates at half the size, then doubles it. The upscale happens after generation, so it adds almost no time.</li>
         <li><strong>Rounding</strong>: width and height are rounded to multiples of 32 within 256–1344 pixels, or to multiples of 64 within 512–2688 pixels with the 2x upscale. When the size used differs from what you typed, the sheet says so.</li>
-        <li><strong>Limit</strong>: the generated size (half the finished size when upscaling) must be at most 600,000 pixels. As the numbers change, the sheet shows “<span class="ui">Finished … · generated at … (… pixels / limit 600,000)</span>”, in red above the limit.</li>
+        <li><strong>Limit</strong>: the generated size (half the finished size when upscaling) must be at most 600,000 pixels; on a Mac with 64 GB of memory or more, up to H3's native 768×1344 (1,032,192 pixels), so 1344×768 can be generated directly. As the numbers change, the sheet shows “<span class="ui">Finished … · generated at … (… pixels / limit …)</span>”, in red above the limit.</li>
         <li><strong>Estimate</strong>: within the limit, the sheet also shows roughly how long it will take on this Mac.</li>
       </ul>
       <p>“<span class="ui">Use This Size</span>” applies the size; it can't be clicked while the size is above the limit. “<span class="ui">Cancel</span>” leaves the size as it was. Choosing Small, Medium or Large in the menu returns to the presets.</p>

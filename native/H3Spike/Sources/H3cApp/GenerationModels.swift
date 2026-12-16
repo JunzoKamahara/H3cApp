@@ -34,7 +34,7 @@ struct SizeProfile: Hashable, Identifiable {
 
     var id: String { rawValue }
 
-    // DiT canvases: the large ones stay within customMaxPixels like a custom
+    // DiT canvases: the large ones stay within standardCustomMaxPixels like a custom
     // size must. 960x544, 768x768 and 1920x1088/1536x1536 upscaled were
     // measured on a 24 GB M5 (docs/plans/SPEEDUP_ROADMAP.md section 8).
     private static func presetCanvas(_ shape: AspectShape, _ tier: SizeTier) -> (width: Int32, height: Int32) {
@@ -50,8 +50,27 @@ struct SizeProfile: Hashable, Identifiable {
         return shape == .portrait ? (landscape.1, landscape.0) : landscape
     }
 
-    /// The custom limit on the generated (DiT) canvas, before any upscale.
-    static let customMaxPixels = 600_000
+    /// The custom limit on the generated (DiT) canvas, before any upscale,
+    /// on this Mac (customLimit(physicalMemory:)).
+    static let customMaxPixels = customLimit(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+    /// The limit on a Mac with less than largeMemoryGiB: it keeps the
+    /// attention of a 5 s clip within what was measured on a 24 GB M5.
+    static let standardCustomMaxPixels = 600_000
+    /// The engine's own limit, H3's released 768*1344 (H3_MAX_PIXELS in
+    /// h3_host.h, checked by h3_valid_params). Open-H3 already regenerates
+    /// at 1344x768 on any Mac; the full attention there (about 37k rows for
+    /// 5 s) is validated on an Apple10 GPU, and other GPUs take the chunked
+    /// execution (h3_gpu_set_sdpa_mode, docs/TECHNICAL.md "How the full
+    /// attention is executed").
+    static let releasedMaxPixels = 768 * 1344
+    /// From this much memory (a 64 GB Mac reports 64 GiB) a custom size may
+    /// use the released limit: the resident int8 DiT, the text encoder and a
+    /// 1344x768 clip fit with room to spare, so only time grows.
+    static let largeMemoryGiB = 63.5
+
+    static func customLimit(physicalMemory: UInt64) -> Int {
+        Double(physicalMemory) / 1_073_741_824 >= largeMemoryGiB ? releasedMaxPixels : standardCustomMaxPixels
+    }
     /// Sides of the generated canvas.
     static let customCanvasSideRange: ClosedRange<Int32> = 256 ... 1344
 
@@ -75,7 +94,9 @@ struct SizeProfile: Hashable, Identifiable {
 
     /// Whether a custom size is generated within customMaxPixels (presets
     /// always are).
-    var isWithinCustomLimit: Bool { !isCustom || ditPixels <= Self.customMaxPixels }
+    var isWithinCustomLimit: Bool { isWithinCustomLimit(maxPixels: Self.customMaxPixels) }
+
+    func isWithinCustomLimit(maxPixels: Int) -> Bool { !isCustom || ditPixels <= maxPixels }
 
     static let square = SizeProfile(base: .preset(.square, .medium), upscaled: false)
 
@@ -149,10 +170,11 @@ struct SizeProfile: Hashable, Identifiable {
     /// one, generated at half and upscaled; and if even half is too much, the
     /// largest canvas within the limits at the video's aspect. A preset when
     /// it comes out as one.
-    static func matching(videoWidth: Int, height videoHeight: Int) -> SizeProfile {
+    static func matching(videoWidth: Int, height videoHeight: Int,
+                         maxPixels: Int = customMaxPixels) -> SizeProfile {
         let width = Double(max(videoWidth, 1)), height = Double(max(videoHeight, 1))
         let maxSide = Double(customCanvasSideRange.upperBound), minSide = Double(customCanvasSideRange.lowerBound)
-        let limit = Double(customMaxPixels)
+        let limit = Double(maxPixels)
         func side(_ value: Double, step: Int32, factor: Int32) -> Int32 {
             let range = customSideRange(upscaled: factor == 2)
             let rounded = Int32((value / Double(step)).rounded()) * step
@@ -169,7 +191,7 @@ struct SizeProfile: Hashable, Identifiable {
                               height: side(height * scale, step: 64, factor: 2), upscaled: true)
         }
         // Rounding up may cross the limit: a step down on the longer side.
-        while profile.ditPixels > customMaxPixels, case .custom(var w, var h) = profile.base {
+        while profile.ditPixels > maxPixels, case .custom(var w, var h) = profile.base {
             let step = customSideStep(upscaled: profile.upscaled)
             if w >= h { w -= step } else { h -= step }
             profile = .custom(width: w, height: h, upscaled: profile.upscaled)

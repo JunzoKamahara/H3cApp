@@ -128,7 +128,8 @@ Not used: the older note's "FL2VA 164GB".
   generation (`deleteTemporaryPreview`).
 - Sizes: square 256/512/768; landscape 448x256/672x384/960x544; portrait
   swapped; 2x = host high-quality resampling (vImage), e.g. landscape 大 x2
-  = 1920x1088. Custom finished size, generated canvas <= 600,000 pixels.
+  = 1920x1088. Custom finished size, generated canvas <= 600,000 pixels (<= 768x1344 with
+  64 GB of memory or more).
 - Lengths snap to 5 + 17k frames at 24 fps (5 s → 124 frames ≈ 5.17 s).
 - Ref2VA: up to 12 references (engine); audio cannot be the only reference.
 - LoRA (guide `#lora`): モデル管理 → tab "LoRA" → "追加…" (.safetensors);

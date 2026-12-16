@@ -271,7 +271,12 @@ extension GenerationViewModel {
                                                                  chainedSecondsRange.upperBound]],
                       "custom_clip_seconds": [ChainClipSpec.secondsRange.lowerBound,
                                               ChainClipSpec.secondsRange.upperBound],
-                      "steps": steps, "count": [batchCountRange.lowerBound, batchCountRange.upperBound]],
+                      "steps": steps, "count": [batchCountRange.lowerBound, batchCountRange.upperBound],
+                      // A custom size_profile's generated canvas: this Mac's
+                      // limit (more from 64 GB) and the sides.
+                      "custom_size": ["max_pixels": SizeProfile.customMaxPixels,
+                                      "side": [Int(SizeProfile.customCanvasSideRange.lowerBound),
+                                               Int(SizeProfile.customCanvasSideRange.upperBound)]]],
             "video_model": videoModel,
             "image_model": imageModel,
             "text_encoders": encoders,
