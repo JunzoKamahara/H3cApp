@@ -143,7 +143,8 @@ Related documentation: [Local API](API.md) Â· [Building and testing](BUILD.md) Â
   advanced settings take a custom finished size instead (multiples of 32;
   with the 2x option it is generated at half that size, so multiples of
   64) whose generated size must stay within 600,000 pixels (256-1344 per
-  side), and
+  side) - or, on a Mac with 64 GB of memory or more, within H3's released
+  768x1344 (1,032,192 pixels), so 1344x768 is generated natively - and
   show an estimate of the whole generation from this Mac's past runs,
   flagging one over an hour. Time grows about with the generated pixels:
   1 s at 20 steps took 107 s at 512x512, 207 s at 960x544 and 234 s at
