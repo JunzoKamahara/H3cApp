@@ -222,7 +222,7 @@ static const h3_option_info options[] = {
     {"H3_LORA_MPS", "lora", "set",
      "Apply LoRA factors through MPSGraph instead of the TensorOps kernel."},
     {"H3_LORA_NO_ADALN", "lora", "set",
-     "Ignore a LoRA's AdaLN (curve-branch) factors."},
+     "Ignore a LoRA's dense and curve-branch AdaLN factors."},
     {"H3_LU_CONV3D", "latent-upscale", "set",
      "Latent upscaler: true 3D convolutions instead of 2D ones per frame."},
     {"H3_LU_DEBUG_BLOCK", "latent-upscale", "<n>",

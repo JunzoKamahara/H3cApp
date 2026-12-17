@@ -468,7 +468,7 @@ char *h3_prepared_key(const char *conditioning,
             &key,
             "%s|shape=%dx%dx%d|steps=%d|layers=%d|order=%d|reuse-core=%d|reduce=%d"
             "|row-fc2=%d|reference-rope=%d|ssd-streaming=%d"
-            "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%.6g|clean-audio=%d",
+            "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%a|clean-audio=%d",
             conditioning, render_width, render_height, params->frames,
             params->steps, params->dit_layers,
             params->dit_layers < H3_DEFAULT_DIT_LAYERS ? params->dit_layer_order : 0,
@@ -493,8 +493,16 @@ char *h3_prepared_key(const char *conditioning,
     }
     /* The DiT's weights carry its LoRA patches, so a different adapter set
      * or strength needs a different prepared DiT. */
+    const char *off = h3_option("H3_LORA_NO_ADALN");
+    if (!h3_key_file(&key, "adaln-curve", h3_option("H3_ADALN_CURVE")) ||
+        (params->lora_count && !h3_key_append(&key, "|skip-adaln=%d",
+                                             off && *off && strcmp(off, "0")))) {
+        free(key.text);
+        return NULL;
+    }
     for (size_t index = 0; index < params->lora_count; index++)
-        if (!h3_key_append(&key, "|lora=%s@%.6g", params->loras[index].path,
+        if (!h3_key_file(&key, "lora", params->loras[index].path) ||
+            !h3_key_append(&key, "@%a",
                            (double)params->loras[index].strength)) {
             free(key.text);
             return NULL;
@@ -502,7 +510,7 @@ char *h3_prepared_key(const char *conditioning,
     /* A custom video schedule changes the baked AdaLN values too. */
     for (int index = 0; params->video_sigmas &&
                         index < params->video_sigma_count; index++)
-        if (!h3_key_append(&key, "%s%.7g", index ? "," : "|sigmas=",
+        if (!h3_key_append(&key, "%s%a", index ? "," : "|sigmas=",
                            (double)params->video_sigmas[index])) {
             free(key.text);
             return NULL;
