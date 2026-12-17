@@ -2403,6 +2403,39 @@ them; not chased.
   quality check. The cost is not worth the gain; the groups of 1,024 and the
   128x64 kernel stay.
 
+## 11. Custom size 1344x768 on a 24 GB M5 (2026-12-17): fits, the limit is time
+
+Peak memory of the released 768x1344 canvas on the smallest M5. Settings:
+M5 (10-core GPU), 24 GB, the app's own settings (GGUF model, int8 cache
+with `H3_INT8_STREAM_MLP=1`, `H3_QWEN_PREFETCH_DEPTH=1`), T2V, seed 7,
+50 layers. 2 steps (the engine's minimum, enough to reach the peak),
+reuse 1, one run each. Other apps were open. Peak = `/usr/bin/time -l` peak
+memory footprint (Metal buffers included).
+
+| canvas | length (frames) | attention | peak footprint | per evaluated step | VAE decode | total (2 steps) |
+|---|---|---|---:|---:|---:|---:|
+| 1344x768 | 5 s (124) | standard | 5.57 GiB | 243 s | 185 s | 11:20 |
+| 1344x768 | 10 s (243) | standard | 9.57 GiB | 909 s | 365 s | 36:32 |
+| 1344x768 | 15 s (362) | standard | 13.10 GiB | 2,036 s | 550 s | 1:17:10 |
+| 1344x768 | 15 s (362) | Sol-Attn 0.5 | 15.55 GiB | 684 s | 545 s | 32:00 |
+| 1344x768 | 15 s (362) | fast (int8) | 15.27 GiB | 1,223 s | 541 s | 49:55 |
+| 1024x576 | 15 s (362) | standard | 8.37 GiB | 665 s | 296 s | 27:15 |
+
+- Every run produced its full frame count at the requested size.
+- Swap rose only in the first minutes of the denoise, while other apps were
+  paged out, then held. Free memory during the 15 s denoise was 15-20 %
+  (standard) and 10-15 % (Sol, fast).
+- The peak grows about linearly with length: +4 GiB per 5 s at 1344x768.
+- At 20 steps (about 10 evaluated steps): 5 s about 45 min, 15 s about 6 h
+  standard, 2.1 h Sol 0.5, 3.6 h fast (estimates from the table, not run).
+- The app allows 768x1344 for a custom size on an M5 with 24 GB or more
+  generating from the int8 cache, and on any Mac from 64 GB
+  (`SizeProfile.customLimit`). Below 64 GB, resident mode (not measured at
+  this size) and SSD streaming keep 600,000 pixels. SSD streaming at
+  1344x768 / 15 s swapped and did not finish a step in 2.5 hours.
+- Not measured: inside the app, I2V/Ref2V (reference tokens on top), Macs
+  without tensor ops, resident mode below 64 GB.
+
 ## Lower priority, noted but not planned
 
 MATLOWAI's fused model approximates Ref2VA as FL2VA + rank-1024 SVD delta so

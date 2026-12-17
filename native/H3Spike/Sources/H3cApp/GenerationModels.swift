@@ -50,13 +50,9 @@ struct SizeProfile: Hashable, Identifiable {
         return shape == .portrait ? (landscape.1, landscape.0) : landscape
     }
 
-    /// The custom limit on the generated (DiT) canvas, before any upscale,
-    /// on this Mac (customLimit(physicalMemory:)).
-    static let customMaxPixels = customLimit(physicalMemory: ProcessInfo.processInfo.physicalMemory)
-    /// The limit on a Mac with less than largeMemoryGiB: a conservative
-    /// choice about generation time, not a memory limit. On a 24 GB M5 with
-    /// the int8 cache, 1344x768 for 15 s peaked at about 13 GiB (16 GiB with
-    /// Sol-Attn), but takes hours at 20 steps.
+    /// The limit where customLimit does not allow the released one: a
+    /// conservative choice about generation time and the modes not measured
+    /// at 1344x768 (resident below largeMemoryGiB, SSD streaming).
     static let standardCustomMaxPixels = 600_000
     /// The engine's own limit, H3's released 768*1344 (H3_MAX_PIXELS in
     /// h3_host.h, checked by h3_valid_params). Open-H3 already regenerates
@@ -69,9 +65,25 @@ struct SizeProfile: Hashable, Identifiable {
     /// use the released limit: the resident int8 DiT, the text encoder and a
     /// 1344x768 clip fit with room to spare, so only time grows.
     static let largeMemoryGiB = 63.5
+    /// From this much memory (a 24 GB Mac reports 24 GiB) a Mac with the
+    /// int8 tensor path may use the released limit while it generates from
+    /// the int8 cache. Measured on a 24 GB M5 (docs/plans/SPEEDUP_ROADMAP.md
+    /// section 11): 1344x768 peaked at 5.6 / 9.6 / 13.1 GiB for 5 / 10 /
+    /// 15 s, 15.6 GiB at 15 s with Sol-Attn, with no swap growth while
+    /// denoising. Time, not memory, is what grows (the estimate flags runs
+    /// over an hour). SSD streaming at 1344x768 / 15 s, in contrast, swapped
+    /// and did not finish a step in 2.5 hours.
+    static let int8CacheMemoryGiB = 23.5
 
-    static func customLimit(physicalMemory: UInt64) -> Int {
-        Double(physicalMemory) / 1_073_741_824 >= largeMemoryGiB ? releasedMaxPixels : standardCustomMaxPixels
+    /// The custom limit on the generated (DiT) canvas, before any upscale:
+    /// the released one from largeMemoryGiB, or from int8CacheMemoryGiB
+    /// on a GPU with tensor ops generating from the int8 cache (the
+    /// effective compute mode); standardCustomMaxPixels otherwise.
+    static func customLimit(physicalMemory: UInt64, tensorOps: Bool, computeMode: ComputeMode) -> Int {
+        let gib = Double(physicalMemory) / 1_073_741_824
+        if gib >= largeMemoryGiB { return releasedMaxPixels }
+        if tensorOps, computeMode == .attentionCache, gib >= int8CacheMemoryGiB { return releasedMaxPixels }
+        return standardCustomMaxPixels
     }
     /// Sides of the generated canvas.
     static let customCanvasSideRange: ClosedRange<Int32> = 256 ... 1344
@@ -94,10 +106,9 @@ struct SizeProfile: Hashable, Identifiable {
             && width % step == 0 && height % step == 0
     }
 
-    /// Whether a custom size is generated within customMaxPixels (presets
-    /// always are).
-    var isWithinCustomLimit: Bool { isWithinCustomLimit(maxPixels: Self.customMaxPixels) }
-
+    /// Whether a custom size is generated within maxPixels (presets always
+    /// are). The limit depends on the compute mode: GenerationViewModel's
+    /// customMaxPixels.
     func isWithinCustomLimit(maxPixels: Int) -> Bool { !isCustom || ditPixels <= maxPixels }
 
     static let square = SizeProfile(base: .preset(.square, .medium), upscaled: false)
@@ -173,7 +184,7 @@ struct SizeProfile: Hashable, Identifiable {
     /// largest canvas within the limits at the video's aspect. A preset when
     /// it comes out as one.
     static func matching(videoWidth: Int, height videoHeight: Int,
-                         maxPixels: Int = customMaxPixels) -> SizeProfile {
+                         maxPixels: Int) -> SizeProfile {
         let width = Double(max(videoWidth, 1)), height = Double(max(videoHeight, 1))
         let maxSide = Double(customCanvasSideRange.upperBound), minSide = Double(customCanvasSideRange.lowerBound)
         let limit = Double(maxPixels)
