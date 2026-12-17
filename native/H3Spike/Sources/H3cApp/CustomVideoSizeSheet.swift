@@ -36,6 +36,7 @@ struct CustomVideoSizeSheet: View {
     var body: some View {
         let used = profile
         let output = used.dimensions
+        let withinLimit = used.isWithinCustomLimit(maxPixels: viewModel.customMaxPixels)
         VStack(alignment: .leading, spacing: H3Spacing.md) {
             Text("動画の大きさ").font(.headline)
             HStack(alignment: .firstTextBaseline, spacing: H3Spacing.sm) {
@@ -58,15 +59,15 @@ struct CustomVideoSizeSheet: View {
             }
             Toggle("半分のサイズで生成して2倍に拡大", isOn: $upscaled)
             VStack(alignment: .leading, spacing: 4) {
-                Text("完成 \(used.resolutionLabel) ・ 生成 \(used.canvasLabel)（\(used.ditPixels.formatted())ピクセル / 上限 \(SizeProfile.customMaxPixels.formatted())）")
-                    .foregroundStyle(used.isWithinCustomLimit ? Color.primary : Color.red)
+                Text("完成 \(used.resolutionLabel) ・ 生成 \(used.canvasLabel)（\(used.ditPixels.formatted())ピクセル / 上限 \(viewModel.customMaxPixels.formatted())）")
+                    .foregroundStyle(withinLimit ? Color.primary : Color.red)
                 if Int(output.width) != width || Int(output.height) != height {
                     Text(upscaled
                          ? "2倍に拡大するときは、幅と高さを64の倍数・512〜2688ピクセルに直して使います。"
                          : "幅と高さは32の倍数・256〜1344ピクセルです。近い大きさに直して使います。")
                         .foregroundStyle(.secondary)
                 }
-                if !used.isWithinCustomLimit {
+                if !withinLimit {
                     Text(upscaled
                          ? "生成するサイズが上限を超えています。幅か高さを小さくしてください。"
                          : "生成するサイズが上限を超えています。小さくするか、「半分のサイズで生成して2倍に拡大」をオンにしてください。")
@@ -90,7 +91,7 @@ struct CustomVideoSizeSheet: View {
                     close()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!used.isWithinCustomLimit)
+                .disabled(!withinLimit)
             }
         }
         .padding(H3Spacing.lg)

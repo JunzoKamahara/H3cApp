@@ -59,7 +59,8 @@ extension GenerationViewModel {
                 let info = try await Self.videoInfo(url)
                 pendingVideoImport = PendingVideoImport(
                     url: url, width: info.width, height: info.height, fps: info.fps, seconds: info.seconds,
-                    suggested: .matching(videoWidth: info.width, height: info.height))
+                    suggested: .matching(videoWidth: info.width, height: info.height,
+                                         maxPixels: self.customMaxPixels))
             } catch {
                 projectMessage = String(localized: "動画を取り込めませんでした（詳細: \(error.localizedDescription)）")
             }
@@ -107,7 +108,7 @@ extension GenerationViewModel {
         if let size {
             sizeProfile = size
         } else if let info = try? await Self.videoInfo(source) {
-            sizeProfile = .matching(videoWidth: info.width, height: info.height)
+            sizeProfile = .matching(videoWidth: info.width, height: info.height, maxPixels: customMaxPixels)
         }
         let dimensions = sizeProfile.dimensions
         let destination = project.url.appendingPathComponent(name)

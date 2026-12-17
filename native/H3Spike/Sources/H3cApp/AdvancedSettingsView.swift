@@ -156,8 +156,8 @@ struct AdvancedSettingsView: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text("サイズ").font(.caption).foregroundStyle(palette.textSecondary)
             Text("現在: \(profile.label)")
-            if !profile.isWithinCustomLimit {
-                Text("生成するサイズが上限（\(SizeProfile.customMaxPixels.formatted())ピクセル）を超えているため、このままでは生成できません。プロンプト欄の「大きさ」の「カスタム…」で小さくしてください。")
+            if !profile.isWithinCustomLimit(maxPixels: viewModel.customMaxPixels) {
+                Text("生成するサイズが上限（\(viewModel.customMaxPixels.formatted())ピクセル）を超えているため、このままでは生成できません。プロンプト欄の「大きさ」の「カスタム…」で小さくしてください。")
                     .font(.caption)
                     .foregroundStyle(palette.errorColor)
             }

@@ -172,6 +172,14 @@ final class GenerationViewModel: ObservableObject {
         let physicalGiB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824
         return supportsInt8Cache && physicalGiB >= 23.5 ? .resident : .ssdStreaming
     }
+    /// The custom-size limit on the generated canvas here and now: it
+    /// follows the effective compute mode (SizeProfile.customLimit), so
+    /// switching to SSD streaming can put a custom size over it, which is
+    /// then flagged and blocked like any over-limit size.
+    var customMaxPixels: Int {
+        SizeProfile.customLimit(physicalMemory: ProcessInfo.processInfo.physicalMemory,
+                                tensorOps: supportsInt8Cache, computeMode: effectiveComputeMode)
+    }
     /// Steps the user had before a HyperFlow model moved them to 6, restored
     /// when a plain H3 model is loaded again.
     private var stepsBeforeHyperFlow: Int?
@@ -1258,8 +1266,8 @@ final class GenerationViewModel: ObservableObject {
             return String(localized: "動画の内容を入力してください")
         }
         if let seedValidationMessage { return seedValidationMessage }
-        if !sizeProfile.isWithinCustomLimit {
-            return String(localized: "カスタムサイズの生成サイズが上限（\(SizeProfile.customMaxPixels)ピクセル）を超えています。「大きさ」の「カスタム…」で小さくするか、2倍の拡大を使ってください")
+        if !sizeProfile.isWithinCustomLimit(maxPixels: customMaxPixels) {
+            return String(localized: "カスタムサイズの生成サイズが上限（\(customMaxPixels)ピクセル）を超えています。「大きさ」の「カスタム…」で小さくするか、2倍の拡大を使ってください")
         }
         if creationMethod == .image {
             switch imageInputMode {
