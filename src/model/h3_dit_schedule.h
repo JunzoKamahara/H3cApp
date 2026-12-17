@@ -15,6 +15,7 @@
 #define H3_DIT_ADALN_SLOTS 6u
 
 typedef struct h3_dit_schedule h3_dit_schedule;
+typedef struct h3_lora_set h3_lora_set;
 
 typedef void (*h3_dit_schedule_progress)(int completed_blocks,
                                          int total_blocks, void *opaque);
@@ -28,6 +29,14 @@ h3_dit_schedule *h3_dit_schedule_precompute(
     int audio_condition,
     h3_dit_schedule_progress progress, void *progress_opaque,
     char *error, size_t error_size);
+/* Full model with optional dense AdaLN factors. */
+h3_dit_schedule *h3_dit_schedule_precompute_with_lora(
+    const h3_lora_set *loras,
+    const h3_weight_store *weights, h3_gpu *gpu,
+    const h3_sigma_schedule *sigmas, int visual_condition,
+    int audio_condition,
+    h3_dit_schedule_progress progress, void *progress_opaque,
+    char *error, size_t error_size);
 /* The same schedule from a curve-form AdaLN file (h3_adaln_curve.h)
  * instead of the dense projections: reads ~0.6 GiB instead of ~24 GiB, and
  * matches the dense values to well below their own BF16 rounding (not bit
@@ -35,10 +44,18 @@ h3_dit_schedule *h3_dit_schedule_precompute(
 typedef struct h3_adaln_curve h3_adaln_curve;
 /* loras: an adapter set whose AdaLN curve-branch deltas (if any) are added
  * to the curve projections first; NULL for none. */
-typedef struct h3_lora_set h3_lora_set;
 /* overlay: a pi-H3 adapter's store; a projection weight or bias it has
  * under the curve's own name replaces the curve's. NULL for none. */
 h3_dit_schedule *h3_dit_schedule_precompute_curve(
+    const h3_lora_set *loras, const h3_weight_store *overlay,
+    const h3_adaln_curve *curve, h3_gpu *gpu,
+    const h3_sigma_schedule *sigmas, int visual_condition,
+    int audio_condition,
+    h3_dit_schedule_progress progress, void *progress_opaque,
+    char *error, size_t error_size);
+/* Dense LoRAs need the original store even with an external curve. */
+h3_dit_schedule *h3_dit_schedule_precompute_curve_with_weights(
+    const h3_weight_store *weights,
     const h3_lora_set *loras, const h3_weight_store *overlay,
     const h3_adaln_curve *curve, h3_gpu *gpu,
     const h3_sigma_schedule *sigmas, int visual_condition,
@@ -94,7 +111,8 @@ int h3_dit_time_silu(const h3_weight_store *weights, h3_gpu *gpu,
 
 /* A host copy of a whole (unpruned) schedule, for rebuilding it on another
  * GPU context without the 50 AdaLN projections: the values depend only on
- * the weights, the sigma schedule and which conditions are present. */
+ * the weights, the sigma schedule, any AdaLN adapters and which
+ * conditions are present. */
 typedef struct h3_dit_schedule_host h3_dit_schedule_host;
 h3_dit_schedule_host *h3_dit_schedule_export(const h3_dit_schedule *schedule);
 h3_dit_schedule *h3_dit_schedule_import(const h3_dit_schedule_host *host,

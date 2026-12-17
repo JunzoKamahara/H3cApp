@@ -1424,6 +1424,14 @@ static h3_dit *load_dit(const char *weight_directory,
                 dit->overlay_pixels ? " with the pixel head" : "",
                 loras[index].path);
     }
+    if (h3_lora_set_has_dense(dit->loras) &&
+        (dit->hyperflow || still || dit->overlay ||
+         h3_adaln_curve_in_store(dit->weights))) {
+        h3_dit_fail(error, error_size,
+                    "dense AdaLN LoRA requires a full MiniMax H3 video model "
+                    "with time_embedder (pruned, pi-H3 and HyperFlow unsupported)");
+        goto failed;
+    }
     dit->nax_mlp = dit->fused_mlp && h3_gpu_has_nax_mlp(dit->gpu);
     dit->int8_mlp = !dit->ssd_streaming && dit->fused_mlp &&
                     !use_slower_bf16_mlp &&
@@ -1656,7 +1664,7 @@ static h3_dit *load_dit(const char *weight_directory,
         h3_adaln_curve_fingerprint(curve, curve_id);
         memcpy(model + 16, curve_id, 16);
     }
-    /* LoRA AdaLN curve branches change the schedule, so it is neither
+    /* Any AdaLN adapter changes the schedule, so it is neither
      * taken from nor stored in the prepared cache then. */
     int adaln_patched = h3_lora_set_has_adaln(dit->loras) || dit->overlay;
     if (dit->overlay && (!curve || h3_adaln_curve_rank(curve) != 8)) {
@@ -1665,7 +1673,13 @@ static h3_dit *load_dit(const char *weight_directory,
         h3_adaln_curve_free(curve);
         goto failed;
     }
-    if (adaln_patched && !curve)
+    if (!curve && h3_lora_set_has_curve(dit->loras) &&
+        h3_lora_set_has_dense(dit->loras)) {
+        h3_dit_fail(error, error_size,
+                    "mixing curve and dense AdaLN LoRAs needs a matching external curve");
+        goto failed;
+    }
+    if (h3_lora_set_has_curve(dit->loras) && !curve)
         fprintf(stderr, "h3: warning: a LoRA's AdaLN curve branches need a "
                         "curve-form checkpoint; ignored\n");
     if (!adaln_patched && prep && prep->keep_adaln && prep->adaln &&
@@ -1691,14 +1705,14 @@ static h3_dit *load_dit(const char *weight_directory,
             fprintf(stderr, "h3: AdaLN from curve %s (rank %u, grid %u)\n",
                     curve_path, h3_adaln_curve_rank(curve),
                     h3_adaln_curve_grid(curve));
-            dit->schedule = h3_dit_schedule_precompute_curve(
-                dit->loras, dit->overlay, curve, dit->gpu, sigmas,
+            dit->schedule = h3_dit_schedule_precompute_curve_with_weights(
+                dit->weights, dit->loras, dit->overlay, curve, dit->gpu, sigmas,
                 visual_condition,
                 audio_condition,
                 schedule_report, &schedule_state, error, error_size);
         } else {
-            dit->schedule = h3_dit_schedule_precompute(
-                dit->weights, dit->gpu, sigmas, visual_condition,
+            dit->schedule = h3_dit_schedule_precompute_with_lora(
+                dit->loras, dit->weights, dit->gpu, sigmas, visual_condition,
                 audio_condition, schedule_report, &schedule_state,
                 error, error_size);
         }
@@ -1718,6 +1732,7 @@ static h3_dit *load_dit(const char *weight_directory,
             }
         }
     }
+    h3_lora_release_dense(dit->loras);
     if (dit->schedule && dit->overlay_pixels &&
         !prepare_pixel_modulation(dit, curve, sigmas, error, error_size)) {
         h3_adaln_curve_free(curve);
