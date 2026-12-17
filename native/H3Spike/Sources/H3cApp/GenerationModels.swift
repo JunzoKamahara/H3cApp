@@ -53,8 +53,10 @@ struct SizeProfile: Hashable, Identifiable {
     /// The custom limit on the generated (DiT) canvas, before any upscale,
     /// on this Mac (customLimit(physicalMemory:)).
     static let customMaxPixels = customLimit(physicalMemory: ProcessInfo.processInfo.physicalMemory)
-    /// The limit on a Mac with less than largeMemoryGiB: it keeps the
-    /// attention of a 5 s clip within what was measured on a 24 GB M5.
+    /// The limit on a Mac with less than largeMemoryGiB: a conservative
+    /// choice about generation time, not a memory limit. On a 24 GB M5 with
+    /// the int8 cache, 1344x768 for 15 s peaked at about 13 GiB (16 GiB with
+    /// Sol-Attn), but takes hours at 20 steps.
     static let standardCustomMaxPixels = 600_000
     /// The engine's own limit, H3's released 768*1344 (H3_MAX_PIXELS in
     /// h3_host.h, checked by h3_valid_params). Open-H3 already regenerates
