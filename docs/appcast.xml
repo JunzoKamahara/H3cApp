@@ -6,6 +6,27 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.14.3</title>
+<pubDate>Fri, 18 Dec 2026 11:44:18 +0900</pubDate>
+<sparkle:version>54</sparkle:version>
+<sparkle:shortVersionString>0.14.3</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.14.3</h2>
+<ul>
+<li>カスタムサイズの上限を H3 本来の 768×1344 まで広げました。メモリ 64GB 以上の Mac ではどの計算方式でも、メモリ 24GB 以上の M5 級の Mac では計算方式が「高速（int8キャッシュ）」のときに、1344×768 をそのまま生成できます（64GB 以上の対応は wquguru さんの貢献です）。</li>
+<li>大きいサイズは時間がかかります。24GB の M5 では、20 ステップで 5 秒の動画に約 45 分です（目安）。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.3">リリースノートの全文</a>・<a href="https://junzokamahara.github.io/H3cApp/settings.html#size">サイズの解説</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.14.3</h2>
+<ul>
+<li>Custom sizes now go up to H3's native 768×1344: on a Mac with 64 GB of memory or more in every compute mode, and on an M5-class Mac with 24 GB or more while the compute mode is Fast (int8 cache), 1344×768 can be generated directly (the 64 GB change was contributed by wquguru).</li>
+<li>Large sizes take time: on a 24 GB M5, about 45 minutes for 5 s at 20 steps (estimate).</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.3">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/settings.html#size">Size explained</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.3/H3cApp-0.14.3.dmg" length="30048693" type="application/x-apple-diskimage" sparkle:edSignature="NpOScLIXhBF1rVOlCKtGdVVX2a3KbiV/fKE9WykjA/qEim+Pnr1SXGc/e+/ok2CKzBxkatpVrso3kJcMkwFlBg=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.14.2</title>
 <pubDate>Mon, 14 Dec 2026 17:58:26 +0900</pubDate>
 <sparkle:version>53</sparkle:version>
@@ -74,6 +95,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: f5BMIaOtqlTI5bHk5e1UEOBbVkyL+aEzJ0UylS+cG6Cn4NuFPYXa9pT/DmWKZdBcTMaMmRRxTcq5KSVtvwgICg==
-length: 7297
+edSignature: 4NkgaBb8w+518w/m0eYkiotuMp/zDvgKZodYd0V5xEvWIJrCd74WfS9lhLwyqQZwFQ1ftWsD4ep5pmbSlvmTAg==
+length: 9351
 -->
