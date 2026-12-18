@@ -500,6 +500,12 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
+    const char *time_embedder = h3_option("H3_TIME_EMBEDDER");
+    if (params->lora_count && time_embedder && *time_embedder &&
+        !h3_key_file(&key, "time-embedder", time_embedder)) {
+        free(key.text);
+        return NULL;
+    }
     for (size_t index = 0; index < params->lora_count; index++)
         if (!h3_key_file(&key, "lora", params->loras[index].path) ||
             !h3_key_append(&key, "@%a",

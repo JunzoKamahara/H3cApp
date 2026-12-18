@@ -1424,12 +1424,20 @@ static h3_dit *load_dit(const char *weight_directory,
                 dit->overlay_pixels ? " with the pixel head" : "",
                 loras[index].path);
     }
+    /* A curve-form ("pruned") checkpoint has no time_embedder; a dense
+     * AdaLN LoRA's input then comes from H3_TIME_EMBEDDER (the same
+     * model's full checkpoint, or a file with just its time_embedder). */
+    const char *time_embedder_path = h3_option("H3_TIME_EMBEDDER");
+    int external_time = time_embedder_path && *time_embedder_path;
     if (h3_lora_set_has_dense(dit->loras) &&
         (dit->hyperflow || still || dit->overlay ||
-         h3_adaln_curve_in_store(dit->weights))) {
+         (h3_adaln_curve_in_store(dit->weights) && !external_time))) {
         h3_dit_fail(error, error_size,
-                    "dense AdaLN LoRA requires a full MiniMax H3 video model "
-                    "with time_embedder (pruned, pi-H3 and HyperFlow unsupported)");
+                    h3_adaln_curve_in_store(dit->weights) && !dit->overlay ?
+                    "dense AdaLN LoRA on a pruned model needs H3_TIME_EMBEDDER "
+                    "(the same model's full checkpoint or its time_embedder)" :
+                    "dense AdaLN LoRA requires a MiniMax H3 video model "
+                    "(pi-H3 and HyperFlow unsupported)");
         goto failed;
     }
     dit->nax_mlp = dit->fused_mlp && h3_gpu_has_nax_mlp(dit->gpu);
@@ -1705,11 +1713,28 @@ static h3_dit *load_dit(const char *weight_directory,
             fprintf(stderr, "h3: AdaLN from curve %s (rank %u, grid %u)\n",
                     curve_path, h3_adaln_curve_rank(curve),
                     h3_adaln_curve_grid(curve));
+            h3_weight_store *time_store = NULL;
+            if (external_time && h3_lora_set_has_dense(dit->loras)) {
+                struct stat time_status;
+                time_store = stat(time_embedder_path, &time_status) == 0 &&
+                    S_ISDIR(time_status.st_mode) ?
+                    h3_weight_store_open(time_embedder_path, error, error_size) :
+                    h3_weight_store_open_file(time_embedder_path, error,
+                                              error_size);
+                if (!time_store) {
+                    h3_adaln_curve_free(curve);
+                    goto failed;
+                }
+                fprintf(stderr, "h3: dense AdaLN LoRA input from time_embedder "
+                        "in %s\n", time_embedder_path);
+            }
             dit->schedule = h3_dit_schedule_precompute_curve_with_weights(
-                dit->weights, dit->loras, dit->overlay, curve, dit->gpu, sigmas,
+                time_store ? time_store : dit->weights, dit->loras,
+                dit->overlay, curve, dit->gpu, sigmas,
                 visual_condition,
                 audio_condition,
                 schedule_report, &schedule_state, error, error_size);
+            h3_weight_store_free(time_store);
         } else {
             dit->schedule = h3_dit_schedule_precompute_with_lora(
                 dit->loras, dit->weights, dit->gpu, sigmas, visual_condition,

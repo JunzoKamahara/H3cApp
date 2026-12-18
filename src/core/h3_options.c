@@ -221,6 +221,8 @@ static const h3_option_info options[] = {
      "Diagnostic: 1 takes the text encoder's read and expansion buffers from malloc, which keeps them after they are freed, instead of returning them to the system."},
     {"H3_LORA_MPS", "lora", "set",
      "Apply LoRA factors through MPSGraph instead of the TensorOps kernel."},
+    {"H3_TIME_EMBEDDER", "lora", "<path>",
+     "A pruned (curve-form) model's time_embedder for a dense AdaLN LoRA: the same model's full checkpoint (file or folder) or a file with just its time_embedder.* tensors."},
     {"H3_LORA_NO_ADALN", "lora", "set",
      "Ignore a LoRA's dense and curve-branch AdaLN factors."},
     {"H3_LU_CONV3D", "latent-upscale", "set",
