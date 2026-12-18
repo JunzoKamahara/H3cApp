@@ -53,7 +53,9 @@ h3_dit_schedule *h3_dit_schedule_precompute_curve(
     int audio_condition,
     h3_dit_schedule_progress progress, void *progress_opaque,
     char *error, size_t error_size);
-/* Dense LoRAs need the original store even with an external curve. */
+/* Dense LoRAs need a store with time_embedder.* even with a curve: the
+ * full model's own, or for a curve-form ("pruned") checkpoint one opened
+ * from H3_TIME_EMBEDDER. Only the time embedding is read from it. */
 h3_dit_schedule *h3_dit_schedule_precompute_curve_with_weights(
     const h3_weight_store *weights,
     const h3_lora_set *loras, const h3_weight_store *overlay,

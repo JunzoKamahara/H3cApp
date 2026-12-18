@@ -627,8 +627,10 @@ h3_dit_schedule *h3_dit_schedule_precompute_curve_with_weights(
     if (!prepare_rows(schedule, sigmas, visual_condition, audio_condition,
                       &times, error, error_size)) goto failed;
     if (h3_lora_set_has_dense(loras)) {
-        if (!weights || overlay || h3_adaln_curve_in_store(weights)) {
-            fail(error, error_size, "dense AdaLN LoRA needs a full model with time_embedder");
+        if (!weights || overlay ||
+            !h3_weight_find(weights, "time_embedder.proj_in.weight", NULL)) {
+            fail(error, error_size, "dense AdaLN LoRA needs a time_embedder "
+                 "(a full model, or H3_TIME_EMBEDDER for a pruned one)");
             goto failed;
         }
         x = malloc((size_t)schedule->time_rows * H3_DIT_TIME_DIM * sizeof(*x));

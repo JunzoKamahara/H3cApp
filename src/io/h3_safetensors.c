@@ -445,7 +445,9 @@ static uint64_t h3_u64_le(const unsigned char bytes[8]) {
 
 /* An H3 DiT that ComfyUI saved whole names every tensor under its model's
  * prefix. With every name under one of these prefixes and the DiT's patch
- * projection among them, the prefix comes off: the stripped names cannot
+ * projection (or, in a file holding just a pruned model's missing
+ * time_embedder for H3_TIME_EMBEDDER, its input projection) among them,
+ * the prefix comes off: the stripped names cannot
  * collide (they all lost the same text), and the engine, the importer and
  * the AdaLN reader then find them by their usual names. */
 static void strip_dit_prefix(h3_st_header *header) {
@@ -458,7 +460,9 @@ static void strip_dit_prefix(h3_st_header *header) {
         for (size_t index = 0; all && index < header->tensor_count; index++) {
             const char *name = header->tensors[index].name;
             all = !strncmp(name, prefixes[p], length);
-            if (all && !strcmp(name + length, "video_patch_proj.weight")) dit = 1;
+            if (all && (!strcmp(name + length, "video_patch_proj.weight") ||
+                        !strcmp(name + length, "time_embedder.proj_in.weight")))
+                dit = 1;
         }
         if (!all || !dit) continue;
         for (size_t index = 0; index < header->tensor_count; index++) {

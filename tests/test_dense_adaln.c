@@ -1,5 +1,7 @@
 /* Synthetic LightX2V-style tensors. Optional arguments exercise both
- * schedule paths on a full transformer and its own external curve. */
+ * schedule paths on a full transformer and its own external curve:
+ *   h3_dense_adaln_tests [<full> <curve> [<turbo lora> [<pruned dir>]]]
+ * The last one runs the pruned path with the full model's time_embedder. */
 #include "h3_adaln_curve.h"
 #include "h3_dit_schedule.h"
 #include "h3_lora.h"
@@ -296,8 +298,95 @@ static void turbo_test(h3_gpu *gpu, h3_weight_store *weights, h3_adaln_curve *cu
     puts("PASS 8-step external curve (17 rows, 50 blocks + final changed, finite BF16)");
 }
 
+/* A file with only a time_embedder under ComfyUI's prefix (what
+ * H3_TIME_EMBEDDER takes for a pruned model) loses the prefix like a whole
+ * DiT; other partial files keep their names. Zero weights give X = 0. */
+static void prefix_test(h3_gpu *gpu) {
+    static const char *names[] = {"proj_in.weight", "proj_in.bias",
+                                  "proj_out.weight", "proj_out.bias"};
+    static const char *dtypes[] = {"BF16", "F32", "BF16", "F32"};
+    static const char *shapes[] = {"[5376,256]", "[5376]", "[2688,5376]", "[2688]"};
+    static const long bytes[] = {5376L*256*2, 5376L*4, 2688L*5376*2, 2688L*4};
+    for (int variant = 0; variant < 2; variant++) {
+        char header[1024];
+        int len = 0;
+        long at = 0;
+        len += snprintf(header + len, sizeof(header) - (size_t)len, "{");
+        for (int i = 0; i < 4; i++) {
+            len += snprintf(header + len, sizeof(header) - (size_t)len,
+                "%s\"model.diffusion_model.%s%s\":{\"dtype\":\"%s\",\"shape\":%s,"
+                "\"data_offsets\":[%ld,%ld]}", i ? "," : "",
+                variant ? "other." : "time_embedder.", names[i], dtypes[i],
+                shapes[i], at, at + bytes[i]);
+            at += bytes[i];
+        }
+        len += snprintf(header + len, sizeof(header) - (size_t)len, "}");
+        CHECK(len > 0 && (size_t)len + 8 < sizeof(header));
+        while (len % 8) header[len++] = ' ';
+        uint64_t length = (uint64_t)len;
+        FILE *file = fopen(path, "wb");
+        CHECK(file && fwrite(&length, 8, 1, file) == 1);
+        CHECK(fwrite(header, 1, length, file) == length);
+        CHECK(!ftruncate(fileno(file), (off_t)(8 + length) + at));
+        CHECK(!fclose(file));
+        h3_weight_store *store = h3_weight_store_open_file(path, error, sizeof(error));
+        CHECK(store);
+        int found = h3_weight_find(store, "time_embedder.proj_in.weight", NULL) != NULL;
+        CHECK(found == !variant);
+        if (!variant) {
+            const float times[] = {0, 1};
+            float x[2*K];
+            CHECK(h3_dit_time_silu(store, gpu, times, 2, x, error, sizeof(error)));
+            for (int i = 0; i < 2*K; i++) CHECK(x[i] == 0);
+        }
+        h3_weight_store_free(store);
+    }
+    puts("PASS time_embedder-only file (ComfyUI prefix)");
+}
+
+/* A curve-form ("pruned") checkpoint has no time_embedder: refused alone,
+ * accepted with another store's (here the full model's). */
+static void pruned_test(h3_gpu *gpu, h3_weight_store *time_store,
+                        const char *pruned_dir, const char *adapter_path) {
+    h3_weight_store *pruned = h3_weight_store_open(pruned_dir, error, sizeof(error));
+    CHECK(pruned && h3_adaln_curve_in_store(pruned));
+    CHECK(!h3_weight_find(pruned, "time_embedder.proj_in.weight", NULL));
+    h3_adaln_curve *curve = h3_adaln_curve_from_store(pruned, error, sizeof(error));
+    CHECK(curve);
+    h3_lora adapter = {adapter_path, 1};
+    h3_lora_set *set = load(gpu, &adapter, 1);
+    CHECK(set && h3_lora_set_has_dense(set));
+    h3_sigma_schedule grid;
+    CHECK(h3_serving_schedule_build(8, &grid));
+    CHECK(!h3_dit_schedule_precompute_curve_with_weights(
+        pruned, set, NULL, curve, gpu, &grid, 1, 1, NULL, NULL, error, sizeof(error)));
+    CHECK(strstr(error, "H3_TIME_EMBEDDER"));
+    h3_dit_schedule *base = h3_dit_schedule_precompute_curve(
+        NULL, NULL, curve, gpu, &grid, 1, 1, NULL, NULL, error, sizeof(error));
+    h3_dit_schedule *adapted = h3_dit_schedule_precompute_curve_with_weights(
+        time_store, set, NULL, curve, gpu, &grid, 1, 1, NULL, NULL, error, sizeof(error));
+    CHECK(base && adapted && h3_dit_schedule_time_rows(adapted) == N);
+    h3_lora_set_free(set);
+    uint16_t *a = malloc(N*D*2), *b = malloc(N*D*2);
+    CHECK(a && b);
+    for (unsigned i = 0; i <= 50; i++) {
+        size_t count = (i == 50 ? F : D)*N;
+        CHECK(h3_gpu_tensor_read_bf16(tensor(base, i), a, count));
+        CHECK(h3_gpu_tensor_read_bf16(tensor(adapted, i), b, count));
+        CHECK(memcmp(a, b, count*2));
+        for (size_t j = 0; j < count; j++) CHECK(isfinite(widen(b[j])));
+    }
+    free(a);
+    free(b);
+    h3_dit_schedule_free(base);
+    h3_dit_schedule_free(adapted);
+    h3_adaln_curve_free(curve);
+    h3_weight_store_free(pruned);
+    puts("PASS pruned model with an external time_embedder (refused without it)");
+}
+
 int main(int argc, char **argv) {
-    CHECK(argc == 1 || argc == 3 || argc == 4);
+    CHECK(argc == 1 || argc == 3 || argc == 4 || argc == 5);
     int fd = mkstemp(path);
     CHECK(fd >= 0 && !close(fd) && !atexit(remove_fixture));
     CHECK(!unsetenv("H3_LORA_NO_ADALN"));
@@ -368,10 +457,12 @@ int main(int argc, char **argv) {
         schedule_test(gpu, set, weights, curve);
         h3_lora_set_free(set);
         if (argc == 3) all_slots(gpu, 0);
-        turbo_test(gpu, weights, curve, argc == 4 ? argv[3] : path);
+        turbo_test(gpu, weights, curve, argc >= 4 ? argv[3] : path);
+        if (argc == 5) pruned_test(gpu, weights, argv[4], argv[3]);
         h3_adaln_curve_free(curve);
         h3_weight_store_free(weights);
     }
+    prefix_test(gpu); /* Last: it reuses the fixture path. */
     h3_gpu_free(gpu);
     return 0;
 }
