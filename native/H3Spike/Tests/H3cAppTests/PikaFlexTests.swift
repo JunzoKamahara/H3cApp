@@ -198,7 +198,7 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertEqual(Set(reasons.compactMap { $0 }).count, changes.count, "each says its own reason")
     }
 
-    func testTheRef2VAAdapterTakesOneOrTwoPictures() {
+    func testTheRef2VAAdapterTakesOneToNinePictures() {
         func problem(_ references: [H3ReferenceKind]?, _ file: PikaFlexRelease = .ref2vaBF16, counterpart: String? = nil,
                      _ change: (inout PikaFlexRules.Form) -> Void = { _ in }) -> String? {
             var form = PikaFlexRules.Form()
@@ -207,14 +207,17 @@ final class PikaFlexTests: XCTestCase {
             return PikaFlexRules.problem(name: "pika-ref", file: .release(file), form: form)
         }
         for file in [PikaFlexRelease.ref2vaBF16, .ref2vaFP32] {
-            XCTAssertNil(problem([.image], file))
-            XCTAssertNil(problem([.image, .image], file))
+            for count in 1...9 {
+                XCTAssertNil(problem(Array(repeating: .image, count: count), file), "\(count)")
+            }
+            let tooMany = problem(Array(repeating: .image, count: 10), file)
+            XCTAssertTrue(tooMany?.contains("9") ?? false, "says how many it takes")
         }
-        XCTAssertNotNil(problem([.image, .image, .image]))
         XCTAssertNotNil(problem([]))
         XCTAssertNotNil(problem(nil))
         for kind in [H3ReferenceKind.video, .videoAudio, .audio, .refmod] {
             XCTAssertNotNil(problem([.image, kind]), "\(kind)")
+            XCTAssertNotNil(problem(Array(repeating: .image, count: 8) + [kind]), "\(kind), last of nine")
         }
         // The adapter to choose instead is named when it is registered.
         XCTAssertTrue(problem(nil, counterpart: "the other")?.contains("the other") ?? false)
@@ -311,6 +314,16 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertTrue(model.usesPikaFlex)
         XCTAssertEqual(model.effectiveSteps, 6)
         XCTAssertEqual(model.referenceImages.map(\.path), [two, one])
+        // Nine, in their order; a tenth holds the request back.
+        let ten = (1...10).map { root.appendingPathComponent("p\($0).png").path }
+        for path in ten { FileManager.default.createFile(atPath: path, contents: Data([0])) }
+        let nine = Array(ten[..<9].reversed())
+        XCTAssertNil(apply(["loras": ["pika-ref"], "reference_paths": nine]))
+        XCTAssertNil(model.pikaFlexProblem)
+        XCTAssertEqual(model.referenceImages.map(\.path), nine)
+        if apply(["loras": ["pika-ref"], "reference_paths": ten]) == nil {
+            XCTAssertNotNil(model.pikaFlexProblem)
+        }
         XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd": true]))
         XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "first_frame_path": two]))
         for body in [["references": [one]], ["reference_paths": [String]()], [:], ["first_frame_path": one]] as [[String: Any]] {

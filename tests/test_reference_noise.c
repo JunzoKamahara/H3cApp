@@ -103,6 +103,33 @@ int main(void) {
     CHECK(run(H3_SAMPLER_EULER, 42, pair, 2, video, 2 * IMAGE, audio, 0));
     CHECK(!memcmp(video, video + IMAGE, IMAGE * sizeof(*video)));
 
+    /* Nine pictures (Pika's limit) of mixed shapes: one stream in their
+     * order, so swapping two changes the noise each of them gets. */
+    {
+        enum { WIDE = 4 * 4 / 4 * 96, SMALL = 4 * 2 / 4 * 96,
+               NINE = 5 * WIDE + 4 * SMALL };
+        _Static_assert(NINE <= VIDEO, "fits the buffers");
+        h3_layout_ref nine[9];
+        for (int i = 0; i < 9; i++)
+            nine[i] = (h3_layout_ref){H3_LAYOUT_REF_IMAGE, 1, 4, i % 2 ? 2 : 4, 0};
+        restart(want_video, clean_video, NINE, 42 + UINT64_C(7919));
+        CHECK(run(H3_SAMPLER_PIKA_FLEX, 42, nine, 9, video, NINE, audio, 0));
+        CHECK(!memcmp(video, want_video, NINE * sizeof(*video)));
+        CHECK(!memcmp(video + NINE, clean_video + NINE, (VIDEO - NINE) * sizeof(*video)));
+        size_t at[9], end = 0;
+        for (int i = 0; i < 9; i++) { at[i] = end; end += i % 2 ? SMALL : WIDE; }
+        CHECK(end == NINE);
+        for (int i = 0; i < 9; i++)
+            for (int j = i + 1; j < 9; j++) {
+                int same = 1;
+                for (int k = 0; k < SMALL && same; k++)
+                    same = video[at[i] + k] - 0.999f * clean_video[at[i] + k] ==
+                           video[at[j] + k] - 0.999f * clean_video[at[j] + k];
+                CHECK(!same);
+            }
+        CHECK(!run(H3_SAMPLER_PIKA_FLEX, 42, nine, 8, video, NINE, audio, 0));
+    }
+
     /* Rows that do not add up to the references are refused. */
     for (int sampler = H3_SAMPLER_EULER; sampler <= H3_SAMPLER_PIKA_FLEX; sampler++) {
         CHECK(!run(sampler, 42, refs, 4, video, VIDEO - 96, audio, AUDIO));

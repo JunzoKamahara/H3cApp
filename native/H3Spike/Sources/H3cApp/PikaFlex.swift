@@ -96,9 +96,9 @@ enum LoRAFileStamp {
 /// engine is asked (h3_model_family_problem refuses the same).
 enum PikaFlexRules {
     static let steps = 6
-    /// Pictures a Ref2VA generation takes: what has been tried, not the
-    /// engine's limit (9) or the model's.
-    static let maxReferences = 2
+    /// Pictures a Ref2VA generation takes: Pika's published limit, which is
+    /// the engine's too (h3_model_family_problem).
+    static let maxReferences = 9
 
     /// Pika's smallest published sizes: a 480 short side, or as many pixels
     /// as 832x480 where the aspect needs a shorter one (960x416 for 21:9).

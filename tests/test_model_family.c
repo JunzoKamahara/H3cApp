@@ -61,6 +61,18 @@ static void check_flex(void) {
     CHECK(!h3_model_family_problem(&h3->info, &p));
     ref.kind = H3_REFERENCE_AUDIO;
     CHECK(h3_model_family_problem(&h3->info, &p));
+    /* Nine pictures at most, and each has to be one. */
+    h3_reference refs[10];
+    for (int i = 0; i < 10; ++i)
+        refs[i] = (h3_reference){.kind = H3_REFERENCE_IMAGE, .path = "picture.png"};
+    p.references = refs;
+    for (size_t count = 1; count <= 10; ++count) {
+        p.reference_count = count;
+        CHECK(!h3_model_family_problem(&h3->info, &p) == (count <= 9));
+    }
+    p.reference_count = 9;
+    refs[8].kind = H3_REFERENCE_VIDEO;
+    CHECK(h3_model_family_problem(&h3->info, &p));
     p = valid;
     CHECK(h3_serving_schedule_build(6, &ordinary));
     for (int id = H3_SAMPLER_EULER; id <= H3_SAMPLER_RENOISE; ++id) {
