@@ -70,9 +70,27 @@ static void check_flex(void) {
         p.reference_count = count;
         CHECK(!h3_model_family_problem(&h3->info, &p) == (count <= 9));
     }
-    p.reference_count = 9;
-    refs[8].kind = H3_REFERENCE_VIDEO;
+    /* A video counts apart from them, and only without its sound. */
+    h3_reference mixed[13];
+    for (int i = 0; i < 13; ++i)
+        mixed[i] = (h3_reference){
+            .kind = i < 4 ? H3_REFERENCE_VIDEO : H3_REFERENCE_IMAGE, .path = "file"};
+    p.references = mixed;
+    for (size_t count = 1; count <= 4; ++count) {
+        p.reference_count = count;
+        CHECK(!h3_model_family_problem(&h3->info, &p) == (count <= 3));
+    }
+    p.references = mixed + 1;
+    p.reference_count = 12; /* 3 videos and 9 pictures */
+    CHECK(!h3_model_family_problem(&h3->info, &p));
+    mixed[2].include_embedded_audio = 1;
     CHECK(h3_model_family_problem(&h3->info, &p));
+    mixed[2].include_embedded_audio = 0;
+    const int others[] = {H3_REFERENCE_AUDIO, H3_REFERENCE_VIDEO_AUDIO, H3_REFERENCE_REFMOD};
+    for (int i = 0; i < 3; ++i) {
+        mixed[2].kind = others[i];
+        CHECK(h3_model_family_problem(&h3->info, &p));
+    }
     p = valid;
     CHECK(h3_serving_schedule_build(6, &ordinary));
     for (int id = H3_SAMPLER_EULER; id <= H3_SAMPLER_RENOISE; ++id) {

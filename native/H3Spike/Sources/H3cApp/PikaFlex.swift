@@ -99,6 +99,12 @@ enum PikaFlexRules {
     /// Pictures a Ref2VA generation takes: Pika's published limit, which is
     /// the engine's too (h3_model_family_problem).
     static let maxReferences = 9
+    /// And videos beside them (their sound is not used), each and together
+    /// this long (the engine's pika_flex_video_lengths).
+    static let maxReferenceVideos = 3
+    static let referenceVideoSeconds = 2.0...15.0
+    /// Containers round a length up by a frame or two.
+    private static let secondsSlack = 2.0 / 24
 
     /// Pika's smallest published sizes: a 480 short side, or as many pixels
     /// as 832x480 where the aspect needs a shorter one (960x416 for 21:9).
@@ -122,6 +128,8 @@ enum PikaFlexRules {
         /// What 参照画像 holds; nil when the form makes the video another way
         /// (from text, or first and last frames).
         var references: [H3ReferenceKind]? = nil
+        /// The reference videos' own lengths, as far as they can be read.
+        var videoSeconds: [Double] = []
         /// A registered adapter for the form's other use, to name in the reason.
         var counterpart: String? = nil
         /// The active model has the Ref2VA transformer.
@@ -185,12 +193,20 @@ enum PikaFlexRules {
             return String(localized: "追加モデル「\(name)」は、参照画像用（Ref2VA）のPika-H3-Flexです。参照画像を指定するか、オフにしてください")
         case (.ref2va, let kinds?):
             if kinds.isEmpty {
-                return String(localized: "Pika-H3-Flexで使う参照画像を選んでください（\(maxReferences)枚まで）")
+                return String(localized: "Pika-H3-Flexで使う参照画像か参照動画を選んでください（画像は\(maxReferences)枚、動画は\(maxReferenceVideos)本まで）")
             }
-            if kinds.contains(where: { $0 != .image }) {
-                return String(localized: "Pika-H3-Flexで参照に使えるのは画像だけです。動画・音声・RefModの参照を取り除くか、追加モデル「\(name)」をオフにしてください")
+            if kinds.contains(where: { $0 != .image && $0 != .video }) {
+                return String(localized: "Pika-H3-Flexで参照に使えるのは画像と動画だけです。音声・RefModの参照を取り除くか、追加モデル「\(name)」をオフにしてください")
             }
-            if kinds.count > maxReferences {
+            if kinds.filter({ $0 == .video }).count > maxReferenceVideos {
+                return String(localized: "Pika-H3-Flexで使える参照動画は\(maxReferenceVideos)本までです。参照を減らすか、追加モデル「\(name)」をオフにしてください")
+            }
+            let longest = referenceVideoSeconds.upperBound + secondsSlack
+            if form.videoSeconds.contains(where: { $0 < referenceVideoSeconds.lowerBound || $0 > longest })
+                || form.videoSeconds.reduce(0, +) > longest {
+                return String(localized: "Pika-H3-Flexの参照動画は、1本2〜15秒、合計15秒までです。長さを変えるか、追加モデル「\(name)」をオフにしてください")
+            }
+            if kinds.filter({ $0 == .image }).count > maxReferences {
                 return String(localized: "Pika-H3-Flexで使える参照画像は\(maxReferences)枚までです。参照を減らすか、追加モデル「\(name)」をオフにしてください")
             }
             if !form.modelHasReferences {
@@ -198,6 +214,21 @@ enum PikaFlexRules {
             }
             return nil
         }
+    }
+}
+
+/// A reference video's length, read once per version of the file: the form
+/// asks at every change.
+@MainActor
+enum ReferenceVideoLength {
+    private static var known: [String: (stamp: String, seconds: Double?)] = [:]
+
+    static func seconds(of path: String) -> Double? {
+        guard let stamp = LoRAFileStamp.of(path: path)?.stamp else { return nil }
+        if let entry = known[path], entry.stamp == stamp { return entry.seconds }
+        let seconds = mediaFileSeconds(path)
+        known[path] = (stamp, seconds)
+        return seconds
     }
 }
 
@@ -231,7 +262,13 @@ extension GenerationViewModel {
             steps: effectiveSteps, ditLayers: ditLayers.clamped(to: ditLayersRange),
             strength: adapter.entry.strength,
             otherLoRAs: library.enabledLoRAs.filter { $0.id != adapter.entry.id }.map(\.name),
-            references: references ? referenceImages.map(\.kind) : nil,
+            // A video with a sound of its own to go with it is another kind.
+            references: references ? referenceImages.map {
+                $0.kind == .video && ($0.includeEmbeddedAudio || $0.audioPath != nil) ? .videoAudio : $0.kind
+            } : nil,
+            videoSeconds: references ? referenceImages.filter { $0.kind == .video }.compactMap {
+                ReferenceVideoLength.seconds(of: $0.path)
+            } : [],
             counterpart: library.loras.first { library.pikaFlexFile(for: $0).release?.model == wanted }?.name,
             modelHasReferences: library.activeModel.map(modelHasRef2VA) ?? true,
             isChained: isChained, continues: continuation != nil, forcedAudio: forcedAudioPath != nil))
@@ -458,7 +495,7 @@ struct PikaFlexSetupView: View {
             .disabled(setup.isBusy)
             Text(model == .fl2va
                  ? String(localized: "文章から、最初の画像から、最初と最後の画像からの生成に使えます。つなげて生成、続きの生成、リップシンクには未対応です。")
-                 : String(localized: "参照画像（\(PikaFlexRules.maxReferences)枚まで）からの生成に使えます。参照の動画・音声・RefMod、つなげて生成、続きの生成、リップシンクには未対応です。動画モデルのRef2VAも必要です。"))
+                 : String(localized: "参照画像（\(PikaFlexRules.maxReferences)枚まで）と参照動画（\(PikaFlexRules.maxReferenceVideos)本まで、動画の音は使いません）からの生成に使えます。参照の音声・RefMod、つなげて生成、続きの生成、リップシンクには未対応です。動画モデルのRef2VAも必要です。"))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             H3DerivativeLicenseNotice(

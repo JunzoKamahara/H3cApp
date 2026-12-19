@@ -215,9 +215,20 @@ final class PikaFlexTests: XCTestCase {
         }
         XCTAssertNotNil(problem([]))
         XCTAssertNotNil(problem(nil))
-        for kind in [H3ReferenceKind.video, .videoAudio, .audio, .refmod] {
+        for kind in [H3ReferenceKind.videoAudio, .audio, .refmod] {
             XCTAssertNotNil(problem([.image, kind]), "\(kind)")
             XCTAssertNotNil(problem(Array(repeating: .image, count: 8) + [kind]), "\(kind), last of nine")
+        }
+        // Videos count apart from the pictures.
+        let videos = { (count: Int) in Array(repeating: H3ReferenceKind.video, count: count) }
+        for count in 1...3 {
+            XCTAssertNil(problem(videos(count)))
+            XCTAssertNil(problem(Array(repeating: .image, count: 9) + videos(count)))
+        }
+        XCTAssertTrue(problem(videos(4))?.contains("3") ?? false)
+        for (seconds, runs) in [([2.0], true), ([1.9], false), ([15.04], true), ([15.2], false), ([5, 5, 5], true),
+                                ([8, 8], false), ([3, 1], false), ([], true)] as [([Double], Bool)] {
+            XCTAssertEqual(problem(videos(max(seconds.count, 1))) { $0.videoSeconds = seconds } == nil, runs, "\(seconds)")
         }
         // The adapter to choose instead is named when it is registered.
         XCTAssertTrue(problem(nil, counterpart: "the other")?.contains("the other") ?? false)
@@ -324,6 +335,13 @@ final class PikaFlexTests: XCTestCase {
         if apply(["loras": ["pika-ref"], "reference_paths": ten]) == nil {
             XCTAssertNotNil(model.pikaFlexProblem)
         }
+        // A video beside a picture; its sound stays out.
+        let clip = root.appendingPathComponent("clip.mp4").path
+        FileManager.default.createFile(atPath: clip, contents: Data([0]))
+        XCTAssertNil(apply(["loras": ["pika-ref"], "reference_paths": [one, clip]]))
+        XCTAssertNil(model.pikaFlexProblem)
+        XCTAssertEqual(model.referenceImages.map(\.kind), [.image, .video])
+        XCTAssertFalse(model.referenceImages.contains { $0.includeEmbeddedAudio || $0.audioPath != nil })
         XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd": true]))
         XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "first_frame_path": two]))
         for body in [["references": [one]], ["reference_paths": [String]()], [:], ["first_frame_path": one]] as [[String: Any]] {

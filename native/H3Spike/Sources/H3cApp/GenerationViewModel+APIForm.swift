@@ -310,9 +310,15 @@ extension GenerationViewModel {
                     "fl2va": ["registered": pikaFlexRegistered(.fl2va),
                               "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path"]] as [String: Any],
                     "ref2va": ["registered": pikaFlexRegistered(.ref2va), "inputs": ["reference_paths"],
-                               "references": ["kinds": ["image"], "min": 1, "max": PikaFlexRules.maxReferences] as [String: Any]],
+                               "references": ["kinds": ["image", "video"], "min": 1,
+                                              "max": ["image": PikaFlexRules.maxReferences,
+                                                      "video": PikaFlexRules.maxReferenceVideos],
+                                              // Each video, and all of them together at most the second.
+                                              "video_seconds": [PikaFlexRules.referenceVideoSeconds.lowerBound,
+                                                                PikaFlexRules.referenceVideoSeconds.upperBound],
+                                              "video_sound": false] as [String: Any]] as [String: Any],
                 ] as [String: Any],
-                "excludes": ["video, audio and refmod references", "codecopsd", "chained lengths", "continue_from", "forced_audio_path",
+                "excludes": ["audio and refmod references", "the sound of reference videos", "codecopsd", "chained lengths", "continue_from", "forced_audio_path",
                              "other loras", "speed_mode", "reuse", "dit_layers below 50", "hyperflow"],
             ],
             // "codecopsd": true (参照を圧縮, experimental): in-process masks

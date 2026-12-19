@@ -82,7 +82,10 @@ func isAudioFile(path: String) -> Bool {
 /// the engine reads the file (AVAsset), not with AVAudioFile, which gives 0
 /// frames for some files that play fine - Opus in .m4a, for one - and so
 /// made every clip after the first look past the end of the audio.
-func audioFileSeconds(_ path: String) -> Double? {
+func audioFileSeconds(_ path: String) -> Double? { mediaFileSeconds(path) }
+
+/// The same for any audio or video file.
+func mediaFileSeconds(_ path: String) -> Double? {
     final class Result: @unchecked Sendable { var seconds: Double? }
     let result = Result()
     let done = DispatchSemaphore(value: 0)

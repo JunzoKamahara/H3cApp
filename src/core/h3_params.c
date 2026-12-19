@@ -1,5 +1,36 @@
 /* Checking h3_params before any work (h3_valid_params). Split out of h3.c. */
 #include "h3_private.h"
+/* Pika's published limits for reference videos: 2 to 15 seconds each, 15 in
+ * all, of the files as they are (the engine reads no more of one than the
+ * output's length). Reads only the files' headers. */
+static int pika_flex_video_lengths(const h3_params *params, char *error,
+                                   size_t size) {
+    /* Containers round a length up by a frame or two. */
+    enum { SHORTEST = 2 * H3_FPS, LONGEST = 15 * H3_FPS + 2 };
+    int64_t total = 0;
+    for (size_t i = 0; i < params->reference_count; i++) {
+        if (params->references[i].kind != H3_REFERENCE_VIDEO) continue;
+        const char *path = params->references[i].path;
+        int frames = 0;
+        if (!h3_av_video_frame_count(path, &frames, error, size)) return 0;
+        if (frames < SHORTEST || frames > LONGEST) {
+            snprintf(error, size,
+                     "Pika H3 Flex takes reference videos of 2 to 15 seconds "
+                     "(reference %zu has %.1f)", i + 1,
+                     (double)frames / H3_FPS);
+            return 0;
+        }
+        total += frames;
+    }
+    if (total > LONGEST) {
+        snprintf(error, size,
+                 "Pika H3 Flex takes 15 seconds of reference video in all "
+                 "(these have %.1f)", (double)total / H3_FPS);
+        return 0;
+    }
+    return 1;
+}
+
 /* Shared by planning and generation, including runs without preflight.
  * Inspect only the header. The caller selects the correct Flex adapter. */
 int h3_check_pika_flex(const h3_params *params, char *error, size_t size) {
@@ -15,7 +46,7 @@ int h3_check_pika_flex(const h3_params *params, char *error, size_t size) {
         else if (info.unsupported)
             problem = "Pika H3 Flex requires a fully supported adapter";
     }
-    if (!problem) return 1;
+    if (!problem) return pika_flex_video_lengths(params, error, size);
     snprintf(error, size, "%s", problem);
     return 0;
 }

@@ -2095,9 +2095,11 @@
 "追加モデル「%@」は、文章・最初と最後の画像用のPika-H3-Flexです。参照画像から作るときは、参照画像用（Ref2VA）のPika-H3-Flexを選んでください。モデル管理の「LoRA」から入手できます" = "The add-on model “%@” is the Pika-H3-Flex for text and first and last images. To generate from reference images, choose the Pika-H3-Flex for reference images (Ref2VA). Get it under “LoRA” in Model Manager";
 "追加モデル「%@」は、参照画像用（Ref2VA）のPika-H3-Flexです。参照画像を使わずに作るときは、代わりに「%@」をオンにしてください" = "The add-on model “%1$@” is the Pika-H3-Flex for reference images (Ref2VA). To generate without reference images, turn on “%2$@” instead";
 "追加モデル「%@」は、参照画像用（Ref2VA）のPika-H3-Flexです。参照画像を指定するか、オフにしてください" = "The add-on model “%@” is the Pika-H3-Flex for reference images (Ref2VA). Add a reference image, or turn it off";
-"Pika-H3-Flexで使う参照画像を選んでください（%lld枚まで）" = "Choose reference images for Pika-H3-Flex (up to %lld)";
-"Pika-H3-Flexで参照に使えるのは画像だけです。動画・音声・RefModの参照を取り除くか、追加モデル「%@」をオフにしてください" = "Pika-H3-Flex takes only images as references. Remove the video, audio or RefMod references, or turn the add-on model “%@” off";
+"Pika-H3-Flexで使う参照画像か参照動画を選んでください（画像は%lld枚、動画は%lld本まで）" = "Choose reference images or videos for Pika-H3-Flex (up to %lld images and %lld videos)";
+"Pika-H3-Flexで参照に使えるのは画像と動画だけです。音声・RefModの参照を取り除くか、追加モデル「%@」をオフにしてください" = "Pika-H3-Flex takes only images and videos as references. Remove the audio or RefMod references, or turn the add-on model “%@” off";
 "Pika-H3-Flexで使える参照画像は%lld枚までです。参照を減らすか、追加モデル「%@」をオフにしてください" = "Pika-H3-Flex takes up to %1$lld reference images. Use fewer references, or turn the add-on model “%2$@” off";
+"Pika-H3-Flexで使える参照動画は%lld本までです。参照を減らすか、追加モデル「%@」をオフにしてください" = "Pika-H3-Flex takes up to %1$lld reference videos. Use fewer references, or turn the add-on model “%2$@” off";
+"Pika-H3-Flexの参照動画は、1本2〜15秒、合計15秒までです。長さを変えるか、追加モデル「%@」をオフにしてください" = "Reference videos for Pika-H3-Flex are 2 to 15 seconds each and 15 seconds in all. Change their length, or turn the add-on model “%@” off";
 "Pika-H3-Flexとは一緒に使えません" = "Cannot be used with Pika-H3-Flex";
 "Pika-H3-Flex（文章・最初と最後の画像用）" = "Pika-H3-Flex (for text and first and last images)";
 "Pika-H3-Flex（参照画像用、Ref2VA）" = "Pika-H3-Flex (for reference images, Ref2VA)";
@@ -2106,7 +2108,7 @@
 "文章・最初と最後の画像用" = "Text, first and last images";
 "参照画像用（Ref2VA）" = "Reference images (Ref2VA)";
 "文章から、最初の画像から、最初と最後の画像からの生成に使えます。つなげて生成、続きの生成、リップシンクには未対応です。" = "Works from text, from a first image, and from first and last images. Joined generation, continuing a video and lip sync are not supported.";
-"参照画像（%lld枚まで）からの生成に使えます。参照の動画・音声・RefMod、つなげて生成、続きの生成、リップシンクには未対応です。動画モデルのRef2VAも必要です。" = "Works from reference images (up to %lld). Video, audio and RefMod references, joined generation, continuing a video and lip sync are not supported. The video model's Ref2VA part is needed too.";
+"参照画像（%lld枚まで）と参照動画（%lld本まで、動画の音は使いません）からの生成に使えます。参照の音声・RefMod、つなげて生成、続きの生成、リップシンクには未対応です。動画モデルのRef2VAも必要です。" = "Works from reference images (up to %lld) and reference videos (up to %lld; their sound is not used). Audio and RefMod references, joined generation, continuing a video and lip sync are not supported. The video model's Ref2VA part is needed too.";
 "Pika-H3-Flex（Pika-Labs/Pika-H3-Flex、© 2026 Mellis, Inc.）には、動画モデル（MiniMax H3）と同じ「MiniMax H3 Community License Agreement」が適用されます。おもな条件は次のとおりです。" = "Pika-H3-Flex (Pika-Labs/Pika-H3-Flex, © 2026 Mellis, Inc.) is under the MiniMax H3 Community License Agreement, the same as the video model (MiniMax H3). The main terms:";
 "ライセンスの条件に同意します" = "I agree to the license terms";
 "登録済みです: %@" = "Already registered: %@";

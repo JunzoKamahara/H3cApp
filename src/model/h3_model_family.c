@@ -94,12 +94,21 @@ const char *h3_model_family_problem(const h3_model_family_info *family,
             (!params->loras || !params->loras[0].path || !*params->loras[0].path ||
              params->loras[0].strength != 1.0f)))
             return "Pika H3 Flex P0 takes one matching adapter at strength 1 or none for a control";
-        if (params->reference_count > 9 ||
-            (params->reference_count && !params->references))
-            return "Pika H3 Flex P0 takes up to 9 reference images";
-        for (size_t i = 0; i < params->reference_count; i++)
-            if (params->references[i].kind != H3_REFERENCE_IMAGE)
-                return "Pika H3 Flex P0 supports only images as references";
+        if (params->reference_count && !params->references)
+            return "Pika H3 Flex has no reference list";
+        size_t images = 0, videos = 0;
+        for (size_t i = 0; i < params->reference_count; i++) {
+            const h3_reference *reference = &params->references[i];
+            if (reference->kind == H3_REFERENCE_IMAGE)
+                images++;
+            else if (reference->kind == H3_REFERENCE_VIDEO &&
+                     !reference->include_embedded_audio)
+                videos++;
+            else
+                return "Pika H3 Flex takes images and videos without their sound as references";
+        }
+        if (images > 9 || videos > 3)
+            return "Pika H3 Flex takes up to 9 reference images and 3 reference videos";
     }
     unsigned can = family->capabilities;
     if (family->step_choice_count) {
