@@ -43,8 +43,8 @@ struct PikaFlexRelease: Equatable {
         bytes: 2_767_274_120, sha256: "eef684ba1258f0cdbbbda6128188ad2688417f2eb17ff875375e74a32b6d61b5")
     static let all = [fl2vaBF16, fl2vaFP32, ref2vaBF16, ref2vaFP32]
 
-    /// What the app downloads: the smaller FL2VA file.
-    static let download = fl2vaBF16
+    /// What the app downloads for each use: the smaller file.
+    static func download(_ model: Model) -> PikaFlexRelease { model == .fl2va ? fl2vaBF16 : ref2vaBF16 }
 
     static func matching(sha256: String?) -> PikaFlexRelease? {
         guard let sha256 else { return nil }
@@ -96,6 +96,9 @@ enum LoRAFileStamp {
 /// engine is asked (h3_model_family_problem refuses the same).
 enum PikaFlexRules {
     static let steps = 6
+    /// Pictures a Ref2VA generation takes: what has been tried, not the
+    /// engine's limit (9) or the model's.
+    static let maxReferences = 2
 
     /// The parts of the form that matter.
     struct Form: Equatable {
@@ -104,7 +107,13 @@ enum PikaFlexRules {
         var strength: Float = 1
         /// The other LoRAs that are on, by name.
         var otherLoRAs: [String] = []
-        var usesReferences = false
+        /// What 参照画像 holds; nil when the form makes the video another way
+        /// (from text, or first and last frames).
+        var references: [H3ReferenceKind]? = nil
+        /// A registered adapter for the form's other use, to name in the reason.
+        var counterpart: String? = nil
+        /// The active model has the Ref2VA transformer.
+        var modelHasReferences = true
         var isChained = false
         var continues = false
         var forcedAudio = false
@@ -118,13 +127,8 @@ enum PikaFlexRules {
             return nil
         case .checking:
             return String(localized: "追加モデル「\(name)」の種類を確認しています（SHA-256）。終わるまでお待ちください")
-        case .release(let release) where release.model == .ref2va:
-            return String(localized: "追加モデル「\(name)」はRef2VA用のPika-H3-Flexです。Ref2VA用は現在未対応です。文章や最初・最後の画像からの生成には、FL2VA用を使ってください")
-        case .release:
-            break
-        }
-        if form.usesReferences {
-            return String(localized: "Pika-H3-Flexは、参照画像・動画・音声からの生成には未対応です。文章か、最初・最後の画像を使うか、追加モデル「\(name)」をオフにしてください")
+        case .release(let release):
+            if let problem = inputProblem(name: name, model: release.model, form: form) { return problem }
         }
         if form.isChained {
             return String(localized: "Pika-H3-Flexは、つなげて生成には未対応です。秒数を短くするか、追加モデル「\(name)」をオフにしてください")
@@ -150,6 +154,39 @@ enum PikaFlexRules {
         }
         return nil
     }
+
+    /// The adapter against what the video is made from. Nothing is switched
+    /// for the user: the reason names the adapter to choose instead.
+    private static func inputProblem(name: String, model: PikaFlexRelease.Model, form: Form) -> String? {
+        switch (model, form.references) {
+        case (.fl2va, nil):
+            return nil
+        case (.fl2va, .some):
+            if let other = form.counterpart {
+                return String(localized: "追加モデル「\(name)」は、文章・最初と最後の画像用のPika-H3-Flexです。参照画像から作るときは、代わりに「\(other)」をオンにしてください")
+            }
+            return String(localized: "追加モデル「\(name)」は、文章・最初と最後の画像用のPika-H3-Flexです。参照画像から作るときは、参照画像用（Ref2VA）のPika-H3-Flexを選んでください。モデル管理の「LoRA」から入手できます")
+        case (.ref2va, nil):
+            if let other = form.counterpart {
+                return String(localized: "追加モデル「\(name)」は、参照画像用（Ref2VA）のPika-H3-Flexです。参照画像を使わずに作るときは、代わりに「\(other)」をオンにしてください")
+            }
+            return String(localized: "追加モデル「\(name)」は、参照画像用（Ref2VA）のPika-H3-Flexです。参照画像を指定するか、オフにしてください")
+        case (.ref2va, let kinds?):
+            if kinds.isEmpty {
+                return String(localized: "Pika-H3-Flexで使う参照画像を選んでください（\(maxReferences)枚まで）")
+            }
+            if kinds.contains(where: { $0 != .image }) {
+                return String(localized: "Pika-H3-Flexで参照に使えるのは画像だけです。動画・音声・RefModの参照を取り除くか、追加モデル「\(name)」をオフにしてください")
+            }
+            if kinds.count > maxReferences {
+                return String(localized: "Pika-H3-Flexで使える参照画像は\(maxReferences)枚までです。参照を減らすか、追加モデル「\(name)」をオフにしてください")
+            }
+            if !form.modelHasReferences {
+                return String(localized: "使用中の動画モデルにRef2VA（参照画像用のモデル）がありません。モデル管理の「Ref2VAを追加…」で追加してください")
+            }
+            return nil
+        }
+    }
 }
 
 extension GenerationViewModel {
@@ -164,15 +201,19 @@ extension GenerationViewModel {
     }
 
     /// The next generation runs on Pika-H3-Flex's grid.
-    var usesPikaFlex: Bool { pikaFlexAdapter?.file.release?.model == .fl2va }
+    var usesPikaFlex: Bool { pikaFlexAdapter?.file.release != nil }
 
     var pikaFlexProblem: String? {
         guard let adapter = pikaFlexAdapter else { return nil }
+        let references = creationMethod == .image && imageInputMode == .referenceImage
+        let wanted: PikaFlexRelease.Model = references ? .ref2va : .fl2va
         return PikaFlexRules.problem(name: adapter.entry.name, file: adapter.file, form: .init(
             steps: effectiveSteps, ditLayers: ditLayers.clamped(to: ditLayersRange),
             strength: adapter.entry.strength,
             otherLoRAs: library.enabledLoRAs.filter { $0.id != adapter.entry.id }.map(\.name),
-            usesReferences: creationMethod == .image && imageInputMode == .referenceImage,
+            references: references ? referenceImages.map(\.kind) : nil,
+            counterpart: library.loras.first { library.pikaFlexFile(for: $0).release?.model == wanted }?.name,
+            modelHasReferences: library.activeModel.map(modelHasRef2VA) ?? true,
             isChained: isChained, continues: continuation != nil, forcedAudio: forcedAudioPath != nil))
     }
 
@@ -182,12 +223,8 @@ extension GenerationViewModel {
     /// pikaFlexProblem's, as in the window.)
     func pikaFlexRequestProblem(_ json: [String: Any], stack: [PikaFlexRequestLoRA]) -> String? {
         guard modelFamily.can(.lora),
-              let adapter = stack.first(where: { library.pikaFlexFile(for: $0.entry).release != nil }),
-              let release = library.pikaFlexFile(for: adapter.entry).release else { return nil }
+              let adapter = stack.first(where: { library.pikaFlexFile(for: $0.entry).release != nil }) else { return nil }
         let name = adapter.entry.name
-        if release.model == .ref2va {
-            return "LoRA \(name) is Pika-H3-Flex for Ref2VA, which is not supported yet (the FL2VA one is)"
-        }
         func number(_ key: String) -> Double? { (json[key] as? NSNumber)?.doubleValue }
         func refuse(_ reason: String) -> String { "LoRA \(name) is Pika-H3-Flex: \(reason)" }
         if stack.count > 1 { return refuse("it can't be combined with another LoRA") }
@@ -221,6 +258,25 @@ extension GenerationViewModel.SamplingSettings {
     }
 }
 
+/// ProjectVideoRecord.pikaFlex: which adapter made a video, and how its
+/// references were prepared (the LoRA list names only a file).
+struct PikaFlexRecord: Codable, Equatable {
+    /// PikaFlexRelease.Model ("fl2va", "ref2va") and .Precision.
+    var model: String
+    var precision: String
+    var sha256: String
+    /// Ref2VA: 1 = one noise stream over the reference pictures
+    /// (h3_augment_conditions).
+    var conditioning: Int? = nil
+
+    init(_ release: PikaFlexRelease) {
+        model = release.model.rawValue
+        precision = release.precision.rawValue
+        sha256 = release.sha256
+        conditioning = release.model == .ref2va ? 1 : nil
+    }
+}
+
 struct PikaFlexRequestLoRA {
     var entry: LoRAEntry
     var strength: Double?
@@ -230,8 +286,9 @@ struct PikaFlexRequestLoRA {
 
 // MARK: - Getting it
 
-/// Downloads and checks the published FL2VA adapter: one for the whole app,
-/// so it goes on when the sheet closes, and two starts never write one file.
+/// Downloads and checks a published adapter, one at a time and only the one
+/// asked for: one for the whole app, so it goes on when the sheet closes, and
+/// two starts never write one file.
 @MainActor
 final class PikaFlexSetup: ObservableObject {
     static let shared = PikaFlexSetup()
@@ -247,6 +304,8 @@ final class PikaFlexSetup: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
+    /// What `phase` is about.
+    @Published private(set) var release = PikaFlexRelease.download(.fl2va)
     let downloader = ModelDownloader()
     private var task: Task<Void, Never>?
     /// Each start's number: a stopped run's late news is dropped.
@@ -266,17 +325,18 @@ final class PikaFlexSetup: ObservableObject {
     }
 
     /// Called from the sheet once its license is agreed to; notes when.
-    func start() {
+    func start(_ release: PikaFlexRelease) {
         guard !isBusy, !AppWork.shared.isClosingForUpdate else { return }
         Self.licenseAcceptedAt = Self.licenseAcceptedAt ?? Date()
         run += 1
         let mine = run
         let previous = task
+        self.release = release
         phase = .downloading
         task = Task {
             // A stopped run finishes writing before this one starts.
             await previous?.value
-            await self.fetch(.download, run: mine)
+            await self.fetch(release, run: mine)
         }
     }
 
@@ -356,11 +416,13 @@ struct PikaFlexSetupView: View {
     @ObservedObject private var setup = PikaFlexSetup.shared
     @ObservedObject private var downloader = PikaFlexSetup.shared.downloader
     @State private var agreed = PikaFlexSetup.licenseAcceptedAt != nil
+    /// Opens on the one being fetched.
+    @State private var model = PikaFlexSetup.shared.release.model
 
-    private var release: PikaFlexRelease { .download }
-    /// The published FL2VA adapter in the list, of either precision.
+    private var release: PikaFlexRelease { .download(model) }
+    /// The published adapter for this use in the list, of either precision.
     private var registered: LoRAEntry? {
-        library.loras.first { library.pikaFlexFile(for: $0).release?.model == .fl2va }
+        library.loras.first { library.pikaFlexFile(for: $0).release?.model == model }
     }
 
     var body: some View {
@@ -368,7 +430,15 @@ struct PikaFlexSetupView: View {
             Text("Pika-H3-Flexを入手").font(.headline)
             Text("元画像の色や細部の保持を重視する、6ステップの追加モデルです。pi-H3より時間がかかり、通常の20ステップより短い時間で生成します。確かめた場面はまだ少なく、どの動画でもきれいになるとは限りません。")
                 .fixedSize(horizontal: false, vertical: true)
-            Text("文章から、最初の画像から、最初と最後の画像からの生成に使えます。参照画像・動画・音声、つなげて生成、続きの生成、リップシンクには未対応です。")
+            Picker("使いみち", selection: $model) {
+                Text("文章・最初と最後の画像用").tag(PikaFlexRelease.Model.fl2va)
+                Text("参照画像用（Ref2VA）").tag(PikaFlexRelease.Model.ref2va)
+            }
+            .pickerStyle(.segmented)
+            .disabled(setup.isBusy)
+            Text(model == .fl2va
+                 ? String(localized: "文章から、最初の画像から、最初と最後の画像からの生成に使えます。つなげて生成、続きの生成、リップシンクには未対応です。")
+                 : String(localized: "参照画像（\(PikaFlexRules.maxReferences)枚まで）からの生成に使えます。参照の動画・音声・RefMod、つなげて生成、続きの生成、リップシンクには未対応です。動画モデルのRef2VAも必要です。"))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             H3DerivativeLicenseNotice(
@@ -385,7 +455,7 @@ struct PikaFlexSetupView: View {
                 }
                 Button("閉じる") { close() }
                 if registered == nil {
-                    Button("ダウンロード（\(guideGigabytes(release.bytes))）") { setup.start() }
+                    Button("ダウンロード（\(guideGigabytes(release.bytes))）") { setup.start(release) }
                         .keyboardShortcut(.defaultAction)
                         .disabled(!agreed || setup.isBusy)
                 }
@@ -400,7 +470,7 @@ struct PikaFlexSetupView: View {
         if let registered {
             Label(String(localized: "登録済みです: \(registered.name)"), systemImage: "checkmark.circle")
         } else {
-            switch setup.phase {
+            switch setup.release == release ? setup.phase : .idle {
             case .idle, .done: // done: registered, unless removed since
                 EmptyView()
             case .downloading:

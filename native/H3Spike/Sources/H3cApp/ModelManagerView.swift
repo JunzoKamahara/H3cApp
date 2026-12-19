@@ -413,12 +413,10 @@ struct ModelManagerView: View {
             // Its own line under the name column: inside that column it
             // widened the row past the sheet and pushed the menu to the edge.
             Group {
-                if let release = library.pikaFlexFile(for: entry).release {
-                    Text(release.model == .fl2va
-                         ? String(localized: "ステップ数・強さ・ステップの進め方は、Pika-H3-Flex専用の値に固定です。")
-                         : String(localized: "Ref2VA用のPika-H3-Flexは現在未対応です。オンにすると生成できません。"))
+                if library.pikaFlexFile(for: entry).release != nil {
+                    Text("ステップ数・強さ・ステップの進め方は、Pika-H3-Flex専用の値に固定です。")
                         .font(.caption2)
-                        .foregroundStyle(release.model == .fl2va ? palette.textSecondary : palette.errorColor)
+                        .foregroundStyle(palette.textSecondary)
                 } else {
                     loraSamplingControls(entry)
                 }
@@ -532,8 +530,8 @@ struct ModelManagerView: View {
             case .none:
                 switch library.pikaFlexFile(for: entry) {
                 case .release(let release):
-                    parts.append(release.model == .fl2va ? String(localized: "Pika-H3-Flex（FL2VA用）")
-                                                         : String(localized: "Pika-H3-Flex（Ref2VA用、未対応）"))
+                    parts.append(release.model == .fl2va ? String(localized: "Pika-H3-Flex（文章・最初と最後の画像用）")
+                                                         : String(localized: "Pika-H3-Flex（参照画像用、Ref2VA）"))
                 case .checking: parts.append(String(localized: "種類を確認しています（SHA-256）…"))
                 case .no: break
                 }

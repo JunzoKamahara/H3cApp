@@ -694,7 +694,7 @@ extension GenerationViewModel {
         case .checking: return ["state": "checking"]
         case .release(let release):
             return ["state": "identified", "model": release.model.rawValue, "precision": release.precision.rawValue,
-                    "supported": release.model == .fl2va, "steps": PikaFlexRules.steps]
+                    "supported": true, "steps": PikaFlexRules.steps]
         }
     }
 

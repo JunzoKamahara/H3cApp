@@ -655,12 +655,13 @@ final class GenerationViewModel: ObservableObject {
 
     /// Everything the plan depends on, as CreationFormView's .task(id:);
     /// nil when there is nothing to plan: neither references nor
-    /// Pika-H3-Flex (whose LoRA is the largest the app offers), or a
+    /// Pika-H3-Flex (whose LoRA is the largest the app offers), a
+    /// Pika-H3-Flex adapter that cannot run the form (pikaFlexProblem), or a
     /// つなげて生成 (its clips have their own lengths - the engine still
     /// checks each).
     var generationPlanKey: String? {
         let references = creationMethod == .image && imageInputMode == .referenceImage && !referenceImages.isEmpty
-        guard let engine, generationKind == .video, references || (usesPikaFlex && pikaFlexProblem == nil),
+        guard let engine, generationKind == .video, references || usesPikaFlex, pikaFlexProblem == nil,
               !isChained else { return nil }
         let params = planParams()
         let inputs = [params.firstFrame, params.lastFrame].map { $0 ?? "" }
@@ -1432,6 +1433,7 @@ final class GenerationViewModel: ObservableObject {
         var speedMode: SpeedMode
         var loras: [ResolvedLoRA]
         var sampling: SamplingSettings
+        var pikaFlex: PikaFlexRecord? = nil
         var referenceNames: [String]
         var deviceLine: String
         var shape: ProgressEstimator.Shape
@@ -1677,6 +1679,7 @@ final class GenerationViewModel: ObservableObject {
             speedMode: stepReuseApplies ? speedMode : .quality,
             loras: loras,
             sampling: sampling,
+            pikaFlex: sampling.pikaFlex ? pikaFlexAdapter?.file.release.map(PikaFlexRecord.init) : nil,
             referenceNames: referenceNames(draft),
             deviceLine: deviceLine,
             shape: progressShape(sizeProfile: sizeProfile, frames: requestedFrames,
@@ -1827,7 +1830,7 @@ final class GenerationViewModel: ObservableObject {
             ccvAttentionCalls: result.ccvAttentionCalls,
             ccvAttentionDirectCalls: result.ccvAttentionDirectCalls,
             deviceLine: request.deviceLine, appVersion: Self.appVersion, draft: draft,
-            sampler: request.sampling.recordName,
+            sampler: request.sampling.recordName, pikaFlex: request.pikaFlex,
             audioSigmaShift: request.sampling.audioShift > 0 ? Double(request.sampling.audioShift) : nil,
             soundLateness: request.soundLateness,
             latentSoundLateness: request.soundLateness,

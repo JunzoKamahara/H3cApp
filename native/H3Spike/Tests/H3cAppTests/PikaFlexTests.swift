@@ -4,8 +4,9 @@ import XCTest
 
 /// Pika-H3-Flex: telling the published files by SHA-256, the settings they
 /// bring, and what is refused before a generation. The adapters are stood
-/// in for by sparse files of their size; H3_PIKA_FLEX_ADAPTER names the real
-/// FL2VA one (BF16) for the test that reads it.
+/// in for by sparse files of their size; H3_PIKA_FLEX_ADAPTER and
+/// H3_PIKA_FLEX_REF2VA_ADAPTER name the real BF16 ones for the tests that
+/// read them.
 @MainActor
 final class PikaFlexTests: XCTestCase {
     private var root: URL!
@@ -78,21 +79,24 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertNil(PikaFlexRelease.matching(sha256: String(repeating: "0", count: 64)))
     }
 
-    func testTheDownloadIsThePinnedFL2VAFile() {
-        let entry = PikaFlexRelease.download.entry
-        XCTAssertEqual(PikaFlexRelease.download, .fl2vaBF16)
-        XCTAssertEqual(entry.repo, "Pika-Labs/Pika-H3-Flex")
-        XCTAssertEqual(entry.revision, PikaFlexRelease.revision)
-        XCTAssertEqual(entry.path, "comfy/loras/pika_h3_flex_fl2va_comfy_bf16.safetensors")
-        XCTAssertEqual(PikaFlexRelease.directory + "/" + entry.local, PikaFlexRelease.download.localPath)
-        XCTAssertEqual(entry.sha256, PikaFlexRelease.download.sha256)
+    func testEachUseDownloadsItsOwnPinnedFile() {
+        XCTAssertEqual(PikaFlexRelease.download(.fl2va), .fl2vaBF16)
+        XCTAssertEqual(PikaFlexRelease.download(.ref2va), .ref2vaBF16)
+        for model in [PikaFlexRelease.Model.fl2va, .ref2va] {
+            let release = PikaFlexRelease.download(model)
+            XCTAssertEqual(release.entry.repo, "Pika-Labs/Pika-H3-Flex")
+            XCTAssertEqual(release.entry.revision, PikaFlexRelease.revision)
+            XCTAssertEqual(release.entry.path, "comfy/loras/pika_h3_flex_\(model.rawValue)_comfy_bf16.safetensors")
+            XCTAssertEqual(PikaFlexRelease.directory + "/" + release.entry.local, release.localPath)
+            XCTAssertEqual(release.entry.sha256, release.sha256)
+        }
     }
 
     func testADownloadThatDoesNotMatchIsDeleted() async throws {
         let path = root.appendingPathComponent("wrong.safetensors").path
         try Data("not the adapter".utf8).write(to: URL(fileURLWithPath: path))
         do {
-            try await PikaFlexSetup.verify(.download, file: path)
+            try await PikaFlexSetup.verify(.ref2vaBF16, file: path)
             XCTFail("accepted")
         } catch is PikaFlexSetup.Mismatch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
@@ -185,16 +189,71 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertNil(problem { _ in })
         XCTAssertNil(problem({ _ in }, file: .release(.fl2vaFP32)))
         XCTAssertNil(problem({ $0.steps = 20; $0.strength = 0.5 }, file: .no))
-        for release in [PikaFlexRelease.ref2vaBF16, .ref2vaFP32] {
-            XCTAssertTrue(problem({ _ in }, file: .release(release))?.contains("Ref2VA") ?? false)
-        }
         let changes: [(inout PikaFlexRules.Form) -> Void] = [
             { $0.steps = 4 }, { $0.ditLayers = 45 }, { $0.strength = 0.9 }, { $0.otherLoRAs = ["style"] },
-            { $0.usesReferences = true }, { $0.isChained = true }, { $0.continues = true }, { $0.forcedAudio = true },
+            { $0.references = [.image] }, { $0.references = [.image]; $0.counterpart = "pika-ref" }, { $0.isChained = true }, { $0.continues = true }, { $0.forcedAudio = true },
         ]
         let reasons = changes.map { problem($0) }
         XCTAssertFalse(reasons.contains(nil))
         XCTAssertEqual(Set(reasons.compactMap { $0 }).count, changes.count, "each says its own reason")
+    }
+
+    func testTheRef2VAAdapterTakesOneOrTwoPictures() {
+        func problem(_ references: [H3ReferenceKind]?, _ file: PikaFlexRelease = .ref2vaBF16, counterpart: String? = nil,
+                     _ change: (inout PikaFlexRules.Form) -> Void = { _ in }) -> String? {
+            var form = PikaFlexRules.Form()
+            (form.references, form.counterpart) = (references, counterpart)
+            change(&form)
+            return PikaFlexRules.problem(name: "pika-ref", file: .release(file), form: form)
+        }
+        for file in [PikaFlexRelease.ref2vaBF16, .ref2vaFP32] {
+            XCTAssertNil(problem([.image], file))
+            XCTAssertNil(problem([.image, .image], file))
+        }
+        XCTAssertNotNil(problem([.image, .image, .image]))
+        XCTAssertNotNil(problem([]))
+        XCTAssertNotNil(problem(nil))
+        for kind in [H3ReferenceKind.video, .videoAudio, .audio, .refmod] {
+            XCTAssertNotNil(problem([.image, kind]), "\(kind)")
+        }
+        // The adapter to choose instead is named when it is registered.
+        XCTAssertTrue(problem(nil, counterpart: "the other")?.contains("the other") ?? false)
+        XCTAssertTrue(problem([.image], .fl2vaBF16, counterpart: "the other")?.contains("the other") ?? false)
+        // The rest is held to as for FL2VA.
+        XCTAssertNotNil(problem([.image]) { $0.modelHasReferences = false })
+        XCTAssertNotNil(problem([.image]) { $0.steps = 20 })
+        XCTAssertNotNil(problem([.image]) { $0.strength = 0.5 })
+        XCTAssertNotNil(problem([.image]) { $0.isChained = true })
+        XCTAssertNotNil(problem([.image]) { $0.otherLoRAs = ["style"] })
+    }
+
+    func testTheAdapterFollowsWhatTheFormUses() throws {
+        try store([entry(.fl2vaBF16, name: "pika.safetensors"), entry(.ref2vaBF16, name: "pika-ref.safetensors", enabled: false)])
+        let model = GenerationViewModel()
+        let ids = model.library.loras.map(\.id)
+        model.creationMethod = .image
+        model.imageInputMode = .referenceImage
+        model.referenceImages = [.init(path: "/person.png"), .init(path: "/room.png")]
+        XCTAssertTrue(model.pikaFlexProblem?.contains("pika-ref") ?? false, "names the registered one")
+        model.library.setEnabledLoRAs([ids[1]])
+        XCTAssertTrue(model.usesPikaFlex)
+        XCTAssertEqual(model.effectiveSteps, 6)
+        XCTAssertEqual(model.samplingSettings, .init(pikaFlex: true))
+        XCTAssertNil(model.pikaFlexProblem)
+        // 参照を圧縮 stays chosen but is not used.
+        model.compressReferences = true
+        XCTAssertFalse(model.useCodecOPSD)
+        XCTAssertEqual(model.codecopsdBlock, .pikaFlex)
+        // References left in the form do not count while it makes text to video.
+        model.creationMethod = .text
+        XCTAssertNotNil(model.pikaFlexProblem)
+        model.creationMethod = .image
+        model.imageInputMode = .firstLastFrame
+        model.firstFramePath = "/a.png"
+        XCTAssertNotNil(model.pikaFlexProblem)
+        model.library.setEnabledLoRAs([ids[0]])
+        XCTAssertNil(model.pikaFlexProblem)
+        XCTAssertFalse(model.useCodecOPSD)
     }
 
     func testTheFormsOwnInputsReachTheRules() throws {
@@ -243,7 +302,23 @@ final class PikaFlexTests: XCTestCase {
         // The schedule alone cannot be asked for.
         XCTAssertNotNil(apply(["sampler": "pika-flex"]))
         XCTAssertNotNil(apply(["loras": [["name": "style", "sampler": "pika-flex"]]]))
-        XCTAssertNotNil(apply(["loras": ["pika-ref"]]))
+        // The Ref2VA one with pictures, in their order; without any (a
+        // mistyped key) it is held back.
+        let (one, two) = (root.appendingPathComponent("1.png").path, root.appendingPathComponent("2.png").path)
+        for path in [one, two] { FileManager.default.createFile(atPath: path, contents: Data([0])) }
+        XCTAssertNil(apply(["loras": ["pika-ref"], "reference_paths": [two, one]]))
+        XCTAssertNil(model.pikaFlexProblem)
+        XCTAssertTrue(model.usesPikaFlex)
+        XCTAssertEqual(model.effectiveSteps, 6)
+        XCTAssertEqual(model.referenceImages.map(\.path), [two, one])
+        XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd": true]))
+        XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "first_frame_path": two]))
+        for body in [["references": [one]], ["reference_paths": [String]()], [:], ["first_frame_path": one]] as [[String: Any]] {
+            XCTAssertNil(apply(body.merging(["loras": ["pika-ref"]]) { a, _ in a }))
+            XCTAssertNotNil(model.pikaFlexProblem, "\(body)")
+        }
+        XCTAssertNil(apply(["loras": ["pika"], "reference_paths": [one]]))
+        XCTAssertNotNil(model.pikaFlexProblem)
         let pika = ["loras": ["pika"]] as [String: Any]
         for (key, value) in ["steps": 8, "reuse": 2, "dit_layers": 45, "speed_mode": "fast", "sampler": "euler", "audio_shift": 2] as [String: Any] {
             XCTAssertNotNil(apply(pika.merging([key: value]) { $1 }), key)
@@ -267,6 +342,15 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertEqual(Settings(recordName: "renoise", audioShift: 2), Settings(renoise: true, audioShift: 2))
         XCTAssertEqual(Settings(recordName: nil, audioShift: 0), Settings())
         XCTAssertNil(Settings().recordName)
+    }
+
+    func testTheRecordNamesTheAdapter() throws {
+        let record = PikaFlexRecord(.ref2vaBF16)
+        XCTAssertEqual(try JSONDecoder().decode(PikaFlexRecord.self, from: JSONEncoder().encode(record)), record)
+        XCTAssertEqual(record.model, "ref2va")
+        XCTAssertEqual(record.sha256, PikaFlexRelease.ref2vaBF16.sha256)
+        XCTAssertEqual(record.conditioning, 1)
+        XCTAssertNil(PikaFlexRecord(.fl2vaBF16).conditioning)
     }
 
     func testAPresetBringsItBack() throws {
@@ -304,8 +388,18 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertEqual(info.unsupported, 0)
         XCTAssertEqual(info.piH3, .none)
         // The check after a download takes it, and leaves it in place.
-        try await PikaFlexSetup.verify(.download, file: path!)
+        try await PikaFlexSetup.verify(.fl2vaBF16, file: path!)
         XCTAssertTrue(FileManager.default.fileExists(atPath: path!))
+    }
+
+    func testTheRealRef2VAAdapterIsReadable() async throws {
+        let path = ProcessInfo.processInfo.environment["H3_PIKA_FLEX_REF2VA_ADAPTER"]
+        try XCTSkipIf(path == nil, "set H3_PIKA_FLEX_REF2VA_ADAPTER to pika_h3_flex_ref2va_comfy_bf16.safetensors")
+        try await PikaFlexSetup.verify(.ref2vaBF16, file: path!)
+        let info = try H3LoRAInfo.inspect(path: path!)
+        XCTAssertEqual(info.blocks, 50)
+        XCTAssertEqual(info.unsupported, 0)
+        XCTAssertEqual(info.piH3, .none)
     }
 
     /// The FP32 layout (fl2va/adapter.safetensors), from its header alone.

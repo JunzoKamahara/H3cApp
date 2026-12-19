@@ -180,6 +180,9 @@ struct ProjectVideoRecord: Codable {
     /// shift 3): "renoise" and the audio shift a LoRA's metadata asked for,
     /// or "pika-flex".
     var sampler: String? = nil
+    /// With "pika-flex": which adapter. Videos made before this was recorded
+    /// have only the LoRA list.
+    var pikaFlex: PikaFlexRecord? = nil
     var audioSigmaShift: Double? = nil
     /// How many seconds this video's sound runs behind its picture: a
     /// continuation that carried the earlier clip's sound over inherits that

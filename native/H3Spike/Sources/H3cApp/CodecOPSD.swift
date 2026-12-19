@@ -11,13 +11,13 @@ import H3Engine
 // Offered for what was verified: Ref2VA with picture or video references,
 // plain MiniMax H3 (with or without pi-H3), all 50 DiT blocks, standard or
 // fast attention. Not with RefMod references, a continuation or a つなげて生成
-// (whose later clips continue the first), HyperFlow, Sol-Attn or the 最速
-// preset's token reduction.
+// (whose later clips continue the first), HyperFlow, Pika-H3-Flex, Sol-Attn
+// or the 最速 preset's token reduction.
 
 /// Why 参照を圧縮 cannot be used with a form.
 enum CodecOPSDBlock: Equatable {
     case notReferences, refmod, noVisualReference, hyperflow, continuation,
-         chained, solAttention, tokenReduction, layerSkip
+         chained, solAttention, tokenReduction, layerSkip, pikaFlex
 
     var label: String {
         switch self {
@@ -30,6 +30,7 @@ enum CodecOPSDBlock: Equatable {
         case .solAttention: return String(localized: "Sol-Attnとは一緒に使えません")
         case .tokenReduction: return String(localized: "速さ「最速」とは一緒に使えません")
         case .layerSkip: return String(localized: "層を省くときは使えません")
+        case .pikaFlex: return String(localized: "Pika-H3-Flexとは一緒に使えません")
         }
     }
 
@@ -45,6 +46,7 @@ enum CodecOPSDBlock: Equatable {
         case .solAttention: return "cannot be combined with sol_attention"
         case .tokenReduction: return "cannot be combined with speed_mode fastest"
         case .layerSkip: return "needs all 50 DiT layers"
+        case .pikaFlex: return "cannot be combined with Pika-H3-Flex"
         }
     }
 }
@@ -58,6 +60,7 @@ extension GenerationViewModel {
             return .noVisualReference
         }
         if isHyperFlow { return .hyperflow }
+        if usesPikaFlex { return .pikaFlex }
         if continuation != nil { return .continuation }
         if isChained { return .chained }
         if useSolAttention { return .solAttention }

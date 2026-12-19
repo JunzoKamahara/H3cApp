@@ -224,6 +224,10 @@ extension GenerationViewModel {
                            "memory": memory, "form_revision": formRevision])
     }
 
+    private func pikaFlexRegistered(_ model: PikaFlexRelease.Model) -> Bool {
+        library.loras.contains { library.pikaFlexFile(for: $0).release?.model == model }
+    }
+
     /// GET /api/capabilities: what this app and its models can be asked
     /// for, for a client that would otherwise guess (docs/plans/PROMPT_PLAN.ja.md 10).
     func capabilitiesResponse() -> HTTPResponse {
@@ -285,11 +289,18 @@ extension GenerationViewModel {
             // /api/loras, "pika_flex"); there is no setting without it.
             "pika_flex": [
                 "available": modelFamily == .h3,
-                "registered": library.loras.contains { library.pikaFlexFile(for: $0).release?.model == .fl2va },
+                // Of the FL2VA adapter; each one's under "models".
+                "registered": pikaFlexRegistered(.fl2va),
                 "steps": PikaFlexRules.steps,
-                "needs": ["its FL2VA adapter alone in loras, at strength 1"],
-                "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path"],
-                "excludes": ["reference_paths", "chained lengths", "continue_from", "forced_audio_path",
+                "needs": ["the adapter for the inputs (\"models\") alone in loras, at strength 1"],
+                "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path", "reference_paths"],
+                "models": [
+                    "fl2va": ["registered": pikaFlexRegistered(.fl2va),
+                              "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path"]] as [String: Any],
+                    "ref2va": ["registered": pikaFlexRegistered(.ref2va), "inputs": ["reference_paths"],
+                               "references": ["kinds": ["image"], "min": 1, "max": PikaFlexRules.maxReferences] as [String: Any]],
+                ] as [String: Any],
+                "excludes": ["video, audio and refmod references", "codecopsd", "chained lengths", "continue_from", "forced_audio_path",
                              "other loras", "speed_mode", "reuse", "dit_layers below 50", "hyperflow"],
             ],
             // "codecopsd": true (参照を圧縮, experimental): in-process masks

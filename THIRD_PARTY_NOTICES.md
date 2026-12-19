@@ -290,10 +290,14 @@ H3cApp runs Pika-H3-Flex
 ([Pika-Labs/Pika-H3-Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex),
 revision `ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56`), a six-step adapter for
 MiniMax H3, with the engine's own C/Metal code (the schedule in
-`h3_host.c` and `h3_params.c`, the LoRA path in `h3_lora.c`). On request the app downloads
-`comfy/loras/pika_h3_flex_fl2va_comfy_bf16.safetensors` (1.96 GB) and checks
-its SHA-256
-(`68783e6447696ec365d13c0554941e070bee4cfea13c37da52498ec4f9a53f89`).
+`h3_host.c` and `h3_params.c`, the reference noise in `h3_conditioning.c`,
+the LoRA path in `h3_lora.c`). On request the app downloads one of these, the
+one asked for (1.96 GB each), and checks its SHA-256:
+
+- `comfy/loras/pika_h3_flex_fl2va_comfy_bf16.safetensors`
+  (`68783e6447696ec365d13c0554941e070bee4cfea13c37da52498ec4f9a53f89`)
+- `comfy/loras/pika_h3_flex_ref2va_comfy_bf16.safetensors`
+  (`e4d058fbd027377b925a0ee607b514ddd9037873fee3afa05d73b302e6f7f8e1`)
 
 The weights are **not bundled**. The repository's `LICENSE` is the
 [MiniMax H3 Community License Agreement](https://huggingface.co/Pika-Labs/Pika-H3-Flex/blob/ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56/LICENSE)
