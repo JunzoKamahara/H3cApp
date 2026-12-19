@@ -100,6 +100,18 @@ enum PikaFlexRules {
     /// engine's limit (9) or the model's.
     static let maxReferences = 2
 
+    /// Pika's smallest published sizes: a 480 short side, or as many pixels
+    /// as 832x480 where the aspect needs a shorter one (960x416 for 21:9).
+    static let recommendedShortSide = 480
+    static let recommendedPixels = 832 * 480
+
+    /// The generated canvas is under those sizes, either way up. It runs: at
+    /// 448x256 with a first and a last frame one seed of seven showed bright
+    /// bands, none of three did at 832x480.
+    static func isLowResolution(width: Int, height: Int) -> Bool {
+        min(width, height) < recommendedShortSide && width * height < recommendedPixels
+    }
+
     /// The parts of the form that matter.
     struct Form: Equatable {
         var steps = PikaFlexRules.steps
@@ -202,6 +214,14 @@ extension GenerationViewModel {
 
     /// The next generation runs on Pika-H3-Flex's grid.
     var usesPikaFlex: Bool { pikaFlexAdapter?.file.release != nil }
+
+    /// It does, on a canvas smaller than Pika's own sizes (before a 2x
+    /// upscale): said beside the setting and in POST /api/validate's
+    /// "warnings", never a reason not to generate.
+    var pikaFlexLowResolution: Bool {
+        let canvas = sizeProfile.canvas
+        return usesPikaFlex && PikaFlexRules.isLowResolution(width: Int(canvas.width), height: Int(canvas.height))
+    }
 
     var pikaFlexProblem: String? {
         guard let adapter = pikaFlexAdapter else { return nil }

@@ -132,6 +132,17 @@ extension GenerationViewModel {
         return object
     }
 
+    /// What a request that can run is better told: never in "problems", and
+    /// "valid" does not depend on it.
+    var requestWarnings: [[String: String]] {
+        var warnings: [[String: String]] = []
+        if pikaFlexLowResolution {
+            warnings.append(["code": "pika_low_resolution",
+                             "message": "480p or higher is recommended for Pika-H3-Flex. At lower resolutions the picture can be briefly disturbed."])
+        }
+        return warnings
+    }
+
     private static func message(of response: HTTPResponse) -> String {
         ((try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any])?["error"] as? String
             ?? String(decoding: response.body, as: UTF8.self)
@@ -213,6 +224,7 @@ extension GenerationViewModel {
             memory = entry
         }
         let normalized = formJSON()
+        let warnings = requestWarnings
 
         if draft {
             samplingOverride = override.renoise == nil && override.audioShift == nil ? nil : override
@@ -220,7 +232,7 @@ extension GenerationViewModel {
                                "form_revision": formRevision])
         }
         restoreGenerateForm(saved)
-        return .json(200, ["valid": problems.isEmpty, "problems": problems, "normalized": normalized,
+        return .json(200, ["valid": problems.isEmpty, "problems": problems, "warnings": warnings, "normalized": normalized,
                            "memory": memory, "form_revision": formRevision])
     }
 

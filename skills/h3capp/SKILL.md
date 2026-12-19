@@ -64,7 +64,8 @@ python3 "$S" project         # the open project's folder and its videos/images
 `capabilities` tells you what the active model takes: `video_model.family`
 (`hyperflow` needs 4, 6 or 8 steps and no LoRA), whether it has the standard
 text encoder, and per text encoder `ready` and `can`. Use `validate` to check
-a video request without generating (`valid`, `problems`, `memory.verdict`).
+a video request without generating (`valid`, `problems`, `memory.verdict`;
+`warnings` holds advice that does not stop it, e.g. `pika_low_resolution`).
 On `valid: false`, the script prints the report and exits 2. Correct the
 problems before generating.
 

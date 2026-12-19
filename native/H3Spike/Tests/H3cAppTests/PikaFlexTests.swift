@@ -333,6 +333,49 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertEqual(model.samplingSettings, .init())
     }
 
+    /// Pika's published 480p sizes pass in every aspect, either way up; what
+    /// is smaller is advised against.
+    func testSizesUnderPikasOwnAreToldFromThem() {
+        let published = [(960, 416), (832, 480), (704, 480), (640, 480), (608, 480), (480, 480)]
+        for (a, b) in published + [(512, 512), (960, 544), (1344, 768)] {
+            for (width, height) in [(a, b), (b, a)] {
+                XCTAssertFalse(PikaFlexRules.isLowResolution(width: width, height: height), "\(width)x\(height)")
+            }
+        }
+        for (a, b) in [(448, 256), (672, 384), (256, 256), (832, 448), (928, 416)] {
+            for (width, height) in [(a, b), (b, a)] {
+                XCTAssertTrue(PikaFlexRules.isLowResolution(width: width, height: height), "\(width)x\(height)")
+            }
+        }
+    }
+
+    /// The advice is in "warnings" only: "problems" (and so "valid") is the
+    /// same at either size, and nothing is said without the adapter.
+    func testALowResolutionIsAWarningNotAProblem() throws {
+        try store([entry(.fl2vaBF16, name: "pika", enabled: false)])
+        let model = GenerationViewModel()
+        func validate(_ body: [String: Any]) throws -> (codes: [String], problems: [String], json: [String: Any]) {
+            let data = try JSONSerialization.data(withJSONObject: body.merging(["prompt": "a"]) { a, _ in a })
+            let response = model.handleValidateOrDraft(HTTPRequest(method: "POST", path: "/api/validate", query: [:], headers: [:], body: data), draft: false)
+            XCTAssertEqual(response.status, 200)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+            let warnings = try XCTUnwrap(json["warnings"] as? [[String: String]], "\(body)")
+            for warning in warnings { XCTAssertEqual(Set(warning.keys), ["code", "message"]) }
+            return (warnings.compactMap { $0["code"] }, try XCTUnwrap(json["problems"] as? [String]), json)
+        }
+        let small = try validate(["loras": ["pika"], "size_profile": "landscape-small"])
+        let large = try validate(["loras": ["pika"], "size_profile": "custom-832x480"])
+        XCTAssertEqual(small.codes, ["pika_low_resolution"])
+        XCTAssertEqual(large.codes, [])
+        XCTAssertEqual(small.problems, large.problems)
+        XCTAssertEqual(small.json["valid"] as? Bool, small.problems.isEmpty)
+        XCTAssertEqual(try validate(["loras": ["pika"], "size_profile": "portrait-medium"]).codes, ["pika_low_resolution"])
+        XCTAssertEqual(try validate(["loras": ["pika"], "size_profile": "custom-416x960"]).codes, [])
+        // Judged before the 2x upscale.
+        XCTAssertEqual(try validate(["loras": ["pika"], "size_profile": "landscape-small-x2"]).codes, ["pika_low_resolution"])
+        XCTAssertEqual(try validate(["loras": [String](), "size_profile": "landscape-small"]).codes, [])
+    }
+
     // MARK: Saving and restoring
 
     func testTheRecordedStepRuleComesBack() {

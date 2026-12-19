@@ -568,6 +568,12 @@ struct AdvancedSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if viewModel.pikaFlexLowResolution {
+                    Text("Pika-H3-Flexでは480p以上を推奨します。低解像度では、映像が一時的に乱れることがあります。")
+                        .font(.caption)
+                        .foregroundStyle(palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let plan = viewModel.currentGenerationPlan {
                     let gib = 1024.0 * 1024.0 * 1024.0
                     let peak = String(format: "%.1f", Double(plan.peakBytes) / gib)
