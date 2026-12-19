@@ -522,7 +522,8 @@ enum CreationPresetPlanner {
             String(localized: "注意の計算：標準"),
         ]
         var notes = [String(localized: "時間を短くしたいときは、追加モデルのPika-H3-Flex（6ステップ、元画像の色や細部の保持を重視）も選べます。この設定には含まれません。モデル管理の「LoRA」から入手できます。"),
-                     String(localized: "Pika-H3-Flexは480p以上での生成をおすすめします。低解像度では、特に最初と最後の画像を指定した場合に、一時的な明るさの変化や映像の乱れが生じることがあります。")]
+                     String(localized: "Pika-H3-Flexは480p以上での生成をおすすめします。低解像度では、特に最初と最後の画像を指定した場合に、一時的な明るさの変化や映像の乱れが生じることがあります。"),
+                     String(localized: "参照画像の背景が動画に入り込む場合は、背景を無地にした画像をお試しください。")]
         if !mac.hasTensorHardware {
             notes.append(olderMacNote)
             if mac.memoryClass != .gb64 { notes.append(String(localized: "毎ステップ、モデルをディスクから読むので時間がかかります。")) }
