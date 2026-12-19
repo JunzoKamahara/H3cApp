@@ -1,5 +1,25 @@
 /* Checking h3_params before any work (h3_valid_params). Split out of h3.c. */
 #include "h3_private.h"
+/* Shared by planning and generation, including runs without preflight.
+ * Inspect only the header. The caller selects the correct Flex adapter. */
+int h3_check_pika_flex(const h3_params *params, char *error, size_t size) {
+    if (params->sampler != H3_SAMPLER_PIKA_FLEX) return 1;
+    const char *problem = h3_model_family_problem(
+        h3_model_family(H3_FAMILY_H3), params);
+    if (!problem && params->lora_count) {
+        h3_lora_info info;
+        if (!h3_lora_inspect(params->loras[0].path, &info, error, size))
+            return 0;
+        if (info.pi_h3)
+            problem = "Pika H3 Flex cannot be combined with pi-H3";
+        else if (info.unsupported)
+            problem = "Pika H3 Flex requires a fully supported adapter";
+    }
+    if (!problem) return 1;
+    snprintf(error, size, "%s", problem);
+    return 0;
+}
+
 int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
     if (!params) {
         h3_set_error(ctx, "generation parameters are required");
@@ -140,7 +160,12 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
     }
     const h3_sampler_info *sampler = h3_sampler(params->sampler);
     if (!sampler) {
-        h3_set_error(ctx, "sampler must be Euler or re-noise");
+        h3_set_error(ctx, "sampler must be Euler, re-noise or Pika H3 Flex");
+        return 0;
+    }
+    char flex_error[512];
+    if (!h3_check_pika_flex(params, flex_error, sizeof(flex_error))) {
+        h3_set_error(ctx, "%s", flex_error);
         return 0;
     }
     if (sampler->evaluates_every_step && params->denoise_reuse != 1) {

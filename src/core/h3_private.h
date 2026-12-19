@@ -175,6 +175,7 @@ int h3_text_projection_choose(const h3_params *params,
                               char *error, size_t error_size);
 
 int h3_dir_has_gguf(const char *root, const char *component);
+int h3_check_pika_flex(const h3_params *params, char *error, size_t size);
 int h3_valid_params(h3_ctx *ctx, const h3_params *params);
 void h3_debug_hash_frames(h3_debug_video_hash *state,
                                  const uint8_t *rgb, size_t frames,

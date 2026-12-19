@@ -75,6 +75,7 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                  "planning needs a context, a prompt and parameters");
         return 0;
     }
+    if (!h3_check_pika_flex(params, message, message_size)) return 0;
     int render_width = params->render_width ? params->render_width :
                                                params->width;
     int render_height = params->render_height ? params->render_height :
@@ -389,6 +390,10 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
         params->plan_attention_cache > 0 : (cache && *cache);
     uint64_t hyperflow_resident = h3_hyperflow_resident_bytes(ctx, ref2va);
     /* HyperFlow never uses the attention cache (h3_dit.c ignores it). */
+    if (hyperflow_resident && params->sampler == H3_SAMPLER_PIKA_FLEX) {
+        snprintf(message, message_size, "Pika H3 Flex cannot use HyperFlow");
+        goto done;
+    }
     if (hyperflow_resident) cached = 0;
     uint64_t resident = params->ssd_streaming || cached ? 0 :
         hyperflow_resident ? hyperflow_resident :

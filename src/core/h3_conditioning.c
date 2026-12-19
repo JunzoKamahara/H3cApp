@@ -491,14 +491,27 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
-    /* The DiT's weights carry its LoRA patches, so a different adapter set
-     * or strength needs a different prepared DiT. */
-    for (size_t index = 0; index < params->lora_count; index++)
-        if (!h3_key_append(&key, "|lora=%s@%.6g", params->loras[index].path,
-                           (double)params->loras[index].strength)) {
+    /* The same adapter and step count can run two different schedules.
+     * Keep the ordinary six-step control separate from the Flex AdaLN. */
+    int flex_grid = params->sampler == H3_SAMPLER_PIKA_FLEX;
+    if (flex_grid && !h3_key_append(&key, "|grid=pika-flex-v1")) {
+        free(key.text);
+        return NULL;
+    }
+    /* For Flex retain the file size and mtime as well as the path.
+     * Keep the original representation for all other requests. */
+    for (size_t index = 0; index < params->lora_count; index++) {
+        const h3_lora *adapter = &params->loras[index];
+        int added = flex_grid
+            ? h3_key_file(&key, "flex-adapter", adapter->path) &&
+              h3_key_append(&key, "@%.6g", (double)adapter->strength)
+            : h3_key_append(&key, "|lora=%s@%.6g", adapter->path,
+                            (double)adapter->strength);
+        if (!added) {
             free(key.text);
             return NULL;
         }
+    }
     /* A custom video schedule changes the baked AdaLN values too. */
     for (int index = 0; params->video_sigmas &&
                         index < params->video_sigma_count; index++)

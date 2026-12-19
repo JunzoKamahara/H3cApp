@@ -14,7 +14,64 @@ static int is(const char *problem, const char *expected) {
     return expected ? problem && !strcmp(problem, expected) : problem == NULL;
 }
 
+static void check_flex(void) {
+    const h3_model_family_desc *h3 = h3_model_family_of(0);
+    h3_params p = H3_PARAMS_DEFAULT;
+    p.sampler = H3_SAMPLER_PIKA_FLEX;
+    p.steps = 6;
+    h3_sigma_schedule grid = {0}, ordinary = {0};
+    int rule = -1;
+    CHECK(h3_video_sampling_build(h3, &p, 3, &grid, &rule));
+    CHECK(grid.steps == 6 && rule == H3_SAMPLER_RENOISE);
+    /* Independent rational values, rounded once to float. */
+    const float video[] = {1, 36.f/37, 12.f/13, 4.f/5, 4.f/7, 1.f/3, 0};
+    const float audio[] = {1, 9.f/10, 3.f/4, 1.f/2, 1.f/4, 1.f/9, 0};
+    for (int i = 0; i <= 6; ++i) {
+        CHECK(grid.video[i] == video[i]);
+        CHECK(grid.audio[i] == audio[i]);
+    }
+    CHECK(!h3_pika_flex_schedule_build(6, NULL));
+    CHECK(!h3_pika_flex_schedule_build(5, &grid));
+    CHECK(!h3_pika_flex_schedule_build(7, &grid));
+    CHECK(!h3_video_sampling_build(h3_model_family_of(1), &p, 3, &grid, &rule));
+    CHECK(!h3_video_sampling_build(h3_model_family_image(), &p, 3, &grid, &rule));
+    CHECK(!h3_video_sampling_build(h3, &p, 2, &grid, &rule));
+    h3_lora adapter = {.path = "manual.safetensors", .strength = 1};
+    p.lora_count = 1;
+    p.loras = &adapter;
+    p.audio_sigma_shift = 3;
+    CHECK(!h3_model_family_problem(&h3->info, &p));
+    const h3_params valid = p;
+#define REJECT(field, value) do { p = valid; p.field = (value); \
+    CHECK(!h3_video_sampling_build(h3, &p, 3, &grid, &rule)); } while (0)
+    REJECT(steps, 2); REJECT(steps, 4); REJECT(steps, 7); REJECT(steps, 20);
+    REJECT(core_reuse, 2); REJECT(denoise_reuse, 2); REJECT(token_reduction, 1);
+    REJECT(dit_layers, 43); REJECT(video_sigmas, video); REJECT(video_sigma_count, 7);
+    REJECT(audio_sigma_shift, 12); REJECT(forced_audio_path, "sound.wav");
+    REJECT(continue_latent_path, "a.h3lt"); REJECT(initial_latent_path, "b.h3lt");
+    REJECT(lora_count, 2); REJECT(loras, NULL); REJECT(reference_count, 1);
+#undef REJECT
+    p = valid;
+    adapter.strength = 0.5f;
+    CHECK(h3_model_family_problem(&h3->info, &p));
+    adapter.strength = 1;
+    h3_reference ref = {.kind = H3_REFERENCE_IMAGE, .path = "picture.png"};
+    p.reference_count = 1;
+    p.references = &ref;
+    CHECK(!h3_model_family_problem(&h3->info, &p));
+    ref.kind = H3_REFERENCE_AUDIO;
+    CHECK(h3_model_family_problem(&h3->info, &p));
+    p = valid;
+    CHECK(h3_serving_schedule_build(6, &ordinary));
+    for (int id = H3_SAMPLER_EULER; id <= H3_SAMPLER_RENOISE; ++id) {
+        p.sampler = id;
+        CHECK(h3_video_sampling_build(h3, &p, 3, &grid, &rule));
+        CHECK(rule == id && !memcmp(&grid, &ordinary, sizeof(grid)));
+    }
+}
+
 int main(void) {
+    check_flex();
     const h3_model_family_info *h3 = h3_model_family(H3_FAMILY_H3);
     const h3_model_family_info *hf = h3_model_family(H3_FAMILY_HYPERFLOW);
     const h3_model_family_info *image = h3_model_family(H3_FAMILY_H3_IMAGE);
@@ -72,7 +129,10 @@ int main(void) {
     CHECK(h3_model_family_of(0)->build_schedule(20, 2.0f, &a) &&
           h3_serving_schedule_build_shifted(20, 2.0f, &b) && !memcmp(&a, &b, sizeof(a)));
 
-    CHECK(h3_sampler_count() == 2 && !h3_sampler(2) && !h3_sampler(-1));
+    CHECK(h3_sampler_count() == 3 && !h3_sampler(3) && !h3_sampler(-1));
+    CHECK(h3_sampler(H3_SAMPLER_PIKA_FLEX) &&
+          h3_sampler(H3_SAMPLER_PIKA_FLEX)->evaluates_every_step &&
+          !strcmp(h3_sampler(H3_SAMPLER_PIKA_FLEX)->name, "pika-flex"));
     CHECK(h3_sampler(H3_SAMPLER_EULER) && !h3_sampler(H3_SAMPLER_EULER)->evaluates_every_step);
     CHECK(h3_sampler(H3_SAMPLER_RENOISE) && h3_sampler(H3_SAMPLER_RENOISE)->evaluates_every_step);
 
