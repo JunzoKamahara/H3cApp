@@ -177,7 +177,8 @@ struct ProjectVideoRecord: Codable {
     /// The form as it ran, with this video's seed pinned.
     var draft: ProjectDraft
     /// Set only when they differ from the engine defaults (Euler, audio
-    /// shift 3): "renoise" and the audio shift a LoRA's metadata asked for.
+    /// shift 3): "renoise" and the audio shift a LoRA's metadata asked for,
+    /// or "pika-flex".
     var sampler: String? = nil
     var audioSigmaShift: Double? = nil
     /// How many seconds this video's sound runs behind its picture: a
@@ -1621,8 +1622,7 @@ extension ResolvedResult {
                 ResolvedLoRA(name: URL(fileURLWithPath: $0.path).deletingPathExtension().lastPathComponent,
                              path: $0.path, strength: $0.strength)
             },
-            sampling: .init(renoise: record.sampler == "renoise",
-                            audioShift: Float(record.audioSigmaShift ?? 0)),
+            sampling: .init(recordName: record.sampler, audioShift: Float(record.audioSigmaShift ?? 0)),
             references: referenceNames(draft),
             deviceLine: record.deviceLine,
             completedAt: record.completedAt,

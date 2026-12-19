@@ -533,6 +533,7 @@ extension GenerationViewModel {
                  "strength": $0.strength, "recommended_steps": $0.recommendedSteps.map { $0 as Any } ?? NSNull(),
                  "enabled": $0.enabled, "recommended_sampling": recommendedSampling($0),
                  "sampler": $0.sampler.rawValue, "audio_shift": $0.audioShift.map { $0 as Any } ?? NSNull(),
+                 "pika_flex": pikaFlexJSON($0),
                  "sha256": $0.sha256.map { $0 as Any } ?? NSNull(),
                  "provenance": library.provenance(for: $0).map {
                      ["repo": $0.repo, "revision": $0.revision, "revision_date": $0.revisionDate,
@@ -679,9 +680,22 @@ extension GenerationViewModel {
 
     /// What the adapter's metadata asks for (see samplingSettings).
     private func recommendedSampling(_ entry: LoRAEntry) -> Any {
+        if library.pikaFlexFile(for: entry).release != nil { return ["sampler": "pika-flex", "audio_shift": 3] }
         guard case .success(let info)? = library.loraInfo(for: entry) else { return NSNull() }
         return ["sampler": info.recommendsRenoise ? "renoise" : "euler",
                 "audio_shift": info.recommendedAudioShift.map { $0 as Any } ?? NSNull()]
+    }
+
+    /// Which published Pika-H3-Flex file an entry is (told by SHA-256):
+    /// null for any other LoRA.
+    private func pikaFlexJSON(_ entry: LoRAEntry) -> Any {
+        switch library.pikaFlexFile(for: entry) {
+        case .no: return NSNull()
+        case .checking: return ["state": "checking"]
+        case .release(let release):
+            return ["state": "identified", "model": release.model.rawValue, "precision": release.precision.rawValue,
+                    "supported": release.model == .fl2va, "steps": PikaFlexRules.steps]
+        }
     }
 
     private func statusResponse() -> HTTPResponse {
@@ -1882,6 +1896,14 @@ extension GenerationViewModel {
                 shift = number.doubleValue
             }
             stack.append((entry, strength, samplerChoice, shift))
+        }
+        // Pika-H3-Flex brings its own settings: what contradicts them is
+        // refused, not dropped.
+        if let problem = pikaFlexRequestProblem(json, stack: stack.map {
+            PikaFlexRequestLoRA(entry: $0.entry, strength: ($0.strength as? NSNumber)?.doubleValue,
+                                sampler: $0.sampler, audioShift: $0.audioShift)
+        }) {
+            return .error(400, problem)
         }
         for (entry, strength, sampler, audioShift) in stack {
             if let strength { library.setLoRAScale(id: entry.id, scaleText: "\(strength)") }

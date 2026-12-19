@@ -284,6 +284,24 @@ The app shows the license line in its download sheets and records the model
 in each video's metadata. Which conditions apply to a use is the user's
 judgement; the app records facts and labels nothing "commercial".
 
+## Pika-H3-Flex (an adapter the app can download; no weights bundled)
+
+H3cApp runs Pika-H3-Flex
+([Pika-Labs/Pika-H3-Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex),
+revision `ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56`), a six-step adapter for
+MiniMax H3, with the engine's own C/Metal code (the schedule in
+`h3_host.c` and `h3_params.c`, the LoRA path in `h3_lora.c`). On request the app downloads
+`comfy/loras/pika_h3_flex_fl2va_comfy_bf16.safetensors` (1.96 GB) and checks
+its SHA-256
+(`68783e6447696ec365d13c0554941e070bee4cfea13c37da52498ec4f9a53f89`).
+
+The weights are **not bundled**. The repository's `LICENSE` is the
+[MiniMax H3 Community License Agreement](https://huggingface.co/Pika-Labs/Pika-H3-Flex/blob/ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56/LICENSE)
+and its `NOTICE` carries "© 2026 Mellis, Inc.". The app shows the license and
+its main terms, and asks for agreement, before the download. Which conditions
+apply to a use is the user's judgement; the app records facts and labels
+nothing "commercial".
+
 ## MiniMax H3 Image (the still-image model; no weights bundled)
 
 H3cApp makes still images with MiniMax H3 Image

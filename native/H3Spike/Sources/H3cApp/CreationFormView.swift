@@ -113,6 +113,8 @@ struct CreationFormView: View {
         // Opened (taller) or the window made smaller: back inside.
         .onChange(of: panelHeight) { _, _ in offset = clamped(offset) }
         .onChange(of: bounds) { _, _ in offset = clamped(offset) }
+        // Here, not beside the references: Pika-H3-Flex is planned for too.
+        .task(id: viewModel.generationPlanKey) { await viewModel.refreshGenerationPlan() }
         .quickLookPreview($quickLookURL)
         .sheet(item: $imageModelSetup) { model in
             H3ImageModelSetupView(library: library, model: model, busy: viewModel.isGeneratingImage) {
@@ -545,7 +547,6 @@ struct CreationFormView: View {
                 }
             }
         }
-        .task(id: viewModel.generationPlanKey) { await viewModel.refreshGenerationPlan() }
         .padding(H3Spacing.md)
         .background(palette.surfaceMuted)
         .clipShape(RoundedRectangle(cornerRadius: H3Radius.control))

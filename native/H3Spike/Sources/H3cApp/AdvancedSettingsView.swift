@@ -143,6 +143,11 @@ struct AdvancedSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(PiH3Rules.steps.contains(viewModel.effectiveSteps)
                                      ? palette.textSecondary : palette.errorColor)
+            } else if viewModel.usesPikaFlex {
+                Text("Pika-H3-Flexの追加モデルは、\(PikaFlexRules.steps)ステップで生成します。")
+                    .font(.caption)
+                    .foregroundStyle(viewModel.effectiveSteps == PikaFlexRules.steps
+                                     ? palette.textSecondary : palette.errorColor)
             }
         }
     }
@@ -250,9 +255,11 @@ struct AdvancedSettingsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(maxWidth: 300)
-            .disabled(viewModel.usesPiH3)
+            .disabled(viewModel.runsStepsWhole)
             Text(viewModel.usesPiH3
                  ? String(localized: "pi-H3の追加モデルがオンの間は、毎ステップを省略なしで計算します（速度の設定値は保持され、追加モデルをオフにすると使われます）。")
+                 : viewModel.usesPikaFlex
+                 ? String(localized: "Pika-H3-Flexの追加モデルがオンの間は、毎ステップを省略なしで計算します（速度の設定値は保持され、追加モデルをオフにすると使われます）。")
                  : speedDescription)
                 .font(.caption)
                 .foregroundStyle(palette.textSecondary)
@@ -360,12 +367,16 @@ struct AdvancedSettingsView: View {
             .pickerStyle(.menu)
             .labelsHidden()
             .frame(maxWidth: 200)
-            .disabled(viewModel.speedMode != .quality || viewModel.usesPiH3)
+            .disabled(viewModel.speedMode != .quality || viewModel.runsStepsWhole)
             Text("N回に1回だけモデルを計算し、残りは前回までの結果から補って高速化します。大きいほど速く、品質は下がる可能性があります。")
                 .font(.caption)
                 .foregroundStyle(palette.textSecondary)
             if viewModel.usesPiH3 {
                 Text("pi-H3の追加モデルがオンの間は、reuse 1で計算します（設定値は保持され、追加モデルをオフにすると使われます）。")
+                    .font(.caption)
+                    .foregroundStyle(palette.textSecondary)
+            } else if viewModel.usesPikaFlex {
+                Text("Pika-H3-Flexの追加モデルがオンの間は、reuse 1で計算します（設定値は保持され、追加モデルをオフにすると使われます）。")
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
             } else if viewModel.speedMode != .quality {
@@ -547,12 +558,31 @@ struct AdvancedSettingsView: View {
             }
             let enabled = usable ? library.enabledLoRAs : []
             let turbo = enabled.filter { $0.recommendedSteps != nil }
-            if let first = turbo.first, let turboSteps = first.recommendedSteps {
+            if let problem = viewModel.pikaFlexProblem {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(palette.errorColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if viewModel.usesPikaFlex {
+                Text("Pika-H3-Flexで生成します。元画像の色や細部の保持を重視する、6ステップの方式です。生成ステップ数・時刻表・強さは自動で決まります。")
+                    .font(.caption)
+                    .foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let plan = viewModel.currentGenerationPlan {
+                    let gib = 1024.0 * 1024.0 * 1024.0
+                    let peak = String(format: "%.1f", Double(plan.peakBytes) / gib)
+                    let memory = String(format: "%.0f", Double(plan.memoryBytes) / gib)
+                    Text("必要なメモリの目安: 約\(peak) GB（このMacは\(memory) GB）")
+                        .font(.caption)
+                        .foregroundStyle(plan.verdict == .ok ? palette.textSecondary : palette.errorColor)
+                }
+            } else if let first = turbo.first, let turboSteps = first.recommendedSteps {
                 Text("「\(first.name)」はTurbo用の追加モデルです。生成ステップ数を\(turboSteps)に合わせました（\(turboSteps)以外では品質が落ちます）。")
                     .font(.caption)
                     .foregroundStyle(viewModel.steps == turboSteps ? palette.textSecondary : palette.errorColor)
             }
-            if let renoiseEntry = enabled.first(where: { library.sampling(for: $0).renoise }) {
+            if viewModel.samplingSettings.renoise,
+               let renoiseEntry = enabled.first(where: { library.sampling(for: $0).renoise }) {
                 Text("「\(renoiseEntry.name)」の設定に合わせて、ステップの進め方をre-noise（LCM方式）にします（ノイズ除去の再利用は1になります）。")
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
@@ -565,12 +595,13 @@ struct AdvancedSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
             }
-            if turbo.count > 1 {
+            if turbo.count > 1, viewModel.pikaFlexAdapter == nil {
                 Text("Turbo用の追加モデルを複数重ねると効果が強くなりすぎます。1つにすることをおすすめします。")
                     .font(.caption)
                     .foregroundStyle(palette.errorColor)
             }
-            if !enabled.isEmpty {
+            // Which model a Pika-H3-Flex file is for is known.
+            if !enabled.isEmpty, viewModel.pikaFlexAdapter == nil {
                 Text("読み込むモデル（最初/最後の画像・参照画像・動画）に対応したファイルか、事前に確認できません。")
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
@@ -597,6 +628,7 @@ struct AdvancedSettingsView: View {
                 ))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 56)
+                .disabled(library.pikaFlexFile(for: entry).release != nil)
             }
         }
     }

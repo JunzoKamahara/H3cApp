@@ -521,7 +521,7 @@ enum CreationPresetPlanner {
             computeLabel(mode, mac),
             String(localized: "注意の計算：標準"),
         ]
-        var notes: [String] = []
+        var notes = [String(localized: "時間を短くしたいときは、追加モデルのPika-H3-Flex（6ステップ、元画像の色や細部の保持を重視）も選べます。この設定には含まれません。モデル管理の「LoRA」から入手できます。")]
         if !mac.hasTensorHardware {
             notes.append(olderMacNote)
             if mac.memoryClass != .gb64 { notes.append(String(localized: "毎ステップ、モデルをディスクから読むので時間がかかります。")) }

@@ -130,8 +130,9 @@ set up.
 `409` means it cannot start now: a generation, enlargement or RefMod is
 running (from the window or another client), H3cApp Prompt Helper's local LLM
 holds the GPU, or the request conflicts (a text encoder not set up, wrong
-steps for a pi-H3 LoRA, a reused `client_request_id` with another body). The
-script exits 3 and prints the reason.
+steps for a pi-H3 LoRA, something a Pika-H3-Flex LoRA does not support, a
+reused `client_request_id` with another body). The script exits 3 and prints
+the reason.
 
 - If the reason is that something is running, wait and retry:
   `generate --wait-busy 600 …` retries for up to that many seconds while the

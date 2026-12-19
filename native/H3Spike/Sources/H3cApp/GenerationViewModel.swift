@@ -225,9 +225,12 @@ final class GenerationViewModel: ObservableObject {
         guard let adapter = piH3Adapter, let info = try? library.loraInfo(for: adapter)?.get() else { return false }
         return info.piH3 == .pixels
     }
+    /// The LoRAs that are on include an adapter whose every step is
+    /// evaluated whole: pi-H3 or Pika-H3-Flex (PikaFlex.swift).
+    var runsStepsWhole: Bool { usesPiH3 || usesPikaFlex }
     /// Whether the speed presets and the denoiser reuse apply to the next
-    /// generation: not for HyperFlow, and not with a pi-H3 adapter.
-    var stepReuseApplies: Bool { modelFamily.can(.stepReuse) && !usesPiH3 }
+    /// generation: not for HyperFlow, and not with such an adapter.
+    var stepReuseApplies: Bool { modelFamily.can(.stepReuse) && !runsStepsWhole }
     /// Reuse actually sent to the engine: the 高速/最速 presets rely on core
     /// reuse, which the engine won't combine with denoiser reuse, and were
     /// measured at reuse 1 - so they run at 1 whatever denoiseReuse holds.
@@ -241,6 +244,8 @@ final class GenerationViewModel: ObservableObject {
         var renoise = false
         /// 0 = the engine's default audio shift (3).
         var audioShift: Float = 0
+        /// Pika-H3-Flex's own six-step grid; the two above are not used.
+        var pikaFlex = false
     }
 
     /// The step rule and audio shift for the next generation: what the
@@ -254,6 +259,11 @@ final class GenerationViewModel: ObservableObject {
         var settings = SamplingSettings()
         // HyperFlow: its own Euler schedule, audio shift fixed at 3.
         guard modelFamily.can(.renoise) else { return settings }
+        // Pika-H3-Flex's step rule and shifts are part of its grid.
+        if usesPikaFlex {
+            settings.pikaFlex = true
+            return settings
+        }
         for entry in library.enabledLoRAs {
             let wanted = library.sampling(for: entry)
             if wanted.renoise { settings.renoise = true }
@@ -343,7 +353,7 @@ final class GenerationViewModel: ObservableObject {
         // The layer count is its own advanced setting, not part of a preset.
         settings.ditLayers = Int32(ditLayers.clamped(to: ditLayersRange))
         settings.ditLayerOrder = ditLayerOrder.engineValue
-        guard speedMode != .quality, !usesPiH3 else { return settings }
+        guard speedMode != .quality, !runsStepsWhole else { return settings }
         settings.coreReuse = Int32(max(1, min(4, steps.clamped(to: stepsRange) / 5)))
         settings.tokenReduction = speedMode == .fastest
         return settings
@@ -644,20 +654,25 @@ final class GenerationViewModel: ObservableObject {
     private var generationPlanInputs: String?
 
     /// Everything the plan depends on, as CreationFormView's .task(id:);
-    /// nil when there is nothing to plan: no references, or a つなげて生成
-    /// (its clips have their own lengths - the engine still checks each).
+    /// nil when there is nothing to plan: neither references nor
+    /// Pika-H3-Flex (whose LoRA is the largest the app offers), or a
+    /// つなげて生成 (its clips have their own lengths - the engine still
+    /// checks each).
     var generationPlanKey: String? {
-        guard let engine, creationMethod == .image, imageInputMode == .referenceImage,
-              !referenceImages.isEmpty, !isChained else { return nil }
+        let references = creationMethod == .image && imageInputMode == .referenceImage && !referenceImages.isEmpty
+        guard let engine, generationKind == .video, references || (usesPikaFlex && pikaFlexProblem == nil),
+              !isChained else { return nil }
         let params = planParams()
-        let references = params.references.map {
+        let inputs = [params.firstFrame, params.lastFrame].map { $0 ?? "" }
+            + params.loras.map { "\($0.path)|\($0.strength)" } + ["\(params.pikaFlex)"]
+        let referenceKeys = params.references.map {
             "\($0.kind)|\($0.path)|\($0.audioPath ?? "")|\($0.includeEmbeddedAudio)|\($0.strength)|\($0.member)"
         }
         // The engine too: another model has its own tokenizer.
         return (["\(ObjectIdentifier(engine).hashValue)", prompt, "\(params.width)x\(params.height)", "\(params.renderWidth)x\(params.renderHeight)",
                  "\(params.frames)", "\(params.ssdStreaming)", params.attentionCachePath ?? "",
                  params.continueLatentPath ?? "",
-                 "\(params.continueFrames)", "\(params.codecopsd)"] + references).joined(separator: "\n")
+                 "\(params.continueFrames)", "\(params.codecopsd)"] + inputs + referenceKeys).joined(separator: "\n")
     }
 
     /// The plan while it still describes the form, else nil.
@@ -677,7 +692,14 @@ final class GenerationViewModel: ObservableObject {
         params.renderHeight = dimensions.renderHeight
         params.frames = h3AlignedFrameCount(seconds: Double(min(requestedSeconds, secondsRange.upperBound)))
         params.steps = Int32(effectiveSteps)
-        params.references = referenceImages
+        if creationMethod == .image {
+            switch imageInputMode {
+            case .firstLastFrame: (params.firstFrame, params.lastFrame) = (firstFramePath, lastFramePath)
+            case .referenceImage: params.references = referenceImages
+            }
+        }
+        params.loras = effectiveLoRAs.map { H3LoRAInput(path: $0.path, strength: $0.strength) }
+        params.pikaFlex = samplingSettings.pikaFlex
         params.ssdStreaming = effectiveComputeMode == .ssdStreaming
         params.attentionCachePath = effectiveComputeMode == .attentionCache ? currentAttentionCachePath : nil
         params.continueLatentPath = continuation?.latentURL.path
@@ -1292,6 +1314,8 @@ final class GenerationViewModel: ObservableObject {
         if let plan = currentGenerationPlan, plan.verdict == .tooLarge, plan.codecopsd?.needsMask != true {
             return plan.textTokens > plan.textTokenLimit
                 ? String(localized: "参照が多すぎて生成できません。参照動画を短くするか、参照の数を減らしてください")
+                : plan.ditReferenceTokens == 0
+                ? String(localized: "このMacのメモリでは生成できない大きさです。サイズや秒数を下げてください")
                 : String(localized: "このMacのメモリでは生成できない大きさです。参照動画を短くするか、サイズや秒数を下げてください")
         }
         if let customClipsValidationMessage { return customClipsValidationMessage }
@@ -1311,6 +1335,7 @@ final class GenerationViewModel: ObservableObject {
                                            adapterSteps: adapter.recommendedSteps) {
             return problem
         }
+        if let pikaFlexProblem { return pikaFlexProblem }
         if effectiveComputeMode == .attentionCache {
             if !supportsInt8Cache {
                 return String(localized: "このGPUではint8キャッシュを使えません。詳細設定の「計算方式」でSSDストリーミングを選んでください")
@@ -1356,9 +1381,9 @@ final class GenerationViewModel: ObservableObject {
         } else if hasAdvancedChanges {
             // Clamped like the engine params, so this shows what will run.
             parts.append("Steps \(steps.clamped(to: stepsRange))")
-            // A pi-H3 adapter runs every step whole, whatever speed and
-            // reuse the form holds.
-            if usesPiH3 {
+            // A pi-H3 or Pika-H3-Flex adapter runs every step whole,
+            // whatever speed and reuse the form holds.
+            if runsStepsWhole {
                 if defaultReuse != 1 { parts.append("reuse 1") }
             } else if speedMode == .quality && denoiseReuse != defaultReuse {
                 parts.append("reuse \(denoiseReuse)")
@@ -1368,7 +1393,7 @@ final class GenerationViewModel: ObservableObject {
                                                          : String(localized: "層 \(ditLayers)（\(ditLayerOrder.label)）"))
             }
             if computeMode != defaultComputeMode { parts.append(computeMode.summaryLabel) }
-            if speedMode != .quality && !usesPiH3 { parts.append(speedMode.summaryLabel) }
+            if speedMode != .quality && !runsStepsWhole { parts.append(speedMode.summaryLabel) }
             if fastAttention && !solAttention { parts.append(AttentionMethod.fast.label) }
             if solAttention { parts.append(AttentionMethod.sol.label) }
             if seedFixed { parts.append(String(localized: "シード固定")) }
@@ -1562,6 +1587,7 @@ final class GenerationViewModel: ObservableObject {
         params.videoQuality = Float(VideoQuality.saved.value)
         let sampling = samplingSettings
         params.renoise = sampling.renoise
+        params.pikaFlex = sampling.pikaFlex
         params.audioSigmaShift = sampling.audioShift
         params.forcedAudioPath = forcedAudioPath
         params.forcedAudioOffset = max(0, forcedAudioOffset)
@@ -1612,7 +1638,7 @@ final class GenerationViewModel: ObservableObject {
             draft.computeMode = computeMode.rawValue
             draft.loras = []
         }
-        if usesPiH3 {
+        if runsStepsWhole {
             // What actually ran: every step whole. The form keeps its own
             // speed and reuse for when the adapter is off again.
             draft.denoiseReuse = 1
@@ -1801,7 +1827,7 @@ final class GenerationViewModel: ObservableObject {
             ccvAttentionCalls: result.ccvAttentionCalls,
             ccvAttentionDirectCalls: result.ccvAttentionDirectCalls,
             deviceLine: request.deviceLine, appVersion: Self.appVersion, draft: draft,
-            sampler: request.sampling.renoise ? "renoise" : nil,
+            sampler: request.sampling.recordName,
             audioSigmaShift: request.sampling.audioShift > 0 ? Double(request.sampling.audioShift) : nil,
             soundLateness: request.soundLateness,
             latentSoundLateness: request.soundLateness,

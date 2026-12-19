@@ -281,6 +281,17 @@ extension GenerationViewModel {
             "video_model": videoModel,
             "image_model": imageModel,
             "text_encoders": encoders,
+            // Pika-H3-Flex: asked for by naming its LoRA in "loras" (GET
+            // /api/loras, "pika_flex"); there is no setting without it.
+            "pika_flex": [
+                "available": modelFamily == .h3,
+                "registered": library.loras.contains { library.pikaFlexFile(for: $0).release?.model == .fl2va },
+                "steps": PikaFlexRules.steps,
+                "needs": ["its FL2VA adapter alone in loras, at strength 1"],
+                "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path"],
+                "excludes": ["reference_paths", "chained lengths", "continue_from", "forced_audio_path",
+                             "other loras", "speed_mode", "reuse", "dit_layers below 50", "hyperflow"],
+            ],
             // "codecopsd": true (参照を圧縮, experimental): in-process masks
             // of the reference pictures and videos, no adapter weights.
             "codecopsd": [
