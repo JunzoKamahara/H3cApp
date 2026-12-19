@@ -725,6 +725,13 @@ int h3_augment_conditions(const h3_params *params, int ref2va,
         h3_augment_span(audio, keyframe_audio_elements, params->seed + 1);
         audio_offset = keyframe_audio_elements;
     }
+    /* Pika H3 Flex draws the noise of all its picture references from one
+     * generator (its own seed), so two references of one shape get different
+     * noise, and leaves reference sound as it was encoded. The released H3
+     * path restarts the generator at each reference. */
+    int flex = params->sampler == H3_SAMPLER_PIKA_FLEX;
+    h3_rng flex_rng;
+    if (flex) h3_rng_seed(&flex_rng, params->seed + UINT64_C(7919));
     for (size_t index = 0; index < params->reference_count; index++) {
         const h3_layout_ref *reference = &references[index];
         if (reference->kind != H3_LAYOUT_REF_AUDIO) {
@@ -732,13 +739,17 @@ int h3_augment_conditions(const h3_params *params, int ref2va,
                 (size_t)reference->latent_h * (size_t)reference->latent_w /
                 4 * 96;
             if (span > video_elements - video_offset) return 0;
-            h3_augment_span(video + video_offset, span, params->seed);
+            if (flex)
+                h3_augment_draws(video + video_offset, span, &flex_rng);
+            else
+                h3_augment_span(video + video_offset, span, params->seed);
             video_offset += span;
         }
         if (reference->audio_t) {
             size_t span = (size_t)reference->audio_t * 2 * 32;
             if (span > audio_elements - audio_offset) return 0;
-            h3_augment_span(audio + audio_offset, span, params->seed + 1);
+            if (!flex)
+                h3_augment_span(audio + audio_offset, span, params->seed + 1);
             audio_offset += span;
         }
     }
