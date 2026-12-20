@@ -310,15 +310,21 @@ extension GenerationViewModel {
                     "fl2va": ["registered": pikaFlexRegistered(.fl2va),
                               "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path"]] as [String: Any],
                     "ref2va": ["registered": pikaFlexRegistered(.ref2va), "inputs": ["reference_paths"],
-                               "references": ["kinds": ["image", "video"], "min": 1,
+                               "references": ["kinds": ["image", "video", "audio"], "min": 1,
                                               "max": ["image": PikaFlexRules.maxReferences,
-                                                      "video": PikaFlexRules.maxReferenceVideos],
+                                                      "video": PikaFlexRules.maxReferenceVideos,
+                                                      // Audio files and videos with "sound": true together.
+                                                      "audio": PikaFlexRules.maxReferenceSounds,
+                                                      "files": PikaFlexRules.maxReferenceFiles],
                                               // Each video, and all of them together at most the second.
                                               "video_seconds": [PikaFlexRules.referenceVideoSeconds.lowerBound,
                                                                 PikaFlexRules.referenceVideoSeconds.upperBound],
-                                              "video_sound": false] as [String: Any]] as [String: Any],
+                                              "audio_seconds": [PikaFlexRules.referenceVideoSeconds.lowerBound,
+                                                                PikaFlexRules.referenceVideoSeconds.upperBound],
+                                              // Chosen per video: {"path", "sound": true}.
+                                              "video_sound": true] as [String: Any]] as [String: Any],
                 ] as [String: Any],
-                "excludes": ["audio and refmod references", "the sound of reference videos", "codecopsd", "chained lengths", "continue_from", "forced_audio_path",
+                "excludes": ["refmod references", "codecopsd", "chained lengths", "continue_from", "forced_audio_path",
                              "other loras", "speed_mode", "reuse", "dit_layers below 50", "hyperflow"],
             ],
             // "codecopsd": true (参照を圧縮, experimental): in-process masks

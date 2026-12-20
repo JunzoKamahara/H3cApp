@@ -66,7 +66,8 @@ struct StoryboardFile: Codable {
                             guard let path = item["path"] as? String else { return nil }
                             let kind = (item["kind"] as? String) ?? referenceKind(forPath: path).storedName
                             let strength = (item["strength"] as? Double).map { Float(min(max($0, 0.05), 1)) }
-                            return .init(kind: kind, path: path, strength: strength, member: item["member"] as? Int)
+                            return .init(kind: kind, path: path, strength: strength, member: item["member"] as? Int,
+                                         sound: item["sound"] as? Bool)
                         }
                     }
                     clip.firstFrame = object["firstFrame"] as? String

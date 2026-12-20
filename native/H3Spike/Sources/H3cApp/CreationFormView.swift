@@ -523,6 +523,17 @@ struct CreationFormView: View {
                                     Text(verbatim: "\(index + 1).").font(.caption)
                                     FileLink(path: reference.path) { quickLookURL = $0 }
                                     Spacer()
+                                    if reference.kind == .video {
+                                        Toggle("音も使う", isOn: Binding(
+                                            get: { reference.includeEmbeddedAudio },
+                                            set: { viewModel.setReferenceSound(id: reference.id, $0) }))
+                                            .toggleStyle(.checkbox)
+                                            .font(.caption)
+                                            // Can always be turned off again.
+                                            .disabled(!reference.includeEmbeddedAudio
+                                                      && ReferenceMedia.seconds(of: reference.path)?.sound == nil)
+                                            .help("動画の音も参照にします。プロンプトでは、「音も使う」をオンにした動画と音声ファイルを、上から順に<Audio 1>、<Audio 2>と呼びます。")
+                                    }
                                     Button("RefModとして保存…") { refModSources = RefModSources(references: [reference]) }
                                         .font(.caption)
                                         .help("この参照を一度だけ符号化してRefModファイルに保存します。")

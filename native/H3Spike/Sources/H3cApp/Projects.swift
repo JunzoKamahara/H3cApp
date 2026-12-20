@@ -25,12 +25,15 @@ struct ProjectDraft: Codable, Equatable {
         /// single-latent file).
         var strength: Float? = nil
         var member: Int? = nil
+        /// Videos only: their sound is a reference too (nil = it is not).
+        var sound: Bool? = nil
 
-        init(kind: String, path: String, strength: Float? = nil, member: Int? = nil) {
+        init(kind: String, path: String, strength: Float? = nil, member: Int? = nil, sound: Bool? = nil) {
             self.kind = kind
             self.path = path
             self.strength = strength
             self.member = member
+            self.sound = sound
         }
 
         /// The record of a form reference, with its path passed through
@@ -40,6 +43,7 @@ struct ProjectDraft: Codable, Equatable {
             path = stored(input.path)
             strength = input.kind == .refmod && input.strength != 1 ? input.strength : nil
             member = input.kind == .refmod && input.member >= 0 ? Int(input.member) : nil
+            sound = input.kind == .video && input.includeEmbeddedAudio ? true : nil
         }
 
         /// The member as the engine takes it (-1 = none). project.json can
@@ -53,8 +57,8 @@ struct ProjectDraft: Codable, Equatable {
         /// know (a record from a newer version).
         func input(resolve: (String) -> String = { $0 }) -> H3ReferenceInput? {
             guard let kind = H3ReferenceKind(storedName: kind) else { return nil }
-            return H3ReferenceInput(kind: kind, path: resolve(path), strength: strength ?? 1,
-                                    member: engineMember)
+            return H3ReferenceInput(kind: kind, path: resolve(path), includeEmbeddedAudio: kind == .video && sound == true,
+                                    strength: strength ?? 1, member: engineMember)
         }
 
         func mappingPath(_ map: (String) -> String) -> Reference {

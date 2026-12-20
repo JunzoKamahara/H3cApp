@@ -1306,6 +1306,7 @@ final class GenerationViewModel: ObservableObject {
                 if !hasVisualReference {
                     return String(localized: "音声だけの参照はできません。画像か動画の参照も追加してください")
                 }
+                if let referenceSoundProblem { return referenceSoundProblem }
             }
         }
         if let continuationValidationMessage { return continuationValidationMessage }

@@ -1992,7 +1992,8 @@ extension GenerationViewModel {
 /// "reuse": true would quietly run reuse 1.
 /// "reference_paths": an array of paths, or of {"path", "strength"?,
 /// "member"?} objects for RefMods (a plain .safetensors path is a RefMod at
-/// strength 1, single-latent file). Absent or null means none.
+/// strength 1, single-latent file), or of {"path", "sound"?} for videos
+/// ("sound": true uses the video's own sound too). Absent or null means none.
 struct ReferenceParseError: Error { let message: String }
 
 func refModKindName(_ kind: H3RefModKind) -> String {
@@ -2006,7 +2007,7 @@ func refModKindName(_ kind: H3RefModKind) -> String {
 func parseReferenceEntries(_ value: Any?) -> Result<[H3ReferenceInput], ReferenceParseError> {
     guard let value, !(value is NSNull) else { return .success([]) }
     guard let list = value as? [Any] else {
-        return .failure(ReferenceParseError(message: "\"reference_paths\" must be an array of paths or {\"path\", \"strength\", \"member\"} objects"))
+        return .failure(ReferenceParseError(message: "\"reference_paths\" must be an array of paths or {\"path\", \"strength\", \"member\", \"sound\"} objects"))
     }
     var references: [H3ReferenceInput] = []
     for (index, item) in list.enumerated() {
@@ -2032,6 +2033,15 @@ func parseReferenceEntries(_ value: Any?) -> Result<[H3ReferenceInput], Referenc
         }
         if reference.kind != .refmod && (object["strength"] != nil || object["member"] != nil) {
             return .failure(ReferenceParseError(message: "reference \(index + 1): \"strength\" and \"member\" apply to RefMod (.safetensors) files only"))
+        }
+        if let raw = object["sound"], !(raw is NSNull) {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .failure(ReferenceParseError(message: "reference \(index + 1): \"sound\" must be true or false"))
+            }
+            guard reference.kind == .video else {
+                return .failure(ReferenceParseError(message: "reference \(index + 1): \"sound\" applies to video files only"))
+            }
+            reference.includeEmbeddedAudio = number.boolValue
         }
         references.append(reference)
     }
