@@ -80,7 +80,7 @@
             <tr><th scope="row">What it does</th><td>Makes a video that starts from your image. Add a last image too and it leads into that.</td><td>Makes a new video that takes after the images, videos and audio (a person, a mood, a sound). The first frame is not necessarily the reference image.</td></tr>
             <tr><th scope="row">Model needed</th><td>FL2VA (the one you download first)</td><td>Ref2VA (<a href="getting-started.html#models">added later</a>). With “Fast (int8 cache)” on an M5-class Mac, build a cache for Ref2VA too.</td></tr>
             <tr><th scope="row">How to set it</th><td>Pick an image under “<span class="ui">First image</span>” and, if needed, “<span class="ui">Also Set the Last Image…</span>”</td><td>Add files with “<span class="ui">Choose Files…</span>”. They are used in the order added; to change the order, remove and add again.</td></tr>
-            <tr><th scope="row">Notes</th><td>Images are center-cropped to the shape being generated.</td><td>Audio alone can't be the only reference; combine it with an image or video. Large reference videos make generation much longer.</td></tr>
+            <tr><th scope="row">Notes</th><td>Images are center-cropped to the shape being generated.</td><td>Audio alone can't be the only reference; combine it with an image or video. Large reference videos make generation much longer. To take after a reference video's sound as well, turn on “<span class="ui">Use sound</span>” for that video (from v0.14.4; off at first).</td></tr>
           </tbody>
         </table>
       </div>
@@ -293,7 +293,8 @@
       <p>A LoRA is a small extra weight file applied on top of MiniMax H3. There are “Turbo” LoRAs that let you generate in far fewer steps, and LoRAs trained for a particular look or motion. <strong>You don't need any LoRA to make videos with H3cApp.</strong> Try them once you're comfortable with the basics.</p>
 
       <h3>Getting a LoRA file</h3>
-      <p>H3cApp doesn't download LoRAs, so get a <code>.safetensors</code> file made for MiniMax H3 yourself. LoRAs for other video models won't work.</p>
+      <p>The app can download Pika-H3-Flex (6 steps; puts keeping the source picture's colors and details first): use “<span class="ui">Get Pika-H3-Flex…</span>” on the “<span class="ui">LoRA</span>” tab of “<span class="ui">Model Manager</span>” (from v0.14.4). There are two: one for text and first and last images, and one for reference images (Ref2VA). The recommended resolution is on the <a href="creation-guide.html">Creation Setup Guide page</a>.</p>
+      <p>For any other LoRA, get a <code>.safetensors</code> file made for MiniMax H3 yourself. LoRAs for other video models won't work.</p>
       <p>For faster generation you can use <a href="https://huggingface.co/lightx2v/Minimax-h3-Turbo">Minimax-h3-Turbo</a> by lightx2v (Hugging Face). The file names tell you what each one is for:</p>
       <ul>
         <li>Names with <code>fl2v</code>: for “<span class="ui">From text</span>” and “<span class="ui">First/last image</span>”</li>
