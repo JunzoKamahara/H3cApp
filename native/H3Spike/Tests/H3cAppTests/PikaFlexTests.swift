@@ -19,6 +19,11 @@ final class PikaFlexTests: XCTestCase {
             saved[key] = UserDefaults.standard.object(forKey: key)
             UserDefaults.standard.removeObject(forKey: key)
         }
+        // As after a first launch: without these, the first library made
+        // takes the entries for ones from before the stack and turns them off.
+        for key in ["H3ModelLibrary.lorasStepsMigrated", "H3ModelLibrary.lorasStackMigrated"] {
+            UserDefaults.standard.set(true, forKey: key)
+        }
         root = FileManager.default.temporaryDirectory.appendingPathComponent("pika-flex-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
