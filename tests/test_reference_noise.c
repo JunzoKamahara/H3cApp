@@ -49,7 +49,31 @@ static int run(int sampler, uint64_t seed, const h3_layout_ref *list, size_t cou
                                  audio, audio_count);
 }
 
+/* How much of a reference sound is used (h3_reference_sound_limit). */
+static void check_sound_limit(void) {
+    h3_params params = H3_PARAMS_DEFAULT;
+    int cut = -1;
+    const int others[] = {H3_SAMPLER_EULER, H3_SAMPLER_RENOISE};
+    for (int i = 0; i < 2; i++) {
+        params.sampler = others[i];
+        params.frames = 124;
+        CHECK(h3_reference_sound_limit(&params, 0, &cut) == 480000 && !cut);
+        CHECK(h3_reference_sound_limit(&params, 56, &cut) == 74667 && cut);
+        CHECK(h3_reference_sound_limit(&params, 39, &cut) == 52000 && cut);
+    }
+    params.sampler = H3_SAMPLER_PIKA_FLEX; /* the output's length for both */
+    CHECK(h3_reference_sound_limit(&params, 0, &cut) == 165333 && cut);
+    CHECK(h3_reference_sound_limit(&params, 56, &cut) == 165333 && cut);
+    params.frames = 120; /* made as 124 */
+    CHECK(h3_reference_sound_limit(&params, 0, &cut) == 165333 && cut);
+    params.frames = 22; /* the encoder needs 2 seconds */
+    CHECK(h3_reference_sound_limit(&params, 22, &cut) == 64000 && cut);
+    params.frames = 362;
+    CHECK(h3_reference_sound_limit(&params, 0, &cut) == 480000 && cut);
+}
+
 int main(void) {
+    check_sound_limit();
     static float video[VIDEO], audio[AUDIO], video2[VIDEO], audio2[AUDIO];
     static float want_video[VIDEO], want_audio[AUDIO];
     const uint64_t seeds[] = {0, 7, 42, 2026, UINT64_MAX};

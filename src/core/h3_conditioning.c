@@ -430,6 +430,11 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
                            reference->include_embedded_audio) ||
             !h3_key_file(&key, "media", reference->path) ||
             !h3_key_file(&key, "audio", reference->audio_path)) goto failed;
+        /* Cut elsewhere than for the other samplers: h3_reference_sound_limit. */
+        if (params->sampler == H3_SAMPLER_PIKA_FLEX &&
+            (reference->kind == H3_REFERENCE_AUDIO ||
+             reference->include_embedded_audio) &&
+            !h3_key_append(&key, "|sound=output-length")) goto failed;
         if (reference->kind == H3_REFERENCE_REFMOD &&
             !h3_key_append(&key, "|strength=%.6g|member=%d",
                            (double)reference->strength, reference->member))

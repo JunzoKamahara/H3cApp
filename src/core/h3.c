@@ -1441,8 +1441,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         for (size_t index = 0; index < params->reference_count; index++) {
             const h3_reference *reference = &params->references[index];
             const char *audio_path = NULL;
-            int truncate = 0;
-            int max_samples = 32000 * 15;
+            int video_sound = 0;
             if (reference->kind == H3_REFERENCE_REFMOD) {
                 if (layout_references[index].kind != H3_LAYOUT_REF_AUDIO)
                     continue;
@@ -1492,28 +1491,30 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 audio_path = reference->path;
             } else if (reference->kind == H3_REFERENCE_VIDEO_AUDIO) {
                 audio_path = reference->audio_path;
-                truncate = 1;
+                video_sound = 1;
             } else if (reference->kind == H3_REFERENCE_VIDEO &&
                        reference->include_embedded_audio) {
                 audio_path = reference->path;
-                truncate = 1;
+                video_sound = 1;
             }
             if (!audio_path) continue;
-            if (truncate) {
+            int video_frames = 0, truncate = 0;
+            if (video_sound) {
                 size_t visual = reference_visual_indices[index];
                 if (visual == SIZE_MAX) {
                     h3_set_error(ctx,
                         "video soundtrack %zu has no decoded video", index + 1);
                     goto cleanup;
                 }
-                max_samples = (int)llround(
-                    (double)condition_frames[visual] * 32000.0 / H3_FPS);
-                if (max_samples < 64000) {
-                    h3_set_error(ctx,
-                        "video soundtrack %zu requires at least 2 seconds; "
-                        "request at least 56 output frames", index + 1);
-                    goto cleanup;
-                }
+                video_frames = condition_frames[visual];
+            }
+            int max_samples = h3_reference_sound_limit(params, video_frames,
+                                                       &truncate);
+            if (max_samples < 64000) {
+                h3_set_error(ctx,
+                    "video soundtrack %zu requires at least 2 seconds; "
+                    "request at least 56 output frames", index + 1);
+                goto cleanup;
             }
             float *pcm = NULL;
             int samples = 0;

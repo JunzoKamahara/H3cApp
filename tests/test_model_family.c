@@ -59,7 +59,7 @@ static void check_flex(void) {
     p.reference_count = 1;
     p.references = &ref;
     CHECK(!h3_model_family_problem(&h3->info, &p));
-    ref.kind = H3_REFERENCE_AUDIO;
+    ref.kind = H3_REFERENCE_AUDIO; /* a sound alone */
     CHECK(h3_model_family_problem(&h3->info, &p));
     /* Nine pictures at most, and each has to be one. */
     h3_reference refs[10];
@@ -70,7 +70,7 @@ static void check_flex(void) {
         p.reference_count = count;
         CHECK(!h3_model_family_problem(&h3->info, &p) == (count <= 9));
     }
-    /* A video counts apart from them, and only without its sound. */
+    /* A video counts apart from them, and so does a sound. */
     h3_reference mixed[13];
     for (int i = 0; i < 13; ++i)
         mixed[i] = (h3_reference){
@@ -84,10 +84,34 @@ static void check_flex(void) {
     p.reference_count = 12; /* 3 videos and 9 pictures */
     CHECK(!h3_model_family_problem(&h3->info, &p));
     mixed[2].include_embedded_audio = 1;
-    CHECK(h3_model_family_problem(&h3->info, &p));
+    CHECK(!h3_model_family_problem(&h3->info, &p));
     mixed[2].include_embedded_audio = 0;
-    const int others[] = {H3_REFERENCE_AUDIO, H3_REFERENCE_VIDEO_AUDIO, H3_REFERENCE_REFMOD};
-    for (int i = 0; i < 3; ++i) {
+    p.references = mixed;
+    p.reference_count = 13; /* 4 videos */
+    CHECK(h3_model_family_problem(&h3->info, &p));
+    mixed[0].kind = H3_REFERENCE_AUDIO; /* 1 sound, 3 videos, 9 pictures */
+    CHECK(h3_model_family_problem(&h3->info, &p));
+    p.reference_count = 12;
+    CHECK(!h3_model_family_problem(&h3->info, &p));
+    mixed[1].include_embedded_audio = mixed[2].include_embedded_audio = 1;
+    CHECK(!h3_model_family_problem(&h3->info, &p));
+    mixed[3].include_embedded_audio = 1; /* the fourth sound */
+    CHECK(h3_model_family_problem(&h3->info, &p));
+    mixed[1].include_embedded_audio = mixed[2].include_embedded_audio =
+        mixed[3].include_embedded_audio = 0;
+    p.references = mixed + 1;
+    h3_reference sounds[5];
+    for (int i = 0; i < 5; ++i)
+        sounds[i] = (h3_reference){.kind = H3_REFERENCE_AUDIO, .path = "sound.wav"};
+    sounds[0] = (h3_reference){.kind = H3_REFERENCE_IMAGE, .path = "picture.png"};
+    h3_params q = p;
+    q.references = sounds;
+    for (size_t count = 1; count <= 5; ++count) {
+        q.reference_count = count;
+        CHECK(!h3_model_family_problem(&h3->info, &q) == (count <= 4));
+    }
+    const int others[] = {H3_REFERENCE_VIDEO_AUDIO, H3_REFERENCE_REFMOD};
+    for (int i = 0; i < 2; ++i) {
         mixed[2].kind = others[i];
         CHECK(h3_model_family_problem(&h3->info, &p));
     }

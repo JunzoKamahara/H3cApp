@@ -1,31 +1,52 @@
 /* Checking h3_params before any work (h3_valid_params). Split out of h3.c. */
 #include "h3_private.h"
-/* Pika's published limits for reference videos: 2 to 15 seconds each, 15 in
- * all, of the files as they are (the engine reads no more of one than the
- * output's length). Reads only the files' headers. */
-static int pika_flex_video_lengths(const h3_params *params, char *error,
-                                   size_t size) {
+/* Pika's published limits for reference videos and for sounds of their own:
+ * 2 to 15 seconds each, 15 in all for either, of the files as they are (the
+ * engine reads no more of one than the output's length). A video's own
+ * sound has to last the 2 seconds too. Reads only the files' headers. */
+static int pika_flex_lengths(const h3_params *params, char *error,
+                             size_t size) {
     /* Containers round a length up by a frame or two. */
-    enum { SHORTEST = 2 * H3_FPS, LONGEST = 15 * H3_FPS + 2 };
-    int64_t total = 0;
+    const double longest = 15.0 + 2.0 / H3_FPS;
+    double videos = 0.0, sounds = 0.0;
     for (size_t i = 0; i < params->reference_count; i++) {
-        if (params->references[i].kind != H3_REFERENCE_VIDEO) continue;
-        const char *path = params->references[i].path;
-        int frames = 0;
-        if (!h3_av_video_frame_count(path, &frames, error, size)) return 0;
-        if (frames < SHORTEST || frames > LONGEST) {
+        const h3_reference *reference = &params->references[i];
+        const int video = reference->kind == H3_REFERENCE_VIDEO;
+        if (!video && reference->kind != H3_REFERENCE_AUDIO) continue;
+        double seconds = 0.0;
+        if (video) {
+            int frames = 0;
+            if (!h3_av_video_frame_count(reference->path, &frames, error, size))
+                return 0;
+            seconds = (double)frames / H3_FPS;
+        }
+        if (!video || reference->include_embedded_audio) {
+            int64_t samples = 0;
+            if (!h3_av_audio_sample_count(reference->path, &samples, error, size))
+                return 0;
+            if (samples < 64000) {
+                snprintf(error, size,
+                         "Pika H3 Flex takes reference sounds of at least 2 "
+                         "seconds (reference %zu has %.1f)", i + 1,
+                         (double)samples / 32000.0);
+                return 0;
+            }
+            if (!video) seconds = (double)samples / 32000.0;
+        }
+        if (seconds < 2.0 || seconds > longest) {
             snprintf(error, size,
-                     "Pika H3 Flex takes reference videos of 2 to 15 seconds "
-                     "(reference %zu has %.1f)", i + 1,
-                     (double)frames / H3_FPS);
+                     "Pika H3 Flex takes reference %s of 2 to 15 seconds "
+                     "(reference %zu has %.1f)", video ? "videos" : "sounds",
+                     i + 1, seconds);
             return 0;
         }
-        total += frames;
+        *(video ? &videos : &sounds) += seconds;
     }
-    if (total > LONGEST) {
+    if (videos > longest || sounds > longest) {
         snprintf(error, size,
-                 "Pika H3 Flex takes 15 seconds of reference video in all "
-                 "(these have %.1f)", (double)total / H3_FPS);
+                 "Pika H3 Flex takes 15 seconds of reference %s in all "
+                 "(these have %.1f)", videos > longest ? "video" : "sound",
+                 videos > longest ? videos : sounds);
         return 0;
     }
     return 1;
@@ -46,7 +67,7 @@ int h3_check_pika_flex(const h3_params *params, char *error, size_t size) {
         else if (info.unsupported)
             problem = "Pika H3 Flex requires a fully supported adapter";
     }
-    if (!problem) return pika_flex_video_lengths(params, error, size);
+    if (!problem) return pika_flex_lengths(params, error, size);
     snprintf(error, size, "%s", problem);
     return 0;
 }

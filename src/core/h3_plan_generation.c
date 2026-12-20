@@ -155,6 +155,9 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                 snprintf(message, message_size, "%s", detail);
                 goto done;
             }
+            int cut = 0;
+            int limit = h3_reference_sound_limit(params, 0, &cut);
+            if (cut && samples > limit) samples = limit;
             presentations[index].kind = H3_PRESENTATION_AUDIO;
             presentations[index].has_audio = 1;
             layout_references[index] = (h3_layout_ref){
@@ -223,7 +226,8 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                         reference->audio_path :
                     reference->include_embedded_audio ? reference->path : NULL;
                 if (audio_path) {
-                    int64_t limit = llround((double)frames * 32000.0 / H3_FPS);
+                    int cut = 0;
+                    int limit = h3_reference_sound_limit(params, frames, &cut);
                     if (limit < 64000) {
                         snprintf(message, message_size,
                                  "video soundtrack %zu requires at least 2 "

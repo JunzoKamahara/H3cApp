@@ -96,19 +96,26 @@ const char *h3_model_family_problem(const h3_model_family_info *family,
             return "Pika H3 Flex P0 takes one matching adapter at strength 1 or none for a control";
         if (params->reference_count && !params->references)
             return "Pika H3 Flex has no reference list";
-        size_t images = 0, videos = 0;
+        size_t images = 0, videos = 0, sounds = 0;
         for (size_t i = 0; i < params->reference_count; i++) {
             const h3_reference *reference = &params->references[i];
-            if (reference->kind == H3_REFERENCE_IMAGE)
+            if (reference->kind == H3_REFERENCE_IMAGE) {
                 images++;
-            else if (reference->kind == H3_REFERENCE_VIDEO &&
-                     !reference->include_embedded_audio)
+            } else if (reference->kind == H3_REFERENCE_VIDEO) {
                 videos++;
-            else
-                return "Pika H3 Flex takes images and videos without their sound as references";
+                if (reference->include_embedded_audio) sounds++;
+            } else if (reference->kind == H3_REFERENCE_AUDIO) {
+                sounds++;
+            } else {
+                return "Pika H3 Flex takes images, videos and sounds as references";
+            }
         }
-        if (images > 9 || videos > 3)
-            return "Pika H3 Flex takes up to 9 reference images and 3 reference videos";
+        /* Pika counts a video's own sound as part of the video; here it
+         * takes one of the 3 sounds, as for every other Ref2VA run. */
+        if (images > 9 || videos > 3 || sounds > 3 || params->reference_count > 12)
+            return "Pika H3 Flex takes up to 9 reference images, 3 videos and 3 sounds, 12 files in all";
+        if (sounds && !images && !videos)
+            return "Pika H3 Flex needs a picture or a video beside a reference sound";
     }
     unsigned can = family->capabilities;
     if (family->step_choice_count) {

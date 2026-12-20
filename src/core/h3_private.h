@@ -208,6 +208,14 @@ int h3_reference_video_clips(void);
 /* In clips, the encoder's 2D-convolution form unless
  * H3_REFERENCE_VIDEO_EXACT=1 (a new path: no earlier result to keep). */
 int h3_reference_video_fast(void);
+/* How many samples (32 kHz) of a reference sound are used, and whether a
+ * longer one is cut there (*cut) or refused. `video_frames`: the frames
+ * read of the video it belongs to, 0 for a sound of its own. A video's
+ * sound goes as far as those frames and a sound of its own is used whole,
+ * up to 15 seconds; with Pika-H3-Flex both are cut at the output's length
+ * (at least the encoder's 2 seconds), as in Pika's and MiniMax's code. */
+int h3_reference_sound_limit(const h3_params *params, int video_frames,
+                             int *cut);
 /* A reference video's latent steps either way. */
 int h3_reference_video_latent_t(int frames, int clips);
 int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
