@@ -25,12 +25,15 @@ struct ProjectDraft: Codable, Equatable {
         /// single-latent file).
         var strength: Float? = nil
         var member: Int? = nil
+        /// Videos only: their sound is a reference too (nil = it is not).
+        var sound: Bool? = nil
 
-        init(kind: String, path: String, strength: Float? = nil, member: Int? = nil) {
+        init(kind: String, path: String, strength: Float? = nil, member: Int? = nil, sound: Bool? = nil) {
             self.kind = kind
             self.path = path
             self.strength = strength
             self.member = member
+            self.sound = sound
         }
 
         /// The record of a form reference, with its path passed through
@@ -40,6 +43,7 @@ struct ProjectDraft: Codable, Equatable {
             path = stored(input.path)
             strength = input.kind == .refmod && input.strength != 1 ? input.strength : nil
             member = input.kind == .refmod && input.member >= 0 ? Int(input.member) : nil
+            sound = input.kind == .video && input.includeEmbeddedAudio ? true : nil
         }
 
         /// The member as the engine takes it (-1 = none). project.json can
@@ -53,8 +57,8 @@ struct ProjectDraft: Codable, Equatable {
         /// know (a record from a newer version).
         func input(resolve: (String) -> String = { $0 }) -> H3ReferenceInput? {
             guard let kind = H3ReferenceKind(storedName: kind) else { return nil }
-            return H3ReferenceInput(kind: kind, path: resolve(path), strength: strength ?? 1,
-                                    member: engineMember)
+            return H3ReferenceInput(kind: kind, path: resolve(path), includeEmbeddedAudio: kind == .video && sound == true,
+                                    strength: strength ?? 1, member: engineMember)
         }
 
         func mappingPath(_ map: (String) -> String) -> Reference {
@@ -177,8 +181,12 @@ struct ProjectVideoRecord: Codable {
     /// The form as it ran, with this video's seed pinned.
     var draft: ProjectDraft
     /// Set only when they differ from the engine defaults (Euler, audio
-    /// shift 3): "renoise" and the audio shift a LoRA's metadata asked for.
+    /// shift 3): "renoise" and the audio shift a LoRA's metadata asked for,
+    /// or "pika-flex".
     var sampler: String? = nil
+    /// With "pika-flex": which adapter. Videos made before this was recorded
+    /// have only the LoRA list.
+    var pikaFlex: PikaFlexRecord? = nil
     var audioSigmaShift: Double? = nil
     /// How many seconds this video's sound runs behind its picture: a
     /// continuation that carried the earlier clip's sound over inherits that
@@ -1621,8 +1629,7 @@ extension ResolvedResult {
                 ResolvedLoRA(name: URL(fileURLWithPath: $0.path).deletingPathExtension().lastPathComponent,
                              path: $0.path, strength: $0.strength)
             },
-            sampling: .init(renoise: record.sampler == "renoise",
-                            audioShift: Float(record.audioSigmaShift ?? 0)),
+            sampling: .init(recordName: record.sampler, audioShift: Float(record.audioSigmaShift ?? 0)),
             references: referenceNames(draft),
             deviceLine: record.deviceLine,
             completedAt: record.completedAt,

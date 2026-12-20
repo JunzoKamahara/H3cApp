@@ -200,6 +200,21 @@ int h3_serving_schedule_build_shifted(int evaluations, float audio_shift,
     return 1;
 }
 
+/* Pika-Labs/Pika-H3-Flex, core/sampler.py and core/schedules.py.
+ * Shift the base knots in double precision before rounding to float. */
+int h3_pika_flex_schedule_build(int steps, h3_sigma_schedule *out) {
+    static const int knots[] = {1000, 750, 500, 250, 100, 40, 0};
+    if (!out || steps != 6) return 0;
+    memset(out, 0, sizeof(*out));
+    out->steps = steps;
+    for (int i = 0; i <= steps; ++i) {
+        double q = knots[i] / 1000.0;
+        out->video[i] = (float)h3_time_shift_sigma(q, 1.0, 12.0);
+        out->audio[i] = (float)h3_time_shift_sigma(q, 1.0, 3.0);
+    }
+    return 1;
+}
+
 int h3_pi_h3_schedule_build(int steps, double audio_shift, int version,
                             h3_sigma_schedule *schedule) {
     if (!schedule || (steps != 2 && steps != 4)) return 0;

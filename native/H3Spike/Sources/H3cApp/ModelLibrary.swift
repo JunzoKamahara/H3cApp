@@ -121,9 +121,12 @@ struct LoRAEntry: Identifiable, Codable, Equatable {
     var formerPaths: [String] = []
     /// The file's SHA-256 and the size it had when hashed, computed only
     /// for files whose size matches a recorded origin
-    /// (ModelLibrary.knownLoRAProvenance); nil otherwise.
+    /// (ModelLibrary.knownLoRAProvenance) or a published Pika-H3-Flex
+    /// adapter; nil otherwise. The stamp (LoRAFileStamp) is the file's as
+    /// hashed: another one means it is hashed again.
     var sha256: String? = nil
     var sha256Bytes: Int64? = nil
+    var sha256Stamp: String? = nil
 
     init(id: UUID = UUID(), name: String, path: String, scaleText: String = "",
          recommendedSteps: Int? = nil, enabled: Bool = false,
@@ -151,6 +154,7 @@ struct LoRAEntry: Identifiable, Codable, Equatable {
         formerPaths = try container.decodeIfPresent([String].self, forKey: .formerPaths) ?? []
         sha256 = try container.decodeIfPresent(String.self, forKey: .sha256)
         sha256Bytes = try container.decodeIfPresent(Int64.self, forKey: .sha256Bytes)
+        sha256Stamp = try container.decodeIfPresent(String.self, forKey: .sha256Stamp)
     }
 
     var strength: Float {
@@ -162,6 +166,15 @@ struct LoRAEntry: Identifiable, Codable, Equatable {
     var audioShift: Float? {
         guard let value = Float(audioShiftText), value > 0, value <= 100 else { return nil }
         return value
+    }
+
+    /// What a Pika-H3-Flex adapter always runs with: six steps, its
+    /// strength as trained and no sampling of its own (the grid has both).
+    mutating func usePikaFlexSettings() {
+        recommendedSteps = PikaFlexRules.steps
+        scaleText = ""
+        sampler = .auto
+        audioShiftText = ""
     }
 
     /// The name a LoRA file is listed under: its file name, or - for a file
@@ -489,32 +502,72 @@ final class ModelLibrary: ObservableObject {
     }
 
     /// Hashes the file in the background when its size matches a recorded
-    /// origin and it was not hashed at that size yet (a 1.4 GB file takes
-    /// a second or two, once). Other files are never read whole.
+    /// origin or a published Pika-H3-Flex adapter, and it was not hashed as
+    /// it is now (a 1.4 GB file takes a second or two, once). Other files
+    /// are never read whole.
     private func requestLoRAHash(_ entry: LoRAEntry) {
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: entry.path)[.size] as? Int64),
-              Self.knownLoRAProvenance.values.contains(where: { $0.bytes == size }),
-              entry.sha256Bytes != size || entry.sha256 == nil,
+        guard let file = LoRAFileStamp.of(path: entry.path),
+              Self.knownLoRAProvenance.values.contains(where: { $0.bytes == file.bytes })
+                || PikaFlexRelease.mayBe(bytes: file.bytes),
+              entry.sha256 == nil || entry.sha256Stamp != file.stamp,
               !loraHashTasks.contains(entry.path) else { return }
         loraHashTasks.insert(entry.path)
         let path = entry.path
         Task.detached(priority: .utility) { [weak self] in
             let sha = try? FileHash.sha256(ofFile: path)
-            await self?.recordLoRAHash(path: path, size: size, sha: sha)
+            // Written to while it was read: the digest is of neither file.
+            let same = LoRAFileStamp.of(path: path)?.stamp == file.stamp
+            await self?.recordLoRAHash(path: path, file: file, sha: same ? sha : nil)
         }
     }
 
-    private func recordLoRAHash(path: String, size: Int64, sha: String?) {
+    private func recordLoRAHash(path: String, file: (bytes: Int64, stamp: String), sha: String?) {
         loraHashTasks.remove(path)
-        guard let sha, let index = loras.firstIndex(where: { $0.path == path }) else { return }
+        guard let index = loras.firstIndex(where: { $0.path == path }) else { return }
+        guard let sha else {
+            // Changed meanwhile: once more, for the file as it is now.
+            if LoRAFileStamp.of(path: path)?.stamp != file.stamp { requestLoRAHash(loras[index]) }
+            return
+        }
         loras[index].sha256 = sha
-        loras[index].sha256Bytes = size
+        loras[index].sha256Bytes = file.bytes
+        loras[index].sha256Stamp = file.stamp
+        if PikaFlexRelease.matching(sha256: sha) != nil { loras[index].usePikaFlexSettings() }
         persistLoRAs()
+    }
+
+    /// Which published Pika-H3-Flex adapter an entry's file is. Looks at
+    /// the file each time, so one replaced or rewritten is .checking until
+    /// it has been hashed again (started here).
+    func pikaFlexFile(for entry: LoRAEntry) -> PikaFlexFile {
+        guard let file = LoRAFileStamp.of(path: entry.path), PikaFlexRelease.mayBe(bytes: file.bytes) else { return .no }
+        guard let sha = entry.sha256, entry.sha256Stamp == file.stamp else {
+            requestLoRAHash(entry)
+            return .checking
+        }
+        return PikaFlexRelease.matching(sha256: sha).map(PikaFlexFile.release) ?? .no
+    }
+
+    /// Lists a Pika-H3-Flex file just checked against its release, in every
+    /// window, switched off; one already listed is left as it is.
+    static func registerPikaFlex(_ release: PikaFlexRelease) {
+        guard let file = LoRAFileStamp.of(path: release.localPath) else { return }
+        var loras = decodeArray(LoRAEntry.self, key: lorasKey)
+        guard !loras.contains(where: { $0.path == release.localPath }) else { return }
+        var entry = LoRAEntry(name: LoRAEntry.listedName(forFileAt: release.localPath), path: release.localPath)
+        entry.sha256 = release.sha256
+        entry.sha256Bytes = file.bytes
+        entry.sha256Stamp = file.stamp
+        entry.usePikaFlexSettings()
+        loras.append(entry)
+        encodeArray(loras, key: lorasKey)
+        NotificationCenter.default.post(name: listsChanged, object: nil)
     }
 
     /// Empty text clears it (an ordinary, non-distilled LoRA).
     func setLoRARecommendedSteps(id: UUID, text: String) {
-        guard let index = loras.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = loras.firstIndex(where: { $0.id == id }),
+              pikaFlexFile(for: loras[index]).release == nil else { return } // always six
         let steps = Int(text.filter(\.isNumber))
         loras[index].recommendedSteps = steps.map { $0.clamped(to: stepsRange) }
         persistLoRAs()
@@ -540,7 +593,8 @@ final class ModelLibrary: ObservableObject {
     }
 
     func setLoRAScale(id: UUID, scaleText: String) {
-        guard let index = loras.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = loras.firstIndex(where: { $0.id == id }),
+              pikaFlexFile(for: loras[index]).release == nil else { return } // always 1
         let filtered = scaleText.filter { $0.isNumber || $0 == "." || $0 == "-" }
         loras[index].scaleText = filtered
         persistLoRAs()
@@ -858,6 +912,7 @@ final class ModelLibrary: ObservableObject {
         imageModels = Self.decodeArray(H3ModelEntry.self, key: Self.imageModelsKey)
         if activeImageModel == nil { activeImageModelID = Self.storedImageModelID(in: imageModels) }
         for entry in loras where loraInfoCache[entry.path] == nil { requestLoRAInfo(path: entry.path) }
+        for entry in loras { requestLoRAHash(entry) }
     }
 
     private func persistActiveModel() {

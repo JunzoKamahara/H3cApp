@@ -127,6 +127,66 @@ static void gpu_matches_cpu(h3_gpu *gpu) {
     free(velocity_bf16);
 }
 
+/* Keep the same GPU sample across all six updates. Compare against a
+ * separate CPU trajectory with identical BF16 velocity and noise keys. */
+static void flex_trajectory(h3_gpu *gpu, int stream) {
+    enum { N = 4096 };
+    h3_sigma_schedule grid;
+    if (!h3_pika_flex_schedule_build(6, &grid)) {
+        check(0, "Flex schedule");
+        return;
+    }
+    const float *sigma = stream ? grid.audio : grid.video;
+    float expected[N], actual[N], local[N], velocity[N];
+    uint16_t bf[N];
+    h3_rng rng;
+    h3_rng_seed(&rng, 42);
+    for (int i = 0; i < N; ++i) expected[i] = h3_rng_normal(&rng);
+    memcpy(actual, expected, sizeof(actual));
+    h3_gpu_tensor *sample = h3_gpu_tensor_from_f32(gpu, expected, N);
+    check(sample != NULL, "Flex sample allocation");
+    if (!sample) return;
+    for (int step = 0; step < grid.steps; ++step) {
+        for (int i = 0; i < N; ++i) {
+            bf[i] = to_bf16(h3_rng_normal(&rng));
+            velocity[i] = from_bf16(bf[i]);
+        }
+        uint32_t keys[2];
+        h3_renoise_keys(42, step, stream, keys);
+        h3_gpu_tensor *v = h3_gpu_tensor_from_bf16(gpu, bf, N);
+        /* Single-step reference starts at the previous GPU result. */
+        memcpy(local, actual, sizeof(local));
+        int ok = v && h3_renoise_velocity_step(local, velocity, N,
+                     sigma[step], sigma[step + 1], keys) &&
+                 h3_renoise_velocity_step(expected, velocity, N,
+                     sigma[step], sigma[step + 1], keys) &&
+                 h3_gpu_begin(gpu) &&
+                 h3_gpu_renoise_bf16(gpu, sample, 0, v, N,
+                     sigma[step], sigma[step + 1], keys) &&
+                 h3_gpu_submit(gpu) &&
+                 h3_gpu_tensor_read_f32_range(sample, 0, actual, N);
+        h3_gpu_tensor_free(v);
+        check(ok, "Flex CPU/GPU update");
+        if (!ok) break;
+        double worst = 0, single = 0;
+        for (int i = 0; i < N; ++i) {
+            double diff = fabs((double)actual[i] - expected[i]);
+            double one = fabs((double)actual[i] - local[i]);
+            if (!isfinite(diff) || !isfinite(one)) {
+                single = worst = INFINITY;
+                break;
+            }
+            if (diff > worst) worst = diff;
+            if (one > single) single = one;
+        }
+        printf("Flex %s step %d: max |GPU - CPU| = %.9g single=%.9g limit=2e-5\n",
+               stream ? "audio" : "video", step + 1, worst, single);
+        check(single < 2e-5, "Flex individual update within float tolerance");
+        check(worst < 2e-5, "Flex six-step trajectory within float tolerance");
+    }
+    h3_gpu_tensor_free(sample);
+}
+
 /* Forced audio: starting from noise, Euler steps with the held velocity
  * stay on sigma * noise + (1 - sigma) * clean and end on the clean latent. */
 static void forced_trajectory(void) {
@@ -176,6 +236,8 @@ int main(void) {
         return 1;
     }
     gpu_matches_cpu(gpu);
+    flex_trajectory(gpu, 0);
+    flex_trajectory(gpu, 1);
     h3_gpu_free(gpu);
     if (failures) {
         fprintf(stderr, "%d re-noise check(s) failed\n", failures);

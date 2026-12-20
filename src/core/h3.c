@@ -455,6 +455,10 @@ static h3_dit_attention_mode h3_resolve_attention_mode(const h3_params *params) 
 static int h3_codecopsd_check(h3_ctx *ctx, const h3_params *params,
                               const h3_codecopsd_config *codec) {
     if (!codec) return 1;
+    if (params->sampler == H3_SAMPLER_PIKA_FLEX) {
+        h3_set_error(ctx, "Pika H3 Flex P0 cannot use CodecOPSD");
+        return 0;
+    }
     if (codec->struct_size < sizeof(*codec) ||
         codec->profile_version != H3_CODECOPSD_PROFILE_VERSION) {
         h3_set_error(ctx, "CodecOPSD settings of an unknown version");
@@ -682,6 +686,11 @@ int h3_plan_generation_ex(const h3_ctx *ctx, const char *prompt,
     uint32_t size = plan->struct_size;
     memset(plan, 0, sizeof(*plan));
     plan->struct_size = size;
+    if (codec && params && params->sampler == H3_SAMPLER_PIKA_FLEX) {
+        snprintf(plan->plan.message, sizeof(plan->plan.message),
+                 "Pika H3 Flex P0 cannot use CodecOPSD");
+        return 0;
+    }
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
@@ -1432,8 +1441,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         for (size_t index = 0; index < params->reference_count; index++) {
             const h3_reference *reference = &params->references[index];
             const char *audio_path = NULL;
-            int truncate = 0;
-            int max_samples = 32000 * 15;
+            int video_sound = 0;
             if (reference->kind == H3_REFERENCE_REFMOD) {
                 if (layout_references[index].kind != H3_LAYOUT_REF_AUDIO)
                     continue;
@@ -1483,28 +1491,30 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 audio_path = reference->path;
             } else if (reference->kind == H3_REFERENCE_VIDEO_AUDIO) {
                 audio_path = reference->audio_path;
-                truncate = 1;
+                video_sound = 1;
             } else if (reference->kind == H3_REFERENCE_VIDEO &&
                        reference->include_embedded_audio) {
                 audio_path = reference->path;
-                truncate = 1;
+                video_sound = 1;
             }
             if (!audio_path) continue;
-            if (truncate) {
+            int video_frames = 0, truncate = 0;
+            if (video_sound) {
                 size_t visual = reference_visual_indices[index];
                 if (visual == SIZE_MAX) {
                     h3_set_error(ctx,
                         "video soundtrack %zu has no decoded video", index + 1);
                     goto cleanup;
                 }
-                max_samples = (int)llround(
-                    (double)condition_frames[visual] * 32000.0 / H3_FPS);
-                if (max_samples < 64000) {
-                    h3_set_error(ctx,
-                        "video soundtrack %zu requires at least 2 seconds; "
-                        "request at least 56 output frames", index + 1);
-                    goto cleanup;
-                }
+                video_frames = condition_frames[visual];
+            }
+            int max_samples = h3_reference_sound_limit(params, video_frames,
+                                                       &truncate);
+            if (max_samples < 64000) {
+                h3_set_error(ctx,
+                    "video soundtrack %zu requires at least 2 seconds; "
+                    "request at least 56 output frames", index + 1);
+                goto cleanup;
             }
             float *pcm = NULL;
             int samples = 0;
@@ -2128,17 +2138,23 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                       condition_video_elements * sizeof(*condition_video_rows));
     }
     h3_sigma_schedule sigmas;
-    if (!family->build_schedule(params->steps, h3_audio_sigma_shift(params),
-                                &sigmas)) {
+    int flex = params->sampler == H3_SAMPLER_PIKA_FLEX;
+    int step_rule;
+    if (!h3_video_sampling_build(family, params, h3_audio_sigma_shift(params),
+                                 &sigmas, &step_rule)) {
         h3_set_error(ctx, "cannot construct the requested sigma schedule");
         goto cleanup;
     }
+    if (flex)
+        fprintf(stderr, "h3: Pika H3 Flex v1, 6 steps, re-noise, shifts 12/3, %s\n",
+                params->lora_count ? "manual adapter" : "no adapter (control)");
     if (family->log_name)
         fprintf(stderr, "h3: %s %d-step schedule\n", family->log_name,
                 params->steps);
     /* A pi-H3 adapter among the LoRAs brings its own time grid. */
     int pi_h3 = 0, pi_h3_version = 0;
-    for (size_t index = 0; index < params->lora_count && !pi_h3; index++) {
+    /* Flex already rejected pi-H3 in h3_check_pika_flex. */
+    for (size_t index = 0; !flex && index < params->lora_count && !pi_h3; index++) {
         h3_lora_info lora_info;
         char ignored[256];
         if (h3_lora_inspect(params->loras[index].path, &lora_info, ignored,
@@ -2357,7 +2373,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
     h3_dit_set_attention_mode(dit, h3_resolve_attention_mode(params));
     h3_dit_set_sol_tau(dit, params->sparse_attention_tau);
-    h3_dit_set_sampler(dit, params->sampler, params->seed);
+    h3_dit_set_sampler(dit, step_rule, params->seed);
     /* Set on every run, so a retained DiT never carries it over. */
     if (!h3_dit_set_forced_audio(dit, forced_latent,
                                  forced_latent ? audio_count : 0,

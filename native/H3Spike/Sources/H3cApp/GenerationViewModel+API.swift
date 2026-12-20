@@ -533,6 +533,7 @@ extension GenerationViewModel {
                  "strength": $0.strength, "recommended_steps": $0.recommendedSteps.map { $0 as Any } ?? NSNull(),
                  "enabled": $0.enabled, "recommended_sampling": recommendedSampling($0),
                  "sampler": $0.sampler.rawValue, "audio_shift": $0.audioShift.map { $0 as Any } ?? NSNull(),
+                 "pika_flex": pikaFlexJSON($0),
                  "sha256": $0.sha256.map { $0 as Any } ?? NSNull(),
                  "provenance": library.provenance(for: $0).map {
                      ["repo": $0.repo, "revision": $0.revision, "revision_date": $0.revisionDate,
@@ -679,9 +680,22 @@ extension GenerationViewModel {
 
     /// What the adapter's metadata asks for (see samplingSettings).
     private func recommendedSampling(_ entry: LoRAEntry) -> Any {
+        if library.pikaFlexFile(for: entry).release != nil { return ["sampler": "pika-flex", "audio_shift": 3] }
         guard case .success(let info)? = library.loraInfo(for: entry) else { return NSNull() }
         return ["sampler": info.recommendsRenoise ? "renoise" : "euler",
                 "audio_shift": info.recommendedAudioShift.map { $0 as Any } ?? NSNull()]
+    }
+
+    /// Which published Pika-H3-Flex file an entry is (told by SHA-256):
+    /// null for any other LoRA.
+    private func pikaFlexJSON(_ entry: LoRAEntry) -> Any {
+        switch library.pikaFlexFile(for: entry) {
+        case .no: return NSNull()
+        case .checking: return ["state": "checking"]
+        case .release(let release):
+            return ["state": "identified", "model": release.model.rawValue, "precision": release.precision.rawValue,
+                    "supported": true, "steps": PikaFlexRules.steps]
+        }
     }
 
     private func statusResponse() -> HTTPResponse {
@@ -1883,6 +1897,14 @@ extension GenerationViewModel {
             }
             stack.append((entry, strength, samplerChoice, shift))
         }
+        // Pika-H3-Flex brings its own settings: what contradicts them is
+        // refused, not dropped.
+        if let problem = pikaFlexRequestProblem(json, stack: stack.map {
+            PikaFlexRequestLoRA(entry: $0.entry, strength: ($0.strength as? NSNumber)?.doubleValue,
+                                sampler: $0.sampler, audioShift: $0.audioShift)
+        }) {
+            return .error(400, problem)
+        }
         for (entry, strength, sampler, audioShift) in stack {
             if let strength { library.setLoRAScale(id: entry.id, scaleText: "\(strength)") }
             if let sampler { library.setLoRASampler(id: entry.id, sampler) }
@@ -1970,7 +1992,8 @@ extension GenerationViewModel {
 /// "reuse": true would quietly run reuse 1.
 /// "reference_paths": an array of paths, or of {"path", "strength"?,
 /// "member"?} objects for RefMods (a plain .safetensors path is a RefMod at
-/// strength 1, single-latent file). Absent or null means none.
+/// strength 1, single-latent file), or of {"path", "sound"?} for videos
+/// ("sound": true uses the video's own sound too). Absent or null means none.
 struct ReferenceParseError: Error { let message: String }
 
 func refModKindName(_ kind: H3RefModKind) -> String {
@@ -1984,7 +2007,7 @@ func refModKindName(_ kind: H3RefModKind) -> String {
 func parseReferenceEntries(_ value: Any?) -> Result<[H3ReferenceInput], ReferenceParseError> {
     guard let value, !(value is NSNull) else { return .success([]) }
     guard let list = value as? [Any] else {
-        return .failure(ReferenceParseError(message: "\"reference_paths\" must be an array of paths or {\"path\", \"strength\", \"member\"} objects"))
+        return .failure(ReferenceParseError(message: "\"reference_paths\" must be an array of paths or {\"path\", \"strength\", \"member\", \"sound\"} objects"))
     }
     var references: [H3ReferenceInput] = []
     for (index, item) in list.enumerated() {
@@ -2010,6 +2033,15 @@ func parseReferenceEntries(_ value: Any?) -> Result<[H3ReferenceInput], Referenc
         }
         if reference.kind != .refmod && (object["strength"] != nil || object["member"] != nil) {
             return .failure(ReferenceParseError(message: "reference \(index + 1): \"strength\" and \"member\" apply to RefMod (.safetensors) files only"))
+        }
+        if let raw = object["sound"], !(raw is NSNull) {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .failure(ReferenceParseError(message: "reference \(index + 1): \"sound\" must be true or false"))
+            }
+            guard reference.kind == .video else {
+                return .failure(ReferenceParseError(message: "reference \(index + 1): \"sound\" applies to video files only"))
+            }
+            reference.includeEmbeddedAudio = number.boolValue
         }
         references.append(reference)
     }

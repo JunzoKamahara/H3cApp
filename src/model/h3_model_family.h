@@ -23,6 +23,11 @@ typedef struct {
     int (*build_schedule)(int steps, float audio_shift, h3_sigma_schedule *schedule);
 } h3_model_family_desc;
 
+/* Resolve the request into a time grid and an existing DiT step rule. */
+int h3_video_sampling_build(const h3_model_family_desc *family,
+                            const h3_params *params, float audio_shift,
+                            h3_sigma_schedule *schedule, int *step_rule);
+
 /* The row of a video checkpoint: `two_time` is h3_hyperflow_info.two_time. */
 const h3_model_family_desc *h3_model_family_of(int two_time);
 /* The row of a still-image checkpoint (no audio stream). */

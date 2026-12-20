@@ -82,17 +82,27 @@ func isAudioFile(path: String) -> Bool {
 /// the engine reads the file (AVAsset), not with AVAudioFile, which gives 0
 /// frames for some files that play fine - Opus in .m4a, for one - and so
 /// made every clip after the first look past the end of the audio.
-func audioFileSeconds(_ path: String) -> Double? {
-    final class Result: @unchecked Sendable { var seconds: Double? }
+func audioFileSeconds(_ path: String) -> Double? { mediaFileSeconds(path) }
+
+/// The same for any audio or video file.
+func mediaFileSeconds(_ path: String) -> Double? { mediaSeconds(path).file }
+
+/// A file's length, and that of its (first) audio track: nil without one.
+func mediaSeconds(_ path: String) -> (file: Double?, sound: Double?) {
+    final class Result: @unchecked Sendable { var file: Double?; var sound: Double? }
     let result = Result()
     let done = DispatchSemaphore(value: 0)
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
     Task.detached {
         if let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds > 0 {
-            result.seconds = duration.seconds
+            result.file = duration.seconds
+        }
+        if let track = try? await asset.loadTracks(withMediaType: .audio).first,
+           let range = try? await track.load(.timeRange), range.duration.isNumeric, range.duration.seconds > 0 {
+            result.sound = range.duration.seconds
         }
         done.signal()
     }
     done.wait()
-    return result.seconds
+    return (result.file, result.sound)
 }

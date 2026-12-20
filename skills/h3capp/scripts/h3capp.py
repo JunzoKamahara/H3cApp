@@ -213,6 +213,7 @@ TRANSIENT_409 = (
     "Importing images", "画像を取り込んでいます",
     "is being enlarged", "を拡大しています",
     "getting ready to update", "更新して再起動する準備",
+    "Checking what the add-on model", "の種類を確認しています",
 )
 
 

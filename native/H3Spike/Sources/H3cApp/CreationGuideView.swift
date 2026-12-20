@@ -383,6 +383,7 @@ private struct PresetDetail: View {
             }
             ForEach(plan.notes, id: \.self) { note in
                 Label(note, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(12)

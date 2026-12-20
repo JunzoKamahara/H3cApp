@@ -76,6 +76,47 @@ const h3_model_family_desc *h3_model_family_image(void) {
 const char *h3_model_family_problem(const h3_model_family_info *family,
                                     const h3_params *params) {
     if (!family || !params) return NULL;
+    if (params->sampler == H3_SAMPLER_PIKA_FLEX) {
+        if (family->id != H3_FAMILY_H3)
+            return "Pika H3 Flex requires the standard H3 video transformer";
+        if (params->steps != 6)
+            return "Pika H3 Flex requires exactly 6 steps";
+        if (params->video_sigmas || params->video_sigma_count ||
+            (params->audio_sigma_shift != 0.0f && params->audio_sigma_shift != 3.0f))
+            return "Pika H3 Flex fixes both sigma grids and audio shift 3";
+        if (params->denoise_reuse != 1 || params->core_reuse != 1 ||
+            params->token_reduction || params->dit_layers != H3_DEFAULT_DIT_LAYERS)
+            return "Pika H3 Flex P0 requires all 50 layers, no reuse or token reduction";
+        if (params->initial_latent_path || params->continue_latent_path ||
+            params->forced_audio_path)
+            return "Pika H3 Flex P0 requires fresh video and audio latents";
+        if (params->lora_count > 1 || (params->lora_count &&
+            (!params->loras || !params->loras[0].path || !*params->loras[0].path ||
+             params->loras[0].strength != 1.0f)))
+            return "Pika H3 Flex P0 takes one matching adapter at strength 1 or none for a control";
+        if (params->reference_count && !params->references)
+            return "Pika H3 Flex has no reference list";
+        size_t images = 0, videos = 0, sounds = 0;
+        for (size_t i = 0; i < params->reference_count; i++) {
+            const h3_reference *reference = &params->references[i];
+            if (reference->kind == H3_REFERENCE_IMAGE) {
+                images++;
+            } else if (reference->kind == H3_REFERENCE_VIDEO) {
+                videos++;
+                if (reference->include_embedded_audio) sounds++;
+            } else if (reference->kind == H3_REFERENCE_AUDIO) {
+                sounds++;
+            } else {
+                return "Pika H3 Flex takes images, videos and sounds as references";
+            }
+        }
+        /* Pika counts a video's own sound as part of the video; here it
+         * takes one of the 3 sounds, as for every other Ref2VA run. */
+        if (images > 9 || videos > 3 || sounds > 3 || params->reference_count > 12)
+            return "Pika H3 Flex takes up to 9 reference images, 3 videos and 3 sounds, 12 files in all";
+        if (sounds && !images && !videos)
+            return "Pika H3 Flex needs a picture or a video beside a reference sound";
+    }
     unsigned can = family->capabilities;
     if (family->step_choice_count) {
         int found = 0;
@@ -105,10 +146,26 @@ const char *h3_model_family_problem(const h3_model_family_info *family,
     return NULL;
 }
 
+int h3_video_sampling_build(const h3_model_family_desc *family,
+                            const h3_params *params, float audio_shift,
+                            h3_sigma_schedule *schedule, int *step_rule) {
+    if (!family || !family->build_schedule || !params || !schedule || !step_rule)
+        return 0;
+    if (params->sampler == H3_SAMPLER_PIKA_FLEX) {
+        if (h3_model_family_problem(&family->info, params) || audio_shift != 3.0f)
+            return 0;
+        *step_rule = H3_SAMPLER_RENOISE;
+        return h3_pika_flex_schedule_build(params->steps, schedule);
+    }
+    *step_rule = params->sampler;
+    return family->build_schedule(params->steps, audio_shift, schedule);
+}
+
 static const h3_sampler_info samplers[] = {
     {H3_SAMPLER_EULER, "euler", 0},
     /* Predicts the clean latent and re-noises it to the next sigma. */
     {H3_SAMPLER_RENOISE, "renoise", 1},
+    {H3_SAMPLER_PIKA_FLEX, "pika-flex", 1},
 };
 
 int h3_sampler_count(void) {

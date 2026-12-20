@@ -639,7 +639,9 @@ struct ResolvedResult {
                 ? String(localized: "追加モデル（LoRA）: \(file)")
                 : String(localized: "追加モデル（LoRA）: \(file)（強さ \(strength)）"))
         }
-        if sampling.renoise {
+        if sampling.pikaFlex {
+            lines.append(String(localized: "ステップの進め方: Pika-H3-Flex専用（6ステップ）"))
+        } else if sampling.renoise {
             lines.append(String(localized: "ステップの進め方: re-noise（LCM方式、追加モデルの設定）"))
         }
         if sampling.audioShift > 0 {

@@ -430,6 +430,11 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
                            reference->include_embedded_audio) ||
             !h3_key_file(&key, "media", reference->path) ||
             !h3_key_file(&key, "audio", reference->audio_path)) goto failed;
+        /* Cut elsewhere than for the other samplers: h3_reference_sound_limit. */
+        if (params->sampler == H3_SAMPLER_PIKA_FLEX &&
+            (reference->kind == H3_REFERENCE_AUDIO ||
+             reference->include_embedded_audio) &&
+            !h3_key_append(&key, "|sound=output-length")) goto failed;
         if (reference->kind == H3_REFERENCE_REFMOD &&
             !h3_key_append(&key, "|strength=%.6g|member=%d",
                            (double)reference->strength, reference->member))
@@ -491,14 +496,27 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
-    /* The DiT's weights carry its LoRA patches, so a different adapter set
-     * or strength needs a different prepared DiT. */
-    for (size_t index = 0; index < params->lora_count; index++)
-        if (!h3_key_append(&key, "|lora=%s@%.6g", params->loras[index].path,
-                           (double)params->loras[index].strength)) {
+    /* The same adapter and step count can run two different schedules.
+     * Keep the ordinary six-step control separate from the Flex AdaLN. */
+    int flex_grid = params->sampler == H3_SAMPLER_PIKA_FLEX;
+    if (flex_grid && !h3_key_append(&key, "|grid=pika-flex-v1")) {
+        free(key.text);
+        return NULL;
+    }
+    /* For Flex retain the file size and mtime as well as the path.
+     * Keep the original representation for all other requests. */
+    for (size_t index = 0; index < params->lora_count; index++) {
+        const h3_lora *adapter = &params->loras[index];
+        int added = flex_grid
+            ? h3_key_file(&key, "flex-adapter", adapter->path) &&
+              h3_key_append(&key, "@%.6g", (double)adapter->strength)
+            : h3_key_append(&key, "|lora=%s@%.6g", adapter->path,
+                            (double)adapter->strength);
+        if (!added) {
             free(key.text);
             return NULL;
         }
+    }
     /* A custom video schedule changes the baked AdaLN values too. */
     for (int index = 0; params->video_sigmas &&
                         index < params->video_sigma_count; index++)
@@ -712,6 +730,13 @@ int h3_augment_conditions(const h3_params *params, int ref2va,
         h3_augment_span(audio, keyframe_audio_elements, params->seed + 1);
         audio_offset = keyframe_audio_elements;
     }
+    /* Pika H3 Flex draws the noise of all its picture references from one
+     * generator (its own seed), so two references of one shape get different
+     * noise, and leaves reference sound as it was encoded. The released H3
+     * path restarts the generator at each reference. */
+    int flex = params->sampler == H3_SAMPLER_PIKA_FLEX;
+    h3_rng flex_rng;
+    if (flex) h3_rng_seed(&flex_rng, params->seed + UINT64_C(7919));
     for (size_t index = 0; index < params->reference_count; index++) {
         const h3_layout_ref *reference = &references[index];
         if (reference->kind != H3_LAYOUT_REF_AUDIO) {
@@ -719,13 +744,17 @@ int h3_augment_conditions(const h3_params *params, int ref2va,
                 (size_t)reference->latent_h * (size_t)reference->latent_w /
                 4 * 96;
             if (span > video_elements - video_offset) return 0;
-            h3_augment_span(video + video_offset, span, params->seed);
+            if (flex)
+                h3_augment_draws(video + video_offset, span, &flex_rng);
+            else
+                h3_augment_span(video + video_offset, span, params->seed);
             video_offset += span;
         }
         if (reference->audio_t) {
             size_t span = (size_t)reference->audio_t * 2 * 32;
             if (span > audio_elements - audio_offset) return 0;
-            h3_augment_span(audio + audio_offset, span, params->seed + 1);
+            if (!flex)
+                h3_augment_span(audio + audio_offset, span, params->seed + 1);
             audio_offset += span;
         }
     }

@@ -132,6 +132,17 @@ extension GenerationViewModel {
         return object
     }
 
+    /// What a request that can run is better told: never in "problems", and
+    /// "valid" does not depend on it.
+    var requestWarnings: [[String: String]] {
+        var warnings: [[String: String]] = []
+        if pikaFlexLowResolution {
+            warnings.append(["code": "pika_low_resolution",
+                             "message": "480p or higher is recommended for Pika-H3-Flex. At lower resolutions the picture can be briefly disturbed."])
+        }
+        return warnings
+    }
+
     private static func message(of response: HTTPResponse) -> String {
         ((try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any])?["error"] as? String
             ?? String(decoding: response.body, as: UTF8.self)
@@ -213,6 +224,7 @@ extension GenerationViewModel {
             memory = entry
         }
         let normalized = formJSON()
+        let warnings = requestWarnings
 
         if draft {
             samplingOverride = override.renoise == nil && override.audioShift == nil ? nil : override
@@ -220,8 +232,12 @@ extension GenerationViewModel {
                                "form_revision": formRevision])
         }
         restoreGenerateForm(saved)
-        return .json(200, ["valid": problems.isEmpty, "problems": problems, "normalized": normalized,
+        return .json(200, ["valid": problems.isEmpty, "problems": problems, "warnings": warnings, "normalized": normalized,
                            "memory": memory, "form_revision": formRevision])
+    }
+
+    private func pikaFlexRegistered(_ model: PikaFlexRelease.Model) -> Bool {
+        library.loras.contains { library.pikaFlexFile(for: $0).release?.model == model }
     }
 
     /// GET /api/capabilities: what this app and its models can be asked
@@ -281,6 +297,36 @@ extension GenerationViewModel {
             "video_model": videoModel,
             "image_model": imageModel,
             "text_encoders": encoders,
+            // Pika-H3-Flex: asked for by naming its LoRA in "loras" (GET
+            // /api/loras, "pika_flex"); there is no setting without it.
+            "pika_flex": [
+                "available": modelFamily == .h3,
+                // Of the FL2VA adapter; each one's under "models".
+                "registered": pikaFlexRegistered(.fl2va),
+                "steps": PikaFlexRules.steps,
+                "needs": ["the adapter for the inputs (\"models\") alone in loras, at strength 1"],
+                "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path", "reference_paths"],
+                "models": [
+                    "fl2va": ["registered": pikaFlexRegistered(.fl2va),
+                              "inputs": ["text", "first_frame_path", "first_frame_path and last_frame_path"]] as [String: Any],
+                    "ref2va": ["registered": pikaFlexRegistered(.ref2va), "inputs": ["reference_paths"],
+                               "references": ["kinds": ["image", "video", "audio"], "min": 1,
+                                              "max": ["image": PikaFlexRules.maxReferences,
+                                                      "video": PikaFlexRules.maxReferenceVideos,
+                                                      // Audio files and videos with "sound": true together.
+                                                      "audio": PikaFlexRules.maxReferenceSounds,
+                                                      "files": PikaFlexRules.maxReferenceFiles],
+                                              // Each video, and all of them together at most the second.
+                                              "video_seconds": [PikaFlexRules.referenceVideoSeconds.lowerBound,
+                                                                PikaFlexRules.referenceVideoSeconds.upperBound],
+                                              "audio_seconds": [PikaFlexRules.referenceVideoSeconds.lowerBound,
+                                                                PikaFlexRules.referenceVideoSeconds.upperBound],
+                                              // Chosen per video: {"path", "sound": true}.
+                                              "video_sound": true] as [String: Any]] as [String: Any],
+                ] as [String: Any],
+                "excludes": ["refmod references", "codecopsd", "chained lengths", "continue_from", "forced_audio_path",
+                             "other loras", "speed_mode", "reuse", "dit_layers below 50", "hyperflow"],
+            ],
             // "codecopsd": true (参照を圧縮, experimental): in-process masks
             // of the reference pictures and videos, no adapter weights.
             "codecopsd": [
