@@ -1,5 +1,77 @@
 /* Checking h3_params before any work (h3_valid_params). Split out of h3.c. */
 #include "h3_private.h"
+/* Pika's published limits for reference videos and for sounds of their own:
+ * 2 to 15 seconds each, 15 in all for either, of the files as they are (the
+ * engine reads no more of one than the output's length). A video's own
+ * sound has to last the 2 seconds too. Reads only the files' headers. */
+static int pika_flex_lengths(const h3_params *params, char *error,
+                             size_t size) {
+    /* Containers round a length up by a frame or two. */
+    const double longest = 15.0 + 2.0 / H3_FPS;
+    double videos = 0.0, sounds = 0.0;
+    for (size_t i = 0; i < params->reference_count; i++) {
+        const h3_reference *reference = &params->references[i];
+        const int video = reference->kind == H3_REFERENCE_VIDEO;
+        if (!video && reference->kind != H3_REFERENCE_AUDIO) continue;
+        double seconds = 0.0;
+        if (video) {
+            int frames = 0;
+            if (!h3_av_video_frame_count(reference->path, &frames, error, size))
+                return 0;
+            seconds = (double)frames / H3_FPS;
+        }
+        if (!video || reference->include_embedded_audio) {
+            int64_t samples = 0;
+            if (!h3_av_audio_sample_count(reference->path, &samples, error, size))
+                return 0;
+            if (samples < 64000) {
+                snprintf(error, size,
+                         "Pika H3 Flex takes reference sounds of at least 2 "
+                         "seconds (reference %zu has %.1f)", i + 1,
+                         (double)samples / 32000.0);
+                return 0;
+            }
+            if (!video) seconds = (double)samples / 32000.0;
+        }
+        if (seconds < 2.0 || seconds > longest) {
+            snprintf(error, size,
+                     "Pika H3 Flex takes reference %s of 2 to 15 seconds "
+                     "(reference %zu has %.1f)", video ? "videos" : "sounds",
+                     i + 1, seconds);
+            return 0;
+        }
+        *(video ? &videos : &sounds) += seconds;
+    }
+    if (videos > longest || sounds > longest) {
+        snprintf(error, size,
+                 "Pika H3 Flex takes 15 seconds of reference %s in all "
+                 "(these have %.1f)", videos > longest ? "video" : "sound",
+                 videos > longest ? videos : sounds);
+        return 0;
+    }
+    return 1;
+}
+
+/* Shared by planning and generation, including runs without preflight.
+ * Inspect only the header. The caller selects the correct Flex adapter. */
+int h3_check_pika_flex(const h3_params *params, char *error, size_t size) {
+    if (params->sampler != H3_SAMPLER_PIKA_FLEX) return 1;
+    const char *problem = h3_model_family_problem(
+        h3_model_family(H3_FAMILY_H3), params);
+    if (!problem && params->lora_count) {
+        h3_lora_info info;
+        if (!h3_lora_inspect(params->loras[0].path, &info, error, size))
+            return 0;
+        if (info.pi_h3)
+            problem = "Pika H3 Flex cannot be combined with pi-H3";
+        else if (info.unsupported)
+            problem = "Pika H3 Flex requires a fully supported adapter";
+    }
+    if (!problem) return pika_flex_lengths(params, error, size);
+    snprintf(error, size, "%s", problem);
+    return 0;
+}
+
 int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
     if (!params) {
         h3_set_error(ctx, "generation parameters are required");
@@ -140,7 +212,12 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
     }
     const h3_sampler_info *sampler = h3_sampler(params->sampler);
     if (!sampler) {
-        h3_set_error(ctx, "sampler must be Euler or re-noise");
+        h3_set_error(ctx, "sampler must be Euler, re-noise or Pika H3 Flex");
+        return 0;
+    }
+    char flex_error[512];
+    if (!h3_check_pika_flex(params, flex_error, sizeof(flex_error))) {
+        h3_set_error(ctx, "%s", flex_error);
         return 0;
     }
     if (sampler->evaluates_every_step && params->denoise_reuse != 1) {

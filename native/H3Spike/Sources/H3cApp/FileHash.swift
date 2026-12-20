@@ -4,7 +4,8 @@ import Foundation
 /// SHA-256 of a file, read in chunks so a 20 GB weight file never sits in
 /// memory. Used to check downloaded SwiftVR weights against the pinned
 /// revision's object ids (SwiftVRModel) and to recognise LoRA files whose
-/// origin is recorded (ModelLibrary.knownLoRAProvenance).
+/// origin is recorded (ModelLibrary.knownLoRAProvenance) or that are
+/// Pika-H3-Flex (PikaFlexRelease).
 enum FileHash {
     /// Lower-case hex digest. `onBytes` is told how many bytes were read
     /// after each chunk (for progress); the read stops on task cancellation.

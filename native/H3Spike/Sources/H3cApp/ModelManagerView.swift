@@ -47,6 +47,7 @@ struct ModelManagerView: View {
     @State private var pendingProtectedLoRA: PendingLoRA?
     @State private var movingLoRA = false
     @State private var loraMoveError: String?
+    @State private var showingPikaFlexSetup = false
 
     private struct PendingLoRA: Identifiable {
         let id = UUID()
@@ -384,10 +385,15 @@ struct ModelManagerView: View {
                 Spacer()
                 Button("フォルダを開く") { openLoRAFolder() }
                     .help("LoRAフォルダ（\(defaultLoRADirectory)）をFinderで開きます。ここにファイルを入れてから「追加…」で選べます。")
+                Button("Pika-H3-Flexを入手…") { showingPikaFlexSetup = true }
+                    .help("元画像の色や細部の保持を重視する、6ステップの追加モデルをダウンロードします。")
                 Button("追加…") { addLoRA() }
                     .disabled(movingLoRA)
             }
             .padding(H3Spacing.md)
+        }
+        .sheet(isPresented: $showingPikaFlexSetup) {
+            PikaFlexSetupView(library: library) { showingPikaFlexSetup = false }
         }
         .confirmationDialog("LoRAフォルダへ移しますか？", isPresented: Binding(
             get: { pendingProtectedLoRA != nil }, set: { if !$0 { pendingProtectedLoRA = nil } }
@@ -406,8 +412,16 @@ struct ModelManagerView: View {
             loraMainRow(entry)
             // Its own line under the name column: inside that column it
             // widened the row past the sheet and pushed the menu to the edge.
-            loraSamplingControls(entry)
-                .padding(.leading, loraCheckboxIndent)
+            Group {
+                if library.pikaFlexFile(for: entry).release != nil {
+                    Text("ステップ数・強さ・ステップの進め方は、Pika-H3-Flex専用の値に固定です。")
+                        .font(.caption2)
+                        .foregroundStyle(palette.textSecondary)
+                } else {
+                    loraSamplingControls(entry)
+                }
+            }
+            .padding(.leading, loraCheckboxIndent)
             if let provenance = library.provenance(for: entry) {
                 loraProvenanceText(provenance)
                     .padding(.leading, loraCheckboxIndent)
@@ -465,6 +479,7 @@ struct ModelManagerView: View {
                 ))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 56)
+                .disabled(library.pikaFlexFile(for: entry).release != nil)
                 .help("学習時の効き具合に対する倍率。空欄は1。")
                 Text("ステップ").font(.caption2).foregroundStyle(palette.textSecondary)
                 TextField("—", text: Binding(
@@ -473,6 +488,7 @@ struct ModelManagerView: View {
                 ))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 40)
+                .disabled(library.pikaFlexFile(for: entry).release != nil)
                 .help("Turbo（蒸留）LoRAの学習ステップ数。オンにすると生成ステップ数がこれに切り替わります。空欄は通常のLoRA。")
             }
             Menu {
@@ -512,6 +528,13 @@ struct ModelManagerView: View {
             case .pixels: parts.append(String(localized: "pi-H3（画素ヘッドで映像化）"))
             case .latent: parts.append(String(localized: "pi-H3（映像VAEで復号）"))
             case .none:
+                switch library.pikaFlexFile(for: entry) {
+                case .release(let release):
+                    parts.append(release.model == .fl2va ? String(localized: "Pika-H3-Flex（文章・最初と最後の画像用）")
+                                                         : String(localized: "Pika-H3-Flex（参照画像用、Ref2VA）"))
+                case .checking: parts.append(String(localized: "種類を確認しています（SHA-256）…"))
+                case .no: break
+                }
                 if info.unsupported > 0 { parts.append(String(localized: "未対応\(info.unsupported)件は無視")) }
             }
             text = parts.joined(separator: summarySeparator)

@@ -113,6 +113,8 @@ struct CreationFormView: View {
         // Opened (taller) or the window made smaller: back inside.
         .onChange(of: panelHeight) { _, _ in offset = clamped(offset) }
         .onChange(of: bounds) { _, _ in offset = clamped(offset) }
+        // Here, not beside the references: Pika-H3-Flex is planned for too.
+        .task(id: viewModel.generationPlanKey) { await viewModel.refreshGenerationPlan() }
         .quickLookPreview($quickLookURL)
         .sheet(item: $imageModelSetup) { model in
             H3ImageModelSetupView(library: library, model: model, busy: viewModel.isGeneratingImage) {
@@ -521,6 +523,17 @@ struct CreationFormView: View {
                                     Text(verbatim: "\(index + 1).").font(.caption)
                                     FileLink(path: reference.path) { quickLookURL = $0 }
                                     Spacer()
+                                    if reference.kind == .video {
+                                        Toggle("音も使う", isOn: Binding(
+                                            get: { reference.includeEmbeddedAudio },
+                                            set: { viewModel.setReferenceSound(id: reference.id, $0) }))
+                                            .toggleStyle(.checkbox)
+                                            .font(.caption)
+                                            // Can always be turned off again.
+                                            .disabled(!reference.includeEmbeddedAudio
+                                                      && ReferenceMedia.seconds(of: reference.path)?.sound == nil)
+                                            .help("動画の音も参照にします。プロンプトでは、「音も使う」をオンにした動画と音声ファイルを、上から順に<Audio 1>、<Audio 2>と呼びます。")
+                                    }
                                     Button("RefModとして保存…") { refModSources = RefModSources(references: [reference]) }
                                         .font(.caption)
                                         .help("この参照を一度だけ符号化してRefModファイルに保存します。")
@@ -545,7 +558,6 @@ struct CreationFormView: View {
                 }
             }
         }
-        .task(id: viewModel.generationPlanKey) { await viewModel.refreshGenerationPlan() }
         .padding(H3Spacing.md)
         .background(palette.surfaceMuted)
         .clipShape(RoundedRectangle(cornerRadius: H3Radius.control))

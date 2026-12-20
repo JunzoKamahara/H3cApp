@@ -174,6 +174,12 @@ static void key_test(h3_lora *lora) {
                    .audio_sigma_shift = 3, .video_sigmas = sigmas, .video_sigma_count = 3};
     char *base = h3_prepared_key("input", &p, 512, 512);
     CHECK(base);
+    /* The same file and steps on Pika's grid bake other AdaLN values. */
+    p.sampler = H3_SAMPLER_PIKA_FLEX;
+    char *flex = h3_prepared_key("input", &p, 512, 512);
+    CHECK(flex && strcmp(flex, base));
+    free(flex);
+    p.sampler = 0;
     for (int i = 0; i < 6; i++) {
         lora->strength = i == 0 ? nextafterf(0.5f, 1) : 0.5f;
         p.audio_sigma_shift = i == 1 ? nextafterf(3, 4) : 3;

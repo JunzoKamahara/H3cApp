@@ -284,7 +284,11 @@ typedef struct {
      * Euler ODE step) or H3_SAMPLER_RENOISE, which predicts the clean latent
      * at every step and adds fresh seeded noise at the next sigma - the
      * DMD-style rule few-step students such as DMAD are trained with.
-     * Re-noise evaluates every step, so it requires denoise_reuse 1. */
+     * Re-noise evaluates every step, so it requires denoise_reuse 1.
+     * H3_SAMPLER_PIKA_FLEX selects the fixed six-evaluation video/audio
+     * grid and the same re-noise rule. Supply the matching FL2VA or
+     * Ref2VA adapter at strength 1. No adapter is a schedule-only control.
+     * This C option does not identify adapters or change any defaults. */
     int sampler;
     /* Audio sigma-schedule shift. 0 keeps the default (3.0; with a pi-H3
      * adapter, the video's 12, h3_pi_h3_schedule_build); some few-step
@@ -355,14 +359,15 @@ typedef struct {
 
 enum {
     H3_SAMPLER_EULER = 0,
-    H3_SAMPLER_RENOISE = 1
+    H3_SAMPLER_RENOISE = 1,
+    H3_SAMPLER_PIKA_FLEX = 2
 };
 
 /* The step rules as a table (h3_sampler): what a front end needs to know
  * about one without naming it. */
 typedef struct {
     int id;                    /* H3_SAMPLER_* */
-    const char *name;          /* "euler", "renoise" */
+    const char *name;          /* "euler", "renoise", "pika-flex" */
     /* It evaluates every step, so h3_params.denoise_reuse must be 1. */
     int evaluates_every_step;
 } h3_sampler_info;

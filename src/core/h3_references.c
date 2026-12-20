@@ -250,6 +250,17 @@ int h3_pooled_video_encode_clips(const char *vae_path, const float *pixels,
     return ok;
 }
 
+int h3_reference_sound_limit(const h3_params *params, int video_frames,
+                             int *cut) {
+    const int pika = params->sampler == H3_SAMPLER_PIKA_FLEX;
+    *cut = pika || video_frames > 0;
+    if (!*cut) return 32000 * 15;
+    int frames = pika ? h3_temporal(params->frames).frame_count : video_frames;
+    int samples = (int)llround((double)frames * 32000.0 / H3_FPS);
+    if (pika && samples < 64000) samples = 64000;
+    return samples < 32000 * 15 ? samples : 32000 * 15;
+}
+
 int h3_reference_video_clips(void) {
     const char *choice = h3_option("H3_REFERENCE_VIDEO_CLIPS");
     return !(choice && *choice == '0');

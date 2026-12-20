@@ -321,6 +321,13 @@ public struct H3GenerationParams: Sendable {
     // Re-noise evaluates every step, so it needs denoiseReuse 1.
     public var renoise = false
     public var audioSigmaShift: Float = 0
+    // h3_params.sampler H3_SAMPLER_PIKA_FLEX: Pika-H3-Flex's fixed six-step
+    // grid, for its FL2VA adapter alone in `loras`. The engine does not know
+    // the adapter; the app turns this on for the published file only.
+    public var pikaFlex = false
+    var sampler: Int32 {
+        Int32(pikaFlex ? H3_SAMPLER_PIKA_FLEX : renoise ? H3_SAMPLER_RENOISE : H3_SAMPLER_EULER)
+    }
     // h3_params.forced_audio_path / forced_audio_offset: lip sync. This
     // file's audio, from forcedAudioOffset seconds on, is held as the
     // soundtrack through every denoising step, so only the picture is
@@ -726,9 +733,19 @@ public final class H3Engine: @unchecked Sendable {
         cParams.plan_text_prefetch_depth = getenv("H3_QWEN_PREFETCH_DEPTH") == nil ? 1 : 0
         cParams.plan_attention_cache = params.attentionCachePath != nil ? 1 : -1
         cParams.continue_frames = params.continueFrames
+        // The LoRAs' factors are counted; the step rule and what it allows
+        // are checked as generate() would.
+        cParams.sampler = params.sampler
+        cParams.audio_sigma_shift = params.audioSigmaShift
+        cParams.dit_layers = params.ditLayers
+        cParams.dit_layer_order = params.ditLayerOrder
+        cParams.denoise_reuse = params.denoiseReuse
+        cParams.core_reuse = params.coreReuse
+        cParams.token_reduction = params.tokenReduction ? 1 : 0
         var plan = h3_plan()
         var codecopsdPlan: H3CodecOPSDPlan?
-        let planned: Int32 = withReferenceArray(params.references) { refBuffer in
+        let planned: Int32 = withLoRAArray(params.loras) { loraBuffer in
+        withReferenceArray(params.references) { refBuffer in
             promptText.withCString { promptC in
                 withOptionalCString(params.firstFrame) { firstFrameC in
                     withOptionalCString(params.lastFrame) { lastFrameC in
@@ -738,6 +755,8 @@ public final class H3Engine: @unchecked Sendable {
                             cParams.continue_latent_path = continueLatentC
                             cParams.references = refBuffer.baseAddress
                             cParams.reference_count = refBuffer.count
+                            cParams.loras = loraBuffer.baseAddress
+                            cParams.lora_count = loraBuffer.count
                             return withTextEncoder(params, &cParams) { cParams in
                                 guard var codec = params.codecopsdConfig else {
                                     return h3_plan_generation(ctx, promptC, &cParams, &plan)
@@ -756,6 +775,7 @@ public final class H3Engine: @unchecked Sendable {
                     }
                 }
             }
+        }
         }
         guard planned != 0 else { return nil }
         var answer = H3GenerationPlan(plan)
@@ -864,8 +884,7 @@ public final class H3Engine: @unchecked Sendable {
                 cParams.sparse_attention_tau = Float(params.solTau ?? 0)
                 cParams.video_hevc = params.videoHEVC ? 1 : 0
                 cParams.video_quality = params.videoQuality
-                cParams.sampler = params.renoise ? Int32(H3_SAMPLER_RENOISE)
-                                                 : Int32(H3_SAMPLER_EULER)
+                cParams.sampler = params.sampler
                 cParams.audio_sigma_shift = params.audioSigmaShift
                 cParams.forced_audio_offset = params.forcedAudioOffset
                 cParams.continue_frames = params.continueFrames

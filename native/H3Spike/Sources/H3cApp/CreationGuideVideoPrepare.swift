@@ -582,14 +582,19 @@ struct MiniMaxLicenseNotice: View {
     }
 }
 
-/// pi-H3's license, said plainly (Lakonik/pi-H3: the MiniMax H3 Community
-/// License, as the video model).
-struct PiH3LicenseNotice: View {
+/// The license of an adapter made from MiniMax H3 (Lakonik/pi-H3, Pika-Labs/
+/// Pika-H3-Flex), said plainly: the MiniMax H3 Community License, as the
+/// video model.
+struct H3DerivativeLicenseNotice: View {
+    let intro: String
+    let licenseURL: URL
+    let sourceURL: URL
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "doc.text.magnifyingglass").foregroundStyle(Color.accentColor)
             VStack(alignment: .leading, spacing: 4) {
-                Text("pi-H3（Lakonik/pi-H3）には、動画モデル（MiniMax H3）と同じ「MiniMax H3 Community License Agreement」が適用されます。おもな条件は次のとおりです。")
+                Text(intro)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("・EU、英国、韓国、米国では使えません（日本は対象地域に含まれます）。")
@@ -603,8 +608,8 @@ struct PiH3LicenseNotice: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Link("ライセンスの本文（その版）", destination: PiH3Release.licenseURL)
-                    Link("配布元（Hugging Face）", destination: PiH3Release.sourceURL)
+                    Link("ライセンスの本文（その版）", destination: licenseURL)
+                    Link("配布元（Hugging Face）", destination: sourceURL)
                 }
             }
             .font(.caption)
@@ -612,5 +617,14 @@ struct PiH3LicenseNotice: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+    }
+}
+
+/// pi-H3's.
+struct PiH3LicenseNotice: View {
+    var body: some View {
+        H3DerivativeLicenseNotice(
+            intro: String(localized: "pi-H3（Lakonik/pi-H3）には、動画モデル（MiniMax H3）と同じ「MiniMax H3 Community License Agreement」が適用されます。おもな条件は次のとおりです。"),
+            licenseURL: PiH3Release.licenseURL, sourceURL: PiH3Release.sourceURL)
     }
 }

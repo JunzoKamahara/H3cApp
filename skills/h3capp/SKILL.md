@@ -64,7 +64,8 @@ python3 "$S" project         # the open project's folder and its videos/images
 `capabilities` tells you what the active model takes: `video_model.family`
 (`hyperflow` needs 4, 6 or 8 steps and no LoRA), whether it has the standard
 text encoder, and per text encoder `ready` and `can`. Use `validate` to check
-a video request without generating (`valid`, `problems`, `memory.verdict`).
+a video request without generating (`valid`, `problems`, `memory.verdict`;
+`warnings` holds advice that does not stop it, e.g. `pika_low_resolution`).
 On `valid: false`, the script prints the report and exits 2. Correct the
 problems before generating.
 
@@ -130,8 +131,9 @@ set up.
 `409` means it cannot start now: a generation, enlargement or RefMod is
 running (from the window or another client), H3cApp Prompt Helper's local LLM
 holds the GPU, or the request conflicts (a text encoder not set up, wrong
-steps for a pi-H3 LoRA, a reused `client_request_id` with another body). The
-script exits 3 and prints the reason.
+steps for a pi-H3 LoRA, something a Pika-H3-Flex LoRA does not support, a
+reused `client_request_id` with another body). The script exits 3 and prints
+the reason.
 
 - If the reason is that something is running, wait and retry:
   `generate --wait-busy 600 …` retries for up to that many seconds while the
