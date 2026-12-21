@@ -452,13 +452,27 @@ static h3_dit_attention_mode h3_resolve_attention_mode(const h3_params *params) 
 /* What unit 1 of CodecOPSD supports (docs/plans/CODECOPSD_SPEC.ja.md): Ref2VA
  * with at least one picture or video reference, fixed masks on those, no
  * reference-row LoRA yet. */
+/* Experiment only (not for main): FNV-1a of a CodecOPSD mask, logged so two
+ * runs' masks can be compared without the masks themselves. */
+static unsigned long long h3_exp_mask_hash(const uint8_t *mask, size_t count) {
+    unsigned long long hash = 1469598103934665603ull;
+    for (size_t i = 0; i < count; i++) {
+        hash ^= mask[i] ? 1u : 0u;
+        hash *= 1099511628211ull;
+    }
+    return hash ^ (unsigned long long)count;
+}
+
+/* Experiment only: H3_EXP_VIDEO_MASK=v1 gives videos native-v1 masks
+ * whatever the pictures use (v2 pictures with v1 videos). */
+static int h3_exp_video_mask_v1(void) {
+    const char *value = getenv("H3_EXP_VIDEO_MASK");
+    return value && !strcmp(value, "v1");
+}
+
 static int h3_codecopsd_check(h3_ctx *ctx, const h3_params *params,
                               const h3_codecopsd_config *codec) {
     if (!codec) return 1;
-    if (params->sampler == H3_SAMPLER_PIKA_FLEX) {
-        h3_set_error(ctx, "Pika H3 Flex P0 cannot use CodecOPSD");
-        return 0;
-    }
     if (codec->struct_size < sizeof(*codec) ||
         codec->profile_version != H3_CODECOPSD_PROFILE_VERSION) {
         h3_set_error(ctx, "CodecOPSD settings of an unknown version");
@@ -686,11 +700,6 @@ int h3_plan_generation_ex(const h3_ctx *ctx, const char *prompt,
     uint32_t size = plan->struct_size;
     memset(plan, 0, sizeof(*plan));
     plan->struct_size = size;
-    if (codec && params && params->sampler == H3_SAMPLER_PIKA_FLEX) {
-        snprintf(plan->plan.message, sizeof(plan->plan.message),
-                 "Pika H3 Flex P0 cannot use CodecOPSD");
-        return 0;
-    }
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
@@ -1099,7 +1108,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             h3_codec_mask_default((h3_codec_mask_method)codec->mask_method);
         h3_key extended = {0};
         int ok = h3_key_append(&extended, "%s|codec-mask=%s:%.9g:%.9g:%d:"
-                               "%.9g:%.9g:%.9g:%d|codec-prune=%u",
+                               "%.9g:%.9g:%.9g:%d|codec-prune=%u%s",
                                conditioning_key,
                                h3_codec_mask_name(profile.method),
                                (double)profile.threshold,
@@ -1108,7 +1117,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                                (double)profile.video_motion,
                                (double)profile.video_drop,
                                h3_option("H3_CODECOPSD_VLM_KEEP_ALL") != NULL,
-                               codec->prune_text_encoder);
+                               codec->prune_text_encoder,
+                               h3_exp_video_mask_v1() ? "|exp-video-mask=v1" : "");
         free(conditioning_key);
         conditioning_key = ok ? extended.text : NULL;
         if (!ok) free(extended.text);
@@ -1334,12 +1344,15 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         if (codec_native && ref2va) {
             h3_codec_mask_profile profile =
                 h3_codec_mask_default((h3_codec_mask_method)codec->mask_method);
+            h3_codec_mask_profile video_profile = h3_exp_video_mask_v1() ?
+                h3_codec_mask_default(H3_CODEC_MASK_NATIVE_V1) : profile;
             for (size_t v = 0; v < visual_count; v++) {
                 size_t index = visual_reference_indices[v];
                 if (index >= H3_CODECOPSD_MAX_REFERENCES) continue;
                 int is_video = params->references[index].kind != H3_REFERENCE_IMAGE;
+                const h3_codec_mask_profile *used = is_video ? &video_profile : &profile;
                 if (is_video && (!video_clips ||
-                              profile.method != H3_CODEC_MASK_NATIVE_V1)) {
+                              used->method != H3_CODEC_MASK_NATIVE_V1)) {
                     fprintf(stderr, "h3: CodecOPSD: reference %zu is a video: "
                             "kept whole (%s)\n", index + 1, video_clips ?
                             "videos have native-v1 masks only" :
@@ -1357,7 +1370,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 if (!native_dit[index] || !native_vlm[index] ||
                     !(is_video ?
                       h3_codec_mask_video(condition_pixels[v], clip_frames, w, h,
-                                          &profile, native_dit[index],
+                                          used, native_dit[index],
                                           native_vlm[index], NULL, NULL) :
                       h3_codec_mask_picture(condition_pixels[v], w, h, &profile,
                                             native_dit[index], native_vlm[index],
@@ -1375,8 +1388,12 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 }
                 fprintf(stderr, "h3: CodecOPSD %s reference %zu (%dx%d%s): DiT "
                         "keeps %zu of %zu tokens, text encoder %zu\n",
-                        h3_codec_mask_name(profile.method), index + 1, w, h,
+                        h3_codec_mask_name(used->method), index + 1, w, h,
                         is_video ? ", video" : "", dit_kept, tokens, vlm_kept);
+                fprintf(stderr, "h3: exp mask hash reference %zu: DiT %016llx, "
+                        "text encoder %016llx\n", index + 1,
+                        h3_exp_mask_hash(native_dit[index], tokens),
+                        h3_exp_mask_hash(native_vlm[index], tokens));
                 if (codec->prune_text_encoder && !is_video) {
                     presentations[index].vision_keep = native_vlm[index];
                     presentations[index].keep_h = (uint32_t)((h + 31) / 32);
@@ -1425,10 +1442,17 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                     fprintf(stderr, "h3: CodecOPSD reference %zu: the text "
                             "encoder reads %zu of %zu tokens in %zu blocks\n",
                             index + 1, block_kept, blocks * plane, blocks);
+                    fprintf(stderr, "h3: exp mask hash reference %zu: text "
+                            "encoder blocks %016llx\n", index + 1,
+                            h3_exp_mask_hash(per_block, blocks * plane));
                     presentations[index].vision_keep = per_block;
                     presentations[index].keep_h = (uint32_t)th;
                     presentations[index].keep_w = (uint32_t)tw;
                 }
+            }
+            if (getenv("H3_EXP_MASK_ONLY")) {
+                h3_set_error(ctx, "H3_EXP_MASK_ONLY: stopped after the masks");
+                goto cleanup;
             }
             if (codec_preflight &&
                 !h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,

@@ -9,6 +9,10 @@ enum { TOKEN = 32, BLOCK = 4 };
 
 h3_codec_mask_profile h3_codec_mask_default(h3_codec_mask_method method) {
     h3_codec_mask_profile profile = {method, 1.5f, 0.25f, 32, 1.0f, 5.0f, 0.70f};
+    /* Experiment only (not for main): the author's examples drop 0.66. */
+    const char *drop = getenv("H3_EXP_VIDEO_DROP");
+    if (drop && atof(drop) > 0.0 && atof(drop) < 1.0)
+        profile.video_drop = (float)atof(drop);
     return profile;
 }
 
