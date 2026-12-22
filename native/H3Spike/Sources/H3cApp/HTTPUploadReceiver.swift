@@ -7,6 +7,26 @@ import Foundation
 /// image part is copied out of it and checked, and - if the token still
 /// holds and the app is not closing - it is stored and described in a 201.
 /// Every way out returns the room and removes what was not stored.
+/// Whether POST /api/uploads takes new images. Uses of uploads already kept
+/// (and deleting them) go on either way.
+enum UploadFeature {
+    /// `defaults write <bundle id> H3cApp.apiUploadsDisabled -bool YES`
+    /// stops new uploads on this Mac (v1.1 5, the way back).
+    static let disabledKey = "H3cApp.apiUploadsDisabled"
+
+    /// Whether this build can make the normalized image an upload is kept
+    /// as. Not yet: until the isolated decoder is in (v1.1 C3) nothing new
+    /// is taken.
+    static var normalizerAvailable: Bool { false }
+
+    /// Why nothing new is taken, or nil when uploads are taken.
+    static var unavailableReason: String? {
+        if UserDefaults.standard.bool(forKey: disabledKey) { return "uploads are turned off on this Mac" }
+        if !normalizerAvailable { return "this build of H3cApp takes no uploads" }
+        return nil
+    }
+}
+
 struct APIUploadEndpoint: Sendable {
     let store: APIUploadStore
     /// Whether the request's token is (still) the one accepted.
@@ -14,6 +34,8 @@ struct APIUploadEndpoint: Sendable {
     /// Why nothing new is taken now (the server stopping, the app getting
     /// ready to update), or nil.
     let refusalReason: @Sendable () -> String?
+    /// Why uploads are not taken at all (UploadFeature), or nil.
+    var unavailableReason: @Sendable () -> String? = { UploadFeature.unavailableReason }
 
     var route: HTTPServer.StreamRoute {
         HTTPServer.StreamRoute(method: "POST", path: "/api/uploads", maxHeadBytes: store.limits.maxHeadBytes,
@@ -22,6 +44,7 @@ struct APIUploadEndpoint: Sendable {
 
     func handle(_ head: HTTPRequestHead, _ body: HTTPBodyReader) -> HTTPResponse? {
         let limits = store.limits
+        if let reason = unavailableReason() { return .error(503, reason, code: "uploads_unavailable") }
         if let reason = refusalReason() { return .error(503, reason, code: "unavailable") }
         let boundary: String
         do {
@@ -41,7 +64,7 @@ struct APIUploadEndpoint: Sendable {
         } catch let error as UploadStoreError {
             return error.response
         } catch {
-            return .error(500, String(describing: error))
+            return UploadStoreError.io(String(describing: error)).response
         }
         defer { store.finish(reservation) } // also removes the staging folder
         let staging: URL
@@ -50,7 +73,7 @@ struct APIUploadEndpoint: Sendable {
         } catch let error as UploadStoreError {
             return error.response
         } catch {
-            return .error(500, String(describing: error))
+            return UploadStoreError.io(String(describing: error)).response
         }
 
         // The body, as it arrives.
@@ -107,7 +130,7 @@ struct APIUploadEndpoint: Sendable {
         } catch let error as UploadStoreError {
             return error.response
         } catch {
-            return .error(500, String(describing: error))
+            return UploadStoreError.io(String(describing: error)).response
         }
     }
 }

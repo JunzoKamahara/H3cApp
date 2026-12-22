@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 // Images a client sent with POST /api/uploads (GitHub issue #18): kept for
 // a day in the app's caches folder, under a name the app makes, and used by
@@ -89,7 +90,8 @@ enum UploadStoreError: Error, Equatable {
     case notFound(UUID)
     /// Being read by a copy or a job (409).
     case inUse(UUID)
-    /// Reading or writing the folder failed (500).
+    /// Reading or writing the folder failed (500). What failed goes to the
+    /// log, never into the answer (it may name the folder).
     case io(String)
 
     var response: HTTPResponse {
@@ -107,8 +109,9 @@ enum UploadStoreError: Error, Equatable {
         case .inUse(let id):
             return .error(409, "upload \(id.uuidString.lowercased()) is in use by a job; delete it once the job has finished",
                           code: "upload_in_use")
-        case .io(let message):
-            return .error(500, "the uploads folder could not be used: \(message)")
+        case .io(let detail):
+            APIUploadStore.log.error("uploads folder: \(detail, privacy: .public)")
+            return .error(500, "the uploads folder could not be used", code: "upload_storage_failed")
         }
     }
 }
@@ -117,14 +120,22 @@ final class APIUploadStore: @unchecked Sendable {
     /// The app's store, in its caches folder.
     static let shared = APIUploadStore(directory: defaultDirectory)
 
-    /// ~/Library/Caches/<bundle id>/APIUploads - per bundle id, so a test
-    /// copy of the app never tidies the installed one's.
+    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "H3cApp", category: "uploads")
+
+    /// ~/Library/Caches/<bundle id>/APIUploads-v2 - per bundle id, so a test
+    /// copy of the app never tidies the installed one's. Only normalized
+    /// images are kept there (v1.1); the first design's APIUploads beside
+    /// it was never released and is never read (legacyDirectoryName).
     static var defaultDirectory: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Caches")
         return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "H3cApp", isDirectory: true)
-            .appendingPathComponent("APIUploads", isDirectory: true)
+            .appendingPathComponent("APIUploads-v2", isDirectory: true)
     }
+
+    /// The first design's folder (originals, unchecked by today's rules):
+    /// not read, not tidied, only kept out of requests.
+    static let legacyDirectoryName = "APIUploads"
 
     let directory: URL
     let limits: APIUploadLimits
@@ -140,6 +151,14 @@ final class APIUploadStore: @unchecked Sendable {
     private var useCounts: [UUID: Int] = [:]
 
     private var stagingDirectory: URL { directory.appendingPathComponent(".staging", isDirectory: true) }
+
+    /// The folders no request may name by path: this store (its staging
+    /// folder inside it) and the first design's folder beside it.
+    var protectedFolders: [ProtectedFolder] {
+        [ProtectedFolder(path: directory.path),
+         ProtectedFolder(path: directory.deletingLastPathComponent()
+            .appendingPathComponent(Self.legacyDirectoryName, isDirectory: true).path)]
+    }
 
     init(directory: URL, limits: APIUploadLimits = APIUploadLimits(),
          now: @escaping @Sendable () -> Date = { Date() },
@@ -183,7 +202,7 @@ final class APIUploadStore: @unchecked Sendable {
     func makeStaging(for reservation: UploadReservation) throws -> URL {
         let folder = stagingDirectory.appendingPathComponent(reservation.id.uuidString, isDirectory: true)
         guard mkdir(folder.path, 0o700) == 0 else {
-            throw UploadStoreError.io("cannot make \(folder.lastPathComponent): \(String(cString: strerror(errno)))")
+            throw UploadStoreError.io("cannot make a staging folder: \(String(cString: strerror(errno)))")
         }
         return folder
     }
@@ -209,7 +228,7 @@ final class APIUploadStore: @unchecked Sendable {
         do {
             try Self.writePrivate(Self.encoder.encode(record), to: recordStaging)
         } catch {
-            throw UploadStoreError.io(String(describing: error))
+            throw UploadStoreError.io("cannot write the record: \(posixCode(of: error))")
         }
         // Only the app reads it, whoever wrote it.
         guard chmod(imageURL.path, 0o600) == 0,
@@ -326,17 +345,12 @@ final class APIUploadStore: @unchecked Sendable {
         return idLocked(forPath: path)
     }
 
-    /// Whether `path` is inside the uploads folder (as written, or once
-    /// links are resolved): requests name uploads as "upload:<id>", never by
-    /// their path, so a use can be counted.
-    func contains(path: String) -> Bool {
-        let folder = directory.path + "/"
-        if URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(folder) { return true }
-        guard let resolved = realpath(path, nil) else { return false }
-        defer { free(resolved) }
-        guard let root = realpath(directory.path, nil) else { return false }
-        defer { free(root) }
-        return String(cString: resolved).hasPrefix(String(cString: root) + "/")
+    /// Whether a request may name `path`: never a file in the uploads
+    /// folders (this one, its staging folder, the first design's), however
+    /// it is spelled (ProtectedPaths.swift). Requests name uploads as
+    /// "upload:<id>", so each use is held and only normalized images are read.
+    func pathVerdict(_ path: String) -> ProtectedPathSnapshot.Verdict {
+        ProtectedPathSnapshot(protectedFolders).verdict(for: path)
     }
 
     /// The kept uploads.
@@ -410,11 +424,11 @@ final class APIUploadStore: @unchecked Sendable {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true,
                                    attributes: [.posixPermissions: 0o700])
         } catch {
-            throw UploadStoreError.io(String(describing: error))
+            throw UploadStoreError.io("cannot make the folder: \(posixCode(of: error))")
         }
         var info = stat()
         guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else {
-            throw UploadStoreError.io("\(directory.path) is not a folder of this user's")
+            throw UploadStoreError.io("the folder is not a folder of this user's")
         }
         chmod(directory.path, 0o700)
         try? fm.removeItem(at: stagingDirectory)

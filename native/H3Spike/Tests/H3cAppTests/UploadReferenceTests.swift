@@ -217,7 +217,8 @@ final class UploadAPITests: XCTestCase {
         XCTAssertTrue(endpoints.contains("POST /api/uploads"))
         XCTAssertTrue(endpoints.contains("DELETE /api/uploads/{upload_id}"))
         let uploads = try XCTUnwrap(capabilities["uploads"] as? [String: Any])
-        XCTAssertEqual(uploads["enabled"] as? Bool, true)
+        // Nothing new is taken until the isolated decoder is in (v1.1 C3).
+        XCTAssertEqual(uploads["enabled"] as? Bool, UploadFeature.unavailableReason == nil)
         XCTAssertEqual(uploads["field"] as? String, "file")
         XCTAssertEqual(uploads["ref_prefix"] as? String, "upload:")
         XCTAssertEqual(uploads["allowed_content_types"] as? [String], ["image/png", "image/jpeg"])
@@ -225,5 +226,59 @@ final class UploadAPITests: XCTestCase {
         XCTAssertEqual(uploads["max_pixels"] as? Int, 33_554_432)
         XCTAssertEqual(uploads["ttl_seconds"] as? Int, 86_400)
         XCTAssertEqual(uploads["requires_content_length"] as? Bool, true)
+    }
+
+    func testEveryEndpointRefusesAPathIntoTheUploadsFolders() async throws {
+        let store = model.uploadStore
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: store)
+        let path = store.path(of: record)
+        let firmlinked = "/System/Volumes/Data" + (realpath(path, nil).map { defer { free($0) }; return String(cString: $0) } ?? path)
+        let staging = store.directory.appendingPathComponent(".staging/whatever/image").path
+        let cases: [(String, [String: Any])] = [
+            ("/api/project/import-image", ["path": path]),
+            ("/api/project/import-image", ["paths": ["/tmp/a.png", firmlinked]]),
+            ("/api/project/import-video", ["path": staging]),
+            ("/api/project/show-image", ["path": path]),
+            ("/api/project/join", ["paths": [path]]),
+            ("/api/upscale-file", ["path": firmlinked, "output": "/tmp/out.mp4"]),
+            ("/api/models/import", ["files": [path]]),
+            ("/api/models/import", ["folder": store.directory.path]),
+            ("/api/project/open", ["path": store.directory.path]),
+            ("/api/generate", ["prompt": "a cat", "first_frame_path": firmlinked]),
+            ("/api/generate", ["prompt": "a cat", "clips": [["reference_paths": [["path": path]]]]]),
+            ("/api/draft", ["prompt": "a cat", "reference_paths": [staging]]),
+        ]
+        for (endpoint, body) in cases {
+            let response = await model.handleAPIRequest(post(endpoint, body))
+            XCTAssertEqual(response.status, 400, endpoint)
+            XCTAssertEqual(object(response)["code"] as? String, "upload_path_not_allowed", endpoint)
+        }
+        let query = HTTPRequest(method: "GET", path: "/api/preview", query: ["path": path], headers: [:], body: Data())
+        let response = await model.handleAPIRequest(query)
+        XCTAssertEqual(object(response)["code"] as? String, "upload_path_not_allowed")
+        XCTAssertFalse(model.isGenerating)
+        XCTAssertNotNil(store.record(record.id)) // still there, unread
+    }
+
+    func testAFailureInTheUploadsFolderNamesNoPath() throws {
+        let store = model.uploadStore
+        _ = store.count
+        let reservation = try store.reserve(bodyBytes: 100)
+        defer { store.finish(reservation) }
+        let staging = store.directory.appendingPathComponent(".staging")
+        XCTAssertEqual(chmod(staging.path, 0o500), 0)
+        defer { chmod(staging.path, 0o700) }
+        do {
+            _ = try store.makeStaging(for: reservation)
+            XCTFail("the staging folder was made")
+        } catch let error as UploadStoreError {
+            let response = error.response
+            let text = String(decoding: response.body, as: UTF8.self)
+            XCTAssertEqual(response.status, 500)
+            XCTAssertEqual(object(response)["code"] as? String, "upload_storage_failed")
+            XCTAssertFalse(text.contains(folder.path))
+            XCTAssertFalse(text.contains(reservation.id.uuidString))
+            XCTAssertFalse(text.contains("/"))
+        }
     }
 }

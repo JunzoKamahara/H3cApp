@@ -153,9 +153,9 @@ final class APIUploadStoreTests: XCTestCase {
         let path = store.path(of: record)
         XCTAssertEqual(store.id(forPath: path), record.id)
         XCTAssertEqual(store.ids(forPaths: ["/tmp/a.png", path, path]), [record.id])
-        XCTAssertTrue(store.contains(path: path))
-        XCTAssertTrue(store.contains(path: store.directory.path + "/../uploads/x.png"))
-        XCTAssertFalse(store.contains(path: folder.appendingPathComponent("elsewhere.png").path))
+        XCTAssertEqual(store.pathVerdict(path), .protected)
+        XCTAssertEqual(store.pathVerdict(store.directory.path + "/../uploads/x.png"), .protected)
+        XCTAssertEqual(store.pathVerdict(folder.appendingPathComponent("elsewhere.png").path), .allowed)
         XCTAssertEqual(record.ref, "upload:" + record.id.uuidString.lowercased())
         XCTAssertTrue(record.fileName.hasPrefix("upload-"))
     }

@@ -13,13 +13,13 @@ final class HTTPServerTests: XCTestCase {
     private var port: UInt16 { server.boundPort }
     private let auth = "Authorization: Bearer good\r\n"
 
-    private func start(limits: APIUploadLimits = APIUploadLimits()) throws {
+    private func start(limits: APIUploadLimits = APIUploadLimits(), unavailable: String? = nil) throws {
         folder = try UploadTestSupport.temporaryDirectory("http-server")
         store = APIUploadStore(directory: folder.appendingPathComponent("uploads"), limits: limits,
                                freeSpace: { _ in 1 << 40 })
         let uploads = APIUploadEndpoint(store: store,
                                         isAuthorized: { $0.headers["authorization"] == "Bearer good" },
-                                        refusalReason: { nil })
+                                        refusalReason: { nil }, unavailableReason: { unavailable })
         server = HTTPServer(port: 0, gate: { head in
             head.headers["authorization"] == "Bearer good" ? nil : .error(401, "missing or wrong API token")
         }, streamRoutes: [uploads.route]) { request in
@@ -193,6 +193,21 @@ final class HTTPServerTests: XCTestCase {
         XCTAssertEqual(try exchange(tooLong).status, 413)
     }
 
+    func testUploadsTurnedOffAreRefusedBeforeTheBody() throws {
+        try start(unavailable: "uploads are turned off on this Mac")
+        let body = UploadTestSupport.multipart(UploadTestSupport.png())
+        let client = try RawHTTPClient(port: port)
+        client.send(uploadRequest(body, expect: true))
+        let response = RawResponse(client.readToEnd())
+        XCTAssertEqual(response.status, 503)
+        XCTAssertEqual(response.json["code"] as? String, "uploads_unavailable")
+        XCTAssertFalse(String(decoding: response.raw, as: UTF8.self).contains("100 Continue"))
+        XCTAssertEqual(store.count, 0)
+        XCTAssertEqual(store.receivingCount, 0)
+        let staging = store.directory.appendingPathComponent(".staging").path
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: staging)) ?? [], [])
+    }
+
     func testWhatIsNotOneStillImageIsRefused() throws {
         try start()
         func status(_ body: Data, boundary: String = "h3c-test-boundary") throws -> (Int, String?) {
@@ -262,7 +277,7 @@ final class HTTPServerTests: XCTestCase {
         let tokens = APITokenBox()
         tokens.set(APIToken(value: "good"))
         let uploads = APIUploadEndpoint(store: store, isAuthorized: { tokens.authorizes($0.request()) },
-                                        refusalReason: { tokens.isRetired ? "stopping" : nil })
+                                        refusalReason: { tokens.isRetired ? "stopping" : nil }, unavailableReason: { nil })
         let body = UploadTestSupport.multipart(UploadTestSupport.png())
         server = HTTPServer(port: 0, gate: { _ in nil }, streamRoutes: [uploads.route]) { _ in .json(200, [:]) }
         try server.start()

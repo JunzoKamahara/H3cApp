@@ -37,7 +37,7 @@ enum MultipartError: Error, Equatable {
             return .error(400, "the file is empty", code: "empty_file")
         case .io(let code):
             return code == ENOSPC ? .error(507, "the disk is full", code: "disk_full")
-                                  : .error(500, "could not store the upload: \(String(cString: strerror(code)))")
+                                  : UploadStoreError.io("writing the upload: \(String(cString: strerror(code)))").response
         }
     }
 }

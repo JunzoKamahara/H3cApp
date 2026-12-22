@@ -49,6 +49,12 @@ extension GenerationViewModel {
         if request.method == "DELETE", request.path.hasPrefix("/api/uploads/") {
             return handleUploadDelete(request)
         }
+        // No request names a file in the uploads folders by path - its body
+        // and query, every field and list, whatever the endpoint
+        // (ProtectedPaths.swift): uploads are "upload:<id>".
+        if let refusal = ProtectedPaths.refusal(for: request, protecting: uploadStore.protectedFolders) {
+            return refusal
+        }
         switch (request.method, request.path) {
         case ("GET", "/api/status"):
             return replacingUploadPaths(in: statusResponse())

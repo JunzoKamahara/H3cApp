@@ -156,6 +156,7 @@ extension GenerationViewModel {
         // are held while the generation starts (404 for one gone).
         var formHold: UploadLease?
         if (parsed["from_form"] as? NSNumber)?.boolValue == true {
+            if let refusal = formUploadsFolderRefusal() { return refusal }
             switch holdFormUploadsForRequest() {
             case .success(let lease): formHold = lease
             case .failure(let error): return error.response

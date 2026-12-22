@@ -120,15 +120,18 @@ enum UploadReferences {
 
 extension GenerationViewModel {
     /// Every request names uploads as "upload:<id>", so each use is held:
-    /// a path into the uploads folder itself is refused.
+    /// a path into the uploads folders is refused (as it is for every
+    /// request on the way in, handleAPIRequest; again here for the fields
+    /// an upload may stand in).
     private func uploadsFolderRefusal(_ json: [String: Any], kind: String) -> UploadReferences.Problem? {
-        let store = uploadStore
+        let snapshot = ProtectedPathSnapshot(uploadStore.protectedFolders)
         do {
             _ = try UploadReferences.visitPaths(json, kind: kind) { value, field, _ in
-                if value.hasPrefix("/"), store.contains(path: value) {
-                    throw UploadReferences.Problem(
-                        message: "\"\(field)\" names a file in the uploads folder; name an upload as \"upload:<upload_id>\"",
-                        code: "upload_path_not_allowed")
+                guard !value.hasPrefix(UploadReferences.prefix) else { return nil }
+                if let refusal = ProtectedPaths.refusal(snapshot.verdict(for: value), field: field) {
+                    let object = (try? JSONSerialization.jsonObject(with: refusal.body)) as? [String: Any]
+                    throw UploadReferences.Problem(message: object?["error"] as? String ?? "refused",
+                                                   code: object?["code"] as? String ?? "upload_path_not_allowed")
                 }
                 return nil
             }
@@ -147,7 +150,7 @@ extension GenerationViewModel {
         } catch let problem as UploadReferences.Problem {
             return .failure(problem)
         } catch {
-            return .failure(.init(message: String(describing: error), code: "malformed_upload_ref"))
+            return .failure(.init(message: "the request's paths could not be read", code: "malformed_upload_ref"))
         }
     }
 
@@ -171,8 +174,8 @@ extension GenerationViewModel {
         if code == ENOSPC {
             return .error(507, "the uploaded images could not be copied into the project: the disk is full", code: "disk_full")
         }
-        return .error(500, "the uploaded images could not be copied into the project: \(error.localizedDescription)",
-                      code: "copy_failed")
+        APIUploadStore.log.error("copying uploads into a project: \(String(describing: error), privacy: .public)")
+        return .error(500, "the uploaded images could not be copied into the project", code: "copy_failed")
     }
 
     private func rewritten(_ request: HTTPRequest, _ json: [String: Any], kind: String,
@@ -205,7 +208,7 @@ extension GenerationViewModel {
         } catch let error as UploadStoreError {
             return error.response
         } catch {
-            return .error(500, String(describing: error))
+            return UploadStoreError.io(String(describing: error)).response
         }
         defer { uploadStore.release(held) }
         var paths = held.paths
@@ -263,7 +266,7 @@ extension GenerationViewModel {
         } catch let error as UploadStoreError {
             return refuse(error.response)
         } catch {
-            return refuse(.error(500, String(describing: error)))
+            return refuse(UploadStoreError.io(String(describing: error)).response)
         }
         defer { uploadStore.release(held) }
         var paths = held.paths
@@ -303,7 +306,7 @@ extension GenerationViewModel {
         } catch let error as UploadStoreError {
             return error.response
         } catch {
-            return .error(500, String(describing: error))
+            return UploadStoreError.io(String(describing: error)).response
         }
     }
 
@@ -313,6 +316,19 @@ extension GenerationViewModel {
         let ids = uploadStore.ids(forPaths: formInputPaths)
         guard !ids.isEmpty, let lease = try? uploadStore.acquire(ids, allowExpired: true) else { return }
         apiUploadLeases[id] = lease
+    }
+
+    /// For "from_form": a path in the form that reaches the uploads folders
+    /// but is no kept upload's image (a staging file, the first design's
+    /// folder), as the answer to give; nil when there is none.
+    func formUploadsFolderRefusal() -> HTTPResponse? {
+        let paths = formInputPaths.filter { uploadStore.id(forPath: $0) == nil }
+        guard !paths.isEmpty else { return nil }
+        let snapshot = ProtectedPathSnapshot(uploadStore.protectedFolders)
+        for path in paths {
+            if let refusal = ProtectedPaths.refusal(snapshot.verdict(for: path)) { return refusal }
+        }
+        return nil
     }
 
     /// For "from_form": the uploads the form names, held while the
@@ -363,7 +379,7 @@ extension GenerationViewModel {
     /// GET /api/capabilities' "uploads".
     var uploadCapabilities: [String: Any] {
         let limits = uploadStore.limits
-        return ["enabled": true, "field": "file", "ref_prefix": UploadReferences.prefix,
+        return ["enabled": UploadFeature.unavailableReason == nil, "field": "file", "ref_prefix": UploadReferences.prefix,
                 "allowed_content_types": limits.allowedContentTypes, "max_files": 1,
                 "max_bytes": limits.maxBytes, "max_body_bytes": limits.maxBodyBytes, "max_pixels": limits.maxPixels,
                 "max_concurrent": limits.maxConcurrent, "quota_bytes": limits.quotaBytes,
