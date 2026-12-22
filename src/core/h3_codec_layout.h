@@ -94,4 +94,32 @@ int h3_codec_gather_positions(const uint32_t *src, size_t sequence,
  * length, bytes, in the order given). NULL codec: a copy of base. */
 char *h3_codec_prepared_key(const char *base, const h3_codecopsd_config *codec);
 
+/* The text encoder rows a pruned presentation left out: the zero bytes of
+ * dense_keep, which must also be dense_rows - tokens. NULL dense_keep: the
+ * text encoder read every row, 0. Returns 0, leaving *dropped as it was,
+ * when the counts contradict each other. */
+int h3_codec_text_dropped(const uint8_t *dense_keep, size_t dense_rows,
+                          size_t tokens, size_t *dropped);
+
+/* The rows a request leaves out once its masks are known, for the plan.
+ * DiT: every mask in codec->masks, and the native mask (dit, per reference
+ * index, NULL where none) of each other reference. Text encoder, with
+ * codec->prune_text_encoder only: known_text_dropped when it is not
+ * SIZE_MAX (the whole count, read from the encoded presentation);
+ * otherwise per reference with a native mask, text_dropped[index] when
+ * text_dropped is given and that is not SIZE_MAX (a video's count in the
+ * blocks Qwen reads), else what its text encoder mask vlm drops. */
+void h3_codec_mask_drops(const h3_codecopsd_config *codec,
+                         size_t reference_count, uint8_t *const *dit,
+                         uint8_t *const *vlm, const size_t *tokens,
+                         const size_t *text_dropped,
+                         size_t known_text_dropped, size_t *dit_dropped,
+                         size_t *text_dropped_total);
+
+/* Whether a generation's rows differ from what its plan counted once the
+ * masks were known: the text encoder's tokens, or the DiT's sequence after
+ * the masks' rows are left out. */
+int h3_codec_rows_differ(size_t planned_text, size_t planned_dit,
+                         size_t text, size_t dit);
+
 #endif

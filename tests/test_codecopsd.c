@@ -418,6 +418,87 @@ static void test_video_masks(void) {
     CHECK(!h3_codec_mask_video(NULL, frames, width, height, &profile, keep, NULL, NULL, NULL));
 }
 
+/* The rows the plan counts once the masks are known: a picture and a
+ * video with native masks. The video's text encoder count is Qwen's (in
+ * its two-frame blocks), not the DiT mask's. */
+static void test_plan_drops(void) {
+    uint8_t picture_dit[6] = {1, 0, 1, 0, 1, 0};
+    uint8_t picture_vlm[6] = {1, 1, 1, 0, 1, 1};
+    uint8_t video_dit[10] = {1, 0, 0, 1, 0, 0, 1, 0, 0, 0};
+    uint8_t video_vlm[10] = {1, 0, 0, 1, 0, 0, 1, 0, 0, 0};
+    uint8_t *dit[2] = {picture_dit, video_dit};
+    uint8_t *vlm[2] = {picture_vlm, video_vlm};
+    size_t tokens[2] = {6, 10};
+    size_t blocks[2] = {SIZE_MAX, 2};
+    h3_codecopsd_config codec;
+    memset(&codec, 0, sizeof(codec));
+    codec.mask_method = 1;
+    codec.prune_text_encoder = 1;
+    size_t dit_dropped = 0, text_dropped = 0;
+    /* First run: the picture's mask and the video's block count. */
+    h3_codec_mask_drops(&codec, 2, dit, vlm, tokens, blocks, SIZE_MAX,
+                        &dit_dropped, &text_dropped);
+    CHECK(dit_dropped == 3 + 7 && text_dropped == 1 + 2);
+    /* Without the block count (as a cache hit used to plan), the video's
+     * DiT mask is counted: 8, not the 3 the text encoder left out. */
+    h3_codec_mask_drops(&codec, 2, dit, vlm, tokens, NULL, SIZE_MAX,
+                        &dit_dropped, &text_dropped);
+    CHECK(dit_dropped == 10 && text_dropped == 1 + 7);
+    /* A cache hit: the count the cached presentation gives. */
+    h3_codec_mask_drops(&codec, 2, dit, vlm, tokens, NULL, 3,
+                        &dit_dropped, &text_dropped);
+    CHECK(dit_dropped == 10 && text_dropped == 3);
+    /* The text encoder reads everything: nothing to drop there. */
+    codec.prune_text_encoder = 0;
+    h3_codec_mask_drops(&codec, 2, dit, vlm, tokens, blocks, 3,
+                        &dit_dropped, &text_dropped);
+    CHECK(dit_dropped == 10 && text_dropped == 0);
+    /* A given mask replaces the picture's native one for the DiT, counted
+     * once. */
+    uint8_t given_keep[6] = {1, 0, 0, 0, 0, 1};
+    h3_codecopsd_mask given = {0, given_keep, 6};
+    codec.masks = &given;
+    codec.mask_count = 1;
+    h3_codec_mask_drops(&codec, 2, dit, vlm, tokens, blocks, SIZE_MAX,
+                        &dit_dropped, &text_dropped);
+    CHECK(dit_dropped == 4 + 7 && text_dropped == 0);
+    /* Fixed masks only (no native ones). */
+    uint8_t *none[2] = {NULL, NULL};
+    codec.mask_method = 0;
+    h3_codec_mask_drops(&codec, 2, none, none, tokens, NULL, SIZE_MAX,
+                        &dit_dropped, &text_dropped);
+    CHECK(dit_dropped == 4 && text_dropped == 0);
+}
+
+/* The text encoder rows a presentation left out, and the counts that
+ * contradict each other. */
+static void test_text_dropped(void) {
+    size_t dropped = 99;
+    CHECK(h3_codec_text_dropped(NULL, 0, 10, &dropped) && dropped == 0);
+    dropped = 99;
+    CHECK(h3_codec_text_dropped(NULL, 10, 10, &dropped) && dropped == 0);
+    uint8_t keep[5] = {1, 0, 1, 0, 1};
+    CHECK(h3_codec_text_dropped(keep, 5, 3, &dropped) && dropped == 2);
+    uint8_t all[3] = {1, 1, 1};
+    CHECK(h3_codec_text_dropped(all, 3, 3, &dropped) && dropped == 0);
+    dropped = 99;
+    CHECK(!h3_codec_text_dropped(keep, 5, 6, &dropped) && dropped == 99);
+    CHECK(!h3_codec_text_dropped(keep, 5, 4, &dropped) && dropped == 99);
+    CHECK(!h3_codec_text_dropped(keep, 5, 2, &dropped) && dropped == 99);
+    CHECK(!h3_codec_text_dropped(NULL, 10, 9, &dropped) && dropped == 99);
+}
+
+/* The check after the masks: the same counts pass, more or fewer rows on
+ * either side are reported. */
+static void test_rows_differ(void) {
+    CHECK(!h3_codec_rows_differ(1333, 4292, 1333, 4292));
+    CHECK(h3_codec_rows_differ(1552, 4292, 1333, 4292));
+    CHECK(h3_codec_rows_differ(1333, 4292, 1552, 4292));
+    CHECK(h3_codec_rows_differ(1333, 4511, 1333, 4292));
+    CHECK(h3_codec_rows_differ(1333, 4292, 1333, 6624));
+    CHECK(h3_codec_rows_differ(1552, 5007, 1552, 6624));
+}
+
 int main(void) {
     test_clip_grid();
     test_spec_example();
@@ -426,6 +507,9 @@ int main(void) {
     test_qwen_positions();
     test_picture_masks();
     test_video_masks();
+    test_plan_drops();
+    test_text_dropped();
+    test_rows_differ();
     printf("h3_codecopsd_tests: %d checks passed\n", tests_run);
     return 0;
 }
