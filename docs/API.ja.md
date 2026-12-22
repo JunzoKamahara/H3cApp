@@ -67,8 +67,8 @@ Network.frameworkやサードパーティ製サーバーは使っていません
 | `GET` | `/api/jobs/{id}` | 1件のジョブ: `job_id`、`client_request_id`、`kind`、`state`（`accepted`・`running`・`completed`・`failed`・`cancelled`・`interrupted`）、`message`、`project_path`、時刻（`created_at`・`started_at`・`finished_at`）、`cancel_requested`、`outputs`（そのジョブでプロジェクトに増えたファイル: `file`・`path`・`joined_clips`）、`result`（見せる1本: つなげて生成ならつないだ動画、ほかは最後の1本）。走っていたジョブはアプリが終わると`interrupted`になる（同じ`client_request_id`は、そのジョブを返し続ける。生成し直すなら新しいIDで）。 |
 | `POST` | `/api/validate` | `POST /api/generate`と同じ動画の本文（`count`も）を、生成せずに検査する。本文の読み取りは`generate`と同じコードで行い、フォーム自身の検査（プロンプト、入力、テキストエンコーダ、続き、カスタムクリップ、LoRAのファイル、pi-H3のステップ数など）を通したあと、**フォームとLoRAの設定を元に戻す**。何も変えず、何も始めない。いつも`200`で、`valid`（`true`/`false`）、`problems`（理由の配列）、`warnings`（生成はできるが知らせておくこと: `{"code", "message"}`の配列。なければ空。`valid`には影響しない。今は`pika_low_resolution`（Pika-H3-FlexのLoRAで、公式の480pのサイズより小さい）だけ）、読み取りで断られたときは`status`（400など）と`error`（`warnings`はなし）、`normalized`（読み取ったあとのフォーム。プロジェクトが保存するドラフトと同じ形）、`memory`（見積もりが済んでいれば`verdict`・`peak_bytes`・`memory_bytes`、まだなら`"unchecked"`。`codecopsd`では`counts: "upper_bound"`、`needs_mask`（圧縮前の見積もりでは大きすぎ、参照を読んでから判断する）、`reference_share`、`limited_speedup`も）、`form_revision`を返す。画像（`"kind": "image"`）と`from_form`はまだ受けない。 |
 | `POST` | `/api/draft` | 同じ動画の本文を、生成を始めずにフォームへ入れる（ウィンドウで確かめてから生成ボタンを押すため）。`expected_form_revision`（`GET /api/status`の`form_revision`）を付けると、フォームがその後に変わっていたら`409`で何も変えない。本文が読み取りで断られたときも、フォームとLoRAの設定は元のまま（`400`）。生成中は`409`。受け付けると`{"ok": true, "problems", "form", "form_revision"}`（`problems`はフォームの検査の注意で、入れることは妨げない）。 |
-| `GET` | `/api/capabilities` | このアプリとモデルに頼めること: `api_version`（4）、`jobs`（`client_request_id`・同じ要求の重複・ジョブを指定した中止・状態の一覧）、アプリの版とビルド、主なエンドポイント、`validate`・`draft`の対象、動画の秒数・カスタムクリップの秒数・ステップ数・本数の範囲、このMacのカスタムサイズの上限（`custom_size`: `max_pixels`・`side`）、使用中の動画モデル（名前、`family`、ステップ、**標準のテキストエンコーダ（Qwen3-VL-32B）を実際に持つか**）、画像モデル（P-H3-Imageか、軽量のテキストエンコーダを使えるか）、テキストエンコーダごとの`ready`・`available`（標準は使用中のモデルが持つか）・`can`（文章から、最初・最後の画像、画像の参照、RefMod、参照の動画・音声、続き、つなげて生成、カスタムクリップ、音声の指定のそれぞれ）、`codecopsd`（`available`・`profile_version`・`mask_algorithm`・`adapter`・必要なもの・使えない組み合わせ・画像の編集で使えるかの`image_edits`）。 `pika_flex`は、使用中のモデルでPika-H3-Flexを使えるか、FL2VA用のファイルが登録済みか、ステップ数、使える入力、併用できないもの。`models`（`fl2va`・`ref2va`）に、それぞれのファイルが登録済みかと、使える入力。`uploads`は、画像をアップロードできるか、フォームの欄の名前、`ref_prefix`（`upload:`）、受け付ける形式、上限と時間制限、`fields`に`upload:`を書ける欄（下の「画像のアップロード」）。これは準備の状態で、その要求で生成できるかは`POST /api/validate`で確かめる。 |
-| `POST` | `/api/uploads` | PNGかJPEGの画像1枚を`multipart/form-data`（`file`という名前の部分1つ）で受け取り、24時間保管する。リクエストでは`upload:<upload_id>`と書いて使う。このMacのパスを書けない、ほかの機器のクライアント向け（下の「画像のアップロード」）。`201`で`upload_id`、`ref`、`content_type`、`width`、`height`、`bytes`、`sha256`、`expires_at`、`expires_in`を返す。 |
+| `GET` | `/api/capabilities` | このアプリとモデルに頼めること: `api_version`（4）、`jobs`（`client_request_id`・同じ要求の重複・ジョブを指定した中止・状態の一覧）、アプリの版とビルド、主なエンドポイント、`validate`・`draft`の対象、動画の秒数・カスタムクリップの秒数・ステップ数・本数の範囲、このMacのカスタムサイズの上限（`custom_size`: `max_pixels`・`side`）、使用中の動画モデル（名前、`family`、ステップ、**標準のテキストエンコーダ（Qwen3-VL-32B）を実際に持つか**）、画像モデル（P-H3-Imageか、軽量のテキストエンコーダを使えるか）、テキストエンコーダごとの`ready`・`available`（標準は使用中のモデルが持つか）・`can`（文章から、最初・最後の画像、画像の参照、RefMod、参照の動画・音声、続き、つなげて生成、カスタムクリップ、音声の指定のそれぞれ）、`codecopsd`（`available`・`profile_version`・`mask_algorithm`・`adapter`・必要なもの・使えない組み合わせ・画像の編集で使えるかの`image_edits`）。 `pika_flex`は、使用中のモデルでPika-H3-Flexを使えるか、FL2VA用のファイルが登録済みか、ステップ数、使える入力、併用できないもの。`models`（`fl2va`・`ref2va`）に、それぞれのファイルが登録済みかと、使える入力。`uploads`は、画像をアップロードできるか（`enabled`。このMacでアップロードを止めているときと、画像デコーダーのないビルドでは`false`）、フォームの欄の名前、`ref_prefix`（`upload:`）、受け付ける形式、上限と時間制限、保管のしかた（`stored_content_type`の`image/png`、`max_stored_bytes`、`normalization_profile`の`png-rgba8-v1`、`max_concurrent_decodes`）、`fields`に`upload:`を書ける欄（下の「画像のアップロード」）。これは準備の状態で、その要求で生成できるかは`POST /api/validate`で確かめる。 |
+| `POST` | `/api/uploads` | PNGかJPEGの画像1枚を`multipart/form-data`（`file`という名前の部分1つ）で受け取り、その画素を新しいPNGとして24時間保管する。リクエストでは`upload:<upload_id>`と書いて使う。このMacのパスを書けない、ほかの機器のクライアント向け（下の「画像のアップロード」）。`201`で`upload_id`、`ref`、`content_type`、`width`、`height`、送られたファイルの`bytes`と`sha256`、保管したPNGの`stored_content_type`・`stored_bytes`・`stored_sha256`、`normalization_profile`、`expires_at`、`expires_in`を返す。 |
 | `DELETE` | `/api/uploads/{upload_id}` | 期限前にアップロードを削除する。`204`。知らない・期限切れ・削除済みは`404`、ジョブが読んでいるあいだは`409`、upload_idでないパスは`400`。プロジェクトに作ったコピーは残る。 |
 | `GET` | `/api/result/video` | 現在の結果を`video/mp4`としてストリーミング。結果が無いか、次のジョブの`generate()`呼び出しで削除された後は`404`。 |
 | `GET` | `/api/result/image` | プレビューに表示しているプロジェクトの画像を`image/png`で返す。表示していなければ`404`。 |
@@ -212,7 +212,9 @@ TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   curl -X POST http://127.0.0.1:8420/api/uploads -H @- -F 'file=@cat.png;type=image/png'
 # {"upload_id": "3f2a…", "ref": "upload:3f2a…", "content_type": "image/png", "width": 1024,
-#  "height": 768, "bytes": 812345, "sha256": "…", "expires_at": "2026-12-23T09:00:00Z", "expires_in": 86400}
+#  "height": 768, "bytes": 812345, "sha256": "…", "stored_content_type": "image/png",
+#  "stored_bytes": 2310412, "stored_sha256": "…", "normalization_profile": "png-rgba8-v1",
+#  "expires_at": "2026-12-23T09:00:00Z", "expires_in": 86400}
 
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   curl -X POST http://127.0.0.1:8420/api/generate -H @- -H "Content-Type: application/json" -d '{
@@ -232,12 +234,23 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   `Content-Type`（`application/octet-stream`以外）はそれと一致している
   必要があります。合わなければ`415`で、`code`は`unsupported_type`、
   `type_mismatch`、`animated_image`（アニメーションPNG）、
-  `unreadable_image`のいずれか。WebPはまだ受け付けません。
+  `unreadable_image`のいずれか（途中で切れたファイルも`unreadable_image`。
+  PNGはすべてのチャンクのCRCが正しくIENDまで揃っていること、JPEGは画像
+  データが終わりまであること）。WebPはまだ受け付けません。
 - 画像は32MiBまで（`413` `upload_too_large`。本文はそれより64KiBまで多く
   てよい）、33,554,432ピクセルまで（`413` `too_many_pixels`）、ヘッダーは
   16KiBまで（`431`）。
 - 同時に受信するのは2件まで（`429` `upload_busy`）、保管するのは合計1GiBまで
-  （`507` `upload_quota`）で、ディスクの空きも必要です（`507` `disk_full`）。
+  （`507` `upload_quota`。変換中の1件はそのうち160MiBを確保します）で、
+  ディスクの空きも必要です（`507` `disk_full`）。
+- `Host`ヘッダーは、このMacとAPIのポートを指している必要があります。
+  `127.0.0.1`、`localhost`、`[::1]`と、ほかの機器からの接続を許可して
+  いるときはこのMacの`<名前>.local`とアドレス。または全体設定 > APIの
+  「アップロードを許可する追加ホスト」に登録した名前とポート（Tailscaleの
+  名前やリバースプロキシ用。名前とポートの完全一致で、ワイルドカードは
+  使えません）。それ以外は`403` `host_not_allowed`、形の正しくない`Host`は
+  `400` `bad_host`。これは`POST /api/uploads`と
+  `DELETE /api/uploads/…`だけの決まりです。
 - 本文の途中で止まってよいのは20秒まで、全体で120秒まで（`408`
   `upload_timeout`）。途中で切れたアップロードは何も残しません。
 - トークンは本文を読む前にヘッダーで確かめるので、間違っていればすぐ`401`に
@@ -245,17 +258,38 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   `100 Continue`を返します（ほかの`Expect`は`417`）。アップデートして
   再起動する準備中や、APIを止めているあいだは`503`（`unavailable`）。
 
+保管のしかた:
+
+- 送られたファイルを開くのは、H3cAppの画像デコーダーだけです。これは
+  App Sandboxの中でほかの権限を持たない別のプロセスで、1枚ずつ処理します
+  （順番を30秒より長く待つと`429` `decode_busy`、デコードが60秒を超えると
+  `503` `decode_timeout`、デコーダーが失敗したり無かったりすると`503`
+  `decoder_unavailable`）。アプリが自分で画像を読むときと同じく、原寸で、
+  EXIFの向きを1回だけ適用し、sRGBにします。
+- アプリはその画素を新しいPNG（RGBA・8ビット・sRGB。アルファは保ち、
+  アルファのない画像は255）として保管し、送られたファイルのほかの情報
+  （EXIF、カラープロファイル、サムネイル、テキスト）は残しません。生成では、
+  送られたファイルから読むのとビット単位で同じモデル入力になります。上限は
+  160MiB（`413` `normalized_too_large`）。送られたファイル自体は残しません。
+- `defaults write dev.kamahara.h3c-app H3cApp.apiUploadsDisabled -bool YES`
+  で、このMacでの新しいアップロードを止められます（`503`
+  `uploads_unavailable`。保管済みのアップロードは使えます）。画像デコーダーの
+  ないビルド（`swift run`）も受け付けません。
+
 保管期間と使われ方:
 
 - アップロードは届いてから24時間保管し（`expires_at`。使っても延びません）、
   その後削除します。キャッシュのフォルダが消されたときも消えます。同じ
   ファイルを送り直すと別のアップロードになります。早く消すには
   `DELETE /api/uploads/{upload_id}`。
-- 保管先は`~/Library/Caches/<バンドルID>/APIUploads`で、自分のアカウント
-  だけが読めます。リクエストでこのフォルダのパスは指定できず（`400`
-  `upload_path_not_allowed`）、応答にも出ません。`GET /api/status`、
+- 保管先は`~/Library/Caches/<バンドルID>/APIUploads-v2`で、自分の
+  アカウントだけが読めます。以前の試作版のアップロード（`APIUploads`）は
+  使いません（`404`）。リクエストでは、どちらのフォルダもどんな経路のパスでも
+  指定できず（`400` `upload_path_not_allowed`。確かめられないパスは`400`
+  `path_not_checkable`）、応答にも出ません。`GET /api/status`、
   `validate`の`normalized`、`draft`の`form`では`upload:<upload_id>`と
-  表示します。
+  表示します。フォルダの中での失敗は、パスを示さない`500`
+  `upload_storage_failed`です。
 - 結果がプロジェクトに入るとき（画像は常に。開いていなければ無題の
   プロジェクトを始めます。動画はプロジェクトを開いているとき）、生成を
   始める前にアップロードをプロジェクトの`references`フォルダへコピーし、

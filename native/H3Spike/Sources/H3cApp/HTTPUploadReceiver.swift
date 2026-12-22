@@ -9,9 +9,10 @@ enum UploadFeature {
     /// stops new uploads on this Mac (v1.1 5, the way back).
     static let disabledKey = "H3cApp.apiUploadsDisabled"
 
-    /// The isolated decoder an original is opened by. None yet: until it is
-    /// in the app bundle (v1.1 C3) nothing new is taken.
-    static var decoder: (any UploadPixelSource)? { nil }
+    /// The isolated decoder an original is opened by: the XPC service in
+    /// the app bundle. Without it (swift run, a bare executable) nothing new
+    /// is taken.
+    static var decoder: (any UploadPixelSource)? { UploadDecoderClient.bundled }
 
     /// Why nothing new is taken, or nil when uploads are taken.
     static var unavailableReason: String? {

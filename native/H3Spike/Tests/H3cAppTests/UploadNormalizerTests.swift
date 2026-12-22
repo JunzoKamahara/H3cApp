@@ -377,6 +377,26 @@ final class UploadNormalizerTests: XCTestCase {
         print("N02 " + report.joined(separator: "\nN02 "))
     }
 
+    /// N02 on the real path: originals and the PNGs the packaged app kept for
+    /// them (through its decoder service), given as
+    /// H3_UPLOAD_PAIRS="original=kept;original=kept".
+    func testPNGsKeptByThePackagedAppGiveTheSameInput() throws {
+        let pairs = (ProcessInfo.processInfo.environment["H3_UPLOAD_PAIRS"] ?? "")
+            .split(separator: ";").map { $0.split(separator: "=", maxSplits: 1).map(String.init) }
+        try XCTSkipIf(pairs.isEmpty, "set H3_UPLOAD_PAIRS to compare what the packaged app kept")
+        for pair in pairs {
+            XCTAssertEqual(pair.count, 2)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(URL(fileURLWithPath: pair[1]) as CFURL, nil))
+            let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+            let width = try XCTUnwrap(properties[kCGImagePropertyPixelWidth] as? Int)
+            let height = try XCTUnwrap(properties[kCGImagePropertyPixelHeight] as? Int)
+            let found = try differences(pair[0], pair[1], width: width, height: height)
+            XCTAssertEqual(found, [], pair[0])
+            print("N02-app \((pair[0] as NSString).lastPathComponent) \(width)x\(height): "
+                  + (found.isEmpty ? "identical at all 6 sizes" : found.joined(separator: "; ")))
+        }
+    }
+
     /// The comparison sees a difference of one in one pixel.
     func testTheComparisonSeesOnePixelChanged() throws {
         let (name, data) = try XCTUnwrap(Self.cases().first { $0.name == "srgb.jpg" })

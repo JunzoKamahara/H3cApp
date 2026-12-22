@@ -157,6 +157,30 @@ final class UploadParsingTests: XCTestCase {
         XCTAssertNil(inspectionError(UploadTestSupport.png(width: 20, height: 20), maxPixels: 400))
     }
 
+    /// A file cut short is not drawn half blank: a PNG needs every chunk
+    /// whole with its CRC to IEND, a JPEG its EOI after the image data.
+    func testAFileCutShortIsRefused() throws {
+        let png = UploadTestSupport.png(width: 64, height: 48)
+        for cut in [png.count - 1, png.count - 12, png.count / 2, 40] {
+            XCTAssertEqual(inspectionError(png.prefix(cut)), .unreadable, "PNG cut at \(cut) of \(png.count)")
+        }
+        var badCRC = png
+        badCRC[badCRC.count - 13] ^= 1 // the last IDAT's CRC
+        XCTAssertEqual(inspectionError(badCRC), .unreadable)
+        XCTAssertNoThrow(try inspect(png + Data("after IEND".utf8)))
+        let jpeg = UploadTestSupport.jpeg(width: 64, height: 48)
+        for cut in [jpeg.count - 2, jpeg.count / 2, 30] {
+            XCTAssertEqual(inspectionError(jpeg.prefix(cut)), .unreadable, "JPEG cut at \(cut) of \(jpeg.count)")
+        }
+        XCTAssertNoThrow(try inspect(jpeg + Data([0, 1, 2, 3])))
+        // An EXIF thumbnail (its own EOI inside APP1) does not make a cut
+        // file whole.
+        let withThumbnail = UploadTestSupport.encode([UploadTestSupport.image(width: 640, height: 480)], as: .jpeg,
+                                                     frame: [kCGImageDestinationEmbedThumbnail: true])
+        XCTAssertNoThrow(try inspect(withThumbnail))
+        XCTAssertEqual(inspectionError(withThumbnail.prefix(withThumbnail.count - 100)), .unreadable)
+    }
+
     func testAnAnimatedPNGIsRefused() {
         let frames = [UploadTestSupport.image(width: 16, height: 16), UploadTestSupport.image(width: 16, height: 16)]
         let apng = UploadTestSupport.encode(frames, as: .png,

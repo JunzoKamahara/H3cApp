@@ -25,12 +25,14 @@ scratch_dir="${TMPDIR:-/tmp}H3cApp-build-scratch"
 # have already succeeded, which still fails the process's exit code - so
 # don't trust that exit code, and instead check for a freshly written
 # binary below.
-rm -f "$scratch_dir/release/H3cApp"
+rm -f "$scratch_dir/release/H3cApp" "$scratch_dir/release/H3cAppImageDecoder"
 swift build --package-path "$script_dir" --scratch-path "$scratch_dir" -c release || true
-if [ ! -x "$scratch_dir/release/H3cApp" ]; then
-    echo "swift build did not produce $scratch_dir/release/H3cApp" >&2
-    exit 1
-fi
+for product in H3cApp H3cAppImageDecoder; do
+    if [ ! -x "$scratch_dir/release/$product" ]; then
+        echo "swift build did not produce $scratch_dir/release/$product" >&2
+        exit 1
+    fi
+done
 
 rm -rf "$app_bundle"
 mkdir -p "$app_bundle/Contents/MacOS" "$app_bundle/Contents/Resources"
@@ -80,6 +82,22 @@ done
 otool -l "$app_bundle/Contents/MacOS/H3cApp" | grep -q "path @executable_path/../Frameworks " \
     || { echo "H3cApp has no @executable_path/../Frameworks rpath" >&2; exit 1; }
 
+# The image decoder for API uploads (GitHub issue #18 v1.1 rev. 3, 4.2): an
+# XPC service that opens uploaded originals, in the App Sandbox with no
+# other right. It is the one exception below: the only code in the bundle
+# with an entitlement, and that one entitlement only
+# (Packaging/ImageDecoder.entitlements). Without it the app takes no
+# uploads.
+decoder_name=H3cAppImageDecoder
+decoder="$app_bundle/Contents/XPCServices/$decoder_name.xpc"
+decoder_entitlements="$script_dir/Packaging/ImageDecoder.entitlements"
+decoder_entitlements_json='{"com.apple.security.app-sandbox":true}'
+mkdir -p "$decoder/Contents/MacOS"
+cp "$scratch_dir/release/$decoder_name" "$decoder/Contents/MacOS/$decoder_name"
+cp "$script_dir/Packaging/ImageDecoder-Info.plist" "$decoder/Contents/Info.plist"
+[ "$(plutil -convert json -o - "$decoder_entitlements")" = "$decoder_entitlements_json" ] \
+    || { echo "$decoder_entitlements: not exactly the App Sandbox" >&2; exit 1; }
+
 # The update feed's public key, and for test builds another feed and bundle
 # id (so their settings and skipped builds stay apart from the real app's):
 #   H3C_SPARKLE_PUBLIC_KEY  the EdDSA public key (generate_keys -p); without
@@ -104,6 +122,14 @@ fi
 if [ -n "${H3C_BUILD_NUMBER:-}" ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $H3C_BUILD_NUMBER" "$plist"
 fi
+# The decoder: the app's bundle id with .image-decoder (the app looks for
+# exactly that), and the app's version.
+decoder_plist="$decoder/Contents/Info.plist"
+app_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist")
+decoder_id="$app_id.image-decoder"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $decoder_id" "$decoder_plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")" "$decoder_plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist")" "$decoder_plist"
 # A notarized build is a release: it must carry the key, the real feed and
 # the real bundle id.
 if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then
@@ -111,6 +137,24 @@ if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then
         echo "A release (H3C_NOTARY_PROFILE) needs H3C_SPARKLE_PUBLIC_KEY and none of the test settings (H3C_SPARKLE_FEED_URL, H3C_BUNDLE_ID, H3C_VERSION, H3C_BUILD_NUMBER)" >&2
         exit 1
     fi
+fi
+
+# What the bundle holds of the decoder, and nothing else of its kind.
+decoder_fail() {
+    echo "$decoder_name.xpc: $1" >&2
+    exit 1
+}
+[ "$(cd "$app_bundle/Contents/XPCServices" && LC_ALL=C ls | tr '\n' ' ')" = "$decoder_name.xpc " ] \
+    || decoder_fail "Contents/XPCServices holds something else"
+[ "$(find "$app_bundle" -name '*.xpc' | wc -l | tr -d ' ')" = 1 ] || decoder_fail "another XPC service in the bundle"
+[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundlePackageType" "$decoder_plist")" = "XPC!" ] || decoder_fail "not an XPC bundle"
+[ "$(/usr/libexec/PlistBuddy -c "Print :XPCService:ServiceType" "$decoder_plist")" = Application ] \
+    || decoder_fail "not an Application service"
+
+# Unsigned builds too get the decoder signed (ad hoc) with its sandbox: it
+# decodes nothing outside it.
+if [ -z "${H3C_SIGN_IDENTITY:-}" ]; then
+    codesign --force --sign - --entitlements "$decoder_entitlements" "$decoder"
 fi
 
 echo "Packaged $app_bundle"
@@ -121,27 +165,40 @@ echo "Packaged $app_bundle"
 #   H3C_NOTARY_PROFILE  keychain profile from `notarytool store-credentials` - required to notarize
 if [ -n "${H3C_SIGN_IDENTITY:-}" ]; then
     echo "Signing with identity: $H3C_SIGN_IDENTITY"
-    # Inside out, each with the hardened runtime and a secure timestamp
-    # (none for an ad hoc "-" test signature): Sparkle's helpers, the
-    # framework, then the app. Not --deep, which would sign the helpers
-    # with the app's settings. None of them gets entitlements.
+    # Inside out, each with the hardened runtime and a secure timestamp:
+    # the image decoder with its one entitlement, Sparkle's helpers, the
+    # framework, then the app. Not --deep, which would sign the helpers with
+    # the app's settings. None but the decoder gets entitlements.
+    # An ad hoc "-" test signature gets neither runtime nor timestamp: with
+    # the runtime, library validation refuses the ad hoc Sparkle framework
+    # (no Team ID) and the app does not start (measured 2026-12-22).
     timestamp=--timestamp
-    [ "$H3C_SIGN_IDENTITY" = - ] && timestamp=--timestamp=none
+    runtime="--options runtime"
+    if [ "$H3C_SIGN_IDENTITY" = - ]; then
+        timestamp=--timestamp=none
+        runtime=
+    fi
+    # shellcheck disable=SC2086
+    codesign --force $runtime "$timestamp" --sign "$H3C_SIGN_IDENTITY" \
+        --entitlements "$decoder_entitlements" "$decoder"
     signed_targets="$sparkle/Versions/B/Autoupdate $sparkle/Versions/B/Updater.app $sparkle $app_bundle"
     for target in $signed_targets; do
-        codesign --force --options runtime "$timestamp" --sign "$H3C_SIGN_IDENTITY" "$target"
+        # shellcheck disable=SC2086
+        codesign --force $runtime "$timestamp" --sign "$H3C_SIGN_IDENTITY" "$target"
     done
     codesign --verify --deep --strict --verbose=2 "$app_bundle"
     app_team=$(codesign -dv "$app_bundle" 2>&1 | awk -F= '$1 == "TeamIdentifier" { print $2 }')
-    for target in $signed_targets; do
+    sh "$repo_root/tools/release/check_bundle_entitlements.sh" "$app_bundle" "$decoder_id" \
+        || { echo "$app_bundle: entitlements are not exactly the decoder's sandbox" >&2; exit 1; }
+    for target in $decoder $signed_targets; do
         details=$(codesign -dv "$target" 2>&1)
         team=$(printf '%s\n' "$details" | awk -F= '$1 == "TeamIdentifier" { print $2 }')
         [ "$team" = "$app_team" ] || { echo "$target: team $team, app $app_team" >&2; exit 1; }
-        printf '%s\n' "$details" | grep -q '^CodeDirectory.*flags=0x[0-9a-f]*(.*runtime' \
+        [ -z "$runtime" ] || printf '%s\n' "$details" | grep -q '^CodeDirectory.*flags=0x[0-9a-f]*(.*runtime' \
             || { echo "$target: no hardened runtime" >&2; exit 1; }
-        [ -z "$(codesign -d --entitlements - --xml "$target" 2>/dev/null)" ] \
-            || { echo "$target: unexpected entitlements" >&2; exit 1; }
     done
+    [ "$(codesign -dv "$decoder" 2>&1 | awk -F= '$1 == "Identifier" { print $2 }')" = "$decoder_id" ] \
+        || { echo "$decoder: not signed as $decoder_id" >&2; exit 1; }
     echo "Signed $app_bundle"
 
     if [ -n "${H3C_NOTARY_PROFILE:-}" ]; then

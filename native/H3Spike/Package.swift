@@ -93,6 +93,13 @@ let package = Package(
             dependencies: ["H3UploadWire"],
             path: "Sources/H3UploadDecoding"
         ),
+        // The decoder itself: an XPC service package_app.sh puts in
+        // Contents/XPCServices, sandboxed (Packaging/ImageDecoder.entitlements).
+        .executableTarget(
+            name: "H3cAppImageDecoder",
+            dependencies: ["H3UploadWire", "H3UploadDecoding"],
+            path: "Sources/H3cAppImageDecoder"
+        ),
         .executableTarget(
             name: "H3cApp",
             dependencies: [

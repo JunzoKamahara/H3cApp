@@ -3,6 +3,7 @@ import Foundation
 import H3UploadWire
 import ImageIO
 import UniformTypeIdentifiers
+import zlib
 
 // The one place an uploaded original is opened as an image (GitHub issue
 // #18, v1.1 rev. 3, 4.1): linked into the isolated decoder service and the
@@ -86,14 +87,20 @@ public enum UploadImageDecoder {
     }
 
     /// The format from the first bytes; an animated PNG or WebP is found
-    /// from its chunks.
+    /// from its chunks. A file cut short is refused here (ImageIO would draw
+    /// what there is and leave the rest blank): a PNG must reach IEND with
+    /// every chunk whole and its CRC right, a JPEG must end its image data
+    /// with EOI.
     static func sniff(_ data: Data, allowWebP: Bool) throws -> UploadSourceKind {
         let bytes = [UInt8](data.prefix(16))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
             if try pngIsAnimated(data) { throw UploadDecodeFailure.animated }
             return .png
         }
-        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return .jpeg }
+        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) {
+            guard jpegIsWhole(data) else { throw UploadDecodeFailure.unreadable }
+            return .jpeg
+        }
         if bytes.count >= 12, bytes.starts(with: Array("RIFF".utf8)), Array(bytes[8 ..< 12]) == Array("WEBP".utf8) {
             guard allowWebP else { throw UploadDecodeFailure.unsupported }
             if try webPIsAnimated(data) { throw UploadDecodeFailure.animated }
@@ -107,19 +114,55 @@ public enum UploadImageDecoder {
         return (bigEndian ? Array(slice) : slice.reversed()).reduce(0) { $0 << 8 | Int($1) }
     }
 
-    /// Whether a PNG has an acTL chunk (an APNG) before its image data,
-    /// walking the chunks by their lengths.
+    /// Whether a PNG has an acTL chunk (an APNG), walking every chunk by its
+    /// length to IEND; a chunk cut short, a wrong CRC or no IEND is
+    /// unreadable. What follows IEND is ignored (ImageIO stops there too).
     private static func pngIsAnimated(_ data: Data) throws -> Bool {
         var offset = 8
-        for _ in 0 ..< 10_000 {
-            guard offset + 8 <= data.count else { throw UploadDecodeFailure.unreadable }
+        var animated = false
+        while true {
+            guard offset + 12 <= data.count else { throw UploadDecodeFailure.unreadable }
             let length = word(data, at: offset, bigEndian: true)
+            guard length <= 0x7FFF_FFFF, length <= data.count - offset - 12 else { throw UploadDecodeFailure.unreadable }
+            let typeAndData = data.startIndex + offset + 4 ..< data.startIndex + offset + 8 + length
+            let crc = data[typeAndData].withUnsafeBytes { raw -> UInt32 in
+                UInt32(truncatingIfNeeded: crc32(0, raw.bindMemory(to: Bytef.self).baseAddress, uInt(raw.count)))
+            }
+            guard crc == UInt32(word(data, at: offset + 8 + length, bigEndian: true)) else {
+                throw UploadDecodeFailure.unreadable
+            }
             let type = String(decoding: data[data.startIndex + offset + 4 ..< data.startIndex + offset + 8], as: UTF8.self)
-            if type == "acTL" { return true }
-            if type == "IDAT" || type == "IEND" { return false }
+            if type == "acTL" { animated = true }
+            if type == "IEND" { return animated }
             offset += 12 + length
         }
-        throw UploadDecodeFailure.unreadable
+    }
+
+    /// Whether a JPEG's segments are whole up to its first scan and EOI
+    /// follows it (an embedded thumbnail's EOI is inside its APP segment,
+    /// which is skipped by its length; in the scan data 0xFF is followed by
+    /// 0x00, RST or a marker, and EOI ends it). Bytes after EOI are ignored.
+    private static func jpegIsWhole(_ data: Data) -> Bool {
+        let bytes = [UInt8](data)
+        var offset = 2
+        while true {
+            while offset < bytes.count, bytes[offset] == 0xFF, offset + 1 < bytes.count, bytes[offset + 1] == 0xFF {
+                offset += 1 // fill bytes
+            }
+            guard offset + 4 <= bytes.count, bytes[offset] == 0xFF else { return false }
+            let marker = bytes[offset + 1]
+            if marker == 0xD9 || marker == 0x00 || (0xD0 ... 0xD8).contains(marker) { return false }
+            let length = Int(bytes[offset + 2]) << 8 | Int(bytes[offset + 3])
+            guard length >= 2, offset + 2 + length <= bytes.count else { return false }
+            offset += 2 + length
+            if marker == 0xDA { break }
+        }
+        var i = offset
+        while i + 1 < bytes.count {
+            if bytes[i] == 0xFF, bytes[i + 1] == 0xD9 { return true }
+            i += 1
+        }
+        return false
     }
 
     /// Whether a WebP is animated: the ANIM flag of its VP8X chunk, or an

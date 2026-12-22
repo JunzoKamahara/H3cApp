@@ -13,7 +13,9 @@ the DMG and a signed `docs/appcast.xml`. Order of
    `verify_dmg.sh`, which mounts the DMG read-only, checks the DMG and a copy
    of its app (stapled tickets, Gatekeeper, `syspolicy_check`, `codesign
    --deep --strict`, each Sparkle helper's Team ID, hardened runtime,
-   timestamp and no entitlements, the update keys of Info.plist) and writes
+   timestamp and no entitlements, the update keys of Info.plist; the one
+   exception is the image decoder XPC service for API uploads, which must
+   have exactly the App Sandbox, see `check_bundle_entitlements.sh`) and writes
    `.build/verify/verify-<sha256>.{log,json}`. Any failure stops here.
 2. **Feed.** Release notes as two HTML fragments (Japanese and English).
    ```sh
