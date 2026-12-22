@@ -319,4 +319,73 @@ final class HTTPServerTests: XCTestCase {
         tokens.retire()
         XCTAssertEqual(try exchange(uploadRequest(body) + body).status, 503)
     }
+
+    // MARK: Closing after a refusal (C4)
+
+    /// A client that sends its whole body before it reads (Python's urllib,
+    /// with no Expect: 100-continue) still reads a refusal sent before the
+    /// body: the server reads and drops the rest instead of closing on it.
+    func testARefusalBeforeTheBodyReachesAClientThatSendsItAll() throws {
+        var limits = APIUploadLimits()
+        limits.quotaBytes = 1
+        try start(limits: limits)
+        let big = Data(repeating: 0x41, count: 8 << 20)
+
+        let tooLarge = try RawHTTPClient(port: port)
+        tooLarge.send("POST /api/generate HTTP/1.1\r\nHost: 127.0.0.1\r\n\(auth)Content-Type: application/json\r\nContent-Length: \(big.count)\r\n\r\n")
+        XCTAssertTrue(tooLarge.send(big), "the server closed before the body was sent")
+        XCTAssertEqual(RawResponse(tooLarge.readToEnd()).status, 413)
+
+        let noToken = try RawHTTPClient(port: port)
+        noToken.send(uploadRequest(big, authorized: false))
+        XCTAssertTrue(noToken.send(big), "the server closed before the body was sent")
+        XCTAssertEqual(RawResponse(noToken.readToEnd()).status, 401)
+
+        let quota = try RawHTTPClient(port: port)
+        quota.send(uploadRequest(big))
+        XCTAssertTrue(quota.send(big), "the server closed before the body was sent")
+        let refused = RawResponse(quota.readToEnd())
+        XCTAssertEqual(refused.status, 507)
+        XCTAssertEqual(refused.json["code"] as? String, "upload_quota")
+        XCTAssertEqual(store.count, 0)
+    }
+
+    /// After the response the connection is kept only while the client is
+    /// still sending: it ends at once when the client closes, after a quiet
+    /// spell, and after the most it reads.
+    func testTheConnectionIsKeptOnlyWhileTheClientSends() throws {
+        func pair() -> (server: Int32, client: Int32) {
+            var fds: [Int32] = [0, 0]
+            XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+            var noSigPipe: Int32 = 1
+            setsockopt(fds[1], SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            return (fds[0], fds[1])
+        }
+        func timed(_ server: Int32, maxBytes: Int = 1 << 20) -> TimeInterval {
+            let started = Date()
+            HTTPServer.closeAfterResponse(server, timeout: .seconds(5), idleTimeout: .milliseconds(300), maxBytes: maxBytes)
+            return Date().timeIntervalSince(started)
+        }
+
+        let closed = pair()
+        close(closed.client)
+        XCTAssertLessThan(timed(closed.server), 0.25)
+
+        let quiet = pair()
+        let waited = timed(quiet.server)
+        XCTAssertGreaterThanOrEqual(waited, 0.25)
+        XCTAssertLessThan(waited, 2)
+        var byte: UInt8 = 0
+        XCTAssertEqual(recv(quiet.client, &byte, 1, 0), 0, "the client sees the end of the response")
+        close(quiet.client)
+
+        let flood = pair()
+        let sender = Thread {
+            var chunk = [UInt8](repeating: 1, count: 64 << 10)
+            while Darwin.send(flood.client, &chunk, chunk.count, 0) > 0 {}
+        }
+        sender.start()
+        XCTAssertLessThan(timed(flood.server, maxBytes: 4 << 20), 2)
+        close(flood.client)
+    }
 }

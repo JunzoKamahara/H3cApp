@@ -264,6 +264,12 @@ final class HTTPServer {
     /// How long such a body may stall, and take in all.
     private static let bodyIdleTimeout: Duration = .seconds(30)
     private static let bodyTotalTimeout: Duration = .seconds(120)
+    /// After the response, how long the connection may stay to read and
+    /// drop what the client still sends: in all, with nothing arriving, and
+    /// at most how much (twice the largest upload).
+    static let lingerTimeout: Duration = .seconds(30)
+    static let lingerIdleTimeout: Duration = .seconds(5)
+    static let lingerMaxBytes = 64 << 20
 
     /// `hosts` nil: no registered hosts, and `ownHostNames` as this Mac's
     /// names while other devices are let in.
@@ -362,7 +368,7 @@ final class HTTPServer {
     }
 
     private func handle(client: Int32) {
-        defer { close(client) }
+        defer { Self.closeAfterResponse(client) }
         let reader = SocketReader(socket: client)
         let rawHead: Data
         switch reader.readHead(limit: Self.maxHeadBytes,
@@ -465,6 +471,31 @@ final class HTTPServer {
         var payload = Data(head.utf8)
         if !response.hasNoBody { payload.append(response.body) }
         sendAll(payload, to: socket)
+    }
+
+    /// Ends a connection once its response is sent (RFC 9112, 9.6): the
+    /// sending side first, so the client sees the end of the response;
+    /// then what the client still sends is read and dropped until it closes
+    /// too - or for `timeout` in all, `idleTimeout` with nothing arriving,
+    /// `maxBytes` at most - and only then the socket. A refusal sent before
+    /// the body was read (401, 413, 429, 507 ...) is thus not lost to a
+    /// reset: a client that sends its whole body before it reads (Python's
+    /// urllib, which sends no Expect: 100-continue) still reads it.
+    static func closeAfterResponse(_ socket: Int32, timeout: Duration = lingerTimeout,
+                                   idleTimeout: Duration = lingerIdleTimeout, maxBytes: Int = lingerMaxBytes) {
+        defer { close(socket) }
+        guard shutdown(socket, SHUT_WR) == 0 else { return } // the client is already gone
+        let reader = SocketReader(socket: socket)
+        let end = ContinuousClock.now.advanced(by: timeout)
+        var chunk = [UInt8](repeating: 0, count: 64 << 10)
+        var dropped = 0
+        while dropped < maxBytes {
+            let quiet = ContinuousClock.now.advanced(by: idleTimeout)
+            guard case .success(let n) = reader.receive(into: &chunk, max: chunk.count, deadline: Swift.min(end, quiet)) else {
+                return
+            }
+            dropped += n
+        }
     }
 
     @discardableResult

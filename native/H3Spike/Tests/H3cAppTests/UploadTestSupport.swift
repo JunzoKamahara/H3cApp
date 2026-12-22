@@ -144,18 +144,22 @@ final class RawHTTPClient {
 
     deinit { close(fd) }
 
-    func send(_ data: Data) {
+    /// Whether all of it was sent (false: the server closed first).
+    @discardableResult
+    func send(_ data: Data) -> Bool {
         data.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
                 let n = Darwin.send(fd, raw.baseAddress! + offset, raw.count - offset, 0)
-                guard n > 0 else { return }
+                guard n > 0 else { return false }
                 offset += n
             }
+            return true
         }
     }
 
-    func send(_ text: String) { send(Data(text.utf8)) }
+    @discardableResult
+    func send(_ text: String) -> Bool { send(Data(text.utf8)) }
 
     /// No more to send (the server sees the end of the body).
     func finishSending() { shutdown(fd, SHUT_WR) }
