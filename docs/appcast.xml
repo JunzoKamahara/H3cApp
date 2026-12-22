@@ -6,6 +6,29 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.14.5</title>
+<pubDate>Tue, 22 Dec 2026 21:50:40 +0900</pubDate>
+<sparkle:version>56</sparkle:version>
+<sparkle:shortVersionString>0.14.5</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.14.5</h2>
+<ul>
+<li>ローカル API で画像をアップロードできるようにしました。ほかの機器で動くスクリプトやエージェントが、参照に使う画像（PNG・JPEG・静止画の WebP）を送れます。送られたファイルは、サンドボックスの中の別のプロセスだけが開きます。</li>
+<li>全体設定 ＞ API に「APIを使える追加ホスト」を加えました。Tailscale やリバースプロキシの名前で API を使えます。</li>
+<li>参照を圧縮（CodecOPSD）で、前の生成の参照の計算を使い回すときの見積もりを直しました。できる動画は変わりません。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.5">リリースノートの全文</a>・<a href="https://junzokamahara.github.io/H3cApp/settings.html#api">API の設定</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.14.5</h2>
+<ul>
+<li>The local API takes image uploads: scripts and agents on other devices can send the pictures they use as references (PNG, JPEG or still WebP). Uploaded files are opened only by a separate, sandboxed process.</li>
+<li>General Settings &gt; API has "Extra hosts that may use the API", for using the API through a Tailscale name or a reverse proxy.</li>
+<li>Compress references (CodecOPSD) plans right when it reuses the previous generation's reference encoding. Generated videos are unchanged.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.5">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/settings.html#api">API settings</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.5/H3cApp-0.14.5.dmg" length="30454856" type="application/x-apple-diskimage" sparkle:edSignature="4TfHs+Tc0d6D7sejvRguSxdRrJuuZ+CHRcrusMk3sBtRKdv3M6Uh+/hA38sPiWZl4ODM4I9qbLu9RLgSDw9oDQ=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.14.4</title>
 <pubDate>Sun, 20 Dec 2026 12:12:48 +0900</pubDate>
 <sparkle:version>55</sparkle:version>
@@ -116,6 +139,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: hcKzES/6CgXYGCYwMnmOJFlu7pZ/ykITrwjZDOUI0gnnMWITfM85456dZZyxhqFGgRT1O4nhmGffABDE527lAw==
-length: 11469
+edSignature: G4m+qVqaC4P+118rCsqhDqacPiu6bfbr7/4pegX24W/1UP1WUxToicLSZmEY0Ko5pWKUUbcDU5cGp/Rh19XrBg==
+length: 13782
 -->

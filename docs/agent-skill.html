@@ -146,6 +146,7 @@ no speech, no music." \
         <li>取り消すには <code>cancel JOB_ID</code> を使います。<code>post /api/cancel</code> でも本文に <code>job_id</code> が必要です。</li>
         <li>通信が途切れた場合は、まず <code>jobs</code> で受付状況を確認します。再送するときは、同じ本文と同じ <code>client_request_id</code> を使います。<code>--client-request-id</code> を指定すると、JSON内の値より優先されます。</li>
         <li>参照画像やLoRAなど細かい指定は、リクエストの本文をJSONファイルに書いて <code>--json body.json</code> で渡します。項目は<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIの説明</a>にあります。</li>
+        <li>H3cAppが別のMacで動いているときは、手元の画像（PNG・JPEG・静止画のWebP）を <code>upload FILE</code> で先にアプリへ送ります（v0.14.5から）。表示される <code>ref</code>（<code>upload:&lt;id&gt;</code>）を、パスの代わりに <code>--first-frame</code>・<code>--last-frame</code>・<code>--reference</code> に渡せます。アプリは24時間保管し、<code>delete-upload ID</code> で早めに消せます。アプリの変換を待つため、返事は180秒まで待ちます（<code>--timeout</code> で変えられます）。</li>
         <li><code>validate</code> は動画の生成条件を確認します。<code>valid: false</code> の場合も結果をJSONで表示し、終了コード2を返します。</li>
         <li>終了コードは、0が成功、1がジョブの失敗・取り消し・中断、2が入力・検証エラーやその他のHTTPエラー、3が競合（409）または待機期限の到達、4がAPIへの接続失敗や通信タイムアウト、5がトークンの不一致です。</li>
       </ul>

@@ -300,6 +300,7 @@
             <tr><th scope="row">Saved Quality</th><td><a href="#saved-quality">Quality of Saved Videos</a></td><td>High</td><td>Picture quality and file size</td></tr>
             <tr><th scope="row">API</th><td><a href="#api">Use the API</a></td><td>Off</td><td>Whether scripts can drive the app over HTTP</td></tr>
             <tr><th scope="row">API</th><td><a href="#api">Let other devices on the same network use the API</a></td><td>Off</td><td>Whether other Macs and phones can use the API</td></tr>
+            <tr><th scope="row">API</th><td><a href="#api-hosts">Extra hosts that may use the API</a></td><td>None</td><td>Names and ports, besides this Mac's own name and addresses, that may use the API (from v0.14.5)</td></tr>
             <tr><th scope="row">Tutorials</th><td>Show tutorials for features you use for the first time / Show tutorials of new features</td><td>On</td><td>Whether feature tours start by themselves (Help &gt; Tutorials opens them any time)</td></tr>
             <tr><th scope="row">Tutorials</th><td>Open the Creation Setup Guide at launch</td><td>Off</td><td>Whether the <a href="creation-guide.html">Creation Setup Guide</a> opens every time the app starts (with no model installed, it opens anyway)</td></tr>
             <tr><th scope="row">Language</th><td>Display language</td><td>System Default</td><td>The language of the app’s screens (English, 日本語 or 简体中文). It changes when you reopen H3cApp (from v0.14.2)</td></tr>
@@ -354,10 +355,18 @@
       <ul>
         <li>While it is on, the token stays the same when the app quits. Turning it off makes a new token.</li>
         <li>The first time you turn it on, macOS may ask whether to accept incoming network connections.</li>
+        <li>Scripts and agents on other devices can upload the pictures they use as references (PNG, JPEG or still WebP) through the API (from v0.14.5). Videos and sounds are still given as paths on this Mac. See “Uploading images” in the <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md#api">API documentation</a>.</li>
       </ul>
       <div class="warn">
         <p><strong>Traffic is not encrypted.</strong> Devices on the same network could read the token, prompts and videos. Use this only on a network you trust, such as your home's.</p>
       </div>
+      <h3 id="api-hosts">Extra hosts that may use the API</h3>
+      <p>To use the API through a Tailscale name or a reverse proxy's name, register that name and port under “<span class="ui">Extra hosts that may use the API</span>”, one at a time, like “<code>studio:8765</code>” (from v0.14.5; none by default). Requests to a name not registered are refused.</p>
+      <ul>
+        <li>Only an exact match of name and port counts; wildcards are not taken. Register a Tailscale MagicDNS name's short and full forms separately.</li>
+        <li>For a URL without a port (such as <code>https://name/</code>), register port 443 or 80.</li>
+        <li>The token is still needed with a registered name.</li>
+      </ul>
     </section>
   </main>
 

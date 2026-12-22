@@ -301,6 +301,7 @@
             <tr><th scope="row">保存画質</th><td><a href="#saved-quality">保存する動画の画質</a></td><td>高画質</td><td>画質とファイルの大きさ</td></tr>
             <tr><th scope="row">API</th><td><a href="#api">APIを使う</a></td><td>オフ</td><td>スクリプトなどからHTTPでアプリを操作できるかどうか</td></tr>
             <tr><th scope="row">API</th><td><a href="#api">同じネットワークのほかの機器からAPIを使えるようにする</a></td><td>オフ</td><td>ほかのMacやスマートフォンからAPIを使えるかどうか</td></tr>
+            <tr><th scope="row">API</th><td><a href="#api-hosts">APIを使える追加ホスト</a></td><td>登録なし</td><td>このMacの名前とアドレスのほかに、APIを使える名前とポート（v0.14.5から）</td></tr>
             <tr><th scope="row">チュートリアル</th><td>初めて使う機能のチュートリアルを表示する／新機能のチュートリアルを表示する</td><td>オン</td><td>機能の案内（ツアー）を自動で出すかどうか（ヘルプメニューの「チュートリアル」からはいつでも開けます）</td></tr>
             <tr><th scope="row">チュートリアル</th><td>起動時に制作設定ガイドを開く</td><td>オフ</td><td>起動するたびに<a href="creation-guide.html">制作設定ガイド</a>を開くかどうか（モデルが何も入っていないときは、この設定に関係なく開きます）</td></tr>
             <tr><th scope="row">言語</th><td>表示言語</td><td>システム設定に従う</td><td>画面の言語（English／日本語／简体中文）。H3cAppを開き直すと切り替わります（v0.14.2から）</td></tr>
@@ -355,10 +356,18 @@
       <ul>
         <li>オンのあいだは、アプリを終了してもトークンは変わりません。オフに戻すと、トークンは作り直されます。</li>
         <li>初めてオンにしたとき、macOSがネットワークでの受信を許可するかどうかを尋ねることがあります。</li>
+        <li>ほかの機器のスクリプトやエージェントは、参照に使う画像（PNG・JPEG・静止画のWebP）をAPIでアップロードして使えます（v0.14.5から）。動画と音声は、今までどおりこのMacのパスで指定します。くわしくは<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIの説明</a>の「画像のアップロード」をご覧ください。</li>
       </ul>
       <div class="warn">
         <p><strong>通信は暗号化されません。</strong>トークンやプロンプト、動画が、同じネットワークの機器から読み取られるおそれがあります。自宅など、信頼できるネットワークでだけ使ってください。</p>
       </div>
+      <h3 id="api-hosts">APIを使える追加ホスト</h3>
+      <p>Tailscaleの名前やリバースプロキシの名前でAPIを使うときは、その名前とポートを「<span class="ui">APIを使える追加ホスト</span>」に、「<code>studio:8765</code>」のように1件ずつ登録します（v0.14.5から。既定は登録なし）。登録していない名前あてのリクエストは断られます。</p>
+      <ul>
+        <li>名前とポートが完全に一致したときだけ使えます。ワイルドカードは使えません。TailscaleのMagicDNS名は、短い名前と完全な名前を別々に登録します。</li>
+        <li>ポートを書かないURL（<code>https://名前/</code> など）で使うときは、443か80で登録します。</li>
+        <li>登録した名前からでも、トークンは必要です。</li>
+      </ul>
     </section>
   </main>
 
