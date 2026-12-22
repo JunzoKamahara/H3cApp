@@ -55,21 +55,30 @@ public enum UploadImageDecoder {
     }
 
     /// The image drawn 1:1 into premultiplied sRGB RGBA8, rows top first.
+    /// The pixels are drawn into a buffer of their own, freed with the
+    /// returned Data: drawn into a Data(count:) buffer instead, as an earlier
+    /// version did, each picture this size left about its decoded size
+    /// (160 MB at 8192 x 4096) in the decoder service for as long as it
+    /// ran (C4, docs/plans/ISSUE18_UPLOADS.ja.md 8.5).
     private static func render(_ image: CGImage, width: Int, height: Int) throws -> Data {
         let bytesPerRow = width * 4
-        var pixels = Data(count: bytesPerRow * height)
-        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+        let count = bytesPerRow * height
+        guard let buffer = calloc(1, count) else { throw UploadDecodeFailure.unreadable }
+        let drawn: Bool = {
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                  let context = CGContext(data: buffer, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: bytesPerRow, space: space,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                                               | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
             context.interpolationQuality = .none
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
+        }()
+        guard drawn else {
+            free(buffer)
+            throw UploadDecodeFailure.unreadable
         }
-        guard drawn else { throw UploadDecodeFailure.unreadable }
-        return pixels
+        return Data(bytesNoCopy: buffer, count: count, deallocator: .free)
     }
 
     /// image/jpg and image/pjpeg are other names for image/jpeg.
