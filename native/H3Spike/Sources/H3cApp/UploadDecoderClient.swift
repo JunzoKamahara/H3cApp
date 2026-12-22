@@ -123,8 +123,8 @@ struct DecodeExchange {
             throw UploadDecoderError.failed("no pipe: \(errno)")
         }
         let readFD = fds[0]
-        fcntl(readFD, F_SETFD, FD_CLOEXEC)
-        fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(readFD, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
         defer { close(readFD) }
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         let requestID = UUID().uuidString

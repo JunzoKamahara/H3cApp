@@ -1,17 +1,26 @@
 import Darwin
 import Foundation
 
-// Which Host a request to POST /api/uploads or DELETE /api/uploads/{id} may
-// carry (GitHub issue #18, v1.1 4.3), checked with the head, before any of
-// the body is read, a 100 Continue is sent or room is held. A Host that is
-// not well formed is 400; a well-formed one that is not allowed is 403.
-// Allowed: loopback and localhost on the port the server listens on; with
-// access from other devices on, this Mac's own addresses (read for each
-// request, so an old address is not let in) and Bonjour name on that port;
-// and, whatever that setting, each name and port registered on this Mac
-// for a Tailscale name or a reverse proxy - matched exactly, never by a
-// suffix, a wildcard, a DNS answer or a forwarding header. The rest of the
-// API keeps its own Host rule (HTTPServer.isForeignHost).
+// Which Host a request to the API may carry, checked with the head, before
+// any of the body is read, a 100 Continue is sent or room is held - the
+// guard against DNS rebinding (a page whose own name has been re-pointed at
+// this Mac still sends that name as Host).
+//
+// Every endpoint takes the names and ports registered on this Mac for a
+// Tailscale name or a reverse proxy (全体設定 > API), whatever the other
+// settings - matched exactly, never by a suffix, a wildcard, a DNS answer or
+// a forwarding header. A Host without a port matches a registered name on
+// port 80 or 443 (what a URL without a port means; a TLS proxy in front
+// cannot be told apart).
+//
+// Besides those, POST /api/uploads and DELETE /api/uploads/{id} (GitHub
+// issue #18, v1.1 4.3) take only a well-formed Host (400 otherwise) on the
+// port the server listens on: loopback and localhost, and with access from
+// other devices on, this Mac's own addresses (read for each request, so an
+// old address is not let in) and Bonjour name (403 otherwise). The other
+// endpoints keep the rule they have always had (generalRefusal): localhost,
+// any IP address and, with access from other devices on, this Mac's own
+// name, on any port, or no Host at all (an HTTP/1.0 script).
 
 /// A Host header, parsed strictly: a name or an IP and a port.
 struct HostHeader: Hashable, Sendable {
@@ -132,30 +141,51 @@ enum HostHeaderError: Error, Equatable {
     }
 }
 
-/// The Host rule of the upload endpoints.
-struct UploadHostPolicy: Sendable {
+/// The Host rule of the API.
+struct APIHostPolicy: Sendable {
     /// The names and ports registered on this Mac (Settings > General > API),
     /// each kept as HostHeader.text.
-    static let extraHostsKey = "H3cApp.apiUploadHosts"
+    static let extraHostsKey = "H3cApp.apiExtraHosts"
 
     /// Whether the server takes requests from other devices.
     let acceptsExternal: Bool
     /// The registered hosts, read for each request.
-    var extraHosts: @Sendable () -> [String] = { UploadHostPolicy.savedExtraHosts() }
+    var extraHosts: @Sendable () -> [String] = { APIHostPolicy.savedExtraHosts() }
     /// This Mac's Bonjour names (lowercased), read for each request.
     var ownNames: @Sendable () -> Set<String> = { [] }
     /// This Mac's addresses on its active interfaces, read for each request.
-    var ownAddresses: @Sendable () -> Set<HostHeader.Name> = { UploadHostPolicy.interfaceAddresses() }
+    var ownAddresses: @Sendable () -> Set<HostHeader.Name> = { APIHostPolicy.interfaceAddresses() }
 
-    /// Whether a request with this Host may upload or delete, when the
-    /// server listens on `port`: nil, or the 400 or 403 to answer.
-    func refusal(host raw: String?, port: Int) -> HTTPResponse? {
+    /// Whether a request with this Host may go on, when the server listens
+    /// on `port`: nil, or the 400 or 403 to answer. `uploads`: the request
+    /// keeps or deletes an upload (HTTPServer.isUploadRequest).
+    func refusal(host raw: String?, port: Int, uploads: Bool) -> HTTPResponse? {
+        if isRegistered(raw) { return nil }
+        return uploads ? uploadRefusal(host: raw, port: port) : generalRefusal(host: raw)
+    }
+
+    /// Whether the Host is one registered on this Mac: its name and port,
+    /// or without a port its name on 80 or 443.
+    func isRegistered(_ raw: String?) -> Bool {
+        guard case .success(let host) = HostHeader.parse(raw) else { return false }
+        let registered = Set(extraHosts())
+        if host.portGiven { return registered.contains(host.text) }
+        return [80, 443].contains { registered.contains(HostHeader(name: host.name, port: $0, portGiven: true).text) }
+    }
+
+    /// The rule the endpoints other than uploads have always had.
+    private func generalRefusal(host raw: String?) -> HTTPResponse? {
+        guard isForeignHost(raw, ownNames: acceptsExternal ? ownNames() : []) else { return nil }
+        return .error(403, "the Host header must be localhost, an IP address or a name registered in H3cApp's API settings",
+                      code: "host_not_allowed")
+    }
+
+    private func uploadRefusal(host raw: String?, port: Int) -> HTTPResponse? {
         let host: HostHeader
         switch HostHeader.parse(raw) {
         case .success(let parsed): host = parsed
         case .failure(let error): return .error(400, error.message, code: "bad_host")
         }
-        if Set(extraHosts()).contains(host.text) { return nil }
         if host.port == port {
             if host.isLoopback { return nil }
             if acceptsExternal {
@@ -212,4 +242,53 @@ struct UploadHostPolicy: Sendable {
         }
         return result
     }
+}
+
+// The general rule: only localhost and IP addresses pass - what curl and
+// scripts send for http://127.0.0.1:8420, http://127.1:8420,
+// http://[::1]:8420 or http://localhost:8420 - and a request with no Host
+// at all (an HTTP/1.0 script): browsers always send one.
+
+/// Whether a Host header value names a host other than localhost, an IP
+/// address or one of `ownNames` (any port). A missing or empty value, or
+/// one with no host before its port, names none.
+private func isForeignHost(_ value: String?, ownNames: Set<String> = []) -> Bool {
+    guard let value, !value.isEmpty else { return false }
+    guard value.allSatisfy(\.isASCII) else { return true }
+    var host = Substring(value)
+    if host.hasPrefix("[") {
+        // "[IPv6]" or "[IPv6]:port"
+        guard let close = host.firstIndex(of: "]"),
+              isPortSuffix(host[host.index(after: close)...]) else { return true }
+        return !isIPv6Address(host[host.index(after: host.startIndex) ..< close])
+    }
+    if isIPv6Address(host) { return false } // without brackets
+    if let colon = host.firstIndex(of: ":") {
+        guard isPortSuffix(host[colon...]) else { return true }
+        host = host[..<colon]
+    }
+    let name = host.lowercased()
+    return !(host.isEmpty || name == "localhost" || isIPv4Address(host) || ownNames.contains(name))
+}
+
+/// Nothing, or ":" and the port's digits.
+private func isPortSuffix(_ text: Substring) -> Bool {
+    text.isEmpty || (text.first == ":" && text.dropFirst().allSatisfy(\.isNumber))
+}
+
+/// An IPv6 address, without a zone ("%en0" - inet_pton takes anything
+/// after the "%").
+private func isIPv6Address(_ text: Substring) -> Bool {
+    var address = in6_addr()
+    return text.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." })
+        && inet_pton(AF_INET6, String(text), &address) == 1
+}
+
+/// An IPv4 address in any form inet_aton reads (127.0.0.1, 127.1, 0x7f.1,
+/// 2130706433). inet_aton ignores whatever follows a space, so only the
+/// characters those forms use may reach it.
+private func isIPv4Address(_ text: Substring) -> Bool {
+    var address = in_addr()
+    return text.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == "x" || $0 == "X" })
+        && inet_aton(String(text), &address) == 1
 }

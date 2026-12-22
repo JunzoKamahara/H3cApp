@@ -273,7 +273,7 @@ private struct APISettingsTab: View {
                 }
             }
 
-            UploadHostsSection()
+            ExtraHostsSection()
     }
 
     /// A curl command for this Mac that reads the token from its file and
@@ -300,16 +300,16 @@ private struct APISettingsTab: View {
     }
 }
 
-/// The names and ports, besides this Mac's own, that may upload and delete
-/// images (Tailscale names, a reverse proxy's name): each matched exactly,
-/// kept on this Mac only (UploadHostPolicy.extraHostsKey).
-private struct UploadHostsSection: View {
-    @State private var hosts = UploadHostPolicy.savedExtraHosts()
+/// The names and ports, besides this Mac's own, that may use the API
+/// (Tailscale names, a reverse proxy's name): each matched exactly,
+/// kept on this Mac only (APIHostPolicy.extraHostsKey).
+private struct ExtraHostsSection: View {
+    @State private var hosts = APIHostPolicy.savedExtraHosts()
     @State private var typed = ""
     @State private var invalid = false
 
     var body: some View {
-        Section("アップロードを許可する追加ホスト") {
+        Section("APIを使える追加ホスト") {
             if hosts.isEmpty {
                 Text("登録はありません").foregroundStyle(.secondary)
             }
@@ -332,14 +332,14 @@ private struct UploadHostsSection: View {
                 Text("「studio:8765」のように、名前とポートを入力してください。")
                     .font(.caption).foregroundStyle(.red)
             }
-            Text("登録した名前とポートの組でだけ、画像のアップロードと削除ができます。TailscaleのMagicDNS名（短い名前と完全な名前は別々に）やリバースプロキシの名前を、ポートまで含めて1件ずつ登録してください。ワイルドカードは使えません。")
+            Text("登録した名前とポートの組でも、このMacのAPIを使えます（画像のアップロードと削除を含みます）。TailscaleのMagicDNS名（短い名前と完全な名前は別々に）やリバースプロキシの名前を、ポートまで含めて1件ずつ登録してください。ポートを書かないURL（https://名前/ など）なら443か80で登録します。ワイルドカードは使えません。トークンは引き続き必要です。")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func add() {
-        guard let host = UploadHostPolicy.registrable(typed) else {
+        guard let host = APIHostPolicy.registrable(typed) else {
             invalid = true
             return
         }
@@ -349,6 +349,6 @@ private struct UploadHostsSection: View {
 
     private func save(_ list: [String]) {
         hosts = list
-        UserDefaults.standard.set(list, forKey: UploadHostPolicy.extraHostsKey)
+        UserDefaults.standard.set(list, forKey: APIHostPolicy.extraHostsKey)
     }
 }

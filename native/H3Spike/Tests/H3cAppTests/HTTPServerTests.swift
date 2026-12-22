@@ -49,7 +49,7 @@ final class HTTPServerTests: XCTestCase {
 
     private func uploadRequest(_ body: Data, expect: Bool = false, authorized: Bool = true,
                                boundary: String = "h3c-test-boundary") -> Data {
-        var head = "POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        var head = "POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n"
         if authorized { head += auth }
         head += "Content-Type: multipart/form-data; boundary=\(boundary)\r\nContent-Length: \(body.count)\r\n"
         if expect { head += "Expect: 100-continue\r\n" }
@@ -138,7 +138,7 @@ final class HTTPServerTests: XCTestCase {
         client.send("abcd")
         XCTAssertEqual(RawResponse(client.readToEnd()).json["body"] as? String, "abcd")
 
-        let deleted = try exchange("DELETE /api/uploads/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\(auth)\r\n")
+        let deleted = try exchange("DELETE /api/uploads/x HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\(auth)\r\n")
         XCTAssertEqual(deleted.status, 204)
         XCTAssertNil(deleted.headers["content-length"])
         XCTAssertEqual(deleted.body, Data())
@@ -193,11 +193,11 @@ final class HTTPServerTests: XCTestCase {
         XCTAssertEqual(store.count, 0)
 
         // No length: 411. A head over 16 KiB: 431. Not multipart: 415.
-        XCTAssertEqual(try exchange("POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n\(auth)Content-Type: multipart/form-data; boundary=a\r\n\r\n").status, 411)
+        XCTAssertEqual(try exchange("POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\(auth)Content-Type: multipart/form-data; boundary=a\r\n\r\n").status, 411)
         let padding = "X-Pad: " + String(repeating: "p", count: 17 << 10) + "\r\n"
-        XCTAssertEqual(try exchange("POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n\(auth)\(padding)Content-Length: 10\r\n\r\n").status, 431)
-        XCTAssertEqual(try exchange("POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n\(auth)Content-Type: image/png\r\nContent-Length: 10\r\n\r\n").status, 415)
-        let tooLong = "POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n\(auth)Content-Type: multipart/form-data; boundary=a\r\nContent-Length: \(APIUploadLimits().maxBodyBytes + 1)\r\n\r\n"
+        XCTAssertEqual(try exchange("POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\(auth)\(padding)Content-Length: 10\r\n\r\n").status, 431)
+        XCTAssertEqual(try exchange("POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\(auth)Content-Type: image/png\r\nContent-Length: 10\r\n\r\n").status, 415)
+        let tooLong = "POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\(auth)Content-Type: multipart/form-data; boundary=a\r\nContent-Length: \(APIUploadLimits().maxBodyBytes + 1)\r\n\r\n"
         XCTAssertEqual(try exchange(tooLong).status, 413)
     }
 

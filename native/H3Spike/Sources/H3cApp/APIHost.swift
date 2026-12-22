@@ -59,11 +59,10 @@ final class APIHost: ObservableObject {
                 return closing ? "H3cApp is getting ready to update and restart; try again once it has restarted" : nil
             })
         let server = HTTPServer(port: h3APIPort, acceptsExternal: allowsExternalAccess,
-                                ownHostNames: allowsExternalAccess ? Self.ownHostNames() : [],
                                 gate: { head in box.authorizes(head.request()) ? nil : APIToken.unauthorizedResponse() },
                                 streamRoutes: [uploads.route],
-                                uploadHosts: UploadHostPolicy(acceptsExternal: allowsExternalAccess,
-                                                              ownNames: { Self.ownHostNames() })) { request in
+                                hosts: APIHostPolicy(acceptsExternal: allowsExternalAccess,
+                                                     ownNames: { Self.ownHostNames() })) { request in
             guard box.authorizes(request) else { return APIToken.unauthorizedResponse() }
             return await AppModels.shared.primary.handleAPIRequest(request)
         }

@@ -35,11 +35,17 @@ and `curl` send neither header and are unaffected; `GET` requests are
 answered as before.
 
 A request whose `Host` header names anything other than `localhost` or an
-IP address (with any port) gets `403`, which keeps web pages out through DNS
-rebinding: a page that points its own domain name at 127.0.0.1 still sends
-that name as `Host`. curl and scripting libraries set `Host` from the URL, so
-`http://127.0.0.1:8420`, `http://[::1]:8420` or `http://localhost:8420` just
-works.
+IP address (with any port) gets `403` (`host_not_allowed`), which keeps web
+pages out through DNS rebinding: a page that points its own domain name at
+127.0.0.1 still sends that name as `Host`. curl and scripting libraries set
+`Host` from the URL, so `http://127.0.0.1:8420`, `http://[::1]:8420` or
+`http://localhost:8420` just works. A name and port registered under
+全体設定 > API, "Extra hosts that may use the API" - a Tailscale MagicDNS
+name, a reverse proxy's name - is taken by every endpoint too: exactly that
+name and port, no wildcards (a URL without a port, such as
+`https://<name>/` through a TLS proxy, sends no port: register the name
+with 443, or 80). The token is still needed, and the rule on `Origin`
+above still holds. Uploads have a stricter rule (see "Uploading images").
 
 Every request must carry the app's API token as
 `Authorization: Bearer <token>`; without it, or with a wrong one, every
@@ -245,10 +251,10 @@ What is taken:
 - The `Host` header must name this Mac with the API's port: `127.0.0.1`,
   `localhost` or `[::1]`, and with access from other devices on, its
   `<name>.local` and its addresses; or a name and port registered under
-  全体設定 > API, "Extra hosts allowed to upload" (for a Tailscale name
-  or a reverse proxy: exactly that name and port, no wildcards). Otherwise
-  `403` `host_not_allowed`; a malformed `Host` gets `400` `bad_host`. This
-  holds for `POST /api/uploads` and `DELETE /api/uploads/…` only.
+  全体設定 > API, "Extra hosts that may use the API". Otherwise
+  `403` `host_not_allowed`; a missing or malformed `Host` gets `400`
+  `bad_host`. This stricter rule holds for `POST /api/uploads` and
+  `DELETE /api/uploads/…`.
 - The body may pause for at most 20 seconds and take at most 120 in all
   (`408` `upload_timeout`). An upload cut short keeps nothing.
 - The token is checked from the headers before the body is read, so a wrong

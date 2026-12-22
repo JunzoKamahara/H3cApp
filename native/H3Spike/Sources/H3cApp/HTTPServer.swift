@@ -238,15 +238,10 @@ final class HTTPServer {
 
     private let port: UInt16
     private let acceptsExternal: Bool
-    /// Names besides localhost and IP addresses that Host may carry: this
-    /// Mac's own network name while other devices are let in.
-    private let ownHostNames: Set<String>
     private let gate: Gate
     private let streamRoutes: [StreamRoute]
-    /// The Host rule of POST /api/uploads and DELETE /api/uploads/{id}
-    /// (UploadHostPolicy.swift), in place of the general one; nil: the
-    /// general one for them too.
-    private let uploadHosts: UploadHostPolicy?
+    /// The Host rule (APIHostPolicy.swift).
+    private let hosts: APIHostPolicy
     private let router: Router
     private var listenSocket: Int32 = -1
     private var running = false
@@ -270,15 +265,17 @@ final class HTTPServer {
     private static let bodyIdleTimeout: Duration = .seconds(30)
     private static let bodyTotalTimeout: Duration = .seconds(120)
 
+    /// `hosts` nil: no registered hosts, and `ownHostNames` as this Mac's
+    /// names while other devices are let in.
     init(port: UInt16, acceptsExternal: Bool = false, ownHostNames: Set<String> = [],
-         gate: @escaping Gate, streamRoutes: [StreamRoute] = [], uploadHosts: UploadHostPolicy? = nil,
+         gate: @escaping Gate, streamRoutes: [StreamRoute] = [], hosts: APIHostPolicy? = nil,
          router: @escaping Router) {
         self.port = port
         self.acceptsExternal = acceptsExternal
-        self.ownHostNames = ownHostNames
         self.gate = gate
         self.streamRoutes = streamRoutes
-        self.uploadHosts = uploadHosts
+        self.hosts = hosts ?? APIHostPolicy(acceptsExternal: acceptsExternal, extraHosts: { [] },
+                                            ownNames: { ownHostNames })
         self.router = router
     }
 
@@ -434,11 +431,9 @@ final class HTTPServer {
         if head.method != "GET", head.method != "HEAD", isFromAnotherSite(head.headers) {
             return .error(403, "requests from web pages on other origins are not accepted")
         }
-        if let uploadHosts, Self.isUploadRequest(head) {
-            let port = Int(boundPort == 0 ? self.port : boundPort)
-            if let refusal = uploadHosts.refusal(host: head.headers["host"], port: port) { return refusal }
-        } else if isForeignHost(head.headers["host"], ownNames: ownHostNames) {
-            return .error(403, "the Host header must be localhost or an IP address")
+        let port = Int(boundPort == 0 ? self.port : boundPort)
+        if let refusal = hosts.refusal(host: head.headers["host"], port: port, uploads: Self.isUploadRequest(head)) {
+            return refusal
         }
         return gate(head)
     }
@@ -626,57 +621,6 @@ enum HTTPServerError: Error, CustomStringConvertible {
         case .socketFailed(let message): return message
         }
     }
-}
-
-// DNS-rebinding guard: a web page whose own domain name has been re-pointed
-// at 127.0.0.1 reaches this server as its own origin, but the browser still
-// sends that domain name as Host. So only localhost and IP addresses pass -
-// what curl and scripts send for http://127.0.0.1:8420, http://127.1:8420,
-// http://[::1]:8420 or http://localhost:8420 - and a request with no Host
-// at all (an HTTP/1.0 script): browsers always send one.
-
-/// Whether a Host header value names a host other than localhost, an IP
-/// address or one of `ownNames` (any port). A missing or empty value, or
-/// one with no host before its port, names none.
-private func isForeignHost(_ value: String?, ownNames: Set<String> = []) -> Bool {
-    guard let value, !value.isEmpty else { return false }
-    guard value.allSatisfy(\.isASCII) else { return true }
-    var host = Substring(value)
-    if host.hasPrefix("[") {
-        // "[IPv6]" or "[IPv6]:port"
-        guard let close = host.firstIndex(of: "]"),
-              isPortSuffix(host[host.index(after: close)...]) else { return true }
-        return !isIPv6Address(host[host.index(after: host.startIndex) ..< close])
-    }
-    if isIPv6Address(host) { return false } // without brackets
-    if let colon = host.firstIndex(of: ":") {
-        guard isPortSuffix(host[colon...]) else { return true }
-        host = host[..<colon]
-    }
-    let name = host.lowercased()
-    return !(host.isEmpty || name == "localhost" || isIPv4Address(host) || ownNames.contains(name))
-}
-
-/// Nothing, or ":" and the port's digits.
-private func isPortSuffix(_ text: Substring) -> Bool {
-    text.isEmpty || (text.first == ":" && text.dropFirst().allSatisfy(\.isNumber))
-}
-
-/// An IPv6 address, without a zone ("%en0" - inet_pton takes anything
-/// after the "%").
-private func isIPv6Address(_ text: Substring) -> Bool {
-    var address = in6_addr()
-    return text.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." })
-        && inet_pton(AF_INET6, String(text), &address) == 1
-}
-
-/// An IPv4 address in any form inet_aton reads (127.0.0.1, 127.1, 0x7f.1,
-/// 2130706433). inet_aton ignores whatever follows a space, so only the
-/// characters those forms use may reach it.
-private func isIPv4Address(_ text: Substring) -> Bool {
-    var address = in_addr()
-    return text.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == "x" || $0 == "X" })
-        && inet_aton(String(text), &address) == 1
 }
 
 /// Connections being served, with a wait for a free slot.
