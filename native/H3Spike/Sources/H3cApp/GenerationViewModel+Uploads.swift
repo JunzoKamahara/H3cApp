@@ -345,6 +345,33 @@ extension GenerationViewModel {
         }
     }
 
+    /// Every generation holds the uploads its form names while it runs,
+    /// whether the API or the window started it: a draft made without a
+    /// project leaves an upload's image in the form, and a generation
+    /// started from the window then reads it from the uploads folder, where
+    /// nothing else would keep it from being deleted or expiring meanwhile
+    /// (DELETE gets 409 while it runs). Each is held on its own, so one that
+    /// is gone leaves the others held (the engine then cannot read that
+    /// one, as for any input file that is gone). Released once the
+    /// generation has stopped and nothing began again at once (a batch's
+    /// next video, a start after the references were copied).
+    func holdFormUploadsWhileGenerating(_ generating: Bool) {
+        generationHoldsUploads = generating
+        if generating {
+            guard generationUploadLeases.isEmpty else { return }
+            generationUploadLeases = uploadStore.ids(forPaths: formInputPaths).compactMap {
+                try? uploadStore.acquire([$0], allowExpired: true)
+            }
+        } else if !generationUploadLeases.isEmpty {
+            Task { @MainActor [weak self] in
+                guard let self, !self.generationHoldsUploads else { return }
+                let leases = self.generationUploadLeases
+                self.generationUploadLeases = []
+                for lease in leases { self.uploadStore.release(lease) }
+            }
+        }
+    }
+
     func releaseJobUploads(_ id: String) {
         if let lease = apiUploadLeases.removeValue(forKey: id) { uploadStore.release(lease) }
     }

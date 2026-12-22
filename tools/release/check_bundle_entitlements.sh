@@ -34,8 +34,18 @@ signed=$(codesign -dv "$app/$decoder_rel" 2>&1 | awk -F= '$1 == "Identifier" { p
 [ "$signed" = "$decoder_id" ] && echo "ok   decoder signed as $signed" || fail "decoder signed as '$signed', expected $decoder_id"
 
 # Every Mach-O file: entitlements only on the decoder, and exactly the sandbox.
+# The names are read one per line, whole (spaces and wildcards included), so a
+# name with a line break in it could not be read as one: such a file fails.
+newline='
+'
+broken=$(cd "$app" && find . -name "*$newline*" | wc -l | tr -d ' ')
+[ "$broken" -eq 0 ] || fail "$broken file name(s) with a line break in the bundle"
+list=$(mktemp "${TMPDIR:-/tmp}/h3c-entitlements.XXXXXX") || exit 2
+trap 'rm -f "$list"' EXIT
+(cd "$app" && find . -type f | sed 's|^\./||' | sort) > "$list"
 found_decoder=no
-for file in $(cd "$app" && find . -type f | sed 's|^\./||' | sort); do
+while IFS= read -r file; do
+    [ -f "$app/$file" ] || continue # (part of a name with a line break: refused above)
     file -b "$app/$file" | grep -q '^Mach-O' || continue
     xml=$(codesign -d --entitlements - --xml "$app/$file" 2>/dev/null)
     if [ -n "$xml" ]; then
@@ -49,7 +59,7 @@ for file in $(cd "$app" && find . -type f | sed 's|^\./||' | sort); do
     else
         [ -z "$json" ] && echo "ok   $file: no entitlements" || fail "$file: entitlements '$json'"
     fi
-done
+done < "$list"
 [ "$found_decoder" = yes ] || fail "no decoder executable at $decoder_exe"
 
 [ "$failures" -eq 0 ]

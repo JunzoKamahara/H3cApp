@@ -311,7 +311,10 @@ How long it is kept and how it is used:
   meanwhile.
 - `POST /api/draft` into an open project copies the uploads there too.
   Without a project the form names the upload, so it can be used until the
-  upload expires; generating from the form after that gets `404`.
+  upload expires; generating from the form after that gets `404`. Once it has
+  expired or been deleted the form still shows it as `upload:<upload_id>`.
+  A generation started from the window with that form also keeps the form's
+  uploads while it runs (`DELETE` gets `409`).
 - `POST /api/validate` copies nothing; an upload it cannot use is answered
   with `200`, `"valid": false` and the `status` and `code` a generation would
   get.

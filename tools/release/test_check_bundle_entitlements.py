@@ -101,6 +101,26 @@ class BundleEntitlementTests(unittest.TestCase):
         self.sign(app, {"com.apple.security.cs.allow-jit": True})
         self.assertRefuses(app, "Contents/MacOS/Test: entitlements")
 
+    def test_code_with_a_space_or_wildcard_in_its_name_is_checked(self):
+        for name in ("Extra Helper", "Helper *", "[ab]Helper"):
+            with self.subTest(name=name):
+                app = self.app()
+                binary(app / "Contents/Frameworks" / name)
+                self.sign(app / "Contents/Frameworks" / name, {"com.apple.security.cs.allow-jit": True})
+                self.sign(app)
+                self.assertRefuses(app, f"Contents/Frameworks/{name}: entitlements")
+                app = self.app()
+                binary(app / "Contents/Frameworks" / name)
+                self.sign(app / "Contents/Frameworks" / name)
+                self.sign(app)
+                self.assertPasses(app)
+
+    def test_a_file_name_with_a_line_break_is_refused(self):
+        app = self.app()
+        (app / "Contents/Resources").mkdir(parents=True, exist_ok=True)
+        (app / "Contents/Resources/two\nlines").write_text("x", encoding="utf-8")
+        self.assertRefuses(app, "line break")
+
     def test_another_xpc_service_is_refused(self):
         app = self.app()
         self.service(app, name="Other", bundle_id="dev.example.app.other", entitlements=None)

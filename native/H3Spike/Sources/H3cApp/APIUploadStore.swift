@@ -446,12 +446,17 @@ final class APIUploadStore: @unchecked Sendable {
         return record
     }
 
+    /// From the image's own name in this folder (`upload-<id>.png`, the id in
+    /// lower case), not from the record: an upload deleted or expired while
+    /// a form still names its image is still named upload:<id>, and using it
+    /// gets 404 from acquire.
     private func idLocked(forPath path: String) -> UUID? {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         guard url.deletingLastPathComponent().path == directory.path else { return nil }
-        let name = url.deletingPathExtension().lastPathComponent
-        guard name.hasPrefix("upload-"), let id = UUID(uuidString: String(name.dropFirst("upload-".count))),
-              records[id]?.fileName == url.lastPathComponent else { return nil }
+        let name = url.lastPathComponent
+        guard name.hasPrefix("upload-"), name.hasSuffix(".png"),
+              let id = UUID(uuidString: String(name.dropFirst("upload-".count).dropLast(".png".count))),
+              name == "upload-\(id.uuidString.lowercased()).png" else { return nil }
         return id
     }
 

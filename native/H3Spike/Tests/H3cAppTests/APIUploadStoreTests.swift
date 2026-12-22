@@ -228,6 +228,17 @@ final class APIUploadStoreTests: XCTestCase {
         XCTAssertEqual(store.pathVerdict(folder.appendingPathComponent("elsewhere.png").path), .allowed)
         XCTAssertEqual(record.ref, "upload:" + record.id.uuidString.lowercased())
         XCTAssertTrue(record.fileName.hasPrefix("upload-"))
+        // Gone, the image's name still says which upload it was.
+        try store.delete(record.id)
+        XCTAssertEqual(store.id(forPath: path), record.id)
+        // Only the image's own name in the folder itself.
+        let id = record.id.uuidString
+        for other in ["upload-\(id).png", "upload-\(id.lowercased()).jpg", "upload-\(id.lowercased()).json",
+                      "upload-\(id.lowercased()).png.png", "x-upload-\(id.lowercased()).png"] {
+            XCTAssertNil(store.id(forPath: store.directory.appendingPathComponent(other).path), other)
+        }
+        XCTAssertNil(store.id(forPath: store.directory.appendingPathComponent(".staging/" + record.fileName).path))
+        XCTAssertNil(store.id(forPath: folder.appendingPathComponent(record.fileName).path))
     }
 
     /// M03: after a restart only records of schema 2, of the current

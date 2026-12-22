@@ -210,6 +210,78 @@ final class UploadAPITests: XCTestCase {
         XCTAssertEqual(model.replacingUploadPaths(in: plain).body, plain.body)
     }
 
+    /// A draft without a project leaves the upload's image in the form. Once
+    /// the upload is deleted (or has expired) the form still names it as an
+    /// upload: answers show upload:<id>, never the caches folder, and
+    /// generating from the form gets 404 upload_not_found (docs/API.md).
+    func testAFormUploadThatIsGoneIsStillNamedAsAnUpload() throws {
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let path = model.uploadStore.path(of: record)
+        model.firstFramePath = path
+        XCTAssertEqual(model.handleUploadDelete(HTTPRequest(method: "DELETE", path: "/api/uploads/\(record.id.uuidString.lowercased())",
+                                                            query: [:], headers: [:], body: Data())).status, 204)
+        let replaced = object(model.replacingUploadPaths(in: .json(200, ["first_frame_path": path])))
+        XCTAssertEqual(replaced["first_frame_path"] as? String, record.ref)
+        let response = model.handleGenerateWithJob(post("/api/generate", ["from_form": true]))
+        XCTAssertEqual(response.status, 404)
+        XCTAssertEqual(object(response)["code"] as? String, "upload_not_found")
+        XCTAssertFalse(model.isGenerating)
+    }
+
+    /// A generation started from the window with an upload in the form (a
+    /// draft made without a project) holds it while it runs, as an API job
+    /// does; one that is gone leaves the others held. The hold ends once
+    /// the generation has stopped and no next one began at once.
+    func testAGenerationFromTheWindowHoldsTheFormUploads() async throws {
+        func delete(_ record: APIUploadRecord) -> Int {
+            model.handleUploadDelete(HTTPRequest(method: "DELETE", path: "/api/uploads/\(record.id.uuidString.lowercased())",
+                                                 query: [:], headers: [:], body: Data())).status
+        }
+        let first = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let second = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let gone = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        model.firstFramePath = model.uploadStore.path(of: first)
+        model.lastFramePath = model.uploadStore.path(of: gone)
+        model.imageEditReferences = [model.uploadStore.path(of: second)]
+        XCTAssertEqual(delete(gone), 204)
+        model.holdFormUploadsWhileGenerating(true)
+        XCTAssertEqual(model.generationUploadLeases.count, 2)
+        XCTAssertEqual(delete(first), 409)
+        XCTAssertEqual(delete(second), 409)
+        // Stopped and begun again at once (a batch's next video): still held.
+        model.holdFormUploadsWhileGenerating(false)
+        model.holdFormUploadsWhileGenerating(true)
+        XCTAssertEqual(model.generationUploadLeases.count, 2)
+        // Stopped: released once nothing began again.
+        model.holdFormUploadsWhileGenerating(false)
+        for _ in 0..<20 where !model.generationUploadLeases.isEmpty { await Task.yield() }
+        XCTAssertTrue(model.generationUploadLeases.isEmpty)
+        XCTAssertEqual(delete(first), 204)
+        XCTAssertEqual(delete(second), 204)
+        // A form without uploads holds nothing.
+        model.firstFramePath = folder.appendingPathComponent("elsewhere.png").path
+        model.lastFramePath = nil
+        model.imageEditReferences = []
+        model.holdFormUploadsWhileGenerating(true)
+        XCTAssertTrue(model.generationUploadLeases.isEmpty)
+        model.holdFormUploadsWhileGenerating(false)
+    }
+
+    /// The same through isGenerating itself, as every generation sets it
+    /// (here an image edit's wait for its pictures to be copied).
+    func testIsGeneratingHoldsTheFormUploads() async throws {
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let delete = HTTPRequest(method: "DELETE", path: "/api/uploads/\(record.id.uuidString.lowercased())",
+                                 query: [:], headers: [:], body: Data())
+        model.imageEditReferences = [model.uploadStore.path(of: record)]
+        model.imageReferenceCopyBegan()
+        XCTAssertTrue(model.isGenerating)
+        XCTAssertEqual(model.handleUploadDelete(delete).status, 409)
+        XCTAssertFalse(model.imageReferenceCopyEnded())
+        for _ in 0..<20 where !model.generationUploadLeases.isEmpty { await Task.yield() }
+        XCTAssertEqual(model.handleUploadDelete(delete).status, 204)
+    }
+
     func testCapabilitiesTellClientsHowToUpload() throws {
         let response = model.capabilitiesResponse()
         let capabilities = object(response)
