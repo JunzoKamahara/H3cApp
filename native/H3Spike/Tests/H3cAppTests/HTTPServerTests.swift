@@ -13,13 +13,15 @@ final class HTTPServerTests: XCTestCase {
     private var port: UInt16 { server.boundPort }
     private let auth = "Authorization: Bearer good\r\n"
 
-    private func start(limits: APIUploadLimits = APIUploadLimits(), unavailable: String? = nil) throws {
+    private func start(limits: APIUploadLimits = APIUploadLimits(), unavailable: String? = nil,
+                       slot: UploadDecodeSlot = UploadDecodeSlot()) throws {
         folder = try UploadTestSupport.temporaryDirectory("http-server")
         store = APIUploadStore(directory: folder.appendingPathComponent("uploads"), limits: limits,
                                freeSpace: { _ in 1 << 40 })
         let uploads = APIUploadEndpoint(store: store,
                                         isAuthorized: { $0.headers["authorization"] == "Bearer good" },
-                                        refusalReason: { nil }, unavailableReason: { unavailable })
+                                        refusalReason: { nil }, unavailableReason: { unavailable },
+                                        decoder: InProcessDecoder(), decodeSlot: slot)
         server = HTTPServer(port: 0, gate: { head in
             head.headers["authorization"] == "Bearer good" ? nil : .error(401, "missing or wrong API token")
         }, streamRoutes: [uploads.route]) { request in
@@ -164,8 +166,14 @@ final class HTTPServerTests: XCTestCase {
         XCTAssertEqual(json["bytes"] as? Int, png.count)
         XCTAssertEqual(json["sha256"] as? String, UploadTestSupport.sha256(png))
         XCTAssertTrue((86_390 ... 86_400).contains(json["expires_in"] as? Int ?? 0))
+        // Kept as a new PNG of its pixels, described apart from what was sent.
         let record = try XCTUnwrap(store.record(XCTUnwrap(UUID(uuidString: id))))
-        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: store.path(of: record))), png)
+        let kept = try Data(contentsOf: URL(fileURLWithPath: store.path(of: record)))
+        XCTAssertEqual(json["stored_content_type"] as? String, "image/png")
+        XCTAssertEqual(json["stored_bytes"] as? Int, kept.count)
+        XCTAssertEqual(json["stored_sha256"] as? String, UploadTestSupport.sha256(kept))
+        XCTAssertEqual(json["normalization_profile"] as? String, "png-rgba8-v1")
+        XCTAssertTrue(store.path(of: record).hasSuffix(".png"))
         XCTAssertEqual(store.receivingCount, 0)
         let staging = folder.appendingPathComponent("uploads/.staging")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [])
@@ -206,6 +214,24 @@ final class HTTPServerTests: XCTestCase {
         XCTAssertEqual(store.receivingCount, 0)
         let staging = store.directory.appendingPathComponent(".staging").path
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: staging)) ?? [], [])
+    }
+
+    /// One conversion at a time: an upload that waits too long for its turn
+    /// is 429 and keeps nothing.
+    func testAnUploadThatWaitsTooLongToBeConvertedIs429() throws {
+        var limits = APIUploadLimits()
+        limits.decodeWaitSeconds = 0.3
+        let slot = UploadDecodeSlot()
+        try start(limits: limits, slot: slot)
+        XCTAssertTrue(slot.acquire(waitSeconds: 0))
+        let body = UploadTestSupport.multipart(UploadTestSupport.png())
+        let response = try exchange(uploadRequest(body) + body)
+        XCTAssertEqual(response.status, 429)
+        XCTAssertEqual(response.json["code"] as? String, "decode_busy")
+        XCTAssertEqual(store.count, 0)
+        XCTAssertEqual(store.receivingCount, 0)
+        slot.release()
+        XCTAssertEqual(try exchange(uploadRequest(body) + body).status, 201)
     }
 
     func testWhatIsNotOneStillImageIsRefused() throws {
@@ -277,7 +303,8 @@ final class HTTPServerTests: XCTestCase {
         let tokens = APITokenBox()
         tokens.set(APIToken(value: "good"))
         let uploads = APIUploadEndpoint(store: store, isAuthorized: { tokens.authorizes($0.request()) },
-                                        refusalReason: { tokens.isRetired ? "stopping" : nil }, unavailableReason: { nil })
+                                        refusalReason: { tokens.isRetired ? "stopping" : nil }, unavailableReason: { nil },
+                                        decoder: InProcessDecoder())
         let body = UploadTestSupport.multipart(UploadTestSupport.png())
         server = HTTPServer(port: 0, gate: { _ in nil }, streamRoutes: [uploads.route]) { _ in .json(200, [:]) }
         try server.start()

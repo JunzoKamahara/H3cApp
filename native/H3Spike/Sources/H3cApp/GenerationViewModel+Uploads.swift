@@ -385,6 +385,10 @@ extension GenerationViewModel {
                 "max_concurrent": limits.maxConcurrent, "quota_bytes": limits.quotaBytes,
                 "ttl_seconds": Int(limits.ttlSeconds), "idle_timeout_seconds": limits.idleTimeoutSeconds,
                 "body_timeout_seconds": limits.bodyTimeoutSeconds, "requires_content_length": true,
+                // How an image is kept (v1.1): a new RGBA8 PNG of its pixels.
+                "max_stored_bytes": limits.maxStoredBytes, "stored_content_type": "image/png",
+                "max_concurrent_decodes": limits.maxConcurrentDecodes,
+                "normalization_profile": APIUploadRecord.profile,
                 "fields": ["image": ["references"],
                            "video": ["first_frame_path", "last_frame_path", "reference_paths",
                                      "clips[].first_frame_path", "clips[].last_frame_path", "clips[].reference_paths"]]]

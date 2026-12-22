@@ -36,6 +36,11 @@ struct APIUploadLimits: Sendable {
     var diskMarginBytes: Int64 = 256 << 20
     /// Still WebP once it has been checked through every use (it is off).
     var allowsWebP = false
+    /// Conversions at once, how long one waits for its turn (then 429) and
+    /// how long the decoder may take (then 503).
+    var maxConcurrentDecodes = 1
+    var decodeWaitSeconds: Double = 30
+    var decodeTimeoutSeconds: Double = 60
 
     var allowedContentTypes: [String] { ["image/png", "image/jpeg"] + (allowsWebP ? ["image/webp"] : []) }
 }
@@ -55,9 +60,6 @@ struct APIUploadRecord: Codable, Equatable, Sendable {
     /// alpha and 8-bit quantization as the app's own reader does them, kept
     /// as an RGBA8 PNG. Kept images of another profile are not taken back.
     static let profile = "png-rgba8-v1"
-    /// Until the normalizer is in (C2), what the receiver keeps is the
-    /// image as sent: such a record is never taken back after a restart.
-    static let unnormalizedProfile = "unnormalized"
 
     let schemaVersion: Int
     let id: UUID
@@ -80,22 +82,18 @@ struct APIUploadRecord: Codable, Equatable, Sendable {
     }
 
     var ref: String { UploadReferences.prefix + id.uuidString.lowercased() }
-    /// Made from the id and the kept type only, never from what was sent.
-    var fileName: String { "upload-\(id.uuidString.lowercased()).\(Self.fileExtension(of: stored.mime))" }
+    /// Made from the id alone - every kept image is a PNG - never from what
+    /// was sent.
+    var fileName: String { "upload-\(id.uuidString.lowercased()).png" }
 
-    static func fileExtension(of mime: String) -> String {
-        switch mime {
-        case "image/png": return "png"
-        case "image/jpeg": return "jpg"
-        default: return "webp"
-        }
-    }
-
-    /// The answer to the upload (and what is said of it elsewhere).
+    /// The answer to the upload (and what is said of it elsewhere): the
+    /// image as sent as before, and the image as kept.
     func json(now: Date) -> [String: Any] {
         let format = ISO8601DateFormatter()
         return ["upload_id": id.uuidString.lowercased(), "ref": ref, "content_type": source.mime,
                 "width": width, "height": height, "bytes": source.bytes, "sha256": source.sha256,
+                "stored_content_type": stored.mime, "stored_bytes": stored.bytes, "stored_sha256": stored.sha256,
+                "normalization_profile": normalizationProfile,
                 "expires_at": format.string(from: expiresAt),
                 "expires_in": max(0, Int(expiresAt.timeIntervalSince(now).rounded(.down)))]
     }
@@ -255,25 +253,32 @@ final class APIUploadStore: @unchecked Sendable {
         return folder
     }
 
-    /// Stores the checked image at `imageURL` (in the reservation's staging
-    /// folder) as a new upload: its record is written beside it, then both
-    /// are moved into the folder - the record last, which is what makes it
-    /// an upload, here and after a restart.
-    func publish(_ reservation: UploadReservation, imageAt imageURL: URL, width: Int, height: Int,
-                 source: FileFacts, stored: FileFacts, profile: String) throws -> APIUploadRecord {
+    /// Keeps a normalized image (in the reservation's staging folder) as a
+    /// new upload - only a NormalizedUpload, which only the normalizer makes:
+    /// its record is written beside it, then both are moved into the folder
+    /// - the record last, which is what makes it an upload, here and after a
+    /// restart. The PNG's size and chunk layout are checked again first.
+    func publish(_ reservation: UploadReservation, _ upload: NormalizedUpload) throws -> APIUploadRecord {
         lock.lock()
         defer { lock.unlock() }
+        let stored = upload.stored
+        let imageURL = upload.stagedOutput
         guard let entry = pending[reservation.id], !entry.published, stored.bytes > 0,
-              stored.bytes <= reservation.limit else {
+              stored.bytes <= reservation.limit, stored.mime == "image/png",
+              imageURL.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path
+                == stagingDirectory.standardizedFileURL.path else {
             throw UploadStoreError.io("the reservation is not open")
         }
         var info = stat()
-        guard lstat(imageURL.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == stored.bytes else {
-            throw UploadStoreError.io("the image to keep is not the size it was said to be")
+        guard lstat(imageURL.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == stored.bytes,
+              PNGLayout.isNormalized(fileAt: imageURL.path, width: upload.width, height: upload.height,
+                                     bytes: stored.bytes) else {
+            throw UploadStoreError.io("the image to keep is not the PNG it was said to be")
         }
         let created = now()
-        let record = APIUploadRecord(schemaVersion: APIUploadRecord.schemaVersion, id: UUID(), source: source,
-                                     stored: stored, normalizationProfile: profile, width: width, height: height,
+        let record = APIUploadRecord(schemaVersion: APIUploadRecord.schemaVersion, id: UUID(), source: upload.source,
+                                     stored: stored, normalizationProfile: APIUploadRecord.profile,
+                                     width: upload.width, height: upload.height,
                                      createdAt: created, expiresAt: created.addingTimeInterval(limits.ttlSeconds))
         let recordStaging = imageURL.deletingLastPathComponent().appendingPathComponent("record.json")
         let imageTarget = directory.appendingPathComponent(record.fileName)

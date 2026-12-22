@@ -5,7 +5,18 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+import H3UploadDecoding
+import H3UploadWire
 @testable import H3cApp
+
+/// The decoder of the tests: the decoding the isolated service does, run
+/// in this process.
+struct InProcessDecoder: UploadPixelSource {
+    func decode(imageAt url: URL, declaredType: String?, maxPixels: Int, allowWebP: Bool) throws -> DecodedPixels {
+        try UploadImageDecoder.decode(Data(contentsOf: url), declaredType: declaredType, maxPixels: maxPixels,
+                                      allowWebP: allowWebP)
+    }
+}
 
 /// Pictures, multipart bodies and a raw socket client for the upload tests.
 enum UploadTestSupport {
@@ -59,21 +70,29 @@ enum UploadTestSupport {
         return hasher.hex
     }
 
-    /// Stores `file` (already a checked picture) in `store`, as a received
-    /// upload would be: a PNG as normalized (the current profile), anything
-    /// else as kept unnormalized.
-    static func storeUpload(_ file: Data, in store: APIUploadStore, info: UploadImageInfo? = nil,
-                            source: FileFacts? = nil) throws -> APIUploadRecord {
+    /// Stores `file` in `store` as a received upload is: decoded (in this
+    /// process - the app itself never does), normalized and published.
+    static func storeUpload(_ file: Data, in store: APIUploadStore) throws -> APIUploadRecord {
         let reservation = try store.reserve(bodyBytes: file.count + 200)
         defer { store.finish(reservation) }
         let staging = try store.makeStaging(for: reservation)
-        let url = staging.appendingPathComponent("image")
-        try file.write(to: url)
-        let checked = try info ?? UploadImageInspector.inspect(url, declaredType: nil, maxPixels: 1 << 25, allowWebP: false)
-        let stored = FileFacts(mime: checked.contentType, bytes: file.count, sha256: sha256(file))
-        let profile = checked.contentType == "image/png" ? APIUploadRecord.profile : APIUploadRecord.unnormalizedProfile
-        return try store.publish(reservation, imageAt: url, width: checked.width, height: checked.height,
-                                 source: source ?? stored, stored: stored, profile: profile)
+        let upload = try normalize(file, into: staging, maxBytes: store.limits.maxStoredBytes)
+        return try store.publish(reservation, upload)
+    }
+
+    /// `file` decoded and kept as the normalized PNG "stored.png" in `folder`.
+    static func normalize(_ file: Data, into folder: URL, maxBytes: Int = 160 << 20) throws -> NormalizedUpload {
+        let decoded = try UploadImageDecoder.decode(file, declaredType: nil, maxPixels: 1 << 25, allowWebP: false)
+        let source = FileFacts(mime: decoded.kind.contentType, bytes: file.count, sha256: sha256(file))
+        return try UploadNormalizer.normalize(decoded, source: source, to: folder.appendingPathComponent("stored.png"),
+                                              maxBytes: maxBytes)
+    }
+
+    /// The size of `file` once normalized.
+    static func normalizedSize(_ file: Data) throws -> Int {
+        let folder = try temporaryDirectory("normalized-size")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return try normalize(file, into: folder).stored.bytes
     }
 
     static func temporaryDirectory(_ name: String) throws -> URL {

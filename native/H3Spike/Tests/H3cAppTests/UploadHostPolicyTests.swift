@@ -140,7 +140,7 @@ final class UploadHostPolicyTests: XCTestCase {
         folder = try UploadTestSupport.temporaryDirectory("upload-hosts")
         store = APIUploadStore(directory: folder.appendingPathComponent("uploads"), freeSpace: { _ in 1 << 40 })
         let uploads = APIUploadEndpoint(store: store, isAuthorized: { $0.headers["authorization"] == "Bearer good" },
-                                        refusalReason: { nil }, unavailableReason: { nil })
+                                        refusalReason: { nil }, unavailableReason: { nil }, decoder: InProcessDecoder())
         server = HTTPServer(port: 0, gate: { head in
             head.headers["authorization"] == "Bearer good" ? nil : .error(401, "missing or wrong API token")
         }, streamRoutes: [uploads.route],

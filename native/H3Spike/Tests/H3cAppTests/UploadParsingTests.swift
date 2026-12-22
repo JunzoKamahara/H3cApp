@@ -2,6 +2,8 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+import H3UploadDecoding
+import H3UploadWire
 @testable import H3cApp
 
 /// The multipart body of an upload (one part, named "file") and the image
@@ -111,28 +113,32 @@ final class UploadParsingTests: XCTestCase {
         return url
     }
 
-    private func inspect(_ data: Data, declared: String? = nil, maxPixels: Int = 1 << 25) throws -> UploadImageInfo {
-        try UploadImageInspector.inspect(write(data), declaredType: declared, maxPixels: maxPixels, allowWebP: false)
+    private func inspect(_ data: Data, declared: String? = nil, maxPixels: Int = 1 << 25) throws -> DecodedPixels {
+        try UploadImageDecoder.decode(data, declaredType: declared, maxPixels: maxPixels, allowWebP: false)
     }
 
-    private func inspectionError(_ data: Data, declared: String? = nil, maxPixels: Int = 1 << 25) -> UploadImageError? {
+    private func inspectionError(_ data: Data, declared: String? = nil, maxPixels: Int = 1 << 25) -> UploadDecodeFailure? {
         do {
             _ = try inspect(data, declared: declared, maxPixels: maxPixels)
             return nil
         } catch {
-            return error as? UploadImageError
+            return error as? UploadDecodeFailure
         }
     }
 
     func testStillPNGAndJPEGAreTaken() throws {
-        XCTAssertEqual(try inspect(UploadTestSupport.png(width: 30, height: 20)),
-                       UploadImageInfo(contentType: "image/png", fileExtension: "png", width: 30, height: 20))
-        XCTAssertEqual(try inspect(UploadTestSupport.jpeg(width: 30, height: 20), declared: "image/jpg"),
-                       UploadImageInfo(contentType: "image/jpeg", fileExtension: "jpg", width: 30, height: 20))
-        XCTAssertEqual(try inspect(UploadTestSupport.png(), declared: "application/octet-stream").contentType, "image/png")
-        // Turned by its EXIF orientation: the size as shown.
+        let png = try inspect(UploadTestSupport.png(width: 30, height: 20))
+        XCTAssertEqual(png.kind, .png)
+        XCTAssertEqual([png.width, png.height], [30, 20])
+        XCTAssertEqual(png.pixels.count, 30 * 20 * 4)
+        let jpeg = try inspect(UploadTestSupport.jpeg(width: 30, height: 20), declared: "image/jpg")
+        XCTAssertEqual(jpeg.kind, .jpeg)
+        XCTAssertEqual([jpeg.width, jpeg.height], [30, 20])
+        XCTAssertEqual(try inspect(UploadTestSupport.png(), declared: "application/octet-stream").kind, .png)
+        // Turned by its EXIF orientation: the size as shown, the pixels upright.
         let turned = try inspect(UploadTestSupport.jpeg(width: 30, height: 20, orientation: 6))
         XCTAssertEqual([turned.width, turned.height], [20, 30])
+        XCTAssertEqual(turned.pixels.count, 20 * 30 * 4)
     }
 
     func testOtherFilesAreRefused() {

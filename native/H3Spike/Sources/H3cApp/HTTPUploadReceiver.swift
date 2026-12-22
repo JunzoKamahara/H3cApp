@@ -1,12 +1,7 @@
 import Darwin
 import Foundation
+import H3UploadWire
 
-/// POST /api/uploads, run on the connection's own thread once the head has
-/// passed the server's checks (host, origin, token): room is held, the body
-/// goes to a private file as it arrives (never whole into memory), the one
-/// image part is copied out of it and checked, and - if the token still
-/// holds and the app is not closing - it is stored and described in a 201.
-/// Every way out returns the room and removes what was not stored.
 /// Whether POST /api/uploads takes new images. Uses of uploads already kept
 /// (and deleting them) go on either way.
 enum UploadFeature {
@@ -14,19 +9,75 @@ enum UploadFeature {
     /// stops new uploads on this Mac (v1.1 5, the way back).
     static let disabledKey = "H3cApp.apiUploadsDisabled"
 
-    /// Whether this build can make the normalized image an upload is kept
-    /// as. Not yet: until the isolated decoder is in (v1.1 C3) nothing new
-    /// is taken.
-    static var normalizerAvailable: Bool { false }
+    /// The isolated decoder an original is opened by. None yet: until it is
+    /// in the app bundle (v1.1 C3) nothing new is taken.
+    static var decoder: (any UploadPixelSource)? { nil }
 
     /// Why nothing new is taken, or nil when uploads are taken.
     static var unavailableReason: String? {
         if UserDefaults.standard.bool(forKey: disabledKey) { return "uploads are turned off on this Mac" }
-        if !normalizerAvailable { return "this build of H3cApp takes no uploads" }
+        if decoder == nil { return "this build of H3cApp takes no uploads" }
         return nil
     }
 }
 
+/// Conversions run at once (one): an image waits for its turn up to a
+/// limit. A decoder that could not be seen to stop keeps the slot closed
+/// (hold) until it is.
+final class UploadDecodeSlot: @unchecked Sendable {
+    static let shared = UploadDecodeSlot()
+
+    private let condition = NSCondition()
+    private var busy = false
+    private var held = false
+
+    /// Takes the slot, waiting up to `seconds`; false when it stayed taken.
+    func acquire(waitSeconds seconds: Double) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        let deadline = Date().addingTimeInterval(seconds)
+        while busy || held {
+            if !condition.wait(until: deadline) { return false }
+        }
+        busy = true
+        return true
+    }
+
+    func release() {
+        condition.lock()
+        busy = false
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    /// Closes the slot to every conversion until `resume`.
+    func hold() {
+        condition.lock()
+        held = true
+        condition.unlock()
+    }
+
+    func resume() {
+        condition.lock()
+        held = false
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    var isHeld: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return held
+    }
+}
+
+/// POST /api/uploads, run on the connection's own thread once the head has
+/// passed the server's checks (host, origin, token): room is held, the body
+/// goes to a private file as it arrives (never whole into memory), the one
+/// image part is copied out of it, the isolated decoder turns it into
+/// pixels, the app encodes those as a new PNG, and - if the token still
+/// holds and the app is not closing - that is kept and described in a 201.
+/// Every way out returns the room and removes what was not kept.
 struct APIUploadEndpoint: Sendable {
     let store: APIUploadStore
     /// Whether the request's token is (still) the one accepted.
@@ -36,6 +87,9 @@ struct APIUploadEndpoint: Sendable {
     let refusalReason: @Sendable () -> String?
     /// Why uploads are not taken at all (UploadFeature), or nil.
     var unavailableReason: @Sendable () -> String? = { UploadFeature.unavailableReason }
+    /// What opens the original (the isolated decoder service).
+    var decoder: (any UploadPixelSource)? = UploadFeature.decoder
+    var decodeSlot = UploadDecodeSlot.shared
 
     var route: HTTPServer.StreamRoute {
         HTTPServer.StreamRoute(method: "POST", path: "/api/uploads", maxHeadBytes: store.limits.maxHeadBytes,
@@ -45,6 +99,7 @@ struct APIUploadEndpoint: Sendable {
     func handle(_ head: HTTPRequestHead, _ body: HTTPBodyReader) -> HTTPResponse? {
         let limits = store.limits
         if let reason = unavailableReason() { return .error(503, reason, code: "uploads_unavailable") }
+        guard let decoder else { return .error(503, "this build of H3cApp takes no uploads", code: "uploads_unavailable") }
         if let reason = refusalReason() { return .error(503, reason, code: "unavailable") }
         let boundary: String
         do {
@@ -110,32 +165,56 @@ struct APIUploadEndpoint: Sendable {
         }
         unlink(rawURL.path)
 
-        let info: UploadImageInfo
-        do {
-            info = try UploadImageInspector.inspect(imageURL, declaredType: part.declaredType,
-                                                    maxPixels: limits.maxPixels, allowWebP: limits.allowsWebP)
-        } catch let error as UploadImageError {
-            return error.response
-        } catch {
-            return UploadImageError.unreadable.response
+        let normalized: NormalizedUpload
+        switch convert(imageURL, part: part, decoder: decoder, into: staging.appendingPathComponent("stored.png")) {
+        case .success(let upload): normalized = upload
+        case .failure(let refusal): return refusal.response
         }
 
-        // A token replaced or a server stopped meanwhile stores nothing.
+        // A token replaced or a server stopped meanwhile keeps nothing.
         guard isAuthorized(head) else { return APIToken.unauthorizedResponse() }
         if let reason = refusalReason() { return .error(503, reason, code: "unavailable") }
         do {
-            // Until the normalizer is in (v1.1 C2) the image is kept as it
-            // was sent, marked so that it is never taken back as normalized;
-            // the shipped app takes no uploads meanwhile (UploadFeature).
-            let source = FileFacts(mime: info.contentType, bytes: part.bytes, sha256: part.sha256)
-            let record = try store.publish(reservation, imageAt: imageURL, width: info.width, height: info.height,
-                                           source: source, stored: source,
-                                           profile: APIUploadRecord.unnormalizedProfile)
+            let record = try store.publish(reservation, normalized)
             return .json(201, record.json(now: Date()))
         } catch let error as UploadStoreError {
             return error.response
         } catch {
             return UploadStoreError.io(String(describing: error)).response
+        }
+    }
+
+    /// The original at `url` decoded by the isolated decoder (one at a time,
+    /// waiting up to 30 s: 429), then deleted, and its pixels kept as the
+    /// normalized PNG at `output`.
+    private func convert(_ url: URL, part: MultipartFilePart, decoder: any UploadPixelSource,
+                         into output: URL) -> Result<NormalizedUpload, HTTPRefusal> {
+        let limits = store.limits
+        guard decodeSlot.acquire(waitSeconds: limits.decodeWaitSeconds) else {
+            return .failure(HTTPRefusal(.error(429, "another image is being converted; try again shortly",
+                                               code: "decode_busy")))
+        }
+        defer { decodeSlot.release() }
+        let decoded: DecodedPixels
+        do {
+            decoded = try decoder.decode(imageAt: url, declaredType: part.declaredType, maxPixels: limits.maxPixels,
+                                         allowWebP: limits.allowsWebP)
+        } catch let failure as UploadDecodeFailure {
+            return .failure(HTTPRefusal(failure.response))
+        } catch let error as UploadDecoderError {
+            return .failure(HTTPRefusal(error.response))
+        } catch {
+            return .failure(HTTPRefusal(UploadDecoderError.failed(String(describing: error)).response))
+        }
+        unlink(url.path) // the original is done with
+        let source = FileFacts(mime: decoded.kind.contentType, bytes: part.bytes, sha256: part.sha256)
+        do {
+            return .success(try UploadNormalizer.normalize(decoded, source: source, to: output,
+                                                           maxBytes: limits.maxStoredBytes))
+        } catch let error as UploadNormalizeError {
+            return .failure(HTTPRefusal(error.response))
+        } catch {
+            return .failure(HTTPRefusal(UploadNormalizeError.failed(String(describing: error)).response))
         }
     }
 }

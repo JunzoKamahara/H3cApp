@@ -226,6 +226,10 @@ final class UploadAPITests: XCTestCase {
         XCTAssertEqual(uploads["max_pixels"] as? Int, 33_554_432)
         XCTAssertEqual(uploads["ttl_seconds"] as? Int, 86_400)
         XCTAssertEqual(uploads["requires_content_length"] as? Bool, true)
+        XCTAssertEqual(uploads["max_stored_bytes"] as? Int, 167_772_160)
+        XCTAssertEqual(uploads["stored_content_type"] as? String, "image/png")
+        XCTAssertEqual(uploads["max_concurrent_decodes"] as? Int, 1)
+        XCTAssertEqual(uploads["normalization_profile"] as? String, "png-rgba8-v1")
     }
 
     func testEveryEndpointRefusesAPathIntoTheUploadsFolders() async throws {
