@@ -1,4 +1,7 @@
 #include "h3_image.h"
+#if defined(H3_ISSUE18_TRACE)
+#include "h3_issue18_trace.h"
+#endif
 
 #include "h3_av_reader.h"
 #include "h3_codec_layout.h"
@@ -792,6 +795,68 @@ static int codecopsd_apply(int reference_count,
     return 1;
 }
 
+#if defined(H3_ISSUE18_TRACE)
+/* Issue #18 C4 (test builds only): see h3_issue18_trace.h. */
+static const char *trace_tail(const char *path, int parts) {
+    if (!path) return NULL;
+    const char *tail = path + strlen(path);
+    while (tail > path && parts > 0) {
+        tail--;
+        if (*tail == '/' && --parts == 0) return tail + 1;
+    }
+    return path;
+}
+
+static void trace_image_settings(const h3_image_ctx *ctx,
+                                 const h3_image_params *params,
+                                 const h3_codecopsd_config *codec) {
+    char key[64];
+    h3_trace_setting_str("prompt", params->prompt);
+    h3_trace_setting_int("width", params->width);
+    h3_trace_setting_int("height", params->height);
+    h3_trace_setting_int("steps", ctx->steps);
+    h3_trace_setting_int("seed", (long long)params->seed);
+    h3_trace_setting_int("ph3", ctx->ph3);
+    h3_trace_setting_int("reference_count", params->reference_count);
+    h3_trace_setting_int("reference_max_short_edge", params->reference_max_short_edge);
+    for (int i = 0; i < params->reference_count; i++) {
+        snprintf(key, sizeof(key), "reference_latent.%d", i);
+        h3_trace_setting_int(key, params->references[i].latent_path &&
+                                  *params->references[i].latent_path);
+    }
+    h3_trace_setting_int("initial_noise", params->initial_noise != NULL);
+    h3_trace_setting_int("init_image", params->init_image_path &&
+                                       *params->init_image_path);
+    h3_trace_setting_float("init_strength", params->init_strength);
+    h3_trace_setting_str("text_projection", trace_tail(params->text_projection, 1));
+    h3_trace_setting_str("text_projection_encoder",
+                         trace_tail(params->text_projection_encoder, 1));
+    h3_trace_setting_str("text_projection_lora",
+                         trace_tail(params->text_projection_lora, 1));
+    h3_trace_setting_int("codecopsd", codec != NULL);
+    if (codec) {
+        h3_trace_setting_int("codecopsd_mask_method", codec->mask_method);
+        h3_trace_setting_int("codecopsd_prune_text_encoder", codec->prune_text_encoder);
+        h3_trace_setting_float("codecopsd_strength", codec->strength);
+        h3_trace_setting_int("codecopsd_given_masks", (long long)codec->mask_count);
+    }
+    h3_trace_setting_str("lora", trace_tail(ctx->lora, 1));
+    h3_trace_setting_str("transformer", trace_tail(ctx->transformer, 3));
+    h3_trace_setting_str("vae", trace_tail(ctx->vae, 3));
+    h3_trace_setting_str("text_encoder", trace_tail(ctx->text_encoder, 3));
+    for (int i = 0; i <= ctx->steps && i <= H3_IMAGE_MAX_STEPS; i++) {
+        snprintf(key, sizeof(key), "sigma.%d", i);
+        h3_trace_setting_float(key, ctx->sigmas[i]);
+    }
+}
+
+static void trace_picture(const char *stage, long ref, const float *pixels,
+                          int height, int width) {
+    const size_t shape[] = {3, (size_t)height, (size_t)width};
+    h3_trace_tensor(stage, ref, "f32", "CHW", shape, 3, pixels);
+}
+#endif
+
 static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                           const h3_codecopsd_config *codec,
                           h3_image_result *result, h3_codecopsd_stats *stats,
@@ -885,6 +950,10 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
     h3_image_pixels pixels;
     memset(&pixels, 0, sizeof(pixels));
     int ok = 0;
+#if defined(H3_ISSUE18_TRACE)
+    h3_trace_begin("image");
+    trace_image_settings(ctx, params, codec);
+#endif
     if (!latent || !velocity) {
         fail(error, error_size, "out of memory for the image latent");
         goto done;
@@ -916,6 +985,17 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
             }
             result->reference_width[index] = encode_w;
             result->reference_height[index] = encode_h;
+#if defined(H3_ISSUE18_TRACE)
+            h3_trace_reference(index, "reference", path);
+            {
+                char key[64];
+                snprintf(key, sizeof(key), "reference_encode.%d", index);
+                char value[64];
+                snprintf(value, sizeof(value), "%dx%d vision %dx%d", encode_w,
+                         encode_h, vision_w[index], vision_h[index]);
+                h3_trace_info_str(key, value);
+            }
+#endif
             layout_references[index] = (h3_layout_ref){
                 .kind = H3_LAYOUT_REF_IMAGE, .latent_t = 1,
                 .latent_h = encode_h / 16, .latent_w = encode_w / 16};
@@ -961,6 +1041,11 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                     h3_codec_mask_picture(picture, grid_w * 32, grid_h * 32,
                                           &profile, given ? NULL : dit_keep,
                                           codec_vlm[index], NULL);
+#if defined(H3_ISSUE18_TRACE)
+                if (masked)
+                    trace_picture("mask_input", index, picture, grid_h * 32,
+                                  grid_w * 32);
+#endif
                 free(picture);
                 if (!given) {
                     codec_dit[index] = dit_keep;
@@ -973,6 +1058,12 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                 }
                 if (h3_option("H3_CODECOPSD_VLM_KEEP_ALL"))
                     memset(codec_vlm[index], 1, tokens);
+#if defined(H3_ISSUE18_TRACE)
+                h3_trace_tensor("dit_keep", index, "u8", "N", &tokens, 1,
+                                codec_dit[index]);
+                h3_trace_tensor("vlm_keep", index, "u8", "N", &tokens, 1,
+                                codec_vlm[index]);
+#endif
                 size_t dit_kept = 0, vlm_kept = 0;
                 for (size_t t = 0; t < tokens; t++) {
                     dit_kept += codec_dit[index][t] != 0;
@@ -1000,6 +1091,10 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                 continue;
             }
             state.index = index;
+#if defined(H3_ISSUE18_TRACE)
+            trace_picture("vision_input", index, picture, vision_h[index],
+                          vision_w[index]);
+#endif
             void *pool = h3_autorelease_push();
             int encoded = h3_vision_encode_bf16(
                 light(params) ? params->text_projection_encoder :
@@ -1013,6 +1108,20 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                 fail(error, error_size, "reference %d: %s", index + 1, detail);
                 goto done;
             }
+#if defined(H3_ISSUE18_TRACE)
+            {
+                const size_t shape[] = {vision[index].tokens, vision[index].width};
+                static const char *const names[H3_VISION_DEEPSTACKS] = {
+                    "vision_deepstack_0", "vision_deepstack_1",
+                    "vision_deepstack_2"};
+                h3_trace_tensor("vision_merged", index, "bf16", "NK", shape, 2,
+                                vision[index].merged);
+                for (unsigned i = 0; i < H3_VISION_DEEPSTACKS; i++)
+                    if (vision[index].deepstack[i])
+                        h3_trace_tensor(names[i], index, "bf16", "NK", shape,
+                                        2, vision[index].deepstack[i]);
+            }
+#endif
             if (cancelled(params, error, error_size)) goto done;
         }
         result->reference_seconds = now() - began;
@@ -1133,6 +1242,19 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                                                    sizeof(reason)) &&
                        h3_dit_patchify_video(own, LATENT_CHANNELS, 1, grid_h,
                                              grid_w, rows, elements);
+#if defined(H3_ISSUE18_TRACE)
+                if (have) {
+                    const size_t latent_shape[] = {LATENT_CHANNELS, 1,
+                                                   (size_t)grid_h, (size_t)grid_w};
+                    const size_t row_shape[] = {elements / PATCH_VALUES,
+                                                PATCH_VALUES};
+                    h3_trace_tensor("saved_latent", index, "f32", "CTHW",
+                                    latent_shape, 4, own);
+                    h3_trace_tensor("condition_rows", index, "f32", "NK",
+                                    row_shape, 2, rows);
+                    h3_trace_latent_source("saved");
+                }
+#endif
                 free(own);
                 if (have)
                     fprintf(stderr, "h3: reference %d from its own latent "
@@ -1152,6 +1274,10 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                          detail);
                     goto done;
                 }
+#if defined(H3_ISSUE18_TRACE)
+                trace_picture("vae_input", index, picture, grid_h * 16,
+                              grid_w * 16);
+#endif
                 h3_video_latent encoded;
                 memset(&encoded, 0, sizeof(encoded));
                 state.index = index;
@@ -1175,6 +1301,20 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                              "cannot arrange the latent in rows");
                     ok_encode = 0;
                 }
+#if defined(H3_ISSUE18_TRACE)
+                if (ok_encode) {
+                    const size_t latent_shape[] = {LATENT_CHANNELS, 1,
+                                                   (size_t)encoded.height,
+                                                   (size_t)encoded.width};
+                    const size_t row_shape[] = {elements / PATCH_VALUES,
+                                                PATCH_VALUES};
+                    h3_trace_tensor("vae_latent", index, "f32", "CTHW",
+                                    latent_shape, 4, encoded.values);
+                    h3_trace_tensor("condition_rows", index, "f32", "NK",
+                                    row_shape, 2, rows);
+                    h3_trace_latent_source("vae");
+                }
+#endif
                 h3_video_latent_free(&encoded);
                 if (!ok_encode) {
                     fail(error, error_size, "reference %d: %s", index + 1,
@@ -1267,6 +1407,24 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                          text.dense_keep, &layout, &condition_rows,
                          &condition_elements, stats, error, error_size))
         goto done;
+#if defined(H3_ISSUE18_TRACE)
+    if (h3_trace_active()) {
+        const size_t text_shape[] = {text.tokens, text.width};
+        h3_trace_tensor("text_rows", -1, "bf16", "NK", text_shape, 2,
+                        text.values);
+        if (codec && condition_elements) {
+            const size_t row_shape[] = {condition_elements / PATCH_VALUES,
+                                        PATCH_VALUES};
+            h3_trace_tensor("codec_rows", -1, "f32", "NK", row_shape, 2,
+                            condition_rows);
+        }
+    }
+    if (reference_count && h3_trace_stop_requested()) {
+        fail(error, error_size, "%s", h3_trace_error() ? h3_trace_error() :
+             "issue18 trace: stopped after the references");
+        goto done;
+    }
+#endif
     dit = reference_count
         ? h3_dit_load_conditioned(ctx->transformer, ctx->shaders, &text,
             &layout, &sigmas, H3_DIT_BLOCKS, 1, 0, 1 /* SSD streaming */, 1.0f,
@@ -1374,6 +1532,9 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
                              latent_w, params->cancel_requested, vae_progress,
                              &state, &pixels, error, error_size)) goto done;
     result->decode_seconds = now() - began;
+#if defined(H3_ISSUE18_TRACE)
+    h3_trace_tensor("denoised_image", -1, "f32", "N", &latent_count, 1, latent);
+#endif
     size_t values = (size_t)pixels.width * (size_t)pixels.height * 3;
     result->rgb = malloc(values);
     if (!result->rgb) {
@@ -1384,6 +1545,12 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
         result->rgb[index] = (uint8_t)lrintf(pixels.rgb[index] * 255.0f);
     result->width = pixels.width;
     result->height = pixels.height;
+#if defined(H3_ISSUE18_TRACE)
+    {
+        const size_t shape[] = {(size_t)pixels.height, (size_t)pixels.width, 3};
+        h3_trace_tensor("decoded_rgb8", -1, "u8", "HWC", shape, 3, result->rgb);
+    }
+#endif
     result->latent = latent;
     latent = NULL;
     result->latent_width = latent_w;
@@ -1394,6 +1561,9 @@ static int image_generate(h3_image_ctx *ctx, const h3_image_params *params,
     ok = 1;
 
 done:
+#if defined(H3_ISSUE18_TRACE)
+    h3_trace_end(ok);
+#endif
     if (!ok) h3_image_result_free(result);
     h3_dit_free(dit);
     h3_image_pixels_free(&pixels);

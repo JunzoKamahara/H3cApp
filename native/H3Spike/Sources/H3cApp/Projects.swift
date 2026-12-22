@@ -640,15 +640,20 @@ enum ProjectFiles {
         let ext = source.pathExtension
         var name = source.lastPathComponent
         var counter = 2
-        var existing = stat()
-        while fstatat(directory, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
-            if holdsSameBytes(fd, size: info.st_size, asFile: name, in: directory) {
-                return folder.appendingPathComponent(name).path
+        // The copy already there under `name` or a later one, if any; else
+        // `name` is left at the first free one.
+        func copyAlreadyThere() -> String? {
+            var existing = stat()
+            while fstatat(directory, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+                if holdsSameBytes(fd, size: info.st_size, asFile: name, in: directory) {
+                    return folder.appendingPathComponent(name).path
+                }
+                name = ext.isEmpty ? "\(stem) \(counter)" : "\(stem) \(counter).\(ext)"
+                counter += 1
             }
-            name = ext.isEmpty ? "\(stem) \(counter)" : "\(stem) \(counter).\(ext)"
-            counter += 1
+            return nil
         }
-        let destination = folder.appendingPathComponent(name)
+        if let copy = copyAlreadyThere() { return copy }
         // The copy would keep the source's mode, but the project folder may
         // be one others can read while the source wasn't: make it owner-only
         // in a private folder (on the same volume, so still a clone) before
@@ -673,11 +678,25 @@ enum ProjectFiles {
             }
         }
         // Into the opened folder, never over a file that appeared meanwhile.
-        if renameatx_np(AT_FDCWD, staged.path, directory, name, UInt32(RENAME_EXCL)) != 0 {
+        // One that did is most often another copy of the same file made at
+        // the same moment (two requests naming one upload): the same bytes
+        // are that copy; other bytes send this one on to the next free name.
+        for _ in 0..<64 {
+            if renameatx_np(AT_FDCWD, staged.path, directory, name, UInt32(RENAME_EXCL)) == 0 {
+                return folder.appendingPathComponent(name).path
+            }
+            if errno == EEXIST {
+                if let copy = copyAlreadyThere() { return copy }
+                continue
+            }
             // The private folder was on another volume: the bytes, then.
             guard errno == EXDEV else { throw posixError() }
             let out = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
-            guard out >= 0 else { throw posixError() }
+            if out < 0 {
+                guard errno == EEXIST else { throw posixError() }
+                if let copy = copyAlreadyThere() { return copy }
+                continue
+            }
             defer { close(out) }
             guard lseek(fd, 0, SEEK_SET) == 0,
                   fcopyfile(fd, out, nil, copyfile_flags_t(COPYFILE_DATA)) == 0, fchmod(out, mode) == 0 else {
@@ -685,8 +704,9 @@ enum ProjectFiles {
                 unlinkat(directory, name, 0)
                 throw failure
             }
+            return folder.appendingPathComponent(name).path
         }
-        return destination.path
+        throw POSIXError(.EEXIST) // (names kept being taken: give up rather than go on)
     }
 
     /// Whether the regular file `name` in the open folder `directory` (not a
@@ -1227,7 +1247,8 @@ extension GenerationViewModel {
     /// generation, an enlargement, an import or an export writing them.
     var projectFilesBusyReason: String? {
         guard isGenerating || isUpscalingVideo || isImportingVideo || isExportingJoined
-                || isImportingImages || isMovingProjectFiles || referenceImportTask != nil else { return nil }
+                || isImportingImages || isMovingProjectFiles || referenceImportTask != nil
+                || copyingUploads > 0 else { return nil }
         return String(localized: "生成・拡大・取り込み・書き出し・ファイルの移動が終わってから、もう一度お試しください。")
     }
 

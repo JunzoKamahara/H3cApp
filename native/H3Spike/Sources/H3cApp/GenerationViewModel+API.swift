@@ -44,17 +44,28 @@ extension GenerationViewModel {
         if request.method == "GET", request.path == "/api/jobs" || request.path.hasPrefix("/api/jobs/") {
             return handleJobsRequest(request)
         }
+        // Images sent with POST /api/uploads (read on the connection's own
+        // thread, HTTPUploadReceiver.swift) are deleted here.
+        if request.method == "DELETE", request.path.hasPrefix("/api/uploads/") {
+            return handleUploadDelete(request)
+        }
+        // No request names a file in the uploads folders by path - its body
+        // and query, every field and list, whatever the endpoint
+        // (ProtectedPaths.swift): uploads are "upload:<id>".
+        if let refusal = ProtectedPaths.refusal(for: request, protecting: uploadStore.protectedFolders) {
+            return refusal
+        }
         switch (request.method, request.path) {
         case ("GET", "/api/status"):
-            return statusResponse()
+            return replacingUploadPaths(in: statusResponse())
         case ("POST", "/api/validate"):
-            return handleValidateOrDraft(request, draft: false)
+            return await handleValidateOrDraftWithUploads(request, draft: false)
         case ("POST", "/api/draft"):
-            return handleValidateOrDraft(request, draft: true)
+            return await handleValidateOrDraftWithUploads(request, draft: true)
         case ("GET", "/api/capabilities"):
             return capabilitiesResponse()
         case ("POST", "/api/generate"):
-            return handleGenerateWithJob(request)
+            return await handleGenerateWithUploads(request)
         case ("POST", "/api/cancel"):
             return handleCancelRequest(request)
         case ("POST", "/api/window/show"):

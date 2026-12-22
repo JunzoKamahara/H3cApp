@@ -34,11 +34,17 @@ Network.frameworkやサードパーティ製サーバーは使っていません
 従来どおり応答します。
 
 `Host`ヘッダーが`localhost`かIPアドレス（ポートは問いません）以外の名前の
-リクエストには`403`が返ります — DNSリバインディングでWebページから操作される
-のを防ぐためです（自分のドメイン名を127.0.0.1に向けたページも、`Host`には
-そのドメイン名を送ります）。curlやスクリプト用ライブラリはURLから`Host`を
-設定するので、`http://127.0.0.1:8420`・`http://[::1]:8420`・
-`http://localhost:8420`でそのまま使えます。
+リクエストには`403`（`host_not_allowed`）が返ります — DNSリバインディングで
+Webページから操作されるのを防ぐためです（自分のドメイン名を127.0.0.1に向けた
+ページも、`Host`にはそのドメイン名を送ります）。curlやスクリプト用ライブラリは
+URLから`Host`を設定するので、`http://127.0.0.1:8420`・`http://[::1]:8420`・
+`http://localhost:8420`でそのまま使えます。全体設定 > APIの「APIを使える
+追加ホスト」に登録した名前とポート（TailscaleのMagicDNS名やリバースプロキシの
+名前）も、すべてのエンドポイントで使えます。名前とポートの完全一致で、
+ワイルドカードは使えません（TLSのプロキシ経由の`https://<名前>/`のように
+ポートを書かないURLは`Host`にポートが付かないので、443か80で登録します）。
+トークンは引き続き必要で、上の`Origin`の決まりもそのままです。アップロードには
+もっと厳しい決まりがあります（「画像のアップロード」）。
 
 リクエストにはすべて、アプリのAPIトークンを`Authorization: Bearer <トークン>`
 として付けてください。付いていない、または違うトークンのリクエストには、
@@ -67,7 +73,9 @@ Network.frameworkやサードパーティ製サーバーは使っていません
 | `GET` | `/api/jobs/{id}` | 1件のジョブ: `job_id`、`client_request_id`、`kind`、`state`（`accepted`・`running`・`completed`・`failed`・`cancelled`・`interrupted`）、`message`、`project_path`、時刻（`created_at`・`started_at`・`finished_at`）、`cancel_requested`、`outputs`（そのジョブでプロジェクトに増えたファイル: `file`・`path`・`joined_clips`）、`result`（見せる1本: つなげて生成ならつないだ動画、ほかは最後の1本）。走っていたジョブはアプリが終わると`interrupted`になる（同じ`client_request_id`は、そのジョブを返し続ける。生成し直すなら新しいIDで）。 |
 | `POST` | `/api/validate` | `POST /api/generate`と同じ動画の本文（`count`も）を、生成せずに検査する。本文の読み取りは`generate`と同じコードで行い、フォーム自身の検査（プロンプト、入力、テキストエンコーダ、続き、カスタムクリップ、LoRAのファイル、pi-H3のステップ数など）を通したあと、**フォームとLoRAの設定を元に戻す**。何も変えず、何も始めない。いつも`200`で、`valid`（`true`/`false`）、`problems`（理由の配列）、`warnings`（生成はできるが知らせておくこと: `{"code", "message"}`の配列。なければ空。`valid`には影響しない。今は`pika_low_resolution`（Pika-H3-FlexのLoRAで、公式の480pのサイズより小さい）だけ）、読み取りで断られたときは`status`（400など）と`error`（`warnings`はなし）、`normalized`（読み取ったあとのフォーム。プロジェクトが保存するドラフトと同じ形）、`memory`（見積もりが済んでいれば`verdict`・`peak_bytes`・`memory_bytes`、まだなら`"unchecked"`。`codecopsd`では`counts: "upper_bound"`、`needs_mask`（圧縮前の見積もりでは大きすぎ、参照を読んでから判断する）、`reference_share`、`limited_speedup`も）、`form_revision`を返す。画像（`"kind": "image"`）と`from_form`はまだ受けない。 |
 | `POST` | `/api/draft` | 同じ動画の本文を、生成を始めずにフォームへ入れる（ウィンドウで確かめてから生成ボタンを押すため）。`expected_form_revision`（`GET /api/status`の`form_revision`）を付けると、フォームがその後に変わっていたら`409`で何も変えない。本文が読み取りで断られたときも、フォームとLoRAの設定は元のまま（`400`）。生成中は`409`。受け付けると`{"ok": true, "problems", "form", "form_revision"}`（`problems`はフォームの検査の注意で、入れることは妨げない）。 |
-| `GET` | `/api/capabilities` | このアプリとモデルに頼めること: `api_version`（4）、`jobs`（`client_request_id`・同じ要求の重複・ジョブを指定した中止・状態の一覧）、アプリの版とビルド、主なエンドポイント、`validate`・`draft`の対象、動画の秒数・カスタムクリップの秒数・ステップ数・本数の範囲、このMacのカスタムサイズの上限（`custom_size`: `max_pixels`・`side`）、使用中の動画モデル（名前、`family`、ステップ、**標準のテキストエンコーダ（Qwen3-VL-32B）を実際に持つか**）、画像モデル（P-H3-Imageか、軽量のテキストエンコーダを使えるか）、テキストエンコーダごとの`ready`・`available`（標準は使用中のモデルが持つか）・`can`（文章から、最初・最後の画像、画像の参照、RefMod、参照の動画・音声、続き、つなげて生成、カスタムクリップ、音声の指定のそれぞれ）、`codecopsd`（`available`・`profile_version`・`mask_algorithm`・`adapter`・必要なもの・使えない組み合わせ・画像の編集で使えるかの`image_edits`）。 `pika_flex`は、使用中のモデルでPika-H3-Flexを使えるか、FL2VA用のファイルが登録済みか、ステップ数、使える入力、併用できないもの。`models`（`fl2va`・`ref2va`）に、それぞれのファイルが登録済みかと、使える入力。これは準備の状態で、その要求で生成できるかは`POST /api/validate`で確かめる。 |
+| `GET` | `/api/capabilities` | このアプリとモデルに頼めること: `api_version`（4）、`jobs`（`client_request_id`・同じ要求の重複・ジョブを指定した中止・状態の一覧）、アプリの版とビルド、主なエンドポイント、`validate`・`draft`の対象、動画の秒数・カスタムクリップの秒数・ステップ数・本数の範囲、このMacのカスタムサイズの上限（`custom_size`: `max_pixels`・`side`）、使用中の動画モデル（名前、`family`、ステップ、**標準のテキストエンコーダ（Qwen3-VL-32B）を実際に持つか**）、画像モデル（P-H3-Imageか、軽量のテキストエンコーダを使えるか）、テキストエンコーダごとの`ready`・`available`（標準は使用中のモデルが持つか）・`can`（文章から、最初・最後の画像、画像の参照、RefMod、参照の動画・音声、続き、つなげて生成、カスタムクリップ、音声の指定のそれぞれ）、`codecopsd`（`available`・`profile_version`・`mask_algorithm`・`adapter`・必要なもの・使えない組み合わせ・画像の編集で使えるかの`image_edits`）。 `pika_flex`は、使用中のモデルでPika-H3-Flexを使えるか、FL2VA用のファイルが登録済みか、ステップ数、使える入力、併用できないもの。`models`（`fl2va`・`ref2va`）に、それぞれのファイルが登録済みかと、使える入力。`uploads`は、画像をアップロードできるか（`enabled`。このMacでアップロードを止めているときと、画像デコーダーのないビルドでは`false`）、フォームの欄の名前、`ref_prefix`（`upload:`）、受け付ける形式、上限と時間制限、保管のしかた（`stored_content_type`の`image/png`、`max_stored_bytes`、`normalization_profile`の`png-rgba8-v1`、`max_concurrent_decodes`）、`fields`に`upload:`を書ける欄（下の「画像のアップロード」）。これは準備の状態で、その要求で生成できるかは`POST /api/validate`で確かめる。 |
+| `POST` | `/api/uploads` | PNG・JPEG・WebPの画像1枚を`multipart/form-data`（`file`という名前の部分1つ）で受け取り、その画素を新しいPNGとして24時間保管する。リクエストでは`upload:<upload_id>`と書いて使う。このMacのパスを書けない、ほかの機器のクライアント向け（下の「画像のアップロード」）。`201`で`upload_id`、`ref`、`content_type`、`width`、`height`、送られたファイルの`bytes`と`sha256`、保管したPNGの`stored_content_type`・`stored_bytes`・`stored_sha256`、`normalization_profile`、`expires_at`、`expires_in`を返す。 |
+| `DELETE` | `/api/uploads/{upload_id}` | 期限前にアップロードを削除する。`204`。知らない・期限切れ・削除済みは`404`、ジョブが読んでいるあいだは`409`、upload_idでないパスは`400`。プロジェクトに作ったコピーは残る。 |
 | `GET` | `/api/result/video` | 現在の結果を`video/mp4`としてストリーミング。結果が無いか、次のジョブの`generate()`呼び出しで削除された後は`404`。 |
 | `GET` | `/api/result/image` | プレビューに表示しているプロジェクトの画像を`image/png`で返す。表示していなければ`404`。 |
 | `GET` | `/api/models` | 登録済みH3モデルディレクトリ一覧（id・名前・パス・アクティブかどうか）。 |
@@ -129,21 +137,21 @@ Network.frameworkやサードパーティ製サーバーは使っていません
 | `sol_tau` | `0.5` | Sol-Attnの間引きの強さ。`0.5`（やや速い）か`1.0`（速い）。 |
 | `text_encoder` | `"standard"` | `standard`（H3に付属のもの）か、`GET /api/text-encoders`の軽量のもの（`qwen3vl-4b`, `qwen3vl-4b-4layer`, `qwen3vl-2b`, `qwen3.5-9b`, `qwen3.5-9b-mlx4`）。準備が済んでいて、そのエンコーダが読めるもの（`takes_images`）だけのときに使える（ほかは理由つきの`409`）。動画の記録に残る。 |
 | `seed` | ランダム | 0〜18446744073709551615。数値か10進数の文字列（JSONの数値を倍精度で扱うクライアントでも、文字列なら大きなシードが丸められない）。 |
-| `first_frame_path` / `last_frame_path` | なし | FL2VAのアンカー。`reference_paths`とは併用不可。 |
+| `first_frame_path` / `last_frame_path` | なし | FL2VAのアンカー。`reference_paths`とは併用不可。`POST /api/uploads`で送った画像を`upload:<upload_id>`と書いて使える。 |
 | `frame_latents` | `false` | `true`にすると、最初・最後の画像を再エンコードせず、その画像が生成されたときの潜在で条件付けする。対象は、このアプリで生成した画像（またはプロジェクトの`references`にあるその複製）で、大きさが動画の生成キャンバスとちょうど同じものだけ。ほかの画像は通常どおりエンコードする。VAEのエンコード（768×768で約6秒）を省けるが、最初のフレームが元の画像に近づくわけではない。試験的。 |
 | `seconds` / `chained` / `chain_clip_seconds` | `5` / `false` / `7` | 1〜15秒は1回の生成で、16〜90秒（`"chained": true`なら15秒も）はつなげて生成（5秒か7秒の動画をつなぐ）で、つないだ動画1本をつくる。つなげて生成には、開いているプロジェクトと`count` 1が必要。 |
 | `clip_prompts` | なし | つなげて生成のときだけ使う。文字列の配列で、1本目から順に、その動画で`prompt`の後ろに足す指示（空の文字列や足りない分は`prompt`だけでつくる）。 |
 | `clip_references` | なし | 参照画像を使うつなげて生成のときだけ。true/falseの配列で、1本目から順に、その動画に参照画像を使うか（足りない分は使う）。 |
-| `clips` | なし | カスタムクリップ。1本ずつのオブジェクトの配列で、`seconds`（3〜15、省略時7）、`prompt`（`prompt`の後ろに足す指示）、2本目からは`images`（`same`／`references`／`frames`）、`reference_paths`、`first_frame_path`（その画像から始めてカットでつなぐ）、`last_frame_path`、`audio`（`carry_on`／`file`／`none`）、`audio_path`、`audio_offset`。1本目はリクエスト自体の画像とリップシンクでつくる。開いているプロジェクトが必要。 |
+| `clips` | なし | カスタムクリップ。1本ずつのオブジェクトの配列で、`seconds`（3〜15、省略時7）、`prompt`（`prompt`の後ろに足す指示）、2本目からは`images`（`same`／`references`／`frames`）、`reference_paths`、`first_frame_path`（その画像から始めてカットでつなぐ）、`last_frame_path`、`audio`（`carry_on`／`file`／`none`）、`audio_path`、`audio_offset`。1本目はリクエスト自体の画像とリップシンクでつくる。開いているプロジェクトが必要。クリップの`first_frame_path`、`last_frame_path`、`reference_paths`にも`upload:<upload_id>`を書ける（`audio_path`は不可）。 |
 | `continue_from` | なし | 続きを作る元の動画（`GET /api/project`のファイル名、開いているプロジェクトの動画）。最後の22コマとその音を引き継ぐ。同じ大きさが必要で、最初・最後の画像とは併用不可（参照画像は使える）。拡大した動画は、元の動画の大きさで続きをつくり、できた動画を同じ方法・倍率で拡大して、その続きになる拡大した動画もつくる（そのあいだは`GET /api/status`の`upscaling_video`が真）。つないだ長さとは併用不可。 |
 | `forced_audio_path` / `forced_audio_offset` | なし / `0` | 音声に合わせる（リップシンク）。このファイルの音声（音声ファイル、または動画の音）を`forced_audio_offset`秒目から使い、生成のあいだ音として固定して、映像だけをそれに合わせてつくる。出来上がった動画の音は、この音声そのもの。どの作り方とも併用できる。 |
-| `reference_paths` | `[]` | 順序付きのRef2VA参照。画像/動画/音声はパスごとに自動判定し、`.safetensors`のパスはRefMod（保存した参照の潜在。`GET /api/refmods`参照）。RefModは`{"path", "strength"?, "member"?}`のオブジェクトでも指定でき、`strength`は0より大きく1以下（省略時1）、`member`はバンドルのメンバー番号（0始まり。バンドルでは必須、単体ファイルでは省略時の`-1`）。動画は`{"path", "sound": true}`とすると、その動画の音も参照にする（省略時は使わない。音のない動画や、約2.4秒に満たない参照・出力では理由付きの`409`）。プロンプトでは、`sound`を付けた動画と音声ファイルを並べた順に`<Audio 1>`・`<Audio 2>`…と呼ぶ。音声パスを含める場合、画像か動画かRefModを最低1つ含める必要あり。 |
+| `reference_paths` | `[]` | 順序付きのRef2VA参照。画像/動画/音声はパスごとに自動判定し、`.safetensors`のパスはRefMod（保存した参照の潜在。`GET /api/refmods`参照）。RefModは`{"path", "strength"?, "member"?}`のオブジェクトでも指定でき、`strength`は0より大きく1以下（省略時1）、`member`はバンドルのメンバー番号（0始まり。バンドルでは必須、単体ファイルでは省略時の`-1`）。動画は`{"path", "sound": true}`とすると、その動画の音も参照にする（省略時は使わない。音のない動画や、約2.4秒に満たない参照・出力では理由付きの`409`）。プロンプトでは、`sound`を付けた動画と音声ファイルを並べた順に`<Audio 1>`・`<Audio 2>`…と呼ぶ。音声パスを含める場合、画像か動画かRefModを最低1つ含める必要あり。画像は`upload:<upload_id>`とも書ける（文字列の要素、またはオブジェクトの`path`）。 |
 | `loras` | `[]` | このジョブで重ねるLoRA。`GET /api/loras`の名前、または`{"name": ..., "strength": 0.8}`形式（強さは学習時の効き具合に対する倍率。省略するとそのLoRAの保存済みの強さ）。オブジェクトには`"sampler"`（`"auto"`・`"euler"`・`"renoise"`）と`"audio_shift"`（0は自動）も書け、強さと同じくそのLoRAの設定として保存される。`loras`を省略すると、ウィンドウ側でオンにしていてもこのジョブではLoRAなし扱いになる。 pi-H3のアダプタ（Lakonik/pi-H3の`pi_h3_*_dwd_adapter_int8_convrot.safetensors`、または`pi_h3_*_adapter/diffusion_pytorch_model.safetensors`。後者はフォルダの名前で一覧に出る）を重ねたときは、`steps`はそのアダプタ用のステップ数（2か4。一覧の推奨ステップ数で、ファイル名から入る）だけで、それ以外は生成を始める前に理由つきの`409`を返す。`speed_mode`と`reuse`は使われず、毎ステップを省略なしで計算し、動画の記録には`quality`とreuse 1が残る。 **Pika-H3-Flex**（`GET /api/loras`の`pika_flex`に出るファイル）は、ここに名前を書くと使われ、6ステップ・専用の時刻表・強さ1が自動で決まる（LoRAなしで時刻表だけを指定することはできない）。ファイルは用途ごとに別で、`fl2va`用は文章、最初の画像、最初と最後の画像、`ref2va`用は`reference_paths`の画像（9枚まで）と動画（3本まで。1本2〜15秒、合計15秒まで）を合わせて1件以上。音声は、音声ファイルと`"sound": true`の動画を合わせて3つまで加えられる（音声ファイルは1つ2〜15秒、合計15秒まで。使う音は全部で15秒まで。参照は全部で12件まで）。プロンプトでは、種類ごとに並べた順で`<Picture 1>`・`<Picture 2>`…、`<Video 1>`…、`<Audio 1>`…と呼ぶ。参照動画も参照音声も、つくる動画の長さまでの先頭部分だけを使う。用途が違うときや、`ref2va`用で参照がないときは、使うべきファイルを理由に示して、生成を始めない。ほかのLoRAとの併用、1以外の強さ、6以外の`steps`、`quality`以外の`speed_mode`、1以外の`reuse`、50以外の`dit_layers`、`auto`以外の`sampler`、0・3以外の`audio_shift`は、理由付きの`400`。用途の違うファイル、RefModの参照、10枚以上の画像、4本以上の動画、4つ以上の音、長さが範囲外の動画・音声、つなげる長さ、続きの生成、`forced_audio_path`は`409`。ファイルを調べている間も`409`（待って送り直す）。 |
 | `sampler` / `audio_shift` | LoRAの設定に従う | [ステップの進め方と音声シフト](TECHNICAL.ja.md#ステップの進め方と音声シフト)を、このジョブだけ上書きする（`"auto"`・`"euler"`・`"renoise"`、0は自動）。比較テスト用。 |
 | `lora_name` / `lora_scale` | なし | `loras`の旧・単一LoRA形式。`loras`を指定した場合は無視される。 |
 | `count` | `1` | 1〜20。シードを変えて続けて生成する本数。2以上はプロジェクトを開いているときだけ。 |
 | `from_form` | `false` | `true`でフォームの今の状態から生成する（`/api/project/restore`の後など）。併用できるのは`count`（と`kind`）だけ。 |
-| `kind` | `"video"` | つくるもの。`"image"`は使用中の画像モデルで静止画をつくり、専用の小さな本文を取る: `prompt`（必須）、`image_size`（`<幅>x<高さ>`。それぞれ32の倍数で256〜4096。アプリの「カスタム…」と同じ範囲。または`square-standard`・`landscape-large`・`portrait-standard`・`square-xl`などのプリセット名。省略時はフォームの値）、`seed`、`count`（1〜20。1枚目が`seed`を使い、2枚目以降は乱数）。`references`を付けると画像の編集になる: 16枚までの画像の配列で、画像ファイルのフルパスか、開いているプロジェクトの画像のファイル名（`GET /api/project`に並ぶ名前）を並べる。プロンプトでは並べた順に`<Picture 1>`、`<Picture 2>`…と呼ぶ（例: `Edit <Picture 1>. Replace the cup with the bird from <Picture 2>. Keep everything else.`）。プロジェクトの外のファイルは、先にプロジェクトの`references`へコピーされる。画像の長辺は短辺の12.25倍まで。テキストエンコーダが受けるのは全部で16384トークンで、正方形の画像1枚が約1024トークンなので、正方形なら15枚まで。収まらない編集（トークン数か、このMacのメモリ）は、開始時に理由付きで断られる。`references`が無ければ、フォームに何が入っていてもプロンプトだけから画像をつくる。`reference_short_edge`（512〜2048、省略時1024）は、参照を画像モデル用にエンコードするときの短辺の上限。小さい画像は1024まで拡大する。2048にすると大きい画像の細部が残るが、時間は数倍になる。`reference_latents`（`true`/`false`、省略時`true`）は、参照がこのアプリで生成した画像で、そのままの大きさで使い、ファイルが生成時から変わっていない場合に、画像をエンコードせず保存してある潜在を使う。`false`ならすべての参照をエンコードする。`text_encoder`（省略時`standard`。動画モデルと共用するQwen3-VL-32B）で、MiniMax H3 Imageに`GET /api/text-encoders`の軽量のテキストエンコーダを使う（P-H3-Imageでは使えない）。`references`と組み合わせられるのは、画像を読める`qwen3.5-9b`と`qwen3.5-9b-mlx4`だけ。フォームの値（`GET /api/status`の`form.image.text_encoder`）と各画像の記録に残る。`codecopsd`（`true`/`false`、省略時`false`）で編集の参照を圧縮する（「参照を圧縮（実験的）」）。各画像の細かい模様の少ない部分をDiTの計算から外し、標準のテキストエンコーダでは読む量も減らす。MiniMax H3 Imageだけ（P-H3-Imageや`references`なしは`400`）。画像の記録（`draft.codecopsd`と`codecopsdRun`）に残り、`GET /api/project`の画像に`codecopsd`として並ぶ。画像は開いているプロジェクト（なければ無題のプロジェクトを始める）に記録と潜在ファイル付きで保存され、`GET /api/project`に並ぶ。画像モデルが登録されていなければ理由付きの`409`。`kind`を省略すると動画をつくり、パネルも動画に切り替わる。 |
+| `kind` | `"video"` | つくるもの。`"image"`は使用中の画像モデルで静止画をつくり、専用の小さな本文を取る: `prompt`（必須）、`image_size`（`<幅>x<高さ>`。それぞれ32の倍数で256〜4096。アプリの「カスタム…」と同じ範囲。または`square-standard`・`landscape-large`・`portrait-standard`・`square-xl`などのプリセット名。省略時はフォームの値）、`seed`、`count`（1〜20。1枚目が`seed`を使い、2枚目以降は乱数）。`references`を付けると画像の編集になる: 16枚までの画像の配列で、画像ファイルのフルパス、開いているプロジェクトの画像のファイル名（`GET /api/project`に並ぶ名前）、または`POST /api/uploads`で送った画像の`upload:<upload_id>`を並べる。プロンプトでは並べた順に`<Picture 1>`、`<Picture 2>`…と呼ぶ（例: `Edit <Picture 1>. Replace the cup with the bird from <Picture 2>. Keep everything else.`）。プロジェクトの外のファイルとアップロードした画像は、先にプロジェクトの`references`へコピーされる。画像の長辺は短辺の12.25倍まで。テキストエンコーダが受けるのは全部で16384トークンで、正方形の画像1枚が約1024トークンなので、正方形なら15枚まで。収まらない編集（トークン数か、このMacのメモリ）は、開始時に理由付きで断られる。`references`が無ければ、フォームに何が入っていてもプロンプトだけから画像をつくる。`reference_short_edge`（512〜2048、省略時1024）は、参照を画像モデル用にエンコードするときの短辺の上限。小さい画像は1024まで拡大する。2048にすると大きい画像の細部が残るが、時間は数倍になる。`reference_latents`（`true`/`false`、省略時`true`）は、参照がこのアプリで生成した画像で、そのままの大きさで使い、ファイルが生成時から変わっていない場合に、画像をエンコードせず保存してある潜在を使う。`false`ならすべての参照をエンコードする。`text_encoder`（省略時`standard`。動画モデルと共用するQwen3-VL-32B）で、MiniMax H3 Imageに`GET /api/text-encoders`の軽量のテキストエンコーダを使う（P-H3-Imageでは使えない）。`references`と組み合わせられるのは、画像を読める`qwen3.5-9b`と`qwen3.5-9b-mlx4`だけ。フォームの値（`GET /api/status`の`form.image.text_encoder`）と各画像の記録に残る。`codecopsd`（`true`/`false`、省略時`false`）で編集の参照を圧縮する（「参照を圧縮（実験的）」）。各画像の細かい模様の少ない部分をDiTの計算から外し、標準のテキストエンコーダでは読む量も減らす。MiniMax H3 Imageだけ（P-H3-Imageや`references`なしは`400`）。画像の記録（`draft.codecopsd`と`codecopsdRun`）に残り、`GET /api/project`の画像に`codecopsd`として並ぶ。画像は開いているプロジェクト（なければ無題のプロジェクトを始める）に記録と潜在ファイル付きで保存され、`GET /api/project`に並ぶ。画像モデルが登録されていなければ理由付きの`409`。`kind`を省略すると動画をつくり、パネルも動画に切り替わる。 |
 
 範囲外の値や型の違う値（整数の項目に`true`、`"5"`、`2.5`など）は、使える
 範囲を示した`400`になります。黙って範囲内に収めたり丸めたりはしません。
@@ -187,9 +195,139 @@ Macのネットワークのアドレス（`http://192.168.1.5:8420`や
 でだけ使ってください。それ以外の場所では、SSHのトンネル
 （`ssh -L 8420:127.0.0.1:8420 <ユーザー名>@<Mac名>.local`、Mac側で
 「リモートログイン」をオン）を使えば、APIは`127.0.0.1`のままで使えます。
-リクエストの中のパスは、H3cAppが動いているMacの上のパスです。
-1つの接続がリクエストを送り終えるまでの時間は最大30秒、本文は最大1MBで、
-同時に扱う接続は32本までです。
+リクエストの中のパスは、H3cAppが動いているMacの上のパスです。画像は
+`POST /api/uploads`（下記）で送り、`upload:<upload_id>`と書いて使います。
+1つの接続がリクエスト行とヘッダーを送り終えるまでの時間は10秒まで、本文の
+途中で止まってよいのは30秒まで、本文全体で120秒まで、アップロード以外の
+本文は1MiBまで（超えると`413`）で、同時に扱う接続は32本までです。
+
+### 画像のアップロード
+
+ほかの機器のクライアントはMacの上のファイルを指定できないので、先に画像を
+1枚ずつ`POST /api/uploads`で送り、リクエストで画像を受け取る欄に
+`upload:<upload_id>`（応答の`ref`）と書きます。
+
+- `"kind": "image"`: `references`
+- 動画（`POST /api/generate`、`/api/validate`、`/api/draft`）:
+  `first_frame_path`、`last_frame_path`、`reference_paths`（文字列の要素、
+  またはオブジェクトの`path`）と、`clips`の各要素の同じ欄
+
+```sh
+TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/uploads -H @- -F 'file=@cat.png;type=image/png'
+# {"upload_id": "3f2a…", "ref": "upload:3f2a…", "content_type": "image/png", "width": 1024,
+#  "height": 768, "bytes": 812345, "sha256": "…", "stored_content_type": "image/png",
+#  "stored_bytes": 2310412, "stored_sha256": "…", "normalization_profile": "png-rgba8-v1",
+#  "expires_at": "2026-12-23T09:00:00Z", "expires_in": 86400}
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- -H "Content-Type: application/json" -d '{
+  "kind": "image", "prompt": "Edit <Picture 1>. Make it a snowy night. Keep everything else.",
+  "references": ["upload:3f2a…"]
+}'
+```
+
+受け付けるもの:
+
+- 1回に画像1枚。本文は`multipart/form-data`で、`file`という名前の部分を
+  1つだけ（ファイル名は省略可）。終わりの境界の後ろには何も置けず、
+  `Content-Transfer-Encoding`の付いた部分は断ります（`400`）。
+  `Content-Length`が必要で（`411`）、`Transfer-Encoding: chunked`は
+  受け付けません（`501`）。
+- PNG・JPEG・WebP（非可逆・可逆、アルファの有無を問わない）の静止画1枚。
+  形式はファイルの中身で判定し、部分の`Content-Type`
+  （`application/octet-stream`以外）はそれと一致している必要があります。
+  合わなければ`415`で、`code`は`unsupported_type`、`type_mismatch`、
+  `animated_image`（アニメーションPNG・WebP）、`unreadable_image`の
+  いずれか（途中で切れたファイルや構造の合わないファイルも
+  `unreadable_image`。PNGはすべてのチャンクのCRCが正しくIENDまで揃って
+  いること、JPEGは画像データが終わりまであること、WebPはRIFFの大きさまで
+  ファイルがあり、形式にある並びのチャンクがそれをちょうど埋め、キャンバスが
+  画像の大きさと一致すること。大きさの合ったチャンクの中で画像データが
+  壊れている場合は見つけられず、アプリが同じファイルを読むときと同じく、
+  読めたところまで描かれます）。
+- 画像は32MiBまで（`413` `upload_too_large`。本文はそれより64KiBまで多く
+  てよい）、33,554,432ピクセルまで（`413` `too_many_pixels`）、ヘッダーは
+  16KiBまで（`431`）。
+- 同時に受信するのは2件まで（`429` `upload_busy`）、保管するのは合計1GiBまで
+  （`507` `upload_quota`。変換中の1件はそのうち160MiBを確保します）で、
+  ディスクの空きも必要です（`507` `disk_full`）。
+- `Host`ヘッダーは、このMacとAPIのポートを指している必要があります。
+  `127.0.0.1`、`localhost`、`[::1]`と、ほかの機器からの接続を許可して
+  いるときはこのMacの`<名前>.local`とアドレス。または全体設定 > APIの
+  「APIを使える追加ホスト」に登録した名前とポート。それ以外は`403`
+  `host_not_allowed`、無いか形の正しくない`Host`は`400` `bad_host`。
+  `POST /api/uploads`と`DELETE /api/uploads/…`には、このより厳しい
+  決まりが当てはまります。
+- 本文の途中で止まってよいのは20秒まで、全体で120秒まで（`408`
+  `upload_timeout`）。途中で切れたアップロードは何も残しません。
+- トークンは本文を読む前にヘッダーで確かめるので、間違っていればすぐ`401`に
+  なります。`Expect: 100-continue`には、ヘッダーを受け付けてから
+  `100 Continue`を返します（ほかの`Expect`は`417`）。アップデートして
+  再起動する準備中や、APIを止めているあいだは`503`（`unavailable`）。
+
+保管のしかた:
+
+- 送られたファイルを開くのは、H3cAppの画像デコーダーだけです。これは
+  App Sandboxの中でほかの権限を持たない別のプロセスで、1枚ずつ処理します
+  （順番を30秒より長く待つと`429` `decode_busy`、デコードが60秒を超えると
+  `503` `decode_timeout`、デコーダーが失敗したり無かったりすると`503`
+  `decoder_unavailable`）。アプリが自分で画像を読むときと同じく、原寸で、
+  EXIFの向きを1回だけ適用し、sRGBにします。
+- アプリはその画素を新しいPNG（RGBA・8ビット・sRGB。アルファは保ち、
+  アルファのない画像は255）として保管し、送られたファイルのほかの情報
+  （EXIF、カラープロファイル、サムネイル、テキスト）は残しません。生成では、
+  送られたファイルから読むのとビット単位で同じモデル入力になります。上限は
+  160MiB（`413` `normalized_too_large`）。送られたファイル自体は残しません。
+- `defaults write dev.kamahara.h3c-app H3cApp.apiUploadsDisabled -bool YES`
+  で、このMacでの新しいアップロードを止められます（`503`
+  `uploads_unavailable`。保管済みのアップロードは使えます）。画像デコーダーの
+  ないビルド（`swift run`）も受け付けません。`H3cApp.apiUploadsWebPDisabled`
+  ではWebPだけを止められます（`415` `unsupported_type`。
+  `allowed_content_types`からも外れます）。
+
+保管期間と使われ方:
+
+- アップロードは届いてから24時間保管し（`expires_at`。使っても延びません）、
+  その後削除します。キャッシュのフォルダが消されたときも消えます。同じ
+  ファイルを送り直すと別のアップロードになります。早く消すには
+  `DELETE /api/uploads/{upload_id}`。
+- 保管先は`~/Library/Caches/<バンドルID>/APIUploads-v2`で、自分の
+  アカウントだけが読めます。以前の試作版のアップロード（`APIUploads`）は
+  使いません（`404`）。リクエストでは、どちらのフォルダもどんな経路のパスでも
+  指定できず（`400` `upload_path_not_allowed`。確かめられないパスは`400`
+  `path_not_checkable`）、応答にも出ません。`GET /api/status`、
+  `validate`の`normalized`、`draft`の`form`では`upload:<upload_id>`と
+  表示します。フォルダの中での失敗は、パスを示さない`500`
+  `upload_storage_failed`です。
+- 結果がプロジェクトに入るとき（画像は常に。開いていなければ無題の
+  プロジェクトを始めます。動画はプロジェクトを開いているとき）、生成を
+  始める前にアップロードをプロジェクトの`references`フォルダへコピーし、
+  ジョブ・フォーム・プロジェクトの記録はコピーを指します。アップロードが
+  期限切れや削除になっても、プロジェクトはそのまま使えます。
+- プロジェクトなしでつくる動画はアップロードそのものを読み、そのジョブが
+  終わるまで（削除も期限切れもせず）保持します。そのあいだの`DELETE`は
+  `409`です。
+- 開いているプロジェクトへの`POST /api/draft`も、アップロードをそこへ
+  コピーします。プロジェクトがなければフォームはアップロードを指すので、
+  使えるのはアップロードの期限までです（その後フォームから生成すると`404`）。
+  期限切れや削除の後も、フォームの中のアップロードは`upload:<upload_id>`と
+  表示します。そのフォームからウィンドウで始めた生成も、走っているあいだは
+  フォームのアップロードを保持します（`DELETE`は`409`）。調べて保持するのは
+  その生成が読む入力（今の作り方の画像、画像では参照画像）だけで、別の作り方の
+  ときに入れてフォームに残っているアップロードは、なくなっても生成を妨げません。
+- `POST /api/validate`は何もコピーしません。使えないアップロードには
+  `200`、`"valid": false`と、生成したときの`status`と`code`を返します。
+- 知らない・期限切れ・削除済みのアップロードは`404` `upload_not_found`、
+  `upload:`の後ろがupload_idでなければ`400` `malformed_upload_ref`、
+  音声の欄（`forced_audio_path`、クリップの`audio_path`）に書くと`400`
+  `upload_not_allowed`です。それ以外の場所（プロンプトなど）の`upload:`は
+  ただの文字です。
+- `client_request_id`付きのリクエストは送られたまま（`upload:`のまま）比べる
+  ので、アップロードが消えた後の再送でも同じジョブ（`200`、
+  `"duplicate": true`）が返ります。
 
 ## GPU の共有（H3cApp Prompt Helper のローカルの LLM）
 

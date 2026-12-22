@@ -784,7 +784,11 @@ final class GenerationViewModel: ObservableObject {
     }
 
     // MARK: Job state
-    @Published private(set) var isGenerating = false
+    @Published private(set) var isGenerating = false {
+        // However it started (the window, the API), a generation holds the
+        // uploads its form names while it runs (GenerationViewModel+Uploads.swift).
+        didSet { if isGenerating != oldValue { holdFormUploadsWhileGenerating(isGenerating) } }
+    }
     @Published private(set) var isCancelling = false
     @Published var phase: String = ""
     @Published var errorMessage: String?
@@ -926,6 +930,18 @@ final class GenerationViewModel: ObservableObject {
     /// these is copied into a project only from inside that folder
     /// (ProjectFiles.isInside); picking the file again makes it the user's.
     var fileNamedInputs: [String: URL] = [:]
+    /// Images uploaded through the API (POST /api/uploads) that an API job
+    /// reads from the uploads folder, held until the job ends, by job ID.
+    var apiUploadLeases: [String: UploadLease] = [:]
+    /// The uploads the form named when the generation running now began,
+    /// held until it has stopped (holdFormUploadsWhileGenerating).
+    var generationUploadLeases: [UploadLease] = []
+    /// isGenerating as holdFormUploadsWhileGenerating was last told it.
+    var generationHoldsUploads = false
+    /// Uploaded images being copied into the project for a request.
+    var copyingUploads = 0
+    /// Where POST /api/uploads keeps the images (the tests give their own).
+    var uploadStore: APIUploadStore = .shared
     private var batchState: BatchState?
 
     private(set) var engine: H3Engine?
@@ -1536,18 +1552,28 @@ final class GenerationViewModel: ObservableObject {
         runBatchItem(index: 1)
     }
 
+    // Design spec invariant #4: only the image state matching the
+    // *current* mode reaches the engine - the rest stays in the draft,
+    // untouched, for if the user switches back.
+    var effectiveFirstFramePath: String? {
+        creationMethod == .image && imageInputMode == .firstLastFrame ? firstFramePath : nil
+    }
+    var effectiveLastFramePath: String? {
+        creationMethod == .image && imageInputMode == .firstLastFrame ? lastFramePath : nil
+    }
+    var effectiveReferenceImages: [H3ReferenceInput] {
+        creationMethod == .image && imageInputMode == .referenceImage ? referenceImages : []
+    }
+
     private func makeRequest() -> GenerationRequest {
         let dimensions = sizeProfile.dimensions
         let requestedSeconds = seconds.clamped(to: currentSecondsRange)
         // A chain's clips set their own frame counts (chainClipRequest).
         let requestedFrames = Int(h3AlignedFrameCount(seconds: Double(min(requestedSeconds, secondsRange.upperBound))))
 
-        // Design spec invariant #4: only the image state matching the
-        // *current* mode reaches the engine - the rest stays in the draft,
-        // untouched, for if the user switches back.
-        let effectiveFirstFrame = (creationMethod == .image && imageInputMode == .firstLastFrame) ? firstFramePath : nil
-        let effectiveLastFrame = (creationMethod == .image && imageInputMode == .firstLastFrame) ? lastFramePath : nil
-        let effectiveReferences = (creationMethod == .image && imageInputMode == .referenceImage) ? referenceImages : []
+        let effectiveFirstFrame = effectiveFirstFramePath
+        let effectiveLastFrame = effectiveLastFramePath
+        let effectiveReferences = effectiveReferenceImages
 
         var params = H3GenerationParams()
         params.width = dimensions.width

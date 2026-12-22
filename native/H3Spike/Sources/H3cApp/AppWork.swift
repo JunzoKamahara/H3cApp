@@ -181,7 +181,7 @@ extension GenerationViewModel {
         if isImportingVideo { list.append(AppActivity(kind: .importingVideo, place: place)) }
         if isImportingImages { list.append(AppActivity(kind: .importingImages, place: place)) }
         if isExportingJoined { list.append(AppActivity(kind: .exportingJoined, place: place)) }
-        if isMovingProjectFiles || referenceImportTask != nil {
+        if isMovingProjectFiles || referenceImportTask != nil || copyingUploads > 0 {
             list.append(AppActivity(kind: .projectFiles, place: place))
         }
         if refModExtraction != nil { list.append(AppActivity(kind: .refMod, place: place)) }

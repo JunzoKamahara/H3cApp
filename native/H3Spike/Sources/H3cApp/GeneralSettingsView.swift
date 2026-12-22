@@ -272,6 +272,8 @@ private struct APISettingsTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+
+            ExtraHostsSection()
     }
 
     /// A curl command for this Mac that reads the token from its file and
@@ -295,5 +297,58 @@ private struct APISettingsTab: View {
         } label: {
             if copied == key { Text("コピーしました") } else { Text(title) }
         }
+    }
+}
+
+/// The names and ports, besides this Mac's own, that may use the API
+/// (Tailscale names, a reverse proxy's name): each matched exactly,
+/// kept on this Mac only (APIHostPolicy.extraHostsKey).
+private struct ExtraHostsSection: View {
+    @State private var hosts = APIHostPolicy.savedExtraHosts()
+    @State private var typed = ""
+    @State private var invalid = false
+
+    var body: some View {
+        Section("APIを使える追加ホスト") {
+            if hosts.isEmpty {
+                Text("登録はありません").foregroundStyle(.secondary)
+            }
+            ForEach(hosts, id: \.self) { host in
+                HStack {
+                    Text(verbatim: host).textSelection(.enabled)
+                    Spacer()
+                    Button("削除") { save(hosts.filter { $0 != host }) }
+                }
+            }
+            HStack {
+                TextField("名前:ポート", text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                    .onChange(of: typed) { _, _ in invalid = false }
+                Button("追加", action: add)
+                    .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if invalid {
+                Text("「studio:8765」のように、名前とポートを入力してください。")
+                    .font(.caption).foregroundStyle(.red)
+            }
+            Text("登録した名前とポートの組でも、このMacのAPIを使えます（画像のアップロードと削除を含みます）。TailscaleのMagicDNS名（短い名前と完全な名前は別々に）やリバースプロキシの名前を、ポートまで含めて1件ずつ登録してください。ポートを書かないURL（https://名前/ など）なら443か80で登録します。ワイルドカードは使えません。トークンは引き続き必要です。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func add() {
+        guard let host = APIHostPolicy.registrable(typed) else {
+            invalid = true
+            return
+        }
+        if !hosts.contains(host) { save(hosts + [host]) }
+        typed = ""
+    }
+
+    private func save(_ list: [String]) {
+        hosts = list
+        UserDefaults.standard.set(list, forKey: APIHostPolicy.extraHostsKey)
     }
 }

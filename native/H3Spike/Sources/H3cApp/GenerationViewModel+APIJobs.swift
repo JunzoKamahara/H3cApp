@@ -121,33 +121,54 @@ extension GenerationViewModel {
                         : projectVideos.map { $0.url.lastPathComponent }
     }
 
-    /// POST /api/generate with jobs around it.
-    func handleGenerateWithJob(_ request: HTTPRequest) -> HTTPResponse {
-        guard let json = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] else {
+    /// The answer when the request's client_request_id was used before:
+    /// the same job for the same request (a retry after a lost reply - no
+    /// second generation), 409 for a different one; 400 for an ID that is
+    /// not one. nil for a new request.
+    func earlierJobResponse(_ json: [String: Any]) -> HTTPResponse? {
+        guard let value = json["client_request_id"] else { return nil }
+        guard let clientID = value as? String, !clientID.isEmpty, clientID.count <= 128 else {
+            return .error(400, "\"client_request_id\" must be a string of 1 to 128 characters")
+        }
+        guard let earlier = apiJobs.job(clientRequestID: clientID) else { return nil }
+        guard earlier.requestHash == APIJobStore.requestHash(json) else {
+            return .error(409, "client_request_id \(clientID) was already used for a different request (job \(earlier.id))")
+        }
+        var body = earlier.json()
+        body["ok"] = true
+        body["duplicate"] = true
+        return .json(200, body)
+    }
+
+    /// POST /api/generate with jobs around it. `original` is the body as
+    /// the client sent it, when `request` is that body with its uploads
+    /// resolved (GenerationViewModel+Uploads.swift): the job's request hash
+    /// and the duplicate check use the body as sent.
+    func handleGenerateWithJob(_ request: HTTPRequest, hashing original: [String: Any]? = nil) -> HTTPResponse {
+        guard let parsed = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] else {
             return handleGenerateRequest(request)
         }
-        var clientID: String?
-        if let value = json["client_request_id"] {
-            guard let text = value as? String, !text.isEmpty, text.count <= 128 else {
-                return .error(400, "\"client_request_id\" must be a string of 1 to 128 characters")
-            }
-            clientID = text
-        }
+        let json = original ?? parsed
+        if let earlier = earlierJobResponse(json) { return earlier }
+        let clientID = json["client_request_id"] as? String
         let hash = APIJobStore.requestHash(json)
-        if let clientID, let earlier = apiJobs.job(clientRequestID: clientID) {
-            guard earlier.requestHash == hash else {
-                return .error(409, "client_request_id \(clientID) was already used for a different request (job \(earlier.id))")
-            }
-            // The same request again (a retry after a lost reply): the same
-            // job, and no second generation.
-            var body = earlier.json()
-            body["ok"] = true
-            body["duplicate"] = true
-            return .json(200, body)
-        }
-        var forwarded = json
-        forwarded.removeValue(forKey: "client_request_id")
         let kind = (json["kind"] as? String) == "image" ? "image" : "video"
+        let jobKind: GenerationKind = kind == "image" ? .image : .video
+        // "from_form": uploads a draft without a project left in the form
+        // are held while the generation starts (404 for one gone); only
+        // those of the inputs it reads, not what the form keeps from
+        // another mode.
+        var formHold: UploadLease?
+        if (parsed["from_form"] as? NSNumber)?.boolValue == true {
+            if let refusal = formUploadsFolderRefusal(kind: jobKind) { return refusal }
+            switch holdFormUploadsForRequest(kind: jobKind) {
+            case .success(let lease): formHold = lease
+            case .failure(let error): return error.response
+            }
+        }
+        defer { if let formHold { uploadStore.release(formHold) } }
+        var forwarded = parsed
+        forwarded.removeValue(forKey: "client_request_id")
         let known = projectFileNames(kind: kind)
         let body = (try? JSONSerialization.data(withJSONObject: forwarded)) ?? request.body
         let response = handleGenerateRequest(HTTPRequest(method: request.method, path: request.path,
@@ -157,6 +178,9 @@ extension GenerationViewModel {
                          projectPath: project?.url.path, state: "accepted", message: nil, createdAt: Date(),
                          startedAt: nil, finishedAt: nil, outputs: [], cancelRequested: false, knownFiles: known)
         apiJobs.add(job)
+        // Uploads the job reads from the uploads folder (no project to copy
+        // them into) are held until it ends.
+        holdFormUploads(forJob: job.id, kind: jobKind)
         watchJob(job.id)
         var reply = ((try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any]) ?? ["ok": true]
         reply["job_id"] = job.id
@@ -237,6 +261,7 @@ extension GenerationViewModel {
             apiJobs.activeID = nil
             apiJobWatch = nil
         }
+        releaseJobUploads(id)
     }
 
     /// GET /api/jobs (newest first; ?client_request_id=... for one) and

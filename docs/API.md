@@ -35,11 +35,17 @@ and `curl` send neither header and are unaffected; `GET` requests are
 answered as before.
 
 A request whose `Host` header names anything other than `localhost` or an
-IP address (with any port) gets `403`, which keeps web pages out through DNS
-rebinding: a page that points its own domain name at 127.0.0.1 still sends
-that name as `Host`. curl and scripting libraries set `Host` from the URL, so
-`http://127.0.0.1:8420`, `http://[::1]:8420` or `http://localhost:8420` just
-works.
+IP address (with any port) gets `403` (`host_not_allowed`), which keeps web
+pages out through DNS rebinding: a page that points its own domain name at
+127.0.0.1 still sends that name as `Host`. curl and scripting libraries set
+`Host` from the URL, so `http://127.0.0.1:8420`, `http://[::1]:8420` or
+`http://localhost:8420` just works. A name and port registered under
+全体設定 > API, "Extra hosts that may use the API" - a Tailscale MagicDNS
+name, a reverse proxy's name - is taken by every endpoint too: exactly that
+name and port, no wildcards (a URL without a port, such as
+`https://<name>/` through a TLS proxy, sends no port: register the name
+with 443, or 80). The token is still needed, and the rule on `Origin`
+above still holds. Uploads have a stricter rule (see "Uploading images").
 
 Every request must carry the app's API token as
 `Authorization: Bearer <token>`; without it, or with a wrong one, every
@@ -67,7 +73,9 @@ language should read the file and set the header in its own code.
 | `GET` | `/api/jobs/{id}` | One job: `job_id`, `client_request_id`, `kind`, `state` (`accepted`, `running`, `completed`, `failed`, `cancelled`, `interrupted`), `message`, `project_path`, times (`created_at`, `started_at`, `finished_at`), `cancel_requested`, `outputs` (the files the job added to the project: `file`, `path`, `joined_clips`) and `result` (the one to show: a chain's joined video, else the last). A job running when the app quits becomes `interrupted` (its `client_request_id` keeps returning it; generate again with a new ID). |
 | `POST` | `/api/validate` | Checks a video body for `POST /api/generate` (with `count`) without generating. The body is read by the same code as `generate`, the form's own checks run (prompt, inputs, text encoder, continuation, custom clips, LoRA files, pi-H3 steps...), and then **the form and the LoRA settings are put back**: nothing changes, nothing starts. Always `200`, with `valid`, `problems`, `warnings` (what is worth knowing about a request that can still run: a list of `{"code", "message"}`, empty when there is nothing, without effect on `valid`; for now only `pika_low_resolution`, a Pika-H3-Flex LoRA below its published 480p sizes), `status` and `error` (and no `warnings`) when reading the body refused it, `normalized` (the form as read, in the shape a project saves), `memory` (`verdict`, `peak_bytes`, `memory_bytes` once estimated, else `"unchecked"`; with `codecopsd` also `counts: "upper_bound"`, `needs_mask` (too large uncompressed, decided once the references are read), `reference_share` and `limited_speedup`) and `form_revision`. Not yet for `"kind": "image"` or `from_form`. |
 | `POST` | `/api/draft` | Puts the same video body into the form without starting a generation (to check it in the window and press Generate there). With `expected_form_revision` (`form_revision` of `GET /api/status`), a form changed since then gets `409` and nothing changes. A body refused while reading leaves the form and the LoRA settings as they were (`400`). `409` while generating. Accepted: `{"ok": true, "problems", "form", "form_revision"}` (`problems` are the form's warnings; they do not stop the draft). |
-| `GET` | `/api/capabilities` | What this app and its models can be asked for: `api_version` (4), `jobs` (`client_request_id`, duplicate requests, cancel by job, the states), the app's version and build, the main endpoints, what `validate` and `draft` take, the ranges of seconds, custom-clip seconds, steps and count, the custom size limit on this Mac (`custom_size`: `max_pixels`, `side`), the active video model (name, `family`, steps, and **whether it actually has the standard text encoder, Qwen3-VL-32B**), the image model (P-H3-Image or not, light text encoders allowed or not), and per text encoder `ready`, `available` (for the standard one: the active model has it) and `can` (text, first/last frames, image references, RefMods, video/audio references, continuation, chained, custom clips, forced audio), and `codecopsd` (`available`, `profile_version`, `mask_algorithm`, `adapter`, what it needs and excludes, `image_edits`). `pika_flex`: whether the active model takes Pika-H3-Flex, whether its FL2VA file is registered, its steps, inputs, what it excludes, and under `models` (`fl2va`, `ref2va`) whether each file is registered and its own inputs. This says what is set up; whether a request can run is `POST /api/validate`'s answer. |
+| `GET` | `/api/capabilities` | What this app and its models can be asked for: `api_version` (4), `jobs` (`client_request_id`, duplicate requests, cancel by job, the states), the app's version and build, the main endpoints, what `validate` and `draft` take, the ranges of seconds, custom-clip seconds, steps and count, the custom size limit on this Mac (`custom_size`: `max_pixels`, `side`), the active video model (name, `family`, steps, and **whether it actually has the standard text encoder, Qwen3-VL-32B**), the image model (P-H3-Image or not, light text encoders allowed or not), and per text encoder `ready`, `available` (for the standard one: the active model has it) and `can` (text, first/last frames, image references, RefMods, video/audio references, continuation, chained, custom clips, forced audio), and `codecopsd` (`available`, `profile_version`, `mask_algorithm`, `adapter`, what it needs and excludes, `image_edits`). `pika_flex`: whether the active model takes Pika-H3-Flex, whether its FL2VA file is registered, its steps, inputs, what it excludes, and under `models` (`fl2va`, `ref2va`) whether each file is registered and its own inputs. `uploads`: whether images can be uploaded (`enabled`; `false` when uploads are turned off on this Mac or the build has no image decoder), the form field, `ref_prefix` (`upload:`), the content types taken, the limits and timeouts, how a picture is kept (`stored_content_type` `image/png`, `max_stored_bytes`, `normalization_profile` `png-rgba8-v1`, `max_concurrent_decodes`), and under `fields` where an `upload:` ref may go (see "Uploading images" below). This says what is set up; whether a request can run is `POST /api/validate`'s answer. |
+| `POST` | `/api/uploads` | Receives one PNG, JPEG or WebP picture as `multipart/form-data` (one part, named `file`) and keeps its pixels, as a new PNG, for 24 hours, so that a request can name it as `upload:<upload_id>` - for clients on other devices, which cannot name a path on this Mac (see "Uploading images" below). `201` with `upload_id`, `ref`, `content_type`, `width`, `height`, `bytes` and `sha256` (of the file sent), `stored_content_type`, `stored_bytes` and `stored_sha256` (of the PNG kept), `normalization_profile`, `expires_at` and `expires_in`. |
+| `DELETE` | `/api/uploads/{upload_id}` | Deletes an upload before it expires: `204`; `404` for one unknown, expired or already deleted, `409` while a job reads it, `400` for a path that is not an upload_id. Copies already made in a project stay. |
 | `GET` | `/api/result/video` | Streams the current result as `video/mp4`; `404` if none, or once the next job's `generate()` call deletes it. |
 | `GET` | `/api/result/image` | The project image in the preview, as `image/png`; `404` when none is shown. |
 | `GET` | `/api/models` | Registered H3 model directories (id, name, path, whether active). |
@@ -129,21 +137,21 @@ language should read the file and set the header in its own code.
 | `sol_tau` | `0.5` | Sol-Attn's sparsity: `0.5` (Faster) or `1.0` (Fastest). |
 | `text_encoder` | `"standard"` | `standard` (H3's own) or a light text encoder from `GET /api/text-encoders` (`qwen3vl-4b`, `qwen3vl-4b-4layer`, `qwen3vl-2b`, `qwen3.5-9b`, `qwen3.5-9b-mlx4`), once it is set up and for what it takes (`takes_images`) - otherwise `409` with the reason. Recorded with the video. |
 | `seed` | random | 0–18446744073709551615, as a number or a decimal string (a string keeps a large seed exact for clients whose JSON numbers are doubles). |
-| `first_frame_path` / `last_frame_path` | none | FL2VA anchors; cannot combine with `reference_paths`. |
+| `first_frame_path` / `last_frame_path` | none | FL2VA anchors; cannot combine with `reference_paths`. Either may be `upload:<upload_id>`, an image sent with `POST /api/uploads`. |
 | `frame_latents` | `false` | `true` conditions the clip by the latent a first/last frame image was generated as, instead of encoding the image again - only for an image generated here (or its copy in the project's `references`) whose size is exactly the clip's generated canvas; any other frame is encoded as usual. It skips the VAE encode (about 6 s at 768x768) and does not make the first frame closer to the image; experimental. |
 | `seconds` / `chained` / `chain_clip_seconds` | `5` / `false` / `7` | 1-15 s are made in one generation; 16-90 s (or 15 with `"chained": true`) by joined generation, from clips of 5 or 7 s, into one joined video. A joined length needs an open project and `count` 1. |
 | `clip_prompts` | none | Joined generation only: an array of strings, one per clip in order, each added after `prompt` for that clip (an empty string or a missing entry uses `prompt` alone). |
 | `clip_references` | none | Joined generation with reference images only: an array of true/false, one per clip in order, whether that clip uses the reference images (missing entries do). |
-| `clips` | none | Custom Clips: an array of objects, one per clip: `seconds` (3-15; default 7), `prompt` (added after `prompt`), and from the second clip `images` (`same` / `references` / `frames`), `reference_paths`, `first_frame_path` (the clip then starts from it, joined with a cut), `last_frame_path`, `audio` (`carry_on` / `file` / `none`), `audio_path`, `audio_offset`. The first clip uses the request's own images and lip sync. Needs an open project. |
+| `clips` | none | Custom Clips: an array of objects, one per clip: `seconds` (3-15; default 7), `prompt` (added after `prompt`), and from the second clip `images` (`same` / `references` / `frames`), `reference_paths`, `first_frame_path` (the clip then starts from it, joined with a cut), `last_frame_path`, `audio` (`carry_on` / `file` / `none`), `audio_path`, `audio_offset`. The first clip uses the request's own images and lip sync. Needs an open project. A clip's `first_frame_path`, `last_frame_path` and `reference_paths` take `upload:<upload_id>` too; `audio_path` does not. |
 | `continue_from` | none | A video of the open project (a file name from `GET /api/project`) to continue: its last 22 frames and their sound are carried over. Needs the same size; not with first/last frames (references are fine). An enlarged copy is continued at its original's size, and the new clip is then enlarged the same way into a copy that continues it (`upscaling_video` in `GET /api/status` while that runs); not with a chained length. |
 | `forced_audio_path` / `forced_audio_offset` | none / `0` | Lip sync: this file's audio (an audio file or a video's soundtrack), from `forced_audio_offset` seconds on, is held as the soundtrack while the picture is generated to match it, and the output carries that audio itself. Works with every creation method. |
-| `reference_paths` | `[]` | Ordered Ref2VA references; image/video/audio is auto-detected per path, and a `.safetensors` path is a RefMod (a saved reference latent, see `GET /api/refmods`). An entry may also be an object `{"path", "strength"?, "member"?}` for a RefMod: `strength` above 0 and at most 1 (default 1), `member` the 0-based member of a bundle (required for a bundle; `-1`, the default, for a single-latent file). A video as `{"path", "sound": true}` brings its own sound as a reference too (off by default; `409` with the reason for a video without sound, or when the reference or the output is under about 2.4 seconds). The prompt calls the videos with `sound` and the audio files `<Audio 1>`, `<Audio 2>` and so on, in their order. At least one image, video or RefMod is required if any audio path is included. |
+| `reference_paths` | `[]` | Ordered Ref2VA references; image/video/audio is auto-detected per path, and a `.safetensors` path is a RefMod (a saved reference latent, see `GET /api/refmods`). An entry may also be an object `{"path", "strength"?, "member"?}` for a RefMod: `strength` above 0 and at most 1 (default 1), `member` the 0-based member of a bundle (required for a bundle; `-1`, the default, for a single-latent file). A video as `{"path", "sound": true}` brings its own sound as a reference too (off by default; `409` with the reason for a video without sound, or when the reference or the output is under about 2.4 seconds). The prompt calls the videos with `sound` and the audio files `<Audio 1>`, `<Audio 2>` and so on, in their order. At least one image, video or RefMod is required if any audio path is included. An image may be named as `upload:<upload_id>` (an entry's string or an object's `path`). |
 | `loras` | `[]` | The LoRA stack for this job: names from `GET /api/loras`, or `{"name": ..., "strength": 0.8}` objects (strength multiplies the adapter's trained scale; omitted keeps the entry's saved strength). An object may also set `"sampler"` (`"auto"`, `"euler"`, `"renoise"`) and `"audio_shift"` (0 = auto); like strength, these are saved to the entry. Omitting `loras` means no LoRA, even if some are switched on in the window. With a pi-H3 adapter in the stack (Lakonik/pi-H3: `pi_h3_*_dwd_adapter_int8_convrot.safetensors`, or `pi_h3_*_adapter/diffusion_pytorch_model.safetensors`, listed by its folder's name), `steps` must be the adapter's own count, 2 or 4 (its entry's recommended steps, which the file name gives) - anything else is answered `409` with the reason before the generation starts - and `speed_mode` and `reuse` are not used: every step is computed in full, and the video's record says `quality` and reuse 1. **Pika-H3-Flex** (a file `GET /api/loras` reports under `pika_flex`) is chosen by its name here and sets its own 6 steps, schedule and strength 1; its schedule cannot be asked for without it. There is one file per use: the `fl2va` one works from text, a first image, or first and last images; the `ref2va` one works from `reference_paths`: up to 9 pictures and up to 3 videos (2 to 15 seconds each, 15 in all), at least one of either, and beside them up to 3 sounds: audio files (2 to 15 seconds each, 15 in all) and videos with `"sound": true` together, 15 seconds of sound used and 12 references in all. The prompt calls them `<Picture 1>`, `<Picture 2>`, `<Video 1>`, `<Audio 1>` and so on, each kind in its own order. Of a video or a sound, only the beginning is used, up to the length being made. With the wrong one, or the `ref2va` one without references, nothing starts and the reason names the one to use. Another LoRA beside it, a strength other than 1, `steps` other than 6, `speed_mode` other than `quality`, `reuse` other than 1, `dit_layers` other than 50, a `sampler` other than `auto` and an `audio_shift` other than 0 or 3 get `400` with the reason; the other use's file, RefMod references, more than 9 pictures, 3 videos or 3 sounds, a video or a sound outside those lengths, a joined length, a continuation and `forced_audio_path` get `409`, as does a file still being identified (retry). |
 | `sampler` / `audio_shift` | from the LoRAs | Override the [step rule and audio shift](TECHNICAL.md#step-rule-and-audio-shift) for this one job only (`"auto"`, `"euler"`, `"renoise"`; 0 = auto), e.g. for A/B tests. |
 | `lora_name` / `lora_scale` | none | Older single-LoRA form of `loras`; ignored when `loras` is given. |
 | `count` | `1` | 1–20 videos in a row with different seeds; above 1 needs an open project. |
 | `from_form` | `false` | `true` generates from the form as it is (e.g. after `/api/project/restore`); only `count` (and `kind`) may accompany it. |
-| `kind` | `"video"` | What to make. `"image"` makes still images with the active image model and takes its own, smaller body: `prompt` (required), `image_size` (`<width>x<height>`, each side a multiple of 32 from 256 to 4096 - the same sizes as Custom… in the app - or a preset name such as `square-standard`, `landscape-large`, `portrait-standard` or `square-xl`; default the form's), `seed` and `count` (1–20; the first image uses `seed`, the rest draw their own). `references` makes it an edit: an array of up to 16 pictures - image files by full path, or images of the open project by the file name `GET /api/project` lists - which the prompt calls `<Picture 1>`, `<Picture 2>`, … in that order (for example `Edit <Picture 1>. Replace the cup with the bird from <Picture 2>. Keep everything else.`); outside files are copied into the project's `references` first. A picture's longer side may be at most 12.25 times its shorter one, and the text encoder takes 16384 tokens in all - about 1024 a square picture, so fifteen of them; an edit that cannot fit (that, or this Mac's memory) is refused with the reason when it starts. Without `references` the image is made from the prompt alone, whatever the form held. `reference_short_edge` (512–2048; default 1024) is the longest short side a reference is encoded at for the image model - a smaller picture is enlarged to 1024, and 2048 keeps a large picture's detail at several times the time. `reference_latents` (`true`/`false`; default `true`) takes the latent of a reference that is an image generated here - used at its own size, its file unchanged since - instead of encoding the picture; `false` encodes every reference. `text_encoder` (default `standard`, the Qwen3-VL-32B shared from a video model) picks a light text encoder of `GET /api/text-encoders` for MiniMax H3 Image (not P-H3-Image); with `references` only `qwen3.5-9b` and `qwen3.5-9b-mlx4`, which read pictures. It is kept as the form's (`GET /api/status`, `form.image.text_encoder`) and in each image's record. `codecopsd` (`true`/`false`; default `false`) compresses the references of an edit (Compress references, experimental): the parts of each picture with little detail are left out of the DiT, and with the standard text encoder also out of what it reads; MiniMax H3 Image only (`400` for P-H3-Image or without `references`); recorded in the image's record (`draft.codecopsd`, `codecopsdRun`) and listed by `GET /api/project` as `codecopsd`. The images go into the open project (an untitled one is started when none is open) with a record and a latent each, and are listed by `GET /api/project`; `409` with the reason when no image model is registered. A request without `kind` makes a video and switches the composer to videos. |
+| `kind` | `"video"` | What to make. `"image"` makes still images with the active image model and takes its own, smaller body: `prompt` (required), `image_size` (`<width>x<height>`, each side a multiple of 32 from 256 to 4096 - the same sizes as Custom… in the app - or a preset name such as `square-standard`, `landscape-large`, `portrait-standard` or `square-xl`; default the form's), `seed` and `count` (1–20; the first image uses `seed`, the rest draw their own). `references` makes it an edit: an array of up to 16 pictures - image files by full path, images of the open project by the file name `GET /api/project` lists, or images sent with `POST /api/uploads` as `upload:<upload_id>` - which the prompt calls `<Picture 1>`, `<Picture 2>`, … in that order (for example `Edit <Picture 1>. Replace the cup with the bird from <Picture 2>. Keep everything else.`); outside files and uploads are copied into the project's `references` first. A picture's longer side may be at most 12.25 times its shorter one, and the text encoder takes 16384 tokens in all - about 1024 a square picture, so fifteen of them; an edit that cannot fit (that, or this Mac's memory) is refused with the reason when it starts. Without `references` the image is made from the prompt alone, whatever the form held. `reference_short_edge` (512–2048; default 1024) is the longest short side a reference is encoded at for the image model - a smaller picture is enlarged to 1024, and 2048 keeps a large picture's detail at several times the time. `reference_latents` (`true`/`false`; default `true`) takes the latent of a reference that is an image generated here - used at its own size, its file unchanged since - instead of encoding the picture; `false` encodes every reference. `text_encoder` (default `standard`, the Qwen3-VL-32B shared from a video model) picks a light text encoder of `GET /api/text-encoders` for MiniMax H3 Image (not P-H3-Image); with `references` only `qwen3.5-9b` and `qwen3.5-9b-mlx4`, which read pictures. It is kept as the form's (`GET /api/status`, `form.image.text_encoder`) and in each image's record. `codecopsd` (`true`/`false`; default `false`) compresses the references of an edit (Compress references, experimental): the parts of each picture with little detail are left out of the DiT, and with the standard text encoder also out of what it reads; MiniMax H3 Image only (`400` for P-H3-Image or without `references`); recorded in the image's record (`draft.codecopsd`, `codecopsdRun`) and listed by `GET /api/project` as `codecopsd`. The images go into the open project (an untitled one is started when none is open) with a record and a latent each, and are listed by `GET /api/project`; `409` with the reason when no image model is registered. A request without `kind` makes a video and switches the composer to videos. |
 
 A value outside its range, or of the wrong type (`true`, `"5"` or `2.5`
 where an integer is expected), is a `400` naming the allowed range; nothing
@@ -187,9 +195,140 @@ can read the token, prompts and videos as they pass. Use it only on a
 network you trust, such as your home's; elsewhere, reach the Mac through an
 SSH tunnel instead (`ssh -L 8420:127.0.0.1:8420 <user>@<mac>.local`, with
 Remote Login on), which keeps the API on `127.0.0.1`. Paths in requests are
-paths on the Mac running H3cApp. A connection may take at most 30 seconds
-to send its request, a request body at most 1 MB, and 32 connections are
-served at once.
+paths on the Mac running H3cApp; send pictures with `POST /api/uploads`
+(below) and name them as `upload:<upload_id>`. A connection has 10 seconds
+to send its request line and headers; a body may pause for at most 30
+seconds and take at most 120 in all; a request body other than an upload is
+at most 1 MiB (`413`); and 32 connections are served at once.
+
+### Uploading images
+
+A client on another device cannot name a file on the Mac, so it first sends
+each picture with `POST /api/uploads` and then names it as
+`upload:<upload_id>` (the reply's `ref`) where a request takes an image:
+
+- `"kind": "image"`: `references`.
+- Videos (`POST /api/generate`, `/api/validate`, `/api/draft`):
+  `first_frame_path`, `last_frame_path`, `reference_paths` (an entry's string
+  or an object's `path`), and the same fields of each `clips` entry.
+
+```sh
+TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/uploads -H @- -F 'file=@cat.png;type=image/png'
+# {"upload_id": "3f2a…", "ref": "upload:3f2a…", "content_type": "image/png", "width": 1024,
+#  "height": 768, "bytes": 812345, "sha256": "…", "stored_content_type": "image/png",
+#  "stored_bytes": 2310412, "stored_sha256": "…", "normalization_profile": "png-rgba8-v1",
+#  "expires_at": "2026-12-23T09:00:00Z", "expires_in": 86400}
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- -H "Content-Type: application/json" -d '{
+  "kind": "image", "prompt": "Edit <Picture 1>. Make it a snowy night. Keep everything else.",
+  "references": ["upload:3f2a…"]
+}'
+```
+
+What is taken:
+
+- One picture per request: a `multipart/form-data` body with one part,
+  named `file` (a file name is optional). Nothing may follow the closing
+  boundary, and a part with `Content-Transfer-Encoding` is refused (`400`).
+  `Content-Length` is required (`411`); `Transfer-Encoding: chunked` is not
+  taken (`501`).
+- PNG, JPEG or WebP (lossy, lossless, with or without alpha), one still
+  picture. The file's bytes decide; a part's `Content-Type` other than
+  `application/octet-stream` must agree. Otherwise `415` with `code`
+  `unsupported_type`, `type_mismatch`, `animated_image` (an animated PNG or
+  WebP) or `unreadable_image` - also a file cut short or whose structure
+  does not hold together: a PNG must reach IEND with every chunk's CRC
+  right, a JPEG must end its image data, a WebP's RIFF size must be reached
+  and filled exactly by its chunks, in a layout the format has, with its
+  canvas the image's size. (Image data damaged inside chunks whose sizes
+  agree is not caught: it is drawn as far as it goes, as the app would draw
+  the same file.)
+- At most 32 MiB a picture (`413` `upload_too_large`; the body may be 64 KiB
+  more) and 33,554,432 pixels (`413` `too_many_pixels`); headers at most
+  16 KiB (`431`).
+- Two uploads are received at once (`429` `upload_busy`), 1 GiB is kept in
+  all (`507` `upload_quota`; while an upload is converted it holds 160 MiB of
+  that), and there must be room on the disk (`507` `disk_full`).
+- The `Host` header must name this Mac with the API's port: `127.0.0.1`,
+  `localhost` or `[::1]`, and with access from other devices on, its
+  `<name>.local` and its addresses; or a name and port registered under
+  全体設定 > API, "Extra hosts that may use the API". Otherwise
+  `403` `host_not_allowed`; a missing or malformed `Host` gets `400`
+  `bad_host`. This stricter rule holds for `POST /api/uploads` and
+  `DELETE /api/uploads/…`.
+- The body may pause for at most 20 seconds and take at most 120 in all
+  (`408` `upload_timeout`). An upload cut short keeps nothing.
+- The token is checked from the headers before the body is read, so a wrong
+  one gets `401` at once. With `Expect: 100-continue`, `100 Continue` is sent
+  only once the headers are accepted (another `Expect` gets `417`). While the
+  app is getting ready to update and restart, or the API is turning off, the
+  answer is `503` (`unavailable`).
+
+How a picture is kept:
+
+- The file sent is opened only by H3cApp's image decoder, a separate process
+  in the App Sandbox with no other rights, one picture at a time (waiting
+  over 30 seconds: `429` `decode_busy`; decoding over 60 seconds: `503`
+  `decode_timeout`; the decoder failing or missing: `503`
+  `decoder_unavailable`). It decodes as the app reads an image itself: full
+  size, EXIF orientation applied once, sRGB.
+- The app keeps those pixels as a new PNG (RGBA, 8 bits, sRGB; alpha kept,
+  255 for a picture without one) with nothing else of the file sent: no EXIF,
+  colour profile, thumbnail or text. A generation reads the same model input
+  from it, bit for bit, as from the file sent. At most 160 MiB
+  (`413` `normalized_too_large`). The file sent is not kept.
+- `defaults write dev.kamahara.h3c-app H3cApp.apiUploadsDisabled -bool YES`
+  stops new uploads on this Mac (`503` `uploads_unavailable`; uploads already
+  kept stay usable); a build without the image decoder (`swift run`) takes
+  none either. `H3cApp.apiUploadsWebPDisabled` stops WebP alone (`415`
+  `unsupported_type`; `allowed_content_types` leaves it out).
+
+How long it is kept and how it is used:
+
+- An upload is kept for 24 hours from its arrival (`expires_at`; using it
+  does not extend it), then deleted; also when the caches folder is cleared.
+  Sending the same file again makes a new upload. `DELETE
+  /api/uploads/{upload_id}` deletes one sooner.
+- Uploads are kept in `~/Library/Caches/<bundle id>/APIUploads-v2`, which
+  only your account can read. Uploads of earlier test builds (`APIUploads`)
+  are not used (`404`). A request may not name either folder, by any path
+  that leads there (`400` `upload_path_not_allowed`; a path that cannot be
+  checked: `400` `path_not_checkable`), and answers do not show it:
+  `GET /api/status`, `validate`'s `normalized` and `draft`'s `form` name an
+  upload as `upload:<upload_id>`. A failure inside the folder is `500`
+  `upload_storage_failed`, without its path.
+- When the result goes into a project - always for images (an untitled
+  project is started when none is open), for videos when one is open - the
+  uploads are copied into the project's `references` folder before anything
+  starts, and the job, the form and the project's records name the copies:
+  the project keeps working after an upload expires or is deleted.
+- A video made without a project reads the upload itself, which is then
+  kept (not deleted, not expired) until the job ends; `DELETE` gets `409`
+  meanwhile.
+- `POST /api/draft` into an open project copies the uploads there too.
+  Without a project the form names the upload, so it can be used until the
+  upload expires; generating from the form after that gets `404`. Once it has
+  expired or been deleted the form still shows it as `upload:<upload_id>`.
+  A generation started from the window with that form also keeps the form's
+  uploads while it runs (`DELETE` gets `409`). Only the inputs that
+  generation reads count (the images of the creation method in use, an
+  image's references): an upload the form keeps from another method does
+  not stop it once it has gone.
+- `POST /api/validate` copies nothing; an upload it cannot use is answered
+  with `200`, `"valid": false` and the `status` and `code` a generation would
+  get.
+- An unknown, expired or deleted upload gets `404` `upload_not_found`;
+  `upload:` followed by anything but an upload_id gets `400`
+  `malformed_upload_ref`, and an upload in a field for sound
+  (`forced_audio_path`, a clip's `audio_path`) `400` `upload_not_allowed`.
+  `upload:` anywhere else, such as in a prompt, is plain text.
+- A request with a `client_request_id` is compared as it was sent, with its
+  `upload:` refs, so a retry gets its job (`200`, `"duplicate": true`) even
+  after the uploads are gone.
 
 ## Sharing the GPU (H3cApp Prompt Helper's local LLM)
 

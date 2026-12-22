@@ -108,6 +108,54 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(video["reference_paths"], ["/b.png"])
         self.assertEqual(image["references"], ["/b.png", "/c.png"])
 
+    def test_upload_sends_one_picture_part(self):
+        reply = {"upload_id": "u1", "ref": "upload:u1"}
+        self.http.side_effect = [response(reply, 201)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'a "cat".png'
+            path.write_bytes(b"\x89PNG\r\n\x1a\npicture bytes")
+            self.assertEqual(self.invoke("upload", str(path)), 0)
+        self.assertEqual(json.loads(self.stdout), reply)
+        request = self.http.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertTrue(request.full_url.endswith("/api/uploads"))
+        content_type = request.get_header("Content-type")
+        self.assertTrue(content_type.startswith("multipart/form-data; boundary=h3capp-"))
+        boundary = content_type.split("boundary=", 1)[1].encode()
+        self.assertEqual(request.data,
+                         b"--" + boundary + b'\r\nContent-Disposition: form-data; name="file"; filename="a \\"cat\\".png"\r\n'
+                         b"Content-Type: image/png\r\n\r\n\x89PNG\r\n\x1a\npicture bytes\r\n--" + boundary + b"--\r\n")
+
+    def test_upload_waits_for_the_whole_conversion(self):
+        # The app may wait 30 s for the converter and convert for 60 s before
+        # it answers: the ordinary request's 60 s is not enough.
+        reply = {"upload_id": "u1", "ref": "upload:u1"}
+        self.http.side_effect = [response(reply, 201), response(reply, 201)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.png"
+            path.write_bytes(b"\x89PNG\r\n\x1a\npicture bytes")
+            self.assertEqual(self.invoke("upload", str(path)), 0)
+            self.assertEqual(self.invoke("upload", "--timeout", "300", str(path)), 0)
+            self.assertNotEqual(self.invoke("upload", "--timeout", "0", str(path)), 0)
+        timeouts = [call.kwargs["timeout"] for call in self.http.call_args_list]
+        self.assertEqual(timeouts, [cli.UPLOAD_TIMEOUT, 300])
+        self.assertGreaterEqual(cli.UPLOAD_TIMEOUT, 30 + 60 + 30)
+
+    def test_delete_upload_takes_the_id_or_the_ref(self):
+        empty = io.BytesIO(b"")
+        empty.status = 204
+        again = io.BytesIO(b"")
+        again.status = 204
+        self.http.side_effect = [empty, again, response({"error": "gone", "code": "upload_not_found"}, 404)]
+        self.assertEqual(self.invoke("delete-upload", "u1"), 0)
+        self.assertEqual(self.invoke("delete-upload", "upload:u2"), 0)
+        self.assertEqual(self.invoke("delete-upload", "../x"), 2)
+        urls = [call.args[0].full_url for call in self.http.call_args_list]
+        self.assertTrue(urls[0].endswith("/api/uploads/u1"))
+        self.assertTrue(urls[1].endswith("/api/uploads/u2"))
+        self.assertTrue(urls[2].endswith("/api/uploads/..%2Fx"))
+        self.assertEqual({call.args[0].get_method() for call in self.http.call_args_list}, {"DELETE"})
+
     def test_token_with_a_second_line_is_refused_without_showing_it(self):
         cli.read_token.side_effect = READ_TOKEN
         with tempfile.NamedTemporaryFile("w", suffix=".token") as f:

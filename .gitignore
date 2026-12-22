@@ -8,6 +8,7 @@ outputs/
 # Compiler and test outputs.
 build/
 build-diag/
+build-issue18-trace/
 *.o
 *.d
 *.air

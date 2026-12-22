@@ -1,14 +1,137 @@
+import Darwin
 import Foundation
 
 /// A parsed HTTP/1.1 request. Bodies are expected to be small (JSON), so
-/// this is read fully into memory - there is no streaming/chunked-transfer
-/// support, which APIServer's endpoints never need.
+/// this is read fully into memory - there is no chunked-transfer support,
+/// which APIServer's endpoints never need. The one route with a large body,
+/// an image upload, reads it itself (HTTPServer.StreamRoute).
 struct HTTPRequest: Sendable {
     let method: String
     let path: String
     let query: [String: String]
     let headers: [String: String]
     let body: Data
+}
+
+/// What arrives before the body: the request line and the headers, each
+/// header name lowercased (the few that must not repeat checked for that).
+/// Enough to refuse a request - its host, origin and token - before any of
+/// its body is read.
+struct HTTPRequestHead: Sendable {
+    let method: String
+    let path: String
+    let query: [String: String]
+    let headers: [String: String]
+    /// "HTTP/1.1", "HTTP/1.0" (or what the request line said).
+    let version: String
+    /// The head's size, the blank line included.
+    let byteCount: Int
+
+    /// As a request, for the checks that read headers only.
+    func request(body: Data = Data()) -> HTTPRequest {
+        HTTPRequest(method: method, path: path, query: query, headers: headers, body: body)
+    }
+
+    /// Header names that may appear once only: a second copy could make the
+    /// server and whatever sits in front of it read the request differently.
+    static let singleHeaders: Set<String> = ["host", "authorization", "content-length",
+                                              "transfer-encoding", "expect", "content-type"]
+
+    /// The head's bytes (without the blank line) as a request head, or the
+    /// answer to give instead.
+    static func parse(_ data: Data, byteCount: Int) -> Result<HTTPRequestHead, HTTPRefusal> {
+        guard let text = String(data: data, encoding: .utf8) else {
+            return .failure(HTTPRefusal(.error(400, "the request head is not UTF-8")))
+        }
+        let lines = text.components(separatedBy: "\r\n")
+        let parts = (lines.first ?? "").split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else {
+            return .failure(HTTPRefusal(.error(400, "malformed request line")))
+        }
+        let version = parts.count > 2 ? String(parts[2]) : "HTTP/1.0"
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() where !line.isEmpty {
+            // A line folded onto the one before (obs-fold), a line that is
+            // no header, or a space before the colon: what sits in front of
+            // the server may read those otherwise (RFC 9112 5.1, 5.2).
+            guard line.first != " ", line.first != "\t" else {
+                return .failure(HTTPRefusal(.error(400, "folded header lines are not accepted")))
+            }
+            guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
+                  !line[..<colon].contains(where: { $0 == " " || $0 == "\t" }) else {
+                return .failure(HTTPRefusal(.error(400, "malformed header line")))
+            }
+            let key = line[line.startIndex ..< colon].lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if singleHeaders.contains(key), headers[key] != nil {
+                return .failure(HTTPRefusal(.error(400, "the \(key) header appears more than once")))
+            }
+            headers[key] = value
+        }
+        let (path, query) = splitPathAndQuery(String(parts[1]))
+        return .success(HTTPRequestHead(method: String(parts[0]), path: path, query: query,
+                                        headers: headers, version: version, byteCount: byteCount))
+    }
+
+    /// The body's length from Content-Length: nil when there is none. A
+    /// Transfer-Encoding is not taken (with a length too it is a framing
+    /// conflict); a length that is not plain decimal digits is refused, not
+    /// read as 0.
+    func bodyLength() -> Result<Int?, HTTPRefusal> {
+        let length = headers["content-length"]
+        if headers["transfer-encoding"] != nil {
+            if length != nil {
+                return .failure(HTTPRefusal(.error(400, "Content-Length and Transfer-Encoding cannot both be sent")))
+            }
+            return .failure(HTTPRefusal(.error(501, "Transfer-Encoding is not supported; send the body with a Content-Length")))
+        }
+        guard let length else { return .success(nil) }
+        guard let value = Self.parseLength(length) else {
+            return .failure(HTTPRefusal(.error(400, "Content-Length must be a decimal number of bytes")))
+        }
+        return .success(value)
+    }
+
+    /// Decimal digits only, around them nothing but spaces or tabs.
+    static func parseLength(_ raw: String) -> Int? {
+        let text = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        guard !text.isEmpty, text.utf8.allSatisfy({ (48 ... 57).contains($0) }) else { return nil }
+        return Int(text)
+    }
+
+    /// 417 for an Expect other than 100-continue.
+    var expectationRefusal: HTTPResponse? {
+        guard let raw = headers["expect"] else { return nil }
+        return raw.trimmingCharacters(in: .whitespaces).lowercased() == "100-continue"
+            ? nil : .error(417, "the only Expect taken is 100-continue")
+    }
+
+    /// Whether the client waits for "100 Continue" before sending its body.
+    var expectsContinue: Bool {
+        version == "HTTP/1.1" && headers["expect"]?.trimmingCharacters(in: .whitespaces).lowercased() == "100-continue"
+    }
+
+    static func splitPathAndQuery(_ rawPath: String) -> (path: String, query: [String: String]) {
+        guard let questionIndex = rawPath.firstIndex(of: "?") else {
+            return (rawPath.removingPercentEncoding ?? rawPath, [:])
+        }
+        let path = String(rawPath[rawPath.startIndex ..< questionIndex])
+        let queryString = String(rawPath[rawPath.index(after: questionIndex)...])
+        var query: [String: String] = [:]
+        for pair in queryString.split(separator: "&") {
+            let keyValue = pair.split(separator: "=", maxSplits: 1)
+            guard let key = keyValue.first else { continue }
+            let value = keyValue.count > 1 ? String(keyValue[1]) : ""
+            query[String(key).removingPercentEncoding ?? String(key)] = value.removingPercentEncoding ?? value
+        }
+        return (path.removingPercentEncoding ?? path, query)
+    }
+}
+
+/// An answer that refuses a request, as a Result's failure.
+struct HTTPRefusal: Error {
+    let response: HTTPResponse
+    init(_ response: HTTPResponse) { self.response = response }
 }
 
 struct HTTPResponse: Sendable {
@@ -24,19 +147,36 @@ struct HTTPResponse: Sendable {
         self.body = body
     }
 
-    private static func defaultStatusText(_ status: Int) -> String {
+    static func defaultStatusText(_ status: Int) -> String {
         switch status {
+        case 100: return "Continue"
         case 200: return "OK"
+        case 201: return "Created"
         case 202: return "Accepted"
+        case 204: return "No Content"
         case 400: return "Bad Request"
         case 401: return "Unauthorized"
         case 403: return "Forbidden"
         case 404: return "Not Found"
+        case 408: return "Request Timeout"
         case 409: return "Conflict"
+        case 411: return "Length Required"
+        case 413: return "Content Too Large"
+        case 415: return "Unsupported Media Type"
+        case 417: return "Expectation Failed"
+        case 429: return "Too Many Requests"
+        case 431: return "Request Header Fields Too Large"
         case 500: return "Internal Server Error"
-        default: return "OK"
+        case 501: return "Not Implemented"
+        case 502: return "Bad Gateway"
+        case 503: return "Service Unavailable"
+        case 507: return "Insufficient Storage"
+        default: return (200 ..< 300).contains(status) ? "OK" : "Error"
         }
     }
+
+    /// Whether this answer has no body at all (no Content-Length either).
+    var hasNoBody: Bool { (100 ... 199).contains(status) || status == 204 || status == 304 }
 
     static func json(_ status: Int, _ object: Any) -> HTTPResponse {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -49,6 +189,11 @@ struct HTTPResponse: Sendable {
 
     static func error(_ status: Int, _ message: String) -> HTTPResponse {
         .json(status, ["error": message])
+    }
+
+    /// An error with a machine-readable "code" beside the message.
+    static func error(_ status: Int, _ message: String, code: String) -> HTTPResponse {
+        .json(status, ["error": message, "code": code])
     }
 
     static func file(atPath path: String, contentType: String) -> HTTPResponse {
@@ -70,33 +215,80 @@ struct HTTPResponse: Sendable {
 /// though since a device on the network can connect before it shows any
 /// token, connections, the time a request may take to arrive and its size
 /// are all capped.
+///
+/// The head is read first and checked - its framing, Expect, origin, Host
+/// and then `gate` (the token) - before a byte of the body is read, so a
+/// request without the token is answered without its body being taken in.
+/// One request per connection, answered with "Connection: close".
 final class HTTPServer {
     typealias Router = @Sendable (HTTPRequest) async -> HTTPResponse
+    /// The token check, on the head alone: the refusal, or nil to go on.
+    typealias Gate = @Sendable (HTTPRequestHead) -> HTTPResponse?
+
+    /// A route that reads its own (large) body, on the connection's thread,
+    /// after the head passed every check: an image upload. It must have a
+    /// Content-Length (411 otherwise) and a head of at most `maxHeadBytes`
+    /// (431). Its handler answers, or returns nil to close without one.
+    struct StreamRoute: Sendable {
+        let method: String
+        let path: String
+        let maxHeadBytes: Int
+        let handle: @Sendable (HTTPRequestHead, HTTPBodyReader) -> HTTPResponse?
+    }
 
     private let port: UInt16
     private let acceptsExternal: Bool
-    /// Names besides localhost and IP addresses that Host may carry: this
-    /// Mac's own network name while other devices are let in.
-    private let ownHostNames: Set<String>
+    private let gate: Gate
+    private let streamRoutes: [StreamRoute]
+    /// The Host rule (APIHostPolicy.swift).
+    private let hosts: APIHostPolicy
     private let router: Router
     private var listenSocket: Int32 = -1
     private var running = false
     private let connections = ConnectionCount()
+    /// The port listened on (the one picked when `port` was 0).
+    private(set) var boundPort: UInt16 = 0
 
     /// Connections served at once; more wait in the listen queue.
-    private static let maxConnections = 32
+    static let maxConnections = 32
     /// How long a client may stall while sending its request (or taking
     /// the response) before the connection is dropped.
     private static let socketTimeoutSeconds = 30
-    /// The largest request body read: every endpoint takes a small JSON
-    /// object.
-    private static let maxBodyBytes = 1 << 20
+    /// How long the whole head may take to arrive.
+    static let headTimeout: Duration = .seconds(10)
+    /// The largest head: headers this large mean something is wrong.
+    static let maxHeadBytes = 1 << 20
+    /// The largest request body read into memory: every endpoint but the
+    /// stream routes takes a small JSON object.
+    static let maxBodyBytes = 1 << 20
+    /// How long such a body may stall, and take in all.
+    private static let bodyIdleTimeout: Duration = .seconds(30)
+    private static let bodyTotalTimeout: Duration = .seconds(120)
+    /// After the response, how long the connection may stay to read and
+    /// drop what the client still sends: in all, with nothing arriving, and
+    /// at most how much (twice the largest upload).
+    static let lingerTimeout: Duration = .seconds(30)
+    static let lingerIdleTimeout: Duration = .seconds(5)
+    static let lingerMaxBytes = 64 << 20
 
-    init(port: UInt16, acceptsExternal: Bool = false, ownHostNames: Set<String> = [], router: @escaping Router) {
+    /// `hosts` nil: no registered hosts, and `ownHostNames` as this Mac's
+    /// names while other devices are let in.
+    init(port: UInt16, acceptsExternal: Bool = false, ownHostNames: Set<String> = [],
+         gate: @escaping Gate, streamRoutes: [StreamRoute] = [], hosts: APIHostPolicy? = nil,
+         router: @escaping Router) {
         self.port = port
         self.acceptsExternal = acceptsExternal
-        self.ownHostNames = ownHostNames
+        self.gate = gate
+        self.streamRoutes = streamRoutes
+        self.hosts = hosts ?? APIHostPolicy(acceptsExternal: acceptsExternal, extraHosts: { [] },
+                                            ownNames: { ownHostNames })
         self.router = router
+    }
+
+    /// The requests that keep or delete an upload.
+    static func isUploadRequest(_ head: HTTPRequestHead) -> Bool {
+        (head.method == "POST" && head.path == "/api/uploads")
+            || (head.method == "DELETE" && head.path.hasPrefix("/api/uploads/"))
     }
 
     /// Throws a short human-readable message (not a full Error type - the
@@ -126,6 +318,12 @@ final class HTTPServer {
             close(sock)
             throw HTTPServerError.socketFailed("listen() failed")
         }
+        var bound = sockaddr_in()
+        var boundLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &bound) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &boundLength) }
+        }
+        boundPort = UInt16(bigEndian: bound.sin_port)
 
         listenSocket = sock
         running = true
@@ -170,16 +368,56 @@ final class HTTPServer {
     }
 
     private func handle(client: Int32) {
-        defer { close(client) }
-        guard let request = Self.readRequest(socket: client) else { return }
-        if request.method != "GET", request.method != "HEAD", isFromAnotherSite(request) {
-            Self.write(.error(403, "requests from web pages on other origins are not accepted"), to: client)
+        defer { Self.closeAfterResponse(client) }
+        let reader = SocketReader(socket: client)
+        let rawHead: Data
+        switch reader.readHead(limit: Self.maxHeadBytes,
+                               deadline: ContinuousClock.now.advanced(by: Self.headTimeout)) {
+        case .success(let data): rawHead = data
+        case .failure(.tooLarge): return Self.write(.error(431, "the request head is too large"), to: client)
+        case .failure(.timeout): return Self.write(.error(408, "the request head took too long"), to: client)
+        case .failure(.closed): return
+        }
+        let head: HTTPRequestHead
+        switch HTTPRequestHead.parse(rawHead, byteCount: rawHead.count + 4) {
+        case .success(let parsed): head = parsed
+        case .failure(let refusal): return Self.write(refusal.response, to: client)
+        }
+        let declaredLength: Int?
+        switch head.bodyLength() {
+        case .success(let length): declaredLength = length
+        case .failure(let refusal): return Self.write(refusal.response, to: client)
+        }
+        if let refusal = refusal(of: head) { return Self.write(refusal, to: client) }
+
+        if let route = streamRoutes.first(where: { $0.method == head.method && $0.path == head.path }) {
+            guard head.byteCount <= route.maxHeadBytes else {
+                return Self.write(.error(431, "the request head is too large for an upload"), to: client)
+            }
+            guard let length = declaredLength else {
+                return Self.write(.error(411, "an upload needs a Content-Length"), to: client)
+            }
+            let body = HTTPBodyReader(reader: reader, length: length, expectsContinue: head.expectsContinue)
+            if let response = route.handle(head, body) { Self.write(response, to: client) }
             return
         }
-        guard !isForeignHost(request.headers["host"], ownNames: ownHostNames) else {
-            Self.write(.error(403, "the Host header must be localhost or an IP address"), to: client)
+
+        let length = declaredLength ?? 0
+        guard length <= Self.maxBodyBytes else {
+            return Self.write(.error(413, "a request body may be at most \(Self.maxBodyBytes) bytes"), to: client)
+        }
+        let body = HTTPBodyReader(reader: reader, length: length, expectsContinue: head.expectsContinue)
+        body.sendContinueIfNeeded()
+        let data: Data
+        do {
+            data = try body.readAll(idleTimeout: Self.bodyIdleTimeout, totalTimeout: Self.bodyTotalTimeout)
+        } catch BodyReadFailure.timeout {
+            return Self.write(.error(408, "the request body took too long"), to: client)
+        } catch {
+            // Cut short: the client is gone, and half a body is not a request.
             return
         }
+        let request = head.request(body: data)
 
         let semaphore = DispatchSemaphore(value: 0)
         let router = self.router
@@ -192,98 +430,209 @@ final class HTTPServer {
         Self.write(box.response ?? .error(500, "no response"), to: client)
     }
 
+    /// The checks on the head, in order, before any body is read: Expect,
+    /// a browser page of another site, a foreign Host, then the token.
+    private func refusal(of head: HTTPRequestHead) -> HTTPResponse? {
+        if let refusal = head.expectationRefusal { return refusal }
+        if head.method != "GET", head.method != "HEAD", isFromAnotherSite(head.headers) {
+            return .error(403, "requests from web pages on other origins are not accepted")
+        }
+        let port = Int(boundPort == 0 ? self.port : boundPort)
+        if let refusal = hosts.refusal(host: head.headers["host"], port: port, uploads: Self.isUploadRequest(head)) {
+            return refusal
+        }
+        return gate(head)
+    }
+
     /// Whether a browser sent this on behalf of a page from another origin -
     /// any site the user visits can POST here without a preflight (e.g. as
     /// text/plain). Browsers mark such requests with Origin (or "null" from a
     /// file:// page) and Sec-Fetch-Site; scripts and curl send neither.
-    private func isFromAnotherSite(_ request: HTTPRequest) -> Bool {
-        if let origin = request.headers["origin"]?.lowercased(),
+    private func isFromAnotherSite(_ headers: [String: String]) -> Bool {
+        let port = boundPort == 0 ? self.port : boundPort
+        if let origin = headers["origin"]?.lowercased(),
            origin != "http://127.0.0.1:\(port)", origin != "http://localhost:\(port)" {
             return true
         }
-        if let site = request.headers["sec-fetch-site"]?.lowercased(), site == "cross-site" || site == "same-site" {
+        if let site = headers["sec-fetch-site"]?.lowercased(), site == "cross-site" || site == "same-site" {
             return true
         }
         return false
     }
 
-    private static func readRequest(socket: Int32) -> HTTPRequest? {
-        var buffer = Data()
-        let separator = Data("\r\n\r\n".utf8)
-        var chunk = [UInt8](repeating: 0, count: 65536)
-
-        while buffer.range(of: separator) == nil {
-            let n = recv(socket, &chunk, chunk.count, 0)
-            guard n > 0 else { return nil }
-            buffer.append(contentsOf: chunk[0 ..< n])
-            if buffer.count > 1 << 20 { return nil } // headers this large mean something is wrong
-        }
-
-        guard let headerEndRange = buffer.range(of: separator),
-              let headText = String(data: buffer[..<headerEndRange.lowerBound], encoding: .utf8) else { return nil }
-        var bodyBuffer = buffer[headerEndRange.upperBound...]
-
-        let lines = headText.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
-        let requestParts = requestLine.split(separator: " ", maxSplits: 2)
-        guard requestParts.count >= 2 else { return nil }
-        let method = String(requestParts[0])
-        let rawPath = String(requestParts[1])
-
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() where !line.isEmpty {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[line.startIndex ..< colon].trimmingCharacters(in: .whitespaces).lowercased()
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            headers[key] = value
-        }
-
-        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-        guard contentLength <= maxBodyBytes else { return nil }
-        while bodyBuffer.count < contentLength {
-            let n = recv(socket, &chunk, min(chunk.count, contentLength - bodyBuffer.count), 0)
-            guard n > 0 else { break }
-            bodyBuffer.append(contentsOf: chunk[0 ..< n])
-        }
-
-        let (path, query) = Self.splitPathAndQuery(rawPath)
-        return HTTPRequest(method: method, path: path, query: query, headers: headers, body: Data(bodyBuffer))
-    }
-
-    private static func splitPathAndQuery(_ rawPath: String) -> (path: String, query: [String: String]) {
-        guard let questionIndex = rawPath.firstIndex(of: "?") else {
-            return (rawPath.removingPercentEncoding ?? rawPath, [:])
-        }
-        let path = String(rawPath[rawPath.startIndex ..< questionIndex])
-        let queryString = String(rawPath[rawPath.index(after: questionIndex)...])
-        var query: [String: String] = [:]
-        for pair in queryString.split(separator: "&") {
-            let keyValue = pair.split(separator: "=", maxSplits: 1)
-            guard let key = keyValue.first else { continue }
-            let value = keyValue.count > 1 ? String(keyValue[1]) : ""
-            query[String(key).removingPercentEncoding ?? String(key)] = value.removingPercentEncoding ?? value
-        }
-        return (path.removingPercentEncoding ?? path, query)
-    }
-
-    private static func write(_ response: HTTPResponse, to socket: Int32) {
-        var headers = response.headers
-        headers["Content-Length"] = "\(response.body.count)"
+    static func write(_ response: HTTPResponse, to socket: Int32) {
+        var headers = response.headers.filter { $0.key.lowercased() != "content-length" }
+        if !response.hasNoBody { headers["Content-Length"] = "\(response.body.count)" }
         headers["Connection"] = "close"
         var head = "HTTP/1.1 \(response.status) \(response.statusText)\r\n"
         for (key, value) in headers { head += "\(key): \(value)\r\n" }
         head += "\r\n"
 
         var payload = Data(head.utf8)
-        payload.append(response.body)
-        payload.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            guard var pointer = raw.baseAddress else { return }
+        if !response.hasNoBody { payload.append(response.body) }
+        sendAll(payload, to: socket)
+    }
+
+    /// Ends a connection once its response is sent (RFC 9112, 9.6): the
+    /// sending side first, so the client sees the end of the response;
+    /// then what the client still sends is read and dropped until it closes
+    /// too - or for `timeout` in all, `idleTimeout` with nothing arriving,
+    /// `maxBytes` at most - and only then the socket. A refusal sent before
+    /// the body was read (401, 413, 429, 507 ...) is thus not lost to a
+    /// reset: a client that sends its whole body before it reads (Python's
+    /// urllib, which sends no Expect: 100-continue) still reads it.
+    static func closeAfterResponse(_ socket: Int32, timeout: Duration = lingerTimeout,
+                                   idleTimeout: Duration = lingerIdleTimeout, maxBytes: Int = lingerMaxBytes) {
+        defer { close(socket) }
+        guard shutdown(socket, SHUT_WR) == 0 else { return } // the client is already gone
+        let reader = SocketReader(socket: socket)
+        let end = ContinuousClock.now.advanced(by: timeout)
+        var chunk = [UInt8](repeating: 0, count: 64 << 10)
+        var dropped = 0
+        while dropped < maxBytes {
+            let quiet = ContinuousClock.now.advanced(by: idleTimeout)
+            guard case .success(let n) = reader.receive(into: &chunk, max: chunk.count, deadline: Swift.min(end, quiet)) else {
+                return
+            }
+            dropped += n
+        }
+    }
+
+    @discardableResult
+    static func sendAll(_ payload: Data, to socket: Int32) -> Bool {
+        payload.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+            guard var pointer = raw.baseAddress else { return true }
             var remaining = raw.count
             while remaining > 0 {
                 let n = send(socket, pointer, remaining, 0)
-                guard n > 0 else { break }
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { return false }
                 pointer += n
                 remaining -= n
+            }
+            return true
+        }
+    }
+}
+
+enum HeadReadFailure: Error { case tooLarge, timeout, closed }
+enum BodyReadFailure: Error { case timeout, truncated, socket, write(Error) }
+
+/// Reads from a connection's socket with deadlines: poll(2) for the time
+/// left, then a non-blocking recv. What came in after the head is kept for
+/// the body.
+final class SocketReader {
+    let socket: Int32
+    /// Bytes received after the head (the start of the body).
+    fileprivate(set) var leftover = Data()
+
+    init(socket: Int32) { self.socket = socket }
+
+    /// Up to the blank line that ends the head (not included); whatever came
+    /// with it is kept in `leftover`. The limit is checked against where the
+    /// blank line ends, not against how much arrived with it.
+    func readHead(limit: Int, deadline: ContinuousClock.Instant) -> Result<Data, HeadReadFailure> {
+        let separator = Data("\r\n\r\n".utf8)
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 16 << 10)
+        var searchFrom = 0
+        while true {
+            if let range = buffer.range(of: separator, in: searchFrom ..< buffer.count) {
+                guard range.upperBound <= limit else { return .failure(.tooLarge) }
+                leftover = Data(buffer[range.upperBound...])
+                return .success(Data(buffer[..<range.lowerBound]))
+            }
+            guard buffer.count <= limit else { return .failure(.tooLarge) }
+            searchFrom = max(0, buffer.count - 3)
+            switch receive(into: &chunk, max: chunk.count, deadline: deadline) {
+            case .success(let n): buffer.append(contentsOf: chunk[0 ..< n])
+            case .failure(.timeout): return .failure(.timeout)
+            case .failure: return .failure(.closed)
+            }
+        }
+    }
+
+    /// One recv of at most `max` bytes, waiting no later than `deadline`.
+    /// Zero bytes (the client closed) is `.truncated`.
+    func receive(into chunk: inout [UInt8], max: Int, deadline: ContinuousClock.Instant) -> Result<Int, BodyReadFailure> {
+        while true {
+            let now = ContinuousClock.now
+            guard now < deadline else { return .failure(.timeout) }
+            let left = now.duration(to: deadline).components
+            let milliseconds = left.seconds * 1000 + left.attoseconds / 1_000_000_000_000_000
+            var descriptor = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&descriptor, 1, Int32(clamping: Swift.max(1, milliseconds)))
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return .failure(.socket)
+            }
+            if ready == 0 { continue } // the loop's first check ends it once the time is up
+            let n = chunk.withUnsafeMutableBytes { recv(socket, $0.baseAddress, Swift.min(max, $0.count), MSG_DONTWAIT) }
+            if n < 0 {
+                if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                return .failure(.socket)
+            }
+            return n == 0 ? .failure(.truncated) : .success(n)
+        }
+    }
+}
+
+/// A request's body of exactly `length` bytes, read from the connection
+/// (what came with the head first). Anything sent after it is not part of
+/// it. Used on the connection's thread only.
+final class HTTPBodyReader: @unchecked Sendable {
+    let length: Int
+    private let reader: SocketReader
+    private let expectsContinue: Bool
+    private var continued = false
+
+    init(reader: SocketReader, length: Int, expectsContinue: Bool) {
+        self.reader = reader
+        self.length = length
+        self.expectsContinue = expectsContinue
+    }
+
+    /// Tells a client that waits for it ("Expect: 100-continue") to send the
+    /// body - once every check has passed, so a refused request never gets
+    /// one. Not when the body has already arrived.
+    func sendContinueIfNeeded() {
+        guard expectsContinue, !continued, length > 0, reader.leftover.count < length else { return }
+        continued = true
+        HTTPServer.sendAll(Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), to: reader.socket)
+    }
+
+    /// The whole body in memory (small bodies only).
+    func readAll(idleTimeout: Duration, totalTimeout: Duration) throws -> Data {
+        var data = Data()
+        data.reserveCapacity(length)
+        try read(idleTimeout: idleTimeout, totalTimeout: totalTimeout) { data.append($0) }
+        return data
+    }
+
+    /// Hands the body to `sink` piece by piece. Throws `.timeout` once
+    /// nothing arrived for `idleTimeout` or the whole body took longer than
+    /// `totalTimeout`, `.truncated` when the client stopped early.
+    func read(idleTimeout: Duration, totalTimeout: Duration, sink: (Data) throws -> Void) throws {
+        let end = ContinuousClock.now.advanced(by: totalTimeout)
+        var done = Swift.min(reader.leftover.count, length)
+        do {
+            if done > 0 { try sink(Data(reader.leftover.prefix(done))) }
+        } catch {
+            throw BodyReadFailure.write(error)
+        }
+        var chunk = [UInt8](repeating: 0, count: 64 << 10)
+        while done < length {
+            let idle = ContinuousClock.now.advanced(by: idleTimeout)
+            switch reader.receive(into: &chunk, max: Swift.min(chunk.count, length - done), deadline: Swift.min(end, idle)) {
+            case .success(let n):
+                do {
+                    try sink(Data(chunk[0 ..< n]))
+                } catch {
+                    throw BodyReadFailure.write(error)
+                }
+                done += n
+            case .failure(let failure):
+                throw failure
             }
         }
     }
@@ -303,57 +652,6 @@ enum HTTPServerError: Error, CustomStringConvertible {
         case .socketFailed(let message): return message
         }
     }
-}
-
-// DNS-rebinding guard: a web page whose own domain name has been re-pointed
-// at 127.0.0.1 reaches this server as its own origin, but the browser still
-// sends that domain name as Host. So only localhost and IP addresses pass -
-// what curl and scripts send for http://127.0.0.1:8420, http://127.1:8420,
-// http://[::1]:8420 or http://localhost:8420 - and a request with no Host
-// at all (an HTTP/1.0 script): browsers always send one.
-
-/// Whether a Host header value names a host other than localhost, an IP
-/// address or one of `ownNames` (any port). A missing or empty value, or
-/// one with no host before its port, names none.
-private func isForeignHost(_ value: String?, ownNames: Set<String> = []) -> Bool {
-    guard let value, !value.isEmpty else { return false }
-    guard value.allSatisfy(\.isASCII) else { return true }
-    var host = Substring(value)
-    if host.hasPrefix("[") {
-        // "[IPv6]" or "[IPv6]:port"
-        guard let close = host.firstIndex(of: "]"),
-              isPortSuffix(host[host.index(after: close)...]) else { return true }
-        return !isIPv6Address(host[host.index(after: host.startIndex) ..< close])
-    }
-    if isIPv6Address(host) { return false } // without brackets
-    if let colon = host.firstIndex(of: ":") {
-        guard isPortSuffix(host[colon...]) else { return true }
-        host = host[..<colon]
-    }
-    let name = host.lowercased()
-    return !(host.isEmpty || name == "localhost" || isIPv4Address(host) || ownNames.contains(name))
-}
-
-/// Nothing, or ":" and the port's digits.
-private func isPortSuffix(_ text: Substring) -> Bool {
-    text.isEmpty || (text.first == ":" && text.dropFirst().allSatisfy(\.isNumber))
-}
-
-/// An IPv6 address, without a zone ("%en0" - inet_pton takes anything
-/// after the "%").
-private func isIPv6Address(_ text: Substring) -> Bool {
-    var address = in6_addr()
-    return text.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." })
-        && inet_pton(AF_INET6, String(text), &address) == 1
-}
-
-/// An IPv4 address in any form inet_aton reads (127.0.0.1, 127.1, 0x7f.1,
-/// 2130706433). inet_aton ignores whatever follows a space, so only the
-/// characters those forms use may reach it.
-private func isIPv4Address(_ text: Substring) -> Bool {
-    var address = in_addr()
-    return text.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == "x" || $0 == "X" })
-        && inet_aton(String(text), &address) == 1
 }
 
 /// Connections being served, with a wait for a free slot.

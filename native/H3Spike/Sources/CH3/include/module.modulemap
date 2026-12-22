@@ -7,5 +7,6 @@ module CH3 {
     header "h3_lora_extract.h"
     header "h3_refmod.h"
     header "h3_codecopsd.h"
+    header "h3_av_reader.h"
     export *
 }

@@ -81,10 +81,29 @@ let package = Package(
             path: "Sources/H3Spike",
             linkerSettings: h3LinkerSettings
         ),
+        // Uploaded images (GitHub issue #18): what the app and the isolated
+        // image decoder say to each other, and the decoding itself - linked
+        // into the decoder service and the tests, never into the app.
+        .target(
+            name: "H3UploadWire",
+            path: "Sources/H3UploadWire"
+        ),
+        .target(
+            name: "H3UploadDecoding",
+            dependencies: ["H3UploadWire"],
+            path: "Sources/H3UploadDecoding"
+        ),
+        // The decoder itself: an XPC service package_app.sh puts in
+        // Contents/XPCServices, sandboxed (Packaging/ImageDecoder.entitlements).
+        .executableTarget(
+            name: "H3cAppImageDecoder",
+            dependencies: ["H3UploadWire", "H3UploadDecoding"],
+            path: "Sources/H3cAppImageDecoder"
+        ),
         .executableTarget(
             name: "H3cApp",
             dependencies: [
-                "H3Engine", "H3Upscale",
+                "H3Engine", "H3Upscale", "H3UploadWire",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             path: "Sources/H3cApp",
@@ -98,8 +117,10 @@ let package = Package(
         // (tools/image_shared_text_encoder/README.md).
         .testTarget(
             name: "H3cAppTests",
-            dependencies: ["H3cApp"],
-            path: "Tests/H3cAppTests"
+            dependencies: ["H3cApp", "H3UploadDecoding"],
+            path: "Tests/H3cAppTests",
+            // Read by path (UploadTestSupport.fixture); make.sh remakes them.
+            exclude: ["Fixtures"]
         ),
     ]
 )

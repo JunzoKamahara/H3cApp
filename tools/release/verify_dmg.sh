@@ -11,6 +11,9 @@
 # reads. Exit 0 only when every check passed. The app checked is a copy made
 # from the DMG mounted read-only, never the build folder's.
 #
+# The only code with an entitlement is the image decoder XPC service, with
+# exactly the App Sandbox (check_bundle_entitlements.sh).
+#
 # Release defaults: bundle id dev.kamahara.h3c-app, the feed in Info.plist's
 # SUFeedURL as shipped (https://junzokamahara.github.io/H3cApp/appcast.xml),
 # and the release public key below. Test DMGs pass their own values.
@@ -145,10 +148,25 @@ check "Sparkle Versions/B contents" "Autoupdate Headers Modules PrivateHeaders R
     "$(cd "$sparkle/Versions/B" 2>/dev/null && ls | tr '\n' ' ')"
 check "Sparkle has no XPC services" "" "$(find "$sparkle" -name '*.xpc' 2>/dev/null)"
 
+# The one exception (GitHub issue #18 v1.1 rev. 3, 4.2): the image decoder
+# XPC service, in its fixed place, with the app's bundle id + .image-decoder
+# and exactly the App Sandbox; no entitlement on any other code, no other
+# XPC service.
+decoder="$app/Contents/XPCServices/H3cAppImageDecoder.xpc"
+decoder_id="$bundle.image-decoder"
+run "entitlements: only the image decoder's sandbox" sh "$script_dir/check_bundle_entitlements.sh" "$app" "$decoder_id"
+decoder_ok=$([ "$status" -eq 0 ] && echo true || echo false)
+check "image decoder: XPC bundle" "XPC!" \
+    "$(/usr/libexec/PlistBuddy -c 'Print :CFBundlePackageType' "$decoder/Contents/Info.plist" 2>/dev/null)"
+check "image decoder: Application service" Application \
+    "$(/usr/libexec/PlistBuddy -c 'Print :XPCService:ServiceType' "$decoder/Contents/Info.plist" 2>/dev/null)"
+check "image decoder: the app's version" "$version $build" \
+    "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$decoder/Contents/Info.plist" 2>/dev/null) $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$decoder/Contents/Info.plist" 2>/dev/null)"
+
 team=$(codesign -dv "$app" 2>&1 | awk -F= '$1 == "TeamIdentifier" { print $2 }')
 note "app team: $team"
 [ -n "$team" ] && [ "$team" != "not set" ] || check "app has a Team ID" yes no
-for target in "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle" "$app"; do
+for target in "$decoder" "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle" "$app"; do
     name=${target#"$work/check/"}
     details=$(codesign -dv --verbose=2 "$target" 2>&1)
     note "== codesign -dv $name"
@@ -160,7 +178,6 @@ for target in "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app"
         "$(printf '%s\n' "$details" | grep -q '^CodeDirectory.*flags=0x[0-9a-f]*(.*runtime' && echo yes || echo no)"
     check "$name: secure timestamp" yes \
         "$(printf '%s\n' "$details" | grep -q '^Timestamp=' && echo yes || echo no)"
-    check "$name: no entitlements" "" "$(codesign -d --entitlements - --xml "$target" 2>/dev/null)"
 done
 
 if [ "$failures" -eq 0 ]; then result=PASS; else result=FAIL; fi
@@ -169,6 +186,7 @@ cat > "$summary" <<EOF
 {"result": "$result", "failures": $failures, "sha256": "$sha", "length": $length,
  "version": "$version", "build": "$build", "minimumSystemVersion": "$minimum",
  "bundleId": "$bundle", "publicKey": "$key", "feedURL": "$feed",
+ "imageDecoder": {"bundleId": "$decoder_id", "entitlements": "com.apple.security.app-sandbox", "checked": $decoder_ok},
  "environmentCompared": $([ -n "$expect_env" ] && echo true || echo false)}
 EOF
 echo "$result: $failures failed; log $log" >&2

@@ -2122,3 +2122,8 @@
 "ライセンスの条件に同意します" = "I agree to the license terms";
 "登録済みです: %@" = "Already registered: %@";
 "ダウンロード（%@）" = "Download (%@)";
+"APIを使える追加ホスト" = "Extra hosts that may use the API";
+"登録はありません" = "None registered";
+"名前:ポート" = "name:port";
+"「studio:8765」のように、名前とポートを入力してください。" = "Enter a name and a port, like “studio:8765”.";
+"登録した名前とポートの組でも、このMacのAPIを使えます（画像のアップロードと削除を含みます）。TailscaleのMagicDNS名（短い名前と完全な名前は別々に）やリバースプロキシの名前を、ポートまで含めて1件ずつ登録してください。ポートを書かないURL（https://名前/ など）なら443か80で登録します。ワイルドカードは使えません。トークンは引き続き必要です。" = "This Mac's API can also be used by these names and ports, uploading and deleting images included. Register each Tailscale MagicDNS name (the short and the full name separately) or reverse proxy name with its port, one by one. For a URL without a port (such as https://name/), register port 443 or 80. Wildcards are not taken. The token is still needed.";
