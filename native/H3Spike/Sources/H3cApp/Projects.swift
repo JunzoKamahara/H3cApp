@@ -1227,7 +1227,8 @@ extension GenerationViewModel {
     /// generation, an enlargement, an import or an export writing them.
     var projectFilesBusyReason: String? {
         guard isGenerating || isUpscalingVideo || isImportingVideo || isExportingJoined
-                || isImportingImages || isMovingProjectFiles || referenceImportTask != nil else { return nil }
+                || isImportingImages || isMovingProjectFiles || referenceImportTask != nil
+                || copyingUploads > 0 else { return nil }
         return String(localized: "生成・拡大・取り込み・書き出し・ファイルの移動が終わってから、もう一度お試しください。")
     }
 

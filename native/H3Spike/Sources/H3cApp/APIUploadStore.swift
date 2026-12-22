@@ -1,0 +1,498 @@
+import Darwin
+import Foundation
+
+// Images a client sent with POST /api/uploads (GitHub issue #18): kept for
+// a day in the app's caches folder, under a name the app makes, and used by
+// generation requests as "upload:<id>". Used from the API's connection
+// threads (receiving) and from the main actor (resolving, deleting), so
+// every change goes through one lock; nothing waits for I/O of any length
+// while holding it (a publish renames two small files).
+
+/// The limits of uploads, as GET /api/capabilities reports them.
+struct APIUploadLimits: Sendable {
+    /// The image itself.
+    var maxBytes = 32 << 20
+    /// The whole request body: the image and the multipart framing around it.
+    var maxBodyBytes = (32 << 20) + (64 << 10)
+    /// Width x height, after the orientation.
+    var maxPixels = 32 << 20
+    /// Uploads received or checked at once.
+    var maxConcurrent = 2
+    /// All kept uploads together, and those being received.
+    var quotaBytes = 1 << 30
+    /// How long an upload is kept from when it was stored; using it does
+    /// not extend it.
+    var ttlSeconds: TimeInterval = 86_400
+    /// How long the body may stall, and take in all.
+    var idleTimeoutSeconds = 20
+    var bodyTimeoutSeconds = 120
+    /// The largest head an upload request may have.
+    var maxHeadBytes = 16 << 10
+    /// Room left on the disk beyond what an upload needs.
+    var diskMarginBytes: Int64 = 256 << 20
+    /// Still WebP once it has been checked through every use (it is off).
+    var allowsWebP = false
+
+    var allowedContentTypes: [String] { ["image/png", "image/jpeg"] + (allowsWebP ? ["image/webp"] : []) }
+}
+
+/// One kept upload.
+struct APIUploadRecord: Codable, Equatable, Sendable {
+    let id: UUID
+    let contentType: String
+    let fileExtension: String
+    let width: Int
+    let height: Int
+    let bytes: Int
+    let sha256: String
+    let createdAt: Date
+    let expiresAt: Date
+
+    var ref: String { UploadReferences.prefix + id.uuidString.lowercased() }
+    var fileName: String { "upload-\(id.uuidString.lowercased()).\(fileExtension)" }
+
+    /// The answer to the upload (and what is said of it elsewhere).
+    func json(now: Date) -> [String: Any] {
+        let format = ISO8601DateFormatter()
+        return ["upload_id": id.uuidString.lowercased(), "ref": ref, "content_type": contentType,
+                "width": width, "height": height, "bytes": bytes, "sha256": sha256,
+                "expires_at": format.string(from: expiresAt),
+                "expires_in": max(0, Int(expiresAt.timeIntervalSince(now).rounded(.down)))]
+    }
+}
+
+/// Room held for one upload while it is received and checked.
+struct UploadReservation: Hashable, Sendable {
+    let id: UUID
+    /// The body's length.
+    let bodyBytes: Int
+    /// What the image may add to the kept uploads.
+    let limit: Int
+}
+
+/// Uploads kept from being deleted or expiring while something reads them
+/// (a copy into a project, a job). Released once.
+struct UploadLease: Hashable, Sendable {
+    let id: UUID
+    /// Where each held upload's image is.
+    let paths: [UUID: String]
+}
+
+enum UploadStoreError: Error, Equatable {
+    /// As many uploads are being received as are taken at once (429).
+    case busy
+    /// The kept uploads would go over their total (507).
+    case quota
+    /// Not enough free disk (507).
+    case diskFull
+    /// Unknown, expired, deleted or gone from the disk (404).
+    case notFound(UUID)
+    /// Being read by a copy or a job (409).
+    case inUse(UUID)
+    /// Reading or writing the folder failed (500).
+    case io(String)
+
+    var response: HTTPResponse {
+        switch self {
+        case .busy:
+            return .error(429, "as many uploads are being received as are taken at once; try again shortly", code: "upload_busy")
+        case .quota:
+            return .error(507, "the kept uploads are at their limit (GET /api/capabilities, uploads.quota_bytes); delete ones no longer needed",
+                          code: "upload_quota")
+        case .diskFull:
+            return .error(507, "there is not enough free disk space for the upload", code: "disk_full")
+        case .notFound(let id):
+            return .error(404, "upload \(id.uuidString.lowercased()) is unknown, expired or deleted; upload the image again",
+                          code: "upload_not_found")
+        case .inUse(let id):
+            return .error(409, "upload \(id.uuidString.lowercased()) is in use by a job; delete it once the job has finished",
+                          code: "upload_in_use")
+        case .io(let message):
+            return .error(500, "the uploads folder could not be used: \(message)")
+        }
+    }
+}
+
+final class APIUploadStore: @unchecked Sendable {
+    /// The app's store, in its caches folder.
+    static let shared = APIUploadStore(directory: defaultDirectory)
+
+    /// ~/Library/Caches/<bundle id>/APIUploads - per bundle id, so a test
+    /// copy of the app never tidies the installed one's.
+    static var defaultDirectory: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Caches")
+        return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "H3cApp", isDirectory: true)
+            .appendingPathComponent("APIUploads", isDirectory: true)
+    }
+
+    let directory: URL
+    let limits: APIUploadLimits
+    private let now: @Sendable () -> Date
+    private let freeSpace: @Sendable (URL) -> Int64?
+    private let lock = NSLock()
+    private var prepared = false
+    private var records: [UUID: APIUploadRecord] = [:]
+    /// Reservations being received, with whether each has been published
+    /// (its bytes are then counted in `records`).
+    private var pending: [UUID: (reservation: UploadReservation, published: Bool)] = [:]
+    private var leases: [UUID: [UUID]] = [:]
+    private var useCounts: [UUID: Int] = [:]
+
+    private var stagingDirectory: URL { directory.appendingPathComponent(".staging", isDirectory: true) }
+
+    init(directory: URL, limits: APIUploadLimits = APIUploadLimits(),
+         now: @escaping @Sendable () -> Date = { Date() },
+         freeSpace: @escaping @Sendable (URL) -> Int64? = APIUploadStore.volumeFreeSpace) {
+        self.directory = directory.standardizedFileURL
+        self.limits = limits
+        self.now = now
+        self.freeSpace = freeSpace
+    }
+
+    // MARK: Receiving
+
+    /// Holds room for an upload of `bodyBytes`: one of the uploads taken at
+    /// once, its image's share of the total, and disk for the body and the
+    /// image copied out of it. Nothing is held when it throws.
+    func reserve(bodyBytes: Int) throws -> UploadReservation {
+        lock.lock()
+        defer { lock.unlock() }
+        try prepareLocked()
+        sweepLocked()
+        guard pending.count < limits.maxConcurrent else { throw UploadStoreError.busy }
+        let limit = min(bodyBytes, limits.maxBytes)
+        let kept = records.values.reduce(0) { $0 + $1.bytes }
+        let held = pending.values.filter { !$0.published }.reduce(0) { $0 + $1.reservation.limit }
+        guard kept + held + limit <= limits.quotaBytes else { throw UploadStoreError.quota }
+        // The body and the image copied out of it are both on disk for a
+        // moment; the other uploads being received may still write theirs.
+        let others = pending.values.filter { !$0.published }
+            .reduce(Int64(0)) { $0 + Int64($1.reservation.bodyBytes + $1.reservation.limit) }
+        if let free = freeSpace(directory),
+           free < Int64(bodyBytes) + Int64(limit) + others + limits.diskMarginBytes {
+            throw UploadStoreError.diskFull
+        }
+        let reservation = UploadReservation(id: UUID(), bodyBytes: bodyBytes, limit: limit)
+        pending[reservation.id] = (reservation, false)
+        return reservation
+    }
+
+    /// A private folder for the reservation's files (the body as received,
+    /// the image copied out of it).
+    func makeStaging(for reservation: UploadReservation) throws -> URL {
+        let folder = stagingDirectory.appendingPathComponent(reservation.id.uuidString, isDirectory: true)
+        guard mkdir(folder.path, 0o700) == 0 else {
+            throw UploadStoreError.io("cannot make \(folder.lastPathComponent): \(String(cString: strerror(errno)))")
+        }
+        return folder
+    }
+
+    /// Stores the checked image at `imageURL` (in the reservation's staging
+    /// folder) as a new upload: its record is written beside it, then both
+    /// are moved into the folder - the record last, which is what makes it
+    /// an upload, here and after a restart.
+    func publish(_ reservation: UploadReservation, imageAt imageURL: URL,
+                 info: UploadImageInfo, sha256: String, bytes: Int) throws -> APIUploadRecord {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = pending[reservation.id], !entry.published, bytes > 0, bytes <= reservation.limit else {
+            throw UploadStoreError.io("the reservation is not open")
+        }
+        let created = now()
+        let record = APIUploadRecord(id: UUID(), contentType: info.contentType, fileExtension: info.fileExtension,
+                                     width: info.width, height: info.height, bytes: bytes, sha256: sha256,
+                                     createdAt: created, expiresAt: created.addingTimeInterval(limits.ttlSeconds))
+        let recordStaging = imageURL.deletingLastPathComponent().appendingPathComponent("record.json")
+        let imageTarget = directory.appendingPathComponent(record.fileName)
+        let recordTarget = recordURL(record.id)
+        do {
+            try Self.writePrivate(Self.encoder.encode(record), to: recordStaging)
+        } catch {
+            throw UploadStoreError.io(String(describing: error))
+        }
+        // Only the app reads it, whoever wrote it.
+        guard chmod(imageURL.path, 0o600) == 0,
+              renamex_np(imageURL.path, imageTarget.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw UploadStoreError.io("cannot store the image: \(String(cString: strerror(errno)))")
+        }
+        guard renamex_np(recordStaging.path, recordTarget.path, UInt32(RENAME_EXCL)) == 0 else {
+            let failure = String(cString: strerror(errno))
+            unlink(imageTarget.path)
+            throw UploadStoreError.io("cannot store the record: \(failure)")
+        }
+        records[record.id] = record
+        pending[reservation.id] = (reservation, true)
+        return record
+    }
+
+    /// Ends a reservation, published or not: its share of the uploads taken
+    /// at once is free again. A published upload stays. Again is harmless.
+    func finish(_ reservation: UploadReservation) {
+        lock.lock()
+        pending.removeValue(forKey: reservation.id)
+        lock.unlock()
+        try? FileManager.default.removeItem(at: stagingDirectory.appendingPathComponent(reservation.id.uuidString))
+    }
+
+    // MARK: Using
+
+    /// The upload, if it is still there (not expired, its file on disk).
+    func record(_ id: UUID) -> APIUploadRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard (try? prepareLocked()) != nil else { return nil }
+        return usableLocked(id, allowExpired: false)
+    }
+
+    /// Where the upload's image is.
+    func path(of record: APIUploadRecord) -> String {
+        directory.appendingPathComponent(record.fileName).path
+    }
+
+    /// Keeps all of `ids` from being deleted or expiring until the lease is
+    /// released - all of them or, when one is not there, none. With
+    /// `allowExpired`, one already held by another lease may be past its
+    /// time (a job taking over from the request that started it).
+    func acquire(_ ids: [UUID], allowExpired: Bool = false) throws -> UploadLease {
+        lock.lock()
+        defer { lock.unlock() }
+        try prepareLocked()
+        var unique: [UUID] = []
+        var paths: [UUID: String] = [:]
+        for id in ids where !unique.contains(id) {
+            guard let record = usableLocked(id, allowExpired: allowExpired && useCounts[id] != nil) else {
+                throw UploadStoreError.notFound(id)
+            }
+            unique.append(id)
+            paths[id] = path(of: record)
+        }
+        let lease = UploadLease(id: UUID(), paths: paths)
+        leases[lease.id] = unique
+        for id in unique { useCounts[id, default: 0] += 1 }
+        return lease
+    }
+
+    /// Ends a lease; once nothing holds an upload it may be deleted again,
+    /// and expires if its time is up. Again is harmless.
+    func release(_ lease: UploadLease) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let ids = leases.removeValue(forKey: lease.id) else { return }
+        for id in ids {
+            let count = (useCounts[id] ?? 1) - 1
+            useCounts[id] = count > 0 ? count : nil
+        }
+        sweepLocked()
+    }
+
+    /// DELETE /api/uploads/{id}: the image and its record go. Refused while
+    /// a copy or a job reads it.
+    func delete(_ id: UUID) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try prepareLocked()
+        sweepLocked()
+        guard let record = records[id] else { throw UploadStoreError.notFound(id) }
+        guard useCounts[id] == nil else { throw UploadStoreError.inUse(id) }
+        try removeLocked(record)
+    }
+
+    /// Removes the uploads whose time is up and that nothing holds.
+    func sweep() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard (try? prepareLocked()) != nil else { return }
+        sweepLocked()
+    }
+
+    /// The uploads these paths are the images of (paths elsewhere ignored).
+    func ids(forPaths paths: [String]) -> [UUID] {
+        lock.lock()
+        defer { lock.unlock() }
+        var ids: [UUID] = []
+        for path in paths {
+            guard let id = idLocked(forPath: path), !ids.contains(id) else { continue }
+            ids.append(id)
+        }
+        return ids
+    }
+
+    /// The upload whose image `path` is, if any (whether or not it is
+    /// still there).
+    func id(forPath path: String) -> UUID? {
+        lock.lock()
+        defer { lock.unlock() }
+        return idLocked(forPath: path)
+    }
+
+    /// Whether `path` is inside the uploads folder (as written, or once
+    /// links are resolved): requests name uploads as "upload:<id>", never by
+    /// their path, so a use can be counted.
+    func contains(path: String) -> Bool {
+        let folder = directory.path + "/"
+        if URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(folder) { return true }
+        guard let resolved = realpath(path, nil) else { return false }
+        defer { free(resolved) }
+        guard let root = realpath(directory.path, nil) else { return false }
+        defer { free(root) }
+        return String(cString: resolved).hasPrefix(String(cString: root) + "/")
+    }
+
+    /// The kept uploads.
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return records.count
+    }
+
+    /// Uploads being received or checked now.
+    var receivingCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pending.count
+    }
+
+    // MARK: Inside the lock
+
+    private func usableLocked(_ id: UUID, allowExpired: Bool) -> APIUploadRecord? {
+        guard let record = records[id] else { return nil }
+        if !allowExpired, record.expiresAt <= now() {
+            if useCounts[id] == nil { try? removeLocked(record) }
+            return nil
+        }
+        var info = stat()
+        guard lstat(path(of: record), &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == record.bytes else {
+            // Gone from the caches folder (or changed): not an upload any more.
+            if useCounts[id] == nil { try? removeLocked(record) }
+            return nil
+        }
+        return record
+    }
+
+    private func idLocked(forPath path: String) -> UUID? {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        guard url.deletingLastPathComponent().path == directory.path else { return nil }
+        let name = url.deletingPathExtension().lastPathComponent
+        guard name.hasPrefix("upload-"), let id = UUID(uuidString: String(name.dropFirst("upload-".count))),
+              records[id]?.fileName == url.lastPathComponent else { return nil }
+        return id
+    }
+
+    private func recordURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("upload-\(id.uuidString.lowercased()).json")
+    }
+
+    /// The image first: when it cannot be removed the upload stays counted.
+    private func removeLocked(_ record: APIUploadRecord) throws {
+        if unlink(path(of: record)) != 0, errno != ENOENT {
+            throw UploadStoreError.io("cannot delete the image: \(String(cString: strerror(errno)))")
+        }
+        unlink(recordURL(record.id).path)
+        records.removeValue(forKey: record.id)
+    }
+
+    private func sweepLocked() {
+        let time = now()
+        for record in records.values where record.expiresAt <= time && useCounts[record.id] == nil {
+            try? removeLocked(record)
+        }
+    }
+
+    /// Once: makes the folder (owner only, not a link), empties the staging
+    /// folder - what a previous run left half received - and takes back the
+    /// uploads still in time whose record and image are both whole. Files
+    /// it did not write are left alone.
+    private func prepareLocked() throws {
+        guard !prepared else { return }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw UploadStoreError.io(String(describing: error))
+        }
+        var info = stat()
+        guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else {
+            throw UploadStoreError.io("\(directory.path) is not a folder of this user's")
+        }
+        chmod(directory.path, 0o700)
+        try? fm.removeItem(at: stagingDirectory)
+        guard mkdir(stagingDirectory.path, 0o700) == 0 || errno == EEXIST else {
+            throw UploadStoreError.io("cannot make the staging folder: \(String(cString: strerror(errno)))")
+        }
+        let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+        var kept: Set<String> = []
+        let time = now()
+        for name in names where name.hasPrefix("upload-") && name.hasSuffix(".json") {
+            let url = directory.appendingPathComponent(name)
+            guard let data = fm.contents(atPath: url.path),
+                  let record = try? Self.decoder.decode(APIUploadRecord.self, from: data),
+                  recordURL(record.id).lastPathComponent == name,
+                  ["png", "jpg", "webp"].contains(record.fileExtension) else {
+                unlink(url.path)
+                continue
+            }
+            var image = stat()
+            if record.expiresAt > time, lstat(path(of: record), &image) == 0,
+               image.st_mode & S_IFMT == S_IFREG, image.st_size == record.bytes {
+                records[record.id] = record
+                kept.insert(record.fileName)
+                kept.insert(name)
+            } else {
+                unlink(path(of: record))
+                unlink(url.path)
+            }
+        }
+        // Images whose record never got written (a publish cut short).
+        for name in names where name.hasPrefix("upload-") && !kept.contains(name) && !name.hasSuffix(".json") {
+            let stem = (name as NSString).deletingPathExtension
+            if UUID(uuidString: String(stem.dropFirst("upload-".count))) != nil {
+                unlink(directory.appendingPathComponent(name).path)
+            }
+        }
+        prepared = true
+    }
+
+    // MARK: Files
+
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+
+    /// A new file of mode 0600 holding `data`; never one that was there.
+    static func writePrivate(_ data: Data, to url: URL) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try handle.write(contentsOf: data)
+        try handle.close()
+    }
+
+    /// A new, empty file of mode 0600 to write to.
+    static func createPrivate(_ url: URL) throws -> FileHandle {
+        let fd = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    /// The free space on `url`'s volume (or its nearest existing parent's).
+    @Sendable static func volumeFreeSpace(_ url: URL) -> Int64? {
+        var candidate = url
+        while !FileManager.default.fileExists(atPath: candidate.path), candidate.path != "/" {
+            candidate = candidate.deletingLastPathComponent()
+        }
+        var info = statfs()
+        guard statfs(candidate.path, &info) == 0 else { return nil }
+        return Int64(info.f_bavail) * Int64(info.f_bsize)
+    }
+}

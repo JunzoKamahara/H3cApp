@@ -50,7 +50,11 @@ is. It reads the token for you and never puts it on a command line.
   another H3cApp copy or GPU benchmark is running on the same Mac. If so,
   coordinate with its operator first. Neither an idle API nor low CPU use
   shows that the GPU is free.
-- Paths in requests and replies are paths on the Mac running H3cApp.
+- Paths in requests and replies are paths on the Mac running H3cApp. When it
+  runs on another machine, send each local picture (PNG or JPEG) with
+  `upload FILE` first and give the printed `ref` (`upload:<id>`) where a path
+  goes (`--first-frame`, `--last-frame`, `--reference`). An upload is kept for
+  24 hours; `delete-upload ID` removes it sooner.
 
 ## Check first
 
@@ -184,7 +188,10 @@ again once `status` answers; each run reads the new token. A job running when th
 `post /api/cancel` also requires a nonempty `job_id`. The API checks which
 job is running but cannot verify who started it.
 
-`get PATH` and `post PATH --json FILE` reach other endpoints in `docs/API.md`.
+`upload FILE` sends a PNG or JPEG to the app (`POST /api/uploads`) and
+prints `upload_id`, `ref`, size and `expires_at`; `delete-upload ID` (or the
+`ref`) deletes it. `get PATH` and `post PATH --json FILE` reach other
+endpoints in `docs/API.md`.
 Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job,
 2 for invalid input, failed validation or another HTTP error, 3 for a
 conflict (409) or wait limit, 4 for an unreachable API or transport timeout

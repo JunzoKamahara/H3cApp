@@ -926,6 +926,13 @@ final class GenerationViewModel: ObservableObject {
     /// these is copied into a project only from inside that folder
     /// (ProjectFiles.isInside); picking the file again makes it the user's.
     var fileNamedInputs: [String: URL] = [:]
+    /// Images uploaded through the API (POST /api/uploads) that an API job
+    /// reads from the uploads folder, held until the job ends, by job ID.
+    var apiUploadLeases: [String: UploadLease] = [:]
+    /// Uploaded images being copied into the project for a request.
+    var copyingUploads = 0
+    /// Where POST /api/uploads keeps the images (the tests give their own).
+    var uploadStore: APIUploadStore = .shared
     private var batchState: BatchState?
 
     private(set) var engine: H3Engine?

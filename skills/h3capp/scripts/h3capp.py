@@ -17,6 +17,8 @@ Commands (run with -h for the options of each):
   wait ID                   poll a job until it finishes
   cancel ID                 POST /api/cancel (only a job you started)
   fetch-video OUT.mp4       GET /api/result/video into a file
+  upload FILE               POST /api/uploads (a PNG or JPEG; prints its "ref")
+  delete-upload ID          DELETE /api/uploads/{id}
   get PATH / post PATH      any other endpoint
 
 Exit codes: 0 done, 1 the job failed / was cancelled / was interrupted,
@@ -127,19 +129,22 @@ class Client:
         self.token = token
         self.timeout = timeout
 
-    def request(self, method, path, body=None, raw=False, deadline=None):
+    def request(self, method, path, body=None, raw=False, deadline=None, data=None, content_type=None):
         """deadline (a time.monotonic() value) caps this request's timeout; a
-        transport error once it has passed raises WaitLimit instead of exiting."""
+        transport error once it has passed raises WaitLimit instead of exiting.
+        data and content_type send bytes as they are instead of a JSON body."""
         if not path.startswith("/"):
             path = "/" + path
         url = self.base_url + path
-        if method == "POST":
-            body = checked_post_body(url, body)
-        data = None
         headers = {"Authorization": f"Bearer {self.token}"}
-        if body is not None:
-            data = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+        if data is not None:
+            headers["Content-Type"] = content_type
+        else:
+            if method == "POST":
+                body = checked_post_body(url, body)
+            if body is not None:
+                data = json.dumps(body).encode("utf-8")
+                headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         timeout = self.timeout
         if deadline is not None:
@@ -181,6 +186,24 @@ class Client:
 
     def post(self, path, body=None, deadline=None):
         return self.request("POST", path, body, deadline=deadline)
+
+    def upload(self, file_path):
+        """POST /api/uploads: one picture as multipart/form-data (the part
+        "file"), with Content-Length, as the app requires."""
+        with open(file_path, "rb") as f:
+            content = f.read()
+        boundary = "h3capp-" + uuid.uuid4().hex
+        while boundary.encode() in content:
+            boundary = "h3capp-" + uuid.uuid4().hex
+        name = "".join(c for c in os.path.basename(file_path) if c >= " " and c != "\x7f")
+        name = name.replace("\\", "\\\\").replace('"', '\\"') or "image"
+        ext = os.path.splitext(file_path)[1].lower()
+        part_type = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(ext, "application/octet-stream")
+        head = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+                f"Content-Type: {part_type}\r\n\r\n").encode("utf-8")
+        data = head + content + f"\r\n--{boundary}--\r\n".encode()
+        return self.request("POST", "/api/uploads", data=data,
+                            content_type=f"multipart/form-data; boundary={boundary}")[1]
 
 
 def fail_on_api_error(err):
@@ -424,6 +447,10 @@ def main():
     p.add_argument("job_id", help="ID returned when you started the job")
     p = sub.add_parser("fetch-video")
     p.add_argument("output")
+    p = sub.add_parser("upload", help="send a PNG or JPEG to the app (kept 24 hours); pass the printed ref as a path")
+    p.add_argument("file")
+    p = sub.add_parser("delete-upload")
+    p.add_argument("upload_id")
     p = sub.add_parser("get")
     p.add_argument("path")
     p = sub.add_parser("post")
@@ -480,6 +507,12 @@ def main():
             with open(args.output, "wb") as f:
                 f.write(data)
             eprint(f"Wrote {len(data)} bytes to {args.output}")
+        elif args.command == "upload":
+            print_json(client.upload(args.file))
+        elif args.command == "delete-upload":
+            upload_id = args.upload_id.removeprefix("upload:")
+            client.request("DELETE", "/api/uploads/" + urllib.parse.quote(upload_id, safe=""))
+            print_json({"deleted": upload_id})
         elif args.command == "get":
             print_json(client.get(args.path))
         elif args.command == "post":

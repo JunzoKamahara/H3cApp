@@ -1,0 +1,229 @@
+import XCTest
+@testable import H3cApp
+
+/// "upload:<upload_id>" in a request (GitHub issue #18): which fields take
+/// one, how a request is rewritten with the paths the uploads stand for, and
+/// what the API answers for uploads that are gone, misnamed or in a field
+/// that takes no image. Nothing is generated.
+final class UploadReferenceTests: XCTestCase {
+    private let a = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+    private let b = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
+    private var refA: String { "upload:" + a.uuidString.lowercased() }
+    private var refB: String { "upload:" + b.uuidString.lowercased() }
+
+    func testOnlyUploadRefsAreUploads() throws {
+        XCTAssertNil(try UploadReferences.id("/Users/me/picture.png"))
+        XCTAssertNil(try UploadReferences.id("picture.png"))
+        XCTAssertEqual(try UploadReferences.id(refA), a)
+        XCTAssertEqual(try UploadReferences.id("upload:" + a.uuidString), a, "upper case is the same upload")
+        for bad in ["upload:", "upload:abc", "upload:" + a.uuidString.lowercased() + "x",
+                    "upload:{" + a.uuidString + "}", "upload: " + a.uuidString.lowercased(),
+                    "upload:" + a.uuidString.lowercased().replacingOccurrences(of: "-", with: "")] {
+            XCTAssertThrowsError(try UploadReferences.id(bad), bad) {
+                XCTAssertEqual(($0 as? UploadReferences.Problem)?.code, "malformed_upload_ref", bad)
+            }
+        }
+    }
+
+    func testAnImageRequestNamesUploadsInItsReferences() throws {
+        let json: [String: Any] = ["kind": "image", "prompt": refB, "references": [refA, "/tmp/other.png", refA, refB]]
+        XCTAssertEqual(try UploadReferences.ids(in: json, kind: "image"), [a, b])
+        let rewritten = try UploadReferences.rewrite(json, kind: "image", paths: [a: "/p/a.png", b: "/p/b.png"])
+        XCTAssertEqual(rewritten["references"] as? [String], ["/p/a.png", "/tmp/other.png", "/p/a.png", "/p/b.png"],
+                       "order and repeats stay")
+        XCTAssertEqual(rewritten["prompt"] as? String, refB, "a prompt is never a path")
+        XCTAssertEqual(rewritten["kind"] as? String, "image")
+        // A video's fields mean nothing in an image request.
+        XCTAssertEqual(try UploadReferences.ids(in: ["kind": "image", "first_frame_path": refA], kind: "image"), [])
+    }
+
+    func testAVideoRequestNamesUploadsInItsImageFields() throws {
+        let json: [String: Any] = [
+            "first_frame_path": refA,
+            "last_frame_path": "/tmp/last.png",
+            "reference_paths": [["path": refB, "weight": 0.5], refA, 7],
+            "clips": [["first_frame_path": refB, "reference_paths": [refA], "prompt": refA], "not a clip"],
+            "references": [refB],
+        ]
+        XCTAssertEqual(try UploadReferences.ids(in: json, kind: "video"), [a, b])
+        let rewritten = try UploadReferences.rewrite(json, kind: "video", paths: [a: "/p/a.png", b: "/p/b.png"])
+        XCTAssertEqual(rewritten["first_frame_path"] as? String, "/p/a.png")
+        XCTAssertEqual(rewritten["last_frame_path"] as? String, "/tmp/last.png")
+        let references = try XCTUnwrap(rewritten["reference_paths"] as? [Any])
+        let object = try XCTUnwrap(references[0] as? [String: Any])
+        XCTAssertEqual(object["path"] as? String, "/p/b.png")
+        XCTAssertEqual(object["weight"] as? Double, 0.5, "the object keeps its other keys")
+        XCTAssertEqual(references[1] as? String, "/p/a.png")
+        XCTAssertEqual(references[2] as? Int, 7, "what is not a path is left to the request's own checks")
+        let clips = try XCTUnwrap(rewritten["clips"] as? [Any])
+        let clip = try XCTUnwrap(clips[0] as? [String: Any])
+        XCTAssertEqual(clip["first_frame_path"] as? String, "/p/b.png")
+        XCTAssertEqual(clip["reference_paths"] as? [String], ["/p/a.png"])
+        XCTAssertEqual(clip["prompt"] as? String, refA)
+        XCTAssertEqual(clips[1] as? String, "not a clip")
+        XCTAssertEqual(rewritten["references"] as? [String], [refB], "an image request's field is not a video's")
+    }
+
+    func testAnUploadIsNeverASound() {
+        for json: [String: Any] in [["forced_audio_path": refA], ["clips": [["audio_path": refA]]]] {
+            XCTAssertThrowsError(try UploadReferences.ids(in: json, kind: "video")) {
+                XCTAssertEqual(($0 as? UploadReferences.Problem)?.code, "upload_not_allowed")
+            }
+        }
+        // Paths there are left alone.
+        XCTAssertEqual(try UploadReferences.ids(in: ["forced_audio_path": "/tmp/a.wav"], kind: "video"), [])
+    }
+
+    func testAMisnamedUploadIsRefusedWhereverItIs() {
+        XCTAssertThrowsError(try UploadReferences.ids(in: ["clips": [["last_frame_path": "upload:nope"]]], kind: "video")) {
+            XCTAssertEqual(($0 as? UploadReferences.Problem)?.code, "malformed_upload_ref")
+            XCTAssertEqual(($0 as? UploadReferences.Problem)?.response.status, 400)
+        }
+    }
+}
+
+/// What the API answers for uploads, with a store of the tests' own.
+@MainActor
+final class UploadAPITests: XCTestCase {
+    private var folder: URL!
+    private var model: GenerationViewModel!
+
+    override func setUp() async throws {
+        folder = try UploadTestSupport.temporaryDirectory("h3-upload-api")
+        model = GenerationViewModel()
+        model.uploadStore = APIUploadStore(directory: folder.appendingPathComponent("APIUploads"))
+    }
+
+    override func tearDown() async throws {
+        model = nil
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func post(_ path: String, _ json: [String: Any]) -> HTTPRequest {
+        HTTPRequest(method: "POST", path: path, query: [:], headers: ["content-type": "application/json"],
+                    body: try! JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func object(_ response: HTTPResponse) -> [String: Any] {
+        ((try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any]) ?? [:]
+    }
+
+    func testAGenerationNamingAnUploadThatIsGoneIsRefused() async {
+        let ref = "upload:" + UUID().uuidString.lowercased()
+        let response = await model.handleGenerateWithUploads(post("/api/generate", ["prompt": "a cat", "first_frame_path": ref]))
+        XCTAssertEqual(response.status, 404)
+        XCTAssertEqual(object(response)["code"] as? String, "upload_not_found")
+        XCTAssertFalse(model.isGenerating)
+    }
+
+    func testAGenerationNamingAnUploadWronglyIsRefused() async throws {
+        var response = await model.handleGenerateWithUploads(post("/api/generate", ["prompt": "a cat", "first_frame_path": "upload:12"]))
+        XCTAssertEqual(response.status, 400)
+        XCTAssertEqual(object(response)["code"] as? String, "malformed_upload_ref")
+
+        response = await model.handleGenerateWithUploads(
+            post("/api/generate", ["prompt": "a cat", "forced_audio_path": "upload:" + UUID().uuidString.lowercased()]))
+        XCTAssertEqual(response.status, 400)
+        XCTAssertEqual(object(response)["code"] as? String, "upload_not_allowed")
+
+        // The uploads folder is reached only through "upload:".
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let path = model.uploadStore.path(of: record)
+        response = await model.handleGenerateWithUploads(post("/api/generate", ["prompt": "a cat", "first_frame_path": path]))
+        XCTAssertEqual(response.status, 400)
+        XCTAssertEqual(object(response)["code"] as? String, "upload_path_not_allowed")
+        response = await model.handleGenerateWithUploads(
+            post("/api/generate", ["kind": "image", "prompt": "a cat", "references": [path]]))
+        XCTAssertEqual(object(response)["code"] as? String, "upload_path_not_allowed")
+        XCTAssertFalse(model.isGenerating)
+    }
+
+    func testValidateAnswersAnUploadThatIsGoneWithValidFalse() async {
+        let ref = "upload:" + UUID().uuidString.lowercased()
+        let response = await model.handleValidateOrDraftWithUploads(
+            post("/api/validate", ["prompt": "a cat", "first_frame_path": ref]), draft: false)
+        XCTAssertEqual(response.status, 200)
+        let answer = object(response)
+        XCTAssertEqual(answer["valid"] as? Bool, false)
+        XCTAssertEqual(answer["status"] as? Int, 404)
+        XCTAssertEqual(answer["code"] as? String, "upload_not_found")
+        XCTAssertNotNil(answer["form_revision"])
+        // A draft says so as it is.
+        let draft = await model.handleValidateOrDraftWithUploads(
+            post("/api/draft", ["prompt": "a cat", "first_frame_path": ref]), draft: true)
+        XCTAssertEqual(draft.status, 404)
+    }
+
+    func testValidateNamesTheUploadAsItWasSent() async throws {
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let before = model.formRevision
+        let response = await model.handleValidateOrDraftWithUploads(
+            post("/api/validate", ["prompt": "a cat", "first_frame_path": record.ref]), draft: false)
+        XCTAssertEqual(response.status, 200)
+        let text = try XCTUnwrap(String(data: response.body, encoding: .utf8))
+        XCTAssertFalse(text.contains("APIUploads"), "the caches folder is never shown")
+        let normalized = try XCTUnwrap(object(response)["normalized"] as? [String: Any])
+        XCTAssertEqual(normalized["firstFrame"] as? String, record.ref, "the form, as a draft names it")
+        XCTAssertEqual(model.formRevision, before, "validate changes nothing")
+        // Nothing is held once it has answered: the upload can be deleted.
+        XCTAssertEqual(model.handleUploadDelete(HTTPRequest(method: "DELETE", path: "/api/uploads/\(record.id.uuidString.lowercased())",
+                                                            query: [:], headers: [:], body: Data())).status, 204)
+    }
+
+    func testDeletingAnUpload() throws {
+        func delete(_ rest: String) -> HTTPResponse {
+            model.handleUploadDelete(HTTPRequest(method: "DELETE", path: "/api/uploads/" + rest, query: [:], headers: [:], body: Data()))
+        }
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let id = record.id.uuidString.lowercased()
+        // In use by a job: kept.
+        let lease = try model.uploadStore.acquire([record.id])
+        var response = delete(id)
+        XCTAssertEqual(response.status, 409)
+        XCTAssertEqual(object(response)["code"] as? String, "upload_in_use")
+        model.uploadStore.release(lease)
+        response = delete(id)
+        XCTAssertEqual(response.status, 204)
+        XCTAssertTrue(response.body.isEmpty)
+        XCTAssertNil(model.uploadStore.record(record.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: model.uploadStore.path(of: record)))
+        response = delete(id)
+        XCTAssertEqual(response.status, 404)
+        XCTAssertEqual(object(response)["code"] as? String, "upload_not_found")
+        for bad in ["nope", id + "/x", "upload:" + id, ""] {
+            response = delete(bad)
+            XCTAssertEqual(response.status, 400, bad)
+            XCTAssertEqual(object(response)["code"] as? String, "malformed_upload_id", bad)
+        }
+    }
+
+    func testStatusNamesAFormUploadAsAnUpload() throws {
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let path = model.uploadStore.path(of: record)
+        let answer = HTTPResponse.json(200, ["first_frame_path": path, "other": "/tmp/upload-x.png", "list": [path]])
+        let replaced = object(model.replacingUploadPaths(in: answer))
+        XCTAssertEqual(replaced["first_frame_path"] as? String, record.ref)
+        XCTAssertEqual(replaced["other"] as? String, "/tmp/upload-x.png")
+        XCTAssertEqual(replaced["list"] as? [String], [record.ref])
+        // Answers without one are passed on as they are.
+        let plain = HTTPResponse.json(200, ["prompt": "a cat"])
+        XCTAssertEqual(model.replacingUploadPaths(in: plain).body, plain.body)
+    }
+
+    func testCapabilitiesTellClientsHowToUpload() throws {
+        let response = model.capabilitiesResponse()
+        let capabilities = object(response)
+        let endpoints = try XCTUnwrap(capabilities["endpoints"] as? [String])
+        XCTAssertTrue(endpoints.contains("POST /api/uploads"))
+        XCTAssertTrue(endpoints.contains("DELETE /api/uploads/{upload_id}"))
+        let uploads = try XCTUnwrap(capabilities["uploads"] as? [String: Any])
+        XCTAssertEqual(uploads["enabled"] as? Bool, true)
+        XCTAssertEqual(uploads["field"] as? String, "file")
+        XCTAssertEqual(uploads["ref_prefix"] as? String, "upload:")
+        XCTAssertEqual(uploads["allowed_content_types"] as? [String], ["image/png", "image/jpeg"])
+        XCTAssertEqual(uploads["max_bytes"] as? Int, 32 << 20)
+        XCTAssertEqual(uploads["max_pixels"] as? Int, 33_554_432)
+        XCTAssertEqual(uploads["ttl_seconds"] as? Int, 86_400)
+        XCTAssertEqual(uploads["requires_content_length"] as? Bool, true)
+    }
+}

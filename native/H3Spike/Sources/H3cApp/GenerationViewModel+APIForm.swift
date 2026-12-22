@@ -277,7 +277,11 @@ extension GenerationViewModel {
             "endpoints": ["GET /api/capabilities", "POST /api/validate", "POST /api/draft",
                           "POST /api/generate", "POST /api/cancel", "GET /api/jobs", "GET /api/jobs/{id}",
                           "GET /api/status", "GET /api/project",
-                          "GET /api/text-encoders", "GET /api/models", "GET /api/image-models"],
+                          "GET /api/text-encoders", "GET /api/models", "GET /api/image-models",
+                          "POST /api/uploads", "DELETE /api/uploads/{upload_id}"],
+            // Images sent from another device (POST /api/uploads), named
+            // as "ref" ("upload:<upload_id>") in the fields under "fields".
+            "uploads": uploadCapabilities,
             "validate": ["kinds": ["video"], "changes_nothing": true],
             "draft": ["kinds": ["video"], "starts_generation": false, "revision_field": "expected_form_revision"],
             "jobs": ["client_request_id": true, "duplicate_returns_same_job": true,

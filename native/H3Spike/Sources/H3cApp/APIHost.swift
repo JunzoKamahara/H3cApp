@@ -33,6 +33,7 @@ final class APIHost: ObservableObject {
     /// What the server's router checks requests against; replacing the
     /// token swaps it here without a restart.
     private let currentToken = APITokenBox()
+    private var uploadSweeps: Task<Void, Never>?
 
     func start() {
         guard isEnabled, server == nil else { return }
@@ -46,8 +47,21 @@ final class APIHost: ObservableObject {
         }
         currentToken.set(token)
         let box = currentToken
+        // POST /api/uploads reads its own body on the connection's thread
+        // (HTTPUploadReceiver.swift); like every other request it is
+        // refused before its body is read when the token is not there.
+        let uploads = APIUploadEndpoint(
+            store: APIUploadStore.shared,
+            isAuthorized: { head in box.authorizes(head.request()) },
+            refusalReason: {
+                if box.isRetired { return "the API server is stopping" }
+                let closing = valueOnMainActor(timeout: 5) { AppWork.shared.isClosingForUpdate } ?? true
+                return closing ? "H3cApp is getting ready to update and restart; try again once it has restarted" : nil
+            })
         let server = HTTPServer(port: h3APIPort, acceptsExternal: allowsExternalAccess,
-                                ownHostNames: allowsExternalAccess ? Self.ownHostNames() : []) { request in
+                                ownHostNames: allowsExternalAccess ? Self.ownHostNames() : [],
+                                gate: { head in box.authorizes(head.request()) ? nil : APIToken.unauthorizedResponse() },
+                                streamRoutes: [uploads.route]) { request in
             guard box.authorizes(request) else { return APIToken.unauthorizedResponse() }
             return await AppModels.shared.primary.handleAPIRequest(request)
         }
@@ -69,6 +83,19 @@ final class APIHost: ObservableObject {
         self.server = server
         self.token = token
         isListening = true
+        startUploadSweeps()
+    }
+
+    /// Uploads whose day is up go: now, then every ten minutes while the
+    /// server runs (a request that names one checks it again anyway).
+    private func startUploadSweeps() {
+        uploadSweeps?.cancel()
+        uploadSweeps = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                APIUploadStore.shared.sweep()
+                try? await Task.sleep(nanoseconds: 600_000_000_000)
+            }
+        }
     }
 
     /// At quit. The token file goes unless other devices may still use the
@@ -76,9 +103,11 @@ final class APIHost: ObservableObject {
     /// app may take it and write its own token, which must stay.
     func stop() {
         if !allowsExternalAccess { token?.remove(from: h3APITokenPath) }
+        currentToken.retire()
         server?.stop()
         server = nil
         isListening = false
+        uploadSweeps?.cancel()
     }
 
     /// Turns the server on (listening at once) or off (closed at once, and
@@ -92,10 +121,12 @@ final class APIHost: ObservableObject {
             start()
         } else {
             token?.remove(from: h3APITokenPath)
+            currentToken.retire()
             server?.stop()
             server = nil
             isListening = false
             token = nil
+            uploadSweeps?.cancel()
         }
         AppModels.shared.refreshAPIStatus()
     }
@@ -188,6 +219,20 @@ final class APITokenBox: @unchecked Sendable {
         lock.lock()
         self.token = token
         lock.unlock()
+    }
+
+    /// The server stopped: no token is accepted (an upload still arriving
+    /// is not stored) until `set` gives one again.
+    func retire() {
+        lock.lock()
+        token = nil
+        lock.unlock()
+    }
+
+    var isRetired: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return token == nil
     }
 
     func authorizes(_ request: HTTPRequest) -> Bool {
