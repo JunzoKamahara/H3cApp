@@ -221,7 +221,7 @@ final class UploadAPITests: XCTestCase {
         XCTAssertEqual(uploads["enabled"] as? Bool, UploadFeature.unavailableReason == nil)
         XCTAssertEqual(uploads["field"] as? String, "file")
         XCTAssertEqual(uploads["ref_prefix"] as? String, "upload:")
-        XCTAssertEqual(uploads["allowed_content_types"] as? [String], ["image/png", "image/jpeg"])
+        XCTAssertEqual(uploads["allowed_content_types"] as? [String], ["image/png", "image/jpeg", "image/webp"])
         XCTAssertEqual(uploads["max_bytes"] as? Int, 32 << 20)
         XCTAssertEqual(uploads["max_pixels"] as? Int, 33_554_432)
         XCTAssertEqual(uploads["ttl_seconds"] as? Int, 86_400)

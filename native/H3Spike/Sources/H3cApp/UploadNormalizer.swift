@@ -97,7 +97,7 @@ extension UploadDecodeFailure {
             return .error(415, "the file is not an image type taken here (GET /api/capabilities, uploads.allowed_content_types)",
                           code: "unsupported_type")
         case .animated:
-            return .error(415, "animated images are not taken; send a still PNG or JPEG", code: "animated_image")
+            return .error(415, "animated images are not taken; send a still PNG, JPEG or WebP", code: "animated_image")
         case .typeMismatch(let declared, let actual):
             return .error(415, "the part says \(Self.shown(declared)) but the file is \(actual)", code: "type_mismatch")
         case .tooManyPixels(let width, let height):

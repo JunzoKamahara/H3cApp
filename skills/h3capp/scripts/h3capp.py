@@ -17,7 +17,7 @@ Commands (run with -h for the options of each):
   wait ID                   poll a job until it finishes
   cancel ID                 POST /api/cancel (only a job you started)
   fetch-video OUT.mp4       GET /api/result/video into a file
-  upload FILE               POST /api/uploads (a PNG or JPEG; prints its "ref")
+  upload FILE               POST /api/uploads (a PNG, JPEG or WebP; prints its "ref")
   delete-upload ID          DELETE /api/uploads/{id}
   get PATH / post PATH      any other endpoint
 
@@ -198,7 +198,8 @@ class Client:
         name = "".join(c for c in os.path.basename(file_path) if c >= " " and c != "\x7f")
         name = name.replace("\\", "\\\\").replace('"', '\\"') or "image"
         ext = os.path.splitext(file_path)[1].lower()
-        part_type = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(ext, "application/octet-stream")
+        part_type = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".webp": "image/webp"}.get(ext, "application/octet-stream")
         head = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
                 f"Content-Type: {part_type}\r\n\r\n").encode("utf-8")
         data = head + content + f"\r\n--{boundary}--\r\n".encode()
@@ -447,7 +448,7 @@ def main():
     p.add_argument("job_id", help="ID returned when you started the job")
     p = sub.add_parser("fetch-video")
     p.add_argument("output")
-    p = sub.add_parser("upload", help="send a PNG or JPEG to the app (kept 24 hours); pass the printed ref as a path")
+    p = sub.add_parser("upload", help="send a PNG, JPEG or WebP to the app (kept 24 hours); pass the printed ref as a path")
     p.add_argument("file")
     p = sub.add_parser("delete-upload")
     p.add_argument("upload_id")

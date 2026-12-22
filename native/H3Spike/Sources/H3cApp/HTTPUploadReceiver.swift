@@ -8,6 +8,10 @@ enum UploadFeature {
     /// `defaults write <bundle id> H3cApp.apiUploadsDisabled -bool YES`
     /// stops new uploads on this Mac (v1.1 5, the way back).
     static let disabledKey = "H3cApp.apiUploadsDisabled"
+    /// `defaults write <bundle id> H3cApp.apiUploadsWebPDisabled -bool YES`
+    /// stops taking WebP alone (415 unsupported_type, as a GIF); PNG and
+    /// JPEG go on.
+    static let webPDisabledKey = "H3cApp.apiUploadsWebPDisabled"
 
     /// The isolated decoder an original is opened by: the XPC service in
     /// the app bundle. Without it (swift run, a bare executable) nothing new
@@ -199,7 +203,7 @@ struct APIUploadEndpoint: Sendable {
         let decoded: DecodedPixels
         do {
             decoded = try decoder.decode(imageAt: url, declaredType: part.declaredType, maxPixels: limits.maxPixels,
-                                         allowWebP: limits.allowsWebP)
+                                         allowWebP: limits.takesWebP)
         } catch let failure as UploadDecodeFailure {
             return .failure(HTTPRefusal(failure.response))
         } catch let error as UploadDecoderError {

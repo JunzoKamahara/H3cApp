@@ -80,9 +80,20 @@ enum UploadTestSupport {
         return try store.publish(reservation, upload)
     }
 
+    /// The still WebP files in Fixtures/webp (made by its make.sh), and the
+    /// animated one apart.
+    static let stillWebPs = ["lossy.webp", "lossless.webp", "lossy-alpha.webp", "lossy-alpha-raw.webp",
+                             "lossless-alpha.webp", "lossless-alpha-exact.webp", "exif6.webp", "exif8-lossless.webp",
+                             "p3.webp", "p3-alpha.webp"]
+
+    static func fixture(_ name: String) throws -> Data {
+        try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/webp").appendingPathComponent(name))
+    }
+
     /// `file` decoded and kept as the normalized PNG "stored.png" in `folder`.
     static func normalize(_ file: Data, into folder: URL, maxBytes: Int = 160 << 20) throws -> NormalizedUpload {
-        let decoded = try UploadImageDecoder.decode(file, declaredType: nil, maxPixels: 1 << 25, allowWebP: false)
+        let decoded = try UploadImageDecoder.decode(file, declaredType: nil, maxPixels: 1 << 25, allowWebP: true)
         let source = FileFacts(mime: decoded.kind.contentType, bytes: file.count, sha256: sha256(file))
         return try UploadNormalizer.normalize(decoded, source: source, to: folder.appendingPathComponent("stored.png"),
                                               maxBytes: maxBytes)

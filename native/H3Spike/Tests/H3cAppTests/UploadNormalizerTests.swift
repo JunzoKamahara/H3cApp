@@ -124,6 +124,9 @@ final class UploadNormalizerTests: XCTestCase {
         for name in ["teapot.jpg", "fisherman-crop.jpg"] {
             list.append((name, try Data(contentsOf: photos.appendingPathComponent(name))))
         }
+        for name in UploadTestSupport.stillWebPs {
+            list.append((name, try UploadTestSupport.fixture(name)))
+        }
         return list
     }
 
@@ -168,8 +171,11 @@ final class UploadNormalizerTests: XCTestCase {
 
     func testEveryImageIsKeptAsRGBA8WithExactlyTheAllowedChunks() throws {
         let opaque = ["srgb.jpg", "untagged.jpg", "exif6.jpg", "srgb.png", "gray.png", "gray.jpg", "p3.jpg",
-                      "rgb16.png", "cmyk.jpg", "teapot.jpg"]
-        let transparent = ["alpha.png", "grayalpha.png", "rgba16.png", "smallalpha.png"]
+                      "rgb16.png", "cmyk.jpg", "teapot.jpg",
+                      "lossy.webp", "lossless.webp", "exif6.webp", "exif8-lossless.webp", "p3.webp"]
+        let transparent = ["alpha.png", "grayalpha.png", "rgba16.png", "smallalpha.png",
+                           "lossy-alpha.webp", "lossy-alpha-raw.webp", "lossless-alpha.webp",
+                           "lossless-alpha-exact.webp", "p3-alpha.webp"]
         let all = Dictionary(uniqueKeysWithValues: try Self.cases().map { ($0.name, $0.data) })
         for name in opaque + transparent {
             let out = folder.appendingPathComponent(name, isDirectory: true)
@@ -204,6 +210,12 @@ final class UploadNormalizerTests: XCTestCase {
         let turned = try UploadTestSupport.normalize(try XCTUnwrap(all["exif6.jpg"]),
                                                      into: try UploadTestSupport.temporaryDirectory("turned"))
         XCTAssertEqual([turned.width, turned.height], [1024, 1536])
+        // A WebP's EXIF orientation is applied too, as the app's reader does.
+        for name in ["exif6.webp", "exif8-lossless.webp"] {
+            let upright = try UploadTestSupport.normalize(try XCTUnwrap(all[name]),
+                                                          into: try UploadTestSupport.temporaryDirectory("turned"))
+            XCTAssertEqual([upright.width, upright.height], [128, 192], name)
+        }
     }
 
     // MARK: The chunk filter
@@ -373,7 +385,7 @@ final class UploadNormalizerTests: XCTestCase {
             report.append("\(name) \(upload.width)x\(upload.height) \(upload.source.bytes) B -> \(upload.stored.bytes) B: "
                           + (found.isEmpty ? "identical at all 6 sizes" : found.joined(separator: "; ")))
         }
-        XCTAssertEqual(compared, 19 * 6)
+        XCTAssertEqual(compared, 29 * 6)
         print("N02 " + report.joined(separator: "\nN02 "))
     }
 

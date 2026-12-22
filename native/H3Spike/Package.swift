@@ -118,7 +118,9 @@ let package = Package(
         .testTarget(
             name: "H3cAppTests",
             dependencies: ["H3cApp", "H3UploadDecoding"],
-            path: "Tests/H3cAppTests"
+            path: "Tests/H3cAppTests",
+            // Read by path (UploadTestSupport.fixture); make.sh remakes them.
+            exclude: ["Fixtures"]
         ),
     ]
 )

@@ -74,7 +74,7 @@ language should read the file and set the header in its own code.
 | `POST` | `/api/validate` | Checks a video body for `POST /api/generate` (with `count`) without generating. The body is read by the same code as `generate`, the form's own checks run (prompt, inputs, text encoder, continuation, custom clips, LoRA files, pi-H3 steps...), and then **the form and the LoRA settings are put back**: nothing changes, nothing starts. Always `200`, with `valid`, `problems`, `warnings` (what is worth knowing about a request that can still run: a list of `{"code", "message"}`, empty when there is nothing, without effect on `valid`; for now only `pika_low_resolution`, a Pika-H3-Flex LoRA below its published 480p sizes), `status` and `error` (and no `warnings`) when reading the body refused it, `normalized` (the form as read, in the shape a project saves), `memory` (`verdict`, `peak_bytes`, `memory_bytes` once estimated, else `"unchecked"`; with `codecopsd` also `counts: "upper_bound"`, `needs_mask` (too large uncompressed, decided once the references are read), `reference_share` and `limited_speedup`) and `form_revision`. Not yet for `"kind": "image"` or `from_form`. |
 | `POST` | `/api/draft` | Puts the same video body into the form without starting a generation (to check it in the window and press Generate there). With `expected_form_revision` (`form_revision` of `GET /api/status`), a form changed since then gets `409` and nothing changes. A body refused while reading leaves the form and the LoRA settings as they were (`400`). `409` while generating. Accepted: `{"ok": true, "problems", "form", "form_revision"}` (`problems` are the form's warnings; they do not stop the draft). |
 | `GET` | `/api/capabilities` | What this app and its models can be asked for: `api_version` (4), `jobs` (`client_request_id`, duplicate requests, cancel by job, the states), the app's version and build, the main endpoints, what `validate` and `draft` take, the ranges of seconds, custom-clip seconds, steps and count, the custom size limit on this Mac (`custom_size`: `max_pixels`, `side`), the active video model (name, `family`, steps, and **whether it actually has the standard text encoder, Qwen3-VL-32B**), the image model (P-H3-Image or not, light text encoders allowed or not), and per text encoder `ready`, `available` (for the standard one: the active model has it) and `can` (text, first/last frames, image references, RefMods, video/audio references, continuation, chained, custom clips, forced audio), and `codecopsd` (`available`, `profile_version`, `mask_algorithm`, `adapter`, what it needs and excludes, `image_edits`). `pika_flex`: whether the active model takes Pika-H3-Flex, whether its FL2VA file is registered, its steps, inputs, what it excludes, and under `models` (`fl2va`, `ref2va`) whether each file is registered and its own inputs. `uploads`: whether images can be uploaded (`enabled`; `false` when uploads are turned off on this Mac or the build has no image decoder), the form field, `ref_prefix` (`upload:`), the content types taken, the limits and timeouts, how a picture is kept (`stored_content_type` `image/png`, `max_stored_bytes`, `normalization_profile` `png-rgba8-v1`, `max_concurrent_decodes`), and under `fields` where an `upload:` ref may go (see "Uploading images" below). This says what is set up; whether a request can run is `POST /api/validate`'s answer. |
-| `POST` | `/api/uploads` | Receives one PNG or JPEG picture as `multipart/form-data` (one part, named `file`) and keeps its pixels, as a new PNG, for 24 hours, so that a request can name it as `upload:<upload_id>` - for clients on other devices, which cannot name a path on this Mac (see "Uploading images" below). `201` with `upload_id`, `ref`, `content_type`, `width`, `height`, `bytes` and `sha256` (of the file sent), `stored_content_type`, `stored_bytes` and `stored_sha256` (of the PNG kept), `normalization_profile`, `expires_at` and `expires_in`. |
+| `POST` | `/api/uploads` | Receives one PNG, JPEG or WebP picture as `multipart/form-data` (one part, named `file`) and keeps its pixels, as a new PNG, for 24 hours, so that a request can name it as `upload:<upload_id>` - for clients on other devices, which cannot name a path on this Mac (see "Uploading images" below). `201` with `upload_id`, `ref`, `content_type`, `width`, `height`, `bytes` and `sha256` (of the file sent), `stored_content_type`, `stored_bytes` and `stored_sha256` (of the PNG kept), `normalization_profile`, `expires_at` and `expires_in`. |
 | `DELETE` | `/api/uploads/{upload_id}` | Deletes an upload before it expires: `204`; `404` for one unknown, expired or already deleted, `409` while a job reads it, `400` for a path that is not an upload_id. Copies already made in a project stay. |
 | `GET` | `/api/result/video` | Streams the current result as `video/mp4`; `404` if none, or once the next job's `generate()` call deletes it. |
 | `GET` | `/api/result/image` | The project image in the preview, as `image/png`; `404` when none is shown. |
@@ -236,12 +236,17 @@ What is taken:
   boundary, and a part with `Content-Transfer-Encoding` is refused (`400`).
   `Content-Length` is required (`411`); `Transfer-Encoding: chunked` is not
   taken (`501`).
-- PNG or JPEG, one still picture. The file's bytes decide; a part's
-  `Content-Type` other than `application/octet-stream` must agree. Otherwise
-  `415` with `code` `unsupported_type`, `type_mismatch`, `animated_image`
-  (an animated PNG) or `unreadable_image` (also a file cut short: a PNG must
-  reach IEND with every chunk's CRC right, a JPEG must end its image data).
-  WebP is not taken yet.
+- PNG, JPEG or WebP (lossy, lossless, with or without alpha), one still
+  picture. The file's bytes decide; a part's `Content-Type` other than
+  `application/octet-stream` must agree. Otherwise `415` with `code`
+  `unsupported_type`, `type_mismatch`, `animated_image` (an animated PNG or
+  WebP) or `unreadable_image` - also a file cut short or whose structure
+  does not hold together: a PNG must reach IEND with every chunk's CRC
+  right, a JPEG must end its image data, a WebP's RIFF size must be reached
+  and filled exactly by its chunks, in a layout the format has, with its
+  canvas the image's size. (Image data damaged inside chunks whose sizes
+  agree is not caught: it is drawn as far as it goes, as the app would draw
+  the same file.)
 - At most 32 MiB a picture (`413` `upload_too_large`; the body may be 64 KiB
   more) and 33,554,432 pixels (`413` `too_many_pixels`); headers at most
   16 KiB (`431`).
@@ -279,7 +284,8 @@ How a picture is kept:
 - `defaults write dev.kamahara.h3c-app H3cApp.apiUploadsDisabled -bool YES`
   stops new uploads on this Mac (`503` `uploads_unavailable`; uploads already
   kept stay usable); a build without the image decoder (`swift run`) takes
-  none either.
+  none either. `H3cApp.apiUploadsWebPDisabled` stops WebP alone (`415`
+  `unsupported_type`; `allowed_content_types` leaves it out).
 
 How long it is kept and how it is used:
 

@@ -74,7 +74,7 @@ URLから`Host`を設定するので、`http://127.0.0.1:8420`・`http://[::1]:8
 | `POST` | `/api/validate` | `POST /api/generate`と同じ動画の本文（`count`も）を、生成せずに検査する。本文の読み取りは`generate`と同じコードで行い、フォーム自身の検査（プロンプト、入力、テキストエンコーダ、続き、カスタムクリップ、LoRAのファイル、pi-H3のステップ数など）を通したあと、**フォームとLoRAの設定を元に戻す**。何も変えず、何も始めない。いつも`200`で、`valid`（`true`/`false`）、`problems`（理由の配列）、`warnings`（生成はできるが知らせておくこと: `{"code", "message"}`の配列。なければ空。`valid`には影響しない。今は`pika_low_resolution`（Pika-H3-FlexのLoRAで、公式の480pのサイズより小さい）だけ）、読み取りで断られたときは`status`（400など）と`error`（`warnings`はなし）、`normalized`（読み取ったあとのフォーム。プロジェクトが保存するドラフトと同じ形）、`memory`（見積もりが済んでいれば`verdict`・`peak_bytes`・`memory_bytes`、まだなら`"unchecked"`。`codecopsd`では`counts: "upper_bound"`、`needs_mask`（圧縮前の見積もりでは大きすぎ、参照を読んでから判断する）、`reference_share`、`limited_speedup`も）、`form_revision`を返す。画像（`"kind": "image"`）と`from_form`はまだ受けない。 |
 | `POST` | `/api/draft` | 同じ動画の本文を、生成を始めずにフォームへ入れる（ウィンドウで確かめてから生成ボタンを押すため）。`expected_form_revision`（`GET /api/status`の`form_revision`）を付けると、フォームがその後に変わっていたら`409`で何も変えない。本文が読み取りで断られたときも、フォームとLoRAの設定は元のまま（`400`）。生成中は`409`。受け付けると`{"ok": true, "problems", "form", "form_revision"}`（`problems`はフォームの検査の注意で、入れることは妨げない）。 |
 | `GET` | `/api/capabilities` | このアプリとモデルに頼めること: `api_version`（4）、`jobs`（`client_request_id`・同じ要求の重複・ジョブを指定した中止・状態の一覧）、アプリの版とビルド、主なエンドポイント、`validate`・`draft`の対象、動画の秒数・カスタムクリップの秒数・ステップ数・本数の範囲、このMacのカスタムサイズの上限（`custom_size`: `max_pixels`・`side`）、使用中の動画モデル（名前、`family`、ステップ、**標準のテキストエンコーダ（Qwen3-VL-32B）を実際に持つか**）、画像モデル（P-H3-Imageか、軽量のテキストエンコーダを使えるか）、テキストエンコーダごとの`ready`・`available`（標準は使用中のモデルが持つか）・`can`（文章から、最初・最後の画像、画像の参照、RefMod、参照の動画・音声、続き、つなげて生成、カスタムクリップ、音声の指定のそれぞれ）、`codecopsd`（`available`・`profile_version`・`mask_algorithm`・`adapter`・必要なもの・使えない組み合わせ・画像の編集で使えるかの`image_edits`）。 `pika_flex`は、使用中のモデルでPika-H3-Flexを使えるか、FL2VA用のファイルが登録済みか、ステップ数、使える入力、併用できないもの。`models`（`fl2va`・`ref2va`）に、それぞれのファイルが登録済みかと、使える入力。`uploads`は、画像をアップロードできるか（`enabled`。このMacでアップロードを止めているときと、画像デコーダーのないビルドでは`false`）、フォームの欄の名前、`ref_prefix`（`upload:`）、受け付ける形式、上限と時間制限、保管のしかた（`stored_content_type`の`image/png`、`max_stored_bytes`、`normalization_profile`の`png-rgba8-v1`、`max_concurrent_decodes`）、`fields`に`upload:`を書ける欄（下の「画像のアップロード」）。これは準備の状態で、その要求で生成できるかは`POST /api/validate`で確かめる。 |
-| `POST` | `/api/uploads` | PNGかJPEGの画像1枚を`multipart/form-data`（`file`という名前の部分1つ）で受け取り、その画素を新しいPNGとして24時間保管する。リクエストでは`upload:<upload_id>`と書いて使う。このMacのパスを書けない、ほかの機器のクライアント向け（下の「画像のアップロード」）。`201`で`upload_id`、`ref`、`content_type`、`width`、`height`、送られたファイルの`bytes`と`sha256`、保管したPNGの`stored_content_type`・`stored_bytes`・`stored_sha256`、`normalization_profile`、`expires_at`、`expires_in`を返す。 |
+| `POST` | `/api/uploads` | PNG・JPEG・WebPの画像1枚を`multipart/form-data`（`file`という名前の部分1つ）で受け取り、その画素を新しいPNGとして24時間保管する。リクエストでは`upload:<upload_id>`と書いて使う。このMacのパスを書けない、ほかの機器のクライアント向け（下の「画像のアップロード」）。`201`で`upload_id`、`ref`、`content_type`、`width`、`height`、送られたファイルの`bytes`と`sha256`、保管したPNGの`stored_content_type`・`stored_bytes`・`stored_sha256`、`normalization_profile`、`expires_at`、`expires_in`を返す。 |
 | `DELETE` | `/api/uploads/{upload_id}` | 期限前にアップロードを削除する。`204`。知らない・期限切れ・削除済みは`404`、ジョブが読んでいるあいだは`409`、upload_idでないパスは`400`。プロジェクトに作ったコピーは残る。 |
 | `GET` | `/api/result/video` | 現在の結果を`video/mp4`としてストリーミング。結果が無いか、次のジョブの`generate()`呼び出しで削除された後は`404`。 |
 | `GET` | `/api/result/image` | プレビューに表示しているプロジェクトの画像を`image/png`で返す。表示していなければ`404`。 |
@@ -236,13 +236,18 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   `Content-Transfer-Encoding`の付いた部分は断ります（`400`）。
   `Content-Length`が必要で（`411`）、`Transfer-Encoding: chunked`は
   受け付けません（`501`）。
-- PNGかJPEGの静止画1枚。形式はファイルの中身で判定し、部分の
-  `Content-Type`（`application/octet-stream`以外）はそれと一致している
-  必要があります。合わなければ`415`で、`code`は`unsupported_type`、
-  `type_mismatch`、`animated_image`（アニメーションPNG）、
-  `unreadable_image`のいずれか（途中で切れたファイルも`unreadable_image`。
-  PNGはすべてのチャンクのCRCが正しくIENDまで揃っていること、JPEGは画像
-  データが終わりまであること）。WebPはまだ受け付けません。
+- PNG・JPEG・WebP（非可逆・可逆、アルファの有無を問わない）の静止画1枚。
+  形式はファイルの中身で判定し、部分の`Content-Type`
+  （`application/octet-stream`以外）はそれと一致している必要があります。
+  合わなければ`415`で、`code`は`unsupported_type`、`type_mismatch`、
+  `animated_image`（アニメーションPNG・WebP）、`unreadable_image`の
+  いずれか（途中で切れたファイルや構造の合わないファイルも
+  `unreadable_image`。PNGはすべてのチャンクのCRCが正しくIENDまで揃って
+  いること、JPEGは画像データが終わりまであること、WebPはRIFFの大きさまで
+  ファイルがあり、形式にある並びのチャンクがそれをちょうど埋め、キャンバスが
+  画像の大きさと一致すること。大きさの合ったチャンクの中で画像データが
+  壊れている場合は見つけられず、アプリが同じファイルを読むときと同じく、
+  読めたところまで描かれます）。
 - 画像は32MiBまで（`413` `upload_too_large`。本文はそれより64KiBまで多く
   てよい）、33,554,432ピクセルまで（`413` `too_many_pixels`）、ヘッダーは
   16KiBまで（`431`）。
@@ -279,7 +284,9 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - `defaults write dev.kamahara.h3c-app H3cApp.apiUploadsDisabled -bool YES`
   で、このMacでの新しいアップロードを止められます（`503`
   `uploads_unavailable`。保管済みのアップロードは使えます）。画像デコーダーの
-  ないビルド（`swift run`）も受け付けません。
+  ないビルド（`swift run`）も受け付けません。`H3cApp.apiUploadsWebPDisabled`
+  ではWebPだけを止められます（`415` `unsupported_type`。
+  `allowed_content_types`からも外れます）。
 
 保管期間と使われ方:
 

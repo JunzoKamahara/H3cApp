@@ -165,21 +165,106 @@ public enum UploadImageDecoder {
         return false
     }
 
-    /// Whether a WebP is animated: the ANIM flag of its VP8X chunk, or an
-    /// ANIM or ANMF chunk, walking the RIFF chunks by their lengths.
+    /// Whether a still WebP's container holds together, read as libwebp's
+    /// demuxer reads it, and whether the WebP is animated (the ANIM flag of
+    /// its VP8X chunk, or an ANIM or ANMF chunk). Unreadable: a RIFF size
+    /// the file does not reach (a file cut short), or that its chunks do
+    /// not fill exactly; a chunk running past it; a layout the format does
+    /// not have - no image or two, a second VP8X, ICCP, EXIF or XMP, ICCP
+    /// after the image, ALPH anywhere but right before a lossy image, an
+    /// ICC flag its chunks contradict, anything besides the image in the
+    /// simple format; a canvas other than the image's own size; an image
+    /// header that is not a shown key frame's (VP8) or not version 0
+    /// (VP8L), or whose first partition runs past its chunk; an alpha
+    /// header libwebp refuses, or raw alpha shorter than the image. Bytes
+    /// after the RIFF are ignored (libwebp and ImageIO stop there too). The
+    /// image data itself is not decoded here: data cut short inside a
+    /// whole chunk is drawn as far as it goes, as a PNG's within whole
+    /// IDAT chunks and a JPEG's before its EOI are.
     private static func webPIsAnimated(_ data: Data) throws -> Bool {
+        let bytes = [UInt8](data)
+        let unreadable = UploadDecodeFailure.unreadable
+        func le32(_ at: Int) -> Int { Int(bytes[at]) | Int(bytes[at + 1]) << 8 | Int(bytes[at + 2]) << 16 | Int(bytes[at + 3]) << 24 }
+        func le24(_ at: Int) -> Int { Int(bytes[at]) | Int(bytes[at + 1]) << 8 | Int(bytes[at + 2]) << 16 }
+        guard bytes.count >= 12 else { throw unreadable }
+        let riffSize = le32(4)
+        guard riffSize >= 12, riffSize & 1 == 0, riffSize <= bytes.count - 8 else { throw unreadable }
+        let end = 8 + riffSize
+        struct Chunk { let type: String; let start: Int; let length: Int }
+        var chunks: [Chunk] = []
         var offset = 12
-        for _ in 0 ..< 10_000 {
-            guard offset + 8 <= data.count else { return false }
-            let type = String(decoding: data[data.startIndex + offset ..< data.startIndex + offset + 4], as: UTF8.self)
-            let length = word(data, at: offset + 4, bigEndian: false)
-            if type == "ANIM" || type == "ANMF" { return true }
-            if type == "VP8X" {
-                guard offset + 9 <= data.count else { throw UploadDecodeFailure.unreadable }
-                if data[data.startIndex + offset + 8] & 0x02 != 0 { return true }
-            }
+        while offset < end {
+            guard end - offset >= 8, chunks.count < 1024 else { throw unreadable }
+            let length = le32(offset + 4)
+            guard length <= end - offset - 8 - (length & 1) else { throw unreadable }
+            chunks.append(Chunk(type: String(decoding: bytes[offset ..< offset + 4], as: UTF8.self),
+                                start: offset + 8, length: length))
             offset += 8 + length + (length & 1)
         }
-        throw UploadDecodeFailure.unreadable
+        // The image's size from its header.
+        func imageSize(_ chunk: Chunk) throws -> (width: Int, height: Int) {
+            let at = chunk.start
+            if chunk.type == "VP8 " {
+                guard chunk.length >= 10 else { throw unreadable }
+                let tag = Int(bytes[at]) | Int(bytes[at + 1]) << 8 | Int(bytes[at + 2]) << 16
+                guard tag & 1 == 0, (tag >> 1) & 7 <= 3, (tag >> 4) & 1 == 1, tag >> 5 <= chunk.length - 10,
+                      bytes[at + 3] == 0x9D, bytes[at + 4] == 0x01, bytes[at + 5] == 0x2A else { throw unreadable }
+                let width = (Int(bytes[at + 6]) | Int(bytes[at + 7]) << 8) & 0x3FFF
+                let height = (Int(bytes[at + 8]) | Int(bytes[at + 9]) << 8) & 0x3FFF
+                guard width > 0, height > 0 else { throw unreadable }
+                return (width, height)
+            }
+            guard chunk.length >= 5, bytes[at] == 0x2F else { throw unreadable }
+            let bits = le32(at + 1)
+            guard bits >> 29 == 0 else { throw unreadable }
+            return ((bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1)
+        }
+        guard let first = chunks.first else { throw unreadable }
+        if first.type == "VP8 " || first.type == "VP8L" {
+            guard chunks.count == 1 else { throw unreadable }
+            _ = try imageSize(first)
+            return false
+        }
+        guard first.type == "VP8X", first.length == 10 else { throw unreadable }
+        let flags = bytes[first.start]
+        if flags & 0x02 != 0 { return true }
+        var image: Int?, alpha: Int?, profile: Int?, exif: Int?, xmp: Int?
+        for (index, chunk) in chunks.enumerated().dropFirst() {
+            switch chunk.type {
+            case "ANIM", "ANMF":
+                return true
+            case "VP8X":
+                throw unreadable
+            case "ICCP":
+                guard image == nil, alpha == nil, profile == nil else { throw unreadable }
+                profile = index
+            case "ALPH":
+                guard image == nil, alpha == nil else { throw unreadable }
+                alpha = index
+            case "VP8 ", "VP8L":
+                guard image == nil else { throw unreadable }
+                image = index
+            case "EXIF":
+                guard exif == nil else { throw unreadable }
+                exif = index
+            case "XMP ":
+                guard xmp == nil else { throw unreadable }
+                xmp = index
+            default:
+                break // unknown chunks are skipped, as the format says
+            }
+        }
+        guard let image, (flags & 0x20 != 0) == (profile != nil) else { throw unreadable }
+        let size = try imageSize(chunks[image])
+        guard size.width == le24(first.start + 4) + 1, size.height == le24(first.start + 7) + 1 else { throw unreadable }
+        if let alpha {
+            let chunk = chunks[alpha]
+            guard alpha == image - 1, chunks[image].type == "VP8 ", chunk.length >= 1 else { throw unreadable }
+            let header = Int(bytes[chunk.start])
+            let method = header & 3, preprocessing = header >> 4 & 3
+            guard method <= 1, preprocessing <= 1, header >> 6 == 0 else { throw unreadable }
+            if method == 0 { guard chunk.length - 1 >= size.width * size.height else { throw unreadable } }
+        }
+        return false
     }
 }

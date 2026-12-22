@@ -34,15 +34,19 @@ struct APIUploadLimits: Sendable {
     var maxHeadBytes = 16 << 10
     /// Room left on the disk beyond what an upload needs.
     var diskMarginBytes: Int64 = 256 << 20
-    /// Still WebP once it has been checked through every use (it is off).
-    var allowsWebP = false
+    /// Still WebP (lossy, lossless, with alpha): built in.
+    var allowsWebP = true
     /// Conversions at once, how long one waits for its turn (then 429) and
     /// how long the decoder may take (then 503).
     var maxConcurrentDecodes = 1
     var decodeWaitSeconds: Double = 30
     var decodeTimeoutSeconds: Double = 60
 
-    var allowedContentTypes: [String] { ["image/png", "image/jpeg"] + (allowsWebP ? ["image/webp"] : []) }
+    /// Whether WebP is taken now: built in, and not turned off on this Mac
+    /// (UploadFeature.webPDisabledKey), read for each request.
+    var takesWebP: Bool { allowsWebP && !UserDefaults.standard.bool(forKey: UploadFeature.webPDisabledKey) }
+
+    var allowedContentTypes: [String] { ["image/png", "image/jpeg"] + (takesWebP ? ["image/webp"] : []) }
 }
 
 /// A file's type, size and SHA-256 (lowercase hex).

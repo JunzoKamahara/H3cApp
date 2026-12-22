@@ -7,7 +7,7 @@ import H3UploadWire
 @testable import H3cApp
 
 /// The multipart body of an upload (one part, named "file") and the image
-/// in it (one still PNG or JPEG, its format from its own bytes).
+/// in it (one still PNG, JPEG or WebP, its format from its own bytes).
 final class UploadParsingTests: XCTestCase {
     private var folder: URL!
 
