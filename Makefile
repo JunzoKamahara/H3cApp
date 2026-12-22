@@ -17,6 +17,16 @@ ifeq ($(DIAGNOSTICS),1)
 CFLAGS += -DH3_ENABLE_DIAGNOSTICS=1
 BUILD ?= build-diag
 endif
+# `make ISSUE18_TRACE=1 ...` builds Issue #18's test capture
+# (src/core/h3_issue18_trace.h) into build-issue18-trace. The app's
+# build/libh3.a gets it only with BUILD=build given on purpose (in a
+# worktree kept for that), and package_app.sh refuses to sign such an app
+# with anything but the ad hoc identity.
+ISSUE18_TRACE ?= 0
+ifeq ($(ISSUE18_TRACE),1)
+CFLAGS += -DH3_ISSUE18_TRACE=1
+BUILD ?= build-issue18-trace
+endif
 OBJCFLAGS := $(CFLAGS) -fobjc-arc
 FRAMEWORKS := -framework Foundation -framework Metal \
 	-framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph \
@@ -32,7 +42,8 @@ LIB_C := h3.c h3_image.c h3_conditioning.c h3_text_rows.c h3_params.c h3_referen
 	h3_dit_schedule.c h3_dit.c h3_dit_weights.c h3_dit_setup.c h3_dit_block.c h3_dit_fbc_log.c h3_lora.c h3_hyperflow.c h3_model_family.c \
 	h3_video_vae.c h3_video_encoder.c h3_audio_vae.c h3_image_vae.c h3_pixel_head.c \
 	h3_vision_encoder.c h3_multimodal.c h3_attention_cache.c h3_adaln_curve.c \
-	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c h3_codec_layout.c h3_codec_mask.c h3_codec_lora.c h3_dit_codec.c
+	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c h3_codec_layout.c h3_codec_mask.c h3_codec_lora.c h3_dit_codec.c \
+	h3_issue18_trace.c
 LIB_M := h3_metal.m h3_gpu.m h3_gpu_attention.m h3_gpu_conv.m h3_gpu_linear.m h3_gpu_blocks.m h3_tokenizer.m h3_av_writer.m h3_av_reader.m
 UPSCALE_C := h3_vsr_chunk.c h3_vsr_window.c h3_vsr_weights.c h3_vsr_reae.c h3_vsr_wan.c h3_vsr.c \
 	h3_latent_upscale.c h3_seedvr2.c h3_seedvr2_vae.c h3_seedvr2_video.c

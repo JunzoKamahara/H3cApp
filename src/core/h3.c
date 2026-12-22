@@ -2,6 +2,9 @@
 #include "h3_codec_lora.h"
 #include "h3_codec_mask.h"
 #include "h3_private.h"
+#if defined(H3_ISSUE18_TRACE)
+#include "h3_issue18_trace.h"
+#endif
 static char h3_global_error[512];
 
 void h3_set_error(h3_ctx *ctx, const char *format, ...) {
@@ -771,6 +774,115 @@ static int h3_codec_actual_plan(h3_ctx *ctx, const char *prompt,
     return 1;
 }
 
+#if defined(H3_ISSUE18_TRACE)
+/* Issue #18 C4 (test builds only): the last `parts` components of a path,
+ * so that the model files are named without where the app found them. */
+static const char *h3_trace_tail(const char *path, int parts) {
+    if (!path) return NULL;
+    const char *tail = path + strlen(path);
+    while (tail > path && parts > 0) {
+        tail--;
+        if (*tail == '/' && --parts == 0) return tail + 1;
+    }
+    return path;
+}
+
+/* The settings every compared run must share: no paths of inputs. */
+static void h3_trace_video_settings(const char *prompt, const h3_params *params,
+                                    const h3_codecopsd_config *codec,
+                                    const char *dit_path, const char *text_path,
+                                    const char *vae_path) {
+    char key[64];
+    h3_trace_setting_str("prompt", prompt);
+    h3_trace_setting_str("mode", params->reference_count ? "ref2va" :
+                         params->first_frame || params->last_frame ? "fl2va" : "text");
+    h3_trace_setting_int("width", params->width);
+    h3_trace_setting_int("height", params->height);
+    h3_trace_setting_int("render_width", params->render_width);
+    h3_trace_setting_int("render_height", params->render_height);
+    h3_trace_setting_int("frames", params->frames);
+    h3_trace_setting_int("steps", params->steps);
+    h3_trace_setting_int("seed", (long long)params->seed);
+    h3_trace_setting_int("first_frame", params->first_frame != NULL);
+    h3_trace_setting_int("last_frame", params->last_frame != NULL);
+    h3_trace_setting_int("first_frame_latent", params->first_frame_latent != NULL);
+    h3_trace_setting_int("last_frame_latent", params->last_frame_latent != NULL);
+    h3_trace_setting_int("reference_count", (long long)params->reference_count);
+    for (size_t i = 0; i < params->reference_count; i++) {
+        snprintf(key, sizeof(key), "reference_kind.%zu", i);
+        h3_trace_setting_int(key, params->references[i].kind);
+        snprintf(key, sizeof(key), "reference_strength.%zu", i);
+        h3_trace_setting_float(key, params->references[i].strength);
+        snprintf(key, sizeof(key), "reference_embedded_audio.%zu", i);
+        h3_trace_setting_int(key, params->references[i].include_embedded_audio);
+    }
+    h3_trace_setting_int("reference_image_size", params->reference_image_size);
+    h3_trace_setting_int("dit_layers", params->dit_layers);
+    h3_trace_setting_int("dit_layer_order", params->dit_layer_order);
+    h3_trace_setting_int("denoise_reuse", params->denoise_reuse);
+    h3_trace_setting_int("core_reuse", params->core_reuse);
+    h3_trace_setting_int("token_reduction", params->token_reduction);
+    h3_trace_setting_int("use_int8_row_fc2", params->use_int8_row_fc2);
+    h3_trace_setting_int("use_reference_rope", params->use_reference_rope);
+    h3_trace_setting_int("ssd_streaming", params->ssd_streaming);
+    h3_trace_setting_int("fast_attention", params->fast_attention);
+    h3_trace_setting_int("sparse_attention", params->sparse_attention);
+    h3_trace_setting_float("sparse_attention_tau", params->sparse_attention_tau);
+    h3_trace_setting_int("sampler", params->sampler);
+    h3_trace_setting_float("audio_sigma_shift", params->audio_sigma_shift);
+    h3_trace_setting_int("video_sigma_count", params->video_sigma_count);
+    h3_trace_setting_int("lora_count", (long long)params->lora_count);
+    for (size_t i = 0; i < params->lora_count; i++) {
+        snprintf(key, sizeof(key), "lora.%zu", i);
+        h3_trace_setting_str(key, h3_trace_tail(params->loras[i].path, 1));
+        snprintf(key, sizeof(key), "lora_strength.%zu", i);
+        h3_trace_setting_float(key, params->loras[i].strength);
+    }
+    h3_trace_setting_str("text_projection", h3_trace_tail(params->text_projection, 1));
+    h3_trace_setting_str("text_encoder_directory",
+                         h3_trace_tail(params->text_encoder_directory, 1));
+    h3_trace_setting_int("forced_audio", params->forced_audio_path != NULL);
+    h3_trace_setting_int("continue_latent", params->continue_latent_path != NULL);
+    h3_trace_setting_int("initial_latent", params->initial_latent_path != NULL);
+    h3_trace_setting_int("codecopsd", codec != NULL);
+    if (codec) {
+        h3_trace_setting_int("codecopsd_mask_method", codec->mask_method);
+        h3_trace_setting_int("codecopsd_prune_text_encoder", codec->prune_text_encoder);
+        h3_trace_setting_float("codecopsd_strength", codec->strength);
+        h3_trace_setting_int("codecopsd_given_masks", (long long)codec->mask_count);
+    }
+    h3_trace_setting_str("dit", h3_trace_tail(dit_path, 3));
+    h3_trace_setting_str("text_encoder", h3_trace_tail(text_path, 3));
+    h3_trace_setting_str("vae", h3_trace_tail(vae_path, 4));
+    h3_trace_setting_str("conditioning_cache", "bypassed");
+}
+
+/* A reference's FP32 pixels as the next stage reads them: [3,H,W] for a
+ * picture, [T,3,H,W] for a video. */
+static void h3_trace_pixels(const char *stage, long ref, const float *pixels,
+                            int frames, int height, int width) {
+    if (frames <= 1) {
+        const size_t shape[] = {3, (size_t)height, (size_t)width};
+        h3_trace_tensor(stage, ref, "f32", "CHW", shape, 3, pixels);
+    } else {
+        const size_t shape[] = {(size_t)frames, 3, (size_t)height, (size_t)width};
+        h3_trace_tensor(stage, ref, "f32", "TCHW", shape, 4, pixels);
+    }
+}
+
+static void h3_trace_vision(long ref, const h3_vision_output *output) {
+    const size_t shape[] = {output->tokens, output->width ? output->width :
+                                            H3_VISION_OUTPUT_WIDTH};
+    h3_trace_tensor("vision_merged", ref, "bf16", "NK", shape, 2, output->merged);
+    static const char *const names[H3_VISION_DEEPSTACKS] = {
+        "vision_deepstack_0", "vision_deepstack_1", "vision_deepstack_2"};
+    for (unsigned i = 0; i < H3_VISION_DEEPSTACKS; i++)
+        if (output->deepstack[i])
+            h3_trace_tensor(names[i], ref, "bf16", "NK", shape, 2,
+                            output->deepstack[i]);
+}
+#endif
+
 static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                                    const h3_params *params,
                                    const h3_codecopsd_config *codec,
@@ -952,6 +1064,12 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_set_error(ctx, "out of memory resolving generation model paths");
         goto cleanup;
     }
+#if defined(H3_ISSUE18_TRACE)
+    h3_trace_begin("video");
+    h3_trace_video_settings(prompt, params, codec, dit_path, text_path,
+                            vae_path);
+    h3_trace_info_str("model_dir", ctx->model_dir);
+#endif
     /* The transformer's family (h3_model_family.h). HyperFlow H3 Flash (a
      * GGUF transformer) brings its own 4/6/8-step sampler and supports none
      * of the H3 speed-ups that change blocks or steps; whatever the family
@@ -1154,6 +1272,13 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     conditioning_hit = h3_cache_target(ctx, H3_CACHE_CONDITIONING) &&
         ctx->conditioning_key &&
         !strcmp(ctx->conditioning_key, conditioning_key);
+#if defined(H3_ISSUE18_TRACE)
+    /* Every compared run encodes its references itself. */
+    if (h3_trace_active() && conditioning_hit) {
+        fprintf(stderr, "h3: issue18 trace: conditioning cache bypassed\n");
+        conditioning_hit = 0;
+    }
+#endif
     char detail[512];
     if (conditioning_hit) {
         size_t cached_reference_count = 0;
@@ -1266,6 +1391,9 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 goto cleanup;
             }
             if (reference->kind == H3_REFERENCE_IMAGE) {
+#if defined(H3_ISSUE18_TRACE)
+                h3_trace_reference((long)index, "reference", reference->path);
+#endif
                 if (!h3_av_read_image_f32(
                         reference->path, media_width, media_height,
                         H3_IMAGE_FIT_STRETCH, &condition_pixels[visual_count],
@@ -1368,6 +1496,14 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 }
                 if (h3_option("H3_CODECOPSD_VLM_KEEP_ALL"))
                     memset(native_vlm[index], 1, tokens);
+#if defined(H3_ISSUE18_TRACE)
+                h3_trace_pixels("mask_input", (long)index, condition_pixels[v],
+                                clip_frames, h, w);
+                h3_trace_tensor("dit_keep", (long)index, "u8", "N",
+                                &tokens, 1, native_dit[index]);
+                h3_trace_tensor("vlm_keep", (long)index, "u8", "N",
+                                &tokens, 1, native_vlm[index]);
+#endif
                 size_t dit_kept = 0, vlm_kept = 0;
                 for (size_t t = 0; t < tokens; t++) {
                     dit_kept += native_dit[index][t];
@@ -1591,6 +1727,9 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     } else {
         if (params->first_frame) {
             keyframes[keyframe_count++] = 0;
+#if defined(H3_ISSUE18_TRACE)
+            h3_trace_reference((long)visual_count, "first", params->first_frame);
+#endif
             /* Center-crop to the render aspect ratio instead of stretching,
              * matching last_frame below - an input whose aspect differs
              * from render_width/render_height no longer gets squashed. */
@@ -1609,6 +1748,9 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         }
         if (params->last_frame) {
             keyframes[keyframe_count++] = temporal.frame_count - 1;
+#if defined(H3_ISSUE18_TRACE)
+            h3_trace_reference((long)visual_count, "last", params->last_frame);
+#endif
             if (!h3_av_read_image_f32(
                     params->last_frame, render_width, render_height,
                     H3_IMAGE_FIT_COVER, &condition_pixels[visual_count],
@@ -1743,6 +1885,21 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                                           image_latent_w,
                                           condition_video_rows + condition_offset,
                                           row_elements);
+#if defined(H3_ISSUE18_TRACE)
+                if (used) {
+                    long trace_ref = ref2va ? (long)visual_reference_indices[image]
+                                            : (long)image;
+                    const size_t latent_shape[] = {24, 1, (size_t)image_latent_h,
+                                                   (size_t)image_latent_w};
+                    const size_t row_shape[] = {row_elements / 96, 96};
+                    h3_trace_tensor("saved_latent", trace_ref, "f32", "CTHW",
+                                    latent_shape, 4, own);
+                    h3_trace_tensor("condition_rows", trace_ref, "f32", "NK",
+                                    row_shape, 2,
+                                    condition_video_rows + condition_offset);
+                    h3_trace_latent_source("saved");
+                }
+#endif
                 free(own);
                 if (used) {
                     fprintf(stderr, "h3: visual condition %zu from its own "
@@ -1755,6 +1912,13 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                         "used (%s); encoding the image\n", image + 1,
                         reason[0] ? reason : "out of memory");
             }
+#if defined(H3_ISSUE18_TRACE)
+            long trace_ref = ref2va ? (long)visual_reference_indices[image]
+                                    : (long)image;
+            h3_trace_pixels("vae_input", trace_ref, condition_pixels[image],
+                            condition_frames[image], condition_heights[image],
+                            condition_widths[image]);
+#endif
             h3_video_latent latent;
             memset(&latent, 0, sizeof(latent));
             if (!(video_clips && condition_frames[image] > 1 ?
@@ -1785,6 +1949,19 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 h3_set_error(ctx, "cannot patchify visual condition latent");
                 goto cleanup;
             }
+#if defined(H3_ISSUE18_TRACE)
+            {
+                const size_t latent_shape[] = {24, (size_t)latent.time,
+                                               (size_t)latent.height,
+                                               (size_t)latent.width};
+                const size_t row_shape[] = {row_elements / 96, 96};
+                h3_trace_tensor("vae_latent", trace_ref, "f32", "CTHW",
+                                latent_shape, 4, latent.values);
+                h3_trace_tensor("condition_rows", trace_ref, "f32", "NK",
+                                row_shape, 2, rows);
+                h3_trace_latent_source("vae");
+            }
+#endif
             h3_video_latent_free(&latent);
             condition_offset += row_elements;
             if (progress.cancelled) goto cleanup;
@@ -1826,6 +2003,14 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                 }
                 /* A small Qwen3-VL behind a projection reads the picture
                  * with its own vision tower. */
+#if defined(H3_ISSUE18_TRACE)
+                long trace_ref = ref2va ? (long)reference_index : (long)image;
+                if (!text_rows_file)
+                    h3_trace_pixels("vision_input", trace_ref,
+                                    condition_pixels[image], 1,
+                                    condition_heights[image],
+                                    condition_widths[image]);
+#endif
                 if (!text_rows_file && !h3_pooled_vision_encode(
                         text_projection ? text_projection_encoder : text_path,
                         condition_pixels[image],
@@ -1835,6 +2020,10 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                     h3_set_error(ctx, "%s", detail);
                     goto cleanup;
                 }
+#if defined(H3_ISSUE18_TRACE)
+                if (!text_rows_file)
+                    h3_trace_vision(trace_ref, &vision_outputs[vision_cursor]);
+#endif
                 if (ref2va)
                     presentations[reference_index].vision =
                         &vision_outputs[vision_cursor];
@@ -1881,6 +2070,14 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "Qwen reference vision count mismatch");
             goto cleanup;
         }
+#if defined(H3_ISSUE18_TRACE)
+        /* With CodecOPSD the rows it keeps come later: stop there. */
+        if ((!codec || h3_trace_error()) && h3_trace_stop_requested()) {
+            h3_set_error(ctx, "%s", h3_trace_error() ? h3_trace_error() :
+                         "issue18 trace: stopped after the references");
+            goto cleanup;
+        }
+#endif
         for (size_t image = 0; !text_projection_qwen35 &&
                                image < vision_output_count; image++) {
             size_t bytes = vision_outputs[image].tokens * H3_VISION_OUTPUT_WIDTH *
@@ -2136,6 +2333,22 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             goto cleanup;
         h3_debug_hash("codecopsd condition video", condition_video_rows,
                       condition_video_elements * sizeof(*condition_video_rows));
+#if defined(H3_ISSUE18_TRACE)
+        if (h3_trace_active()) {
+            const size_t row_shape[] = {condition_video_elements / 96, 96};
+            const size_t text_shape[] = {text.tokens, text.width};
+            if (condition_video_elements)
+                h3_trace_tensor("codec_rows", -1, "f32", "NK", row_shape, 2,
+                                condition_video_rows);
+            h3_trace_tensor("text_rows", -1, "bf16", "NK", text_shape, 2,
+                            text.values);
+        }
+        if (h3_trace_stop_requested()) {
+            h3_set_error(ctx, "%s", h3_trace_error() ? h3_trace_error() :
+                         "issue18 trace: stopped after the references");
+            goto cleanup;
+        }
+#endif
     }
     h3_sigma_schedule sigmas;
     int flex = params->sampler == H3_SAMPLER_PIKA_FLEX;
@@ -2433,6 +2646,10 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
     h3_debug_hash("denoised video", video, video_count * sizeof(*video));
     h3_debug_hash("denoised audio", audio, audio_count * sizeof(*audio));
+#if defined(H3_ISSUE18_TRACE)
+    h3_trace_tensor("denoised_video", -1, "f32", "N", &video_count, 1, video);
+    h3_trace_tensor("denoised_audio", -1, "f32", "N", &audio_count, 1, audio);
+#endif
     if (params->save_latent_path &&
         !h3_latent_file_write(params->save_latent_path, video,
                               temporal.video_t, latent_h, latent_w, audio,
@@ -2661,6 +2878,9 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
 
 cleanup:
+#if defined(H3_ISSUE18_TRACE)
+    h3_trace_end(result != NULL);
+#endif
     for (size_t i = 0; i < H3_CODECOPSD_MAX_REFERENCES; i++) {
         free(native_dit[i]);
         free(native_vlm[i]);

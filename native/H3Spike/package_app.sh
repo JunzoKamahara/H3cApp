@@ -34,6 +34,14 @@ for product in H3cApp H3cAppImageDecoder; do
     fi
 done
 
+# A libh3.a built with Issue #18's test capture (make ISSUE18_TRACE=1) is for
+# ad hoc test builds only: never signed with a real identity.
+if nm "$scratch_dir/release/H3cApp" 2>/dev/null | grep -q '_h3_trace_begin$' \
+        && [ -n "${H3C_SIGN_IDENTITY:-}" ] && [ "$H3C_SIGN_IDENTITY" != - ]; then
+    echo "this build has the Issue #18 test capture (make ISSUE18_TRACE=1): not signing it with $H3C_SIGN_IDENTITY" >&2
+    exit 1
+fi
+
 rm -rf "$app_bundle"
 mkdir -p "$app_bundle/Contents/MacOS" "$app_bundle/Contents/Resources"
 cp "$scratch_dir/release/H3cApp" "$app_bundle/Contents/MacOS/H3cApp"
