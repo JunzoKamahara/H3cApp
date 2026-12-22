@@ -51,8 +51,17 @@ struct HTTPRequestHead: Sendable {
         let version = parts.count > 2 ? String(parts[2]) : "HTTP/1.0"
         var headers: [String: String] = [:]
         for line in lines.dropFirst() where !line.isEmpty {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[line.startIndex ..< colon].trimmingCharacters(in: .whitespaces).lowercased()
+            // A line folded onto the one before (obs-fold), a line that is
+            // no header, or a space before the colon: what sits in front of
+            // the server may read those otherwise (RFC 9112 5.1, 5.2).
+            guard line.first != " ", line.first != "\t" else {
+                return .failure(HTTPRefusal(.error(400, "folded header lines are not accepted")))
+            }
+            guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
+                  !line[..<colon].contains(where: { $0 == " " || $0 == "\t" }) else {
+                return .failure(HTTPRefusal(.error(400, "malformed header line")))
+            }
+            let key = line[line.startIndex ..< colon].lowercased()
             let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             if singleHeaders.contains(key), headers[key] != nil {
                 return .failure(HTTPRefusal(.error(400, "the \(key) header appears more than once")))
@@ -234,6 +243,10 @@ final class HTTPServer {
     private let ownHostNames: Set<String>
     private let gate: Gate
     private let streamRoutes: [StreamRoute]
+    /// The Host rule of POST /api/uploads and DELETE /api/uploads/{id}
+    /// (UploadHostPolicy.swift), in place of the general one; nil: the
+    /// general one for them too.
+    private let uploadHosts: UploadHostPolicy?
     private let router: Router
     private var listenSocket: Int32 = -1
     private var running = false
@@ -258,13 +271,21 @@ final class HTTPServer {
     private static let bodyTotalTimeout: Duration = .seconds(120)
 
     init(port: UInt16, acceptsExternal: Bool = false, ownHostNames: Set<String> = [],
-         gate: @escaping Gate, streamRoutes: [StreamRoute] = [], router: @escaping Router) {
+         gate: @escaping Gate, streamRoutes: [StreamRoute] = [], uploadHosts: UploadHostPolicy? = nil,
+         router: @escaping Router) {
         self.port = port
         self.acceptsExternal = acceptsExternal
         self.ownHostNames = ownHostNames
         self.gate = gate
         self.streamRoutes = streamRoutes
+        self.uploadHosts = uploadHosts
         self.router = router
+    }
+
+    /// The requests that keep or delete an upload.
+    static func isUploadRequest(_ head: HTTPRequestHead) -> Bool {
+        (head.method == "POST" && head.path == "/api/uploads")
+            || (head.method == "DELETE" && head.path.hasPrefix("/api/uploads/"))
     }
 
     /// Throws a short human-readable message (not a full Error type - the
@@ -413,7 +434,10 @@ final class HTTPServer {
         if head.method != "GET", head.method != "HEAD", isFromAnotherSite(head.headers) {
             return .error(403, "requests from web pages on other origins are not accepted")
         }
-        if isForeignHost(head.headers["host"], ownNames: ownHostNames) {
+        if let uploadHosts, Self.isUploadRequest(head) {
+            let port = Int(boundPort == 0 ? self.port : boundPort)
+            if let refusal = uploadHosts.refusal(host: head.headers["host"], port: port) { return refusal }
+        } else if isForeignHost(head.headers["host"], ownNames: ownHostNames) {
             return .error(403, "the Host header must be localhost or an IP address")
         }
         return gate(head)

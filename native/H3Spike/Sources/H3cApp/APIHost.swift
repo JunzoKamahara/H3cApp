@@ -61,7 +61,9 @@ final class APIHost: ObservableObject {
         let server = HTTPServer(port: h3APIPort, acceptsExternal: allowsExternalAccess,
                                 ownHostNames: allowsExternalAccess ? Self.ownHostNames() : [],
                                 gate: { head in box.authorizes(head.request()) ? nil : APIToken.unauthorizedResponse() },
-                                streamRoutes: [uploads.route]) { request in
+                                streamRoutes: [uploads.route],
+                                uploadHosts: UploadHostPolicy(acceptsExternal: allowsExternalAccess,
+                                                              ownNames: { Self.ownHostNames() })) { request in
             guard box.authorizes(request) else { return APIToken.unauthorizedResponse() }
             return await AppModels.shared.primary.handleAPIRequest(request)
         }
@@ -181,7 +183,7 @@ final class APIHost: ObservableObject {
 
     /// The names other devices find this Mac by: its Bonjour name
     /// ("Name.local", as in System Settings > General > Sharing).
-    static func ownHostNames() -> Set<String> {
+    nonisolated static func ownHostNames() -> Set<String> {
         guard let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty else { return [] }
         return [name.lowercased() + ".local"]
     }

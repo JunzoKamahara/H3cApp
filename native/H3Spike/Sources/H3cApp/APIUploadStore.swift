@@ -11,8 +11,11 @@ import os
 
 /// The limits of uploads, as GET /api/capabilities reports them.
 struct APIUploadLimits: Sendable {
-    /// The image itself.
+    /// The image itself, as sent.
     var maxBytes = 32 << 20
+    /// The image as kept (the normalized PNG): what an upload being received
+    /// holds of the total until its real size is known.
+    var maxStoredBytes = 160 << 20
     /// The whole request body: the image and the multipart framing around it.
     var maxBodyBytes = (32 << 20) + (64 << 10)
     /// Width x height, after the orientation.
@@ -37,26 +40,62 @@ struct APIUploadLimits: Sendable {
     var allowedContentTypes: [String] { ["image/png", "image/jpeg"] + (allowsWebP ? ["image/webp"] : []) }
 }
 
-/// One kept upload.
-struct APIUploadRecord: Codable, Equatable, Sendable {
-    let id: UUID
-    let contentType: String
-    let fileExtension: String
-    let width: Int
-    let height: Int
+/// A file's type, size and SHA-256 (lowercase hex).
+struct FileFacts: Codable, Equatable, Sendable {
+    let mime: String
     let bytes: Int
     let sha256: String
+}
+
+/// One kept upload, as its record in the folder says (schema 2).
+struct APIUploadRecord: Codable, Equatable, Sendable {
+    /// The record's form; another is not taken back after a restart.
+    static let schemaVersion = 2
+    /// How images are normalized now (v1.1 rev. 3): colour, orientation,
+    /// alpha and 8-bit quantization as the app's own reader does them, kept
+    /// as an RGBA8 PNG. Kept images of another profile are not taken back.
+    static let profile = "png-rgba8-v1"
+    /// Until the normalizer is in (C2), what the receiver keeps is the
+    /// image as sent: such a record is never taken back after a restart.
+    static let unnormalizedProfile = "unnormalized"
+
+    let schemaVersion: Int
+    let id: UUID
+    /// The image as the client sent it (what the answer's content_type,
+    /// bytes and sha256 describe).
+    let source: FileFacts
+    /// The image as kept: what is counted, checked and read.
+    let stored: FileFacts
+    let normalizationProfile: String
+    /// After the orientation.
+    let width: Int
+    let height: Int
     let createdAt: Date
     let expiresAt: Date
 
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version", id, source, stored
+        case normalizationProfile = "normalization_profile", width, height
+        case createdAt = "created_at", expiresAt = "expires_at"
+    }
+
     var ref: String { UploadReferences.prefix + id.uuidString.lowercased() }
-    var fileName: String { "upload-\(id.uuidString.lowercased()).\(fileExtension)" }
+    /// Made from the id and the kept type only, never from what was sent.
+    var fileName: String { "upload-\(id.uuidString.lowercased()).\(Self.fileExtension(of: stored.mime))" }
+
+    static func fileExtension(of mime: String) -> String {
+        switch mime {
+        case "image/png": return "png"
+        case "image/jpeg": return "jpg"
+        default: return "webp"
+        }
+    }
 
     /// The answer to the upload (and what is said of it elsewhere).
     func json(now: Date) -> [String: Any] {
         let format = ISO8601DateFormatter()
-        return ["upload_id": id.uuidString.lowercased(), "ref": ref, "content_type": contentType,
-                "width": width, "height": height, "bytes": bytes, "sha256": sha256,
+        return ["upload_id": id.uuidString.lowercased(), "ref": ref, "content_type": source.mime,
+                "width": width, "height": height, "bytes": source.bytes, "sha256": source.sha256,
                 "expires_at": format.string(from: expiresAt),
                 "expires_in": max(0, Int(expiresAt.timeIntervalSince(now).rounded(.down)))]
     }
@@ -67,8 +106,12 @@ struct UploadReservation: Hashable, Sendable {
     let id: UUID
     /// The body's length.
     let bodyBytes: Int
-    /// What the image may add to the kept uploads.
+    /// What the image as kept may add to the kept uploads (160 MiB): the
+    /// real size takes its place once it is published.
     let limit: Int
+    /// The disk it may need at once: the image as sent beside the body,
+    /// then beside the image as kept.
+    let diskBytes: Int64
 }
 
 /// Uploads kept from being deleted or expiring while something reads them
@@ -172,30 +215,35 @@ final class APIUploadStore: @unchecked Sendable {
     // MARK: Receiving
 
     /// Holds room for an upload of `bodyBytes`: one of the uploads taken at
-    /// once, its image's share of the total, and disk for the body and the
-    /// image copied out of it. Nothing is held when it throws.
+    /// once, the largest image as kept (160 MiB) of the total - kept +
+    /// held + 160 MiB <= 1 GiB - and disk for the files it may have at once.
+    /// Nothing is held when it throws.
     func reserve(bodyBytes: Int) throws -> UploadReservation {
         lock.lock()
         defer { lock.unlock() }
         try prepareLocked()
         sweepLocked()
         guard pending.count < limits.maxConcurrent else { throw UploadStoreError.busy }
-        let limit = min(bodyBytes, limits.maxBytes)
-        let kept = records.values.reduce(0) { $0 + $1.bytes }
+        let limit = limits.maxStoredBytes
+        let kept = keptBytesLocked
         let held = pending.values.filter { !$0.published }.reduce(0) { $0 + $1.reservation.limit }
         guard kept + held + limit <= limits.quotaBytes else { throw UploadStoreError.quota }
-        // The body and the image copied out of it are both on disk for a
-        // moment; the other uploads being received may still write theirs.
-        let others = pending.values.filter { !$0.published }
-            .reduce(Int64(0)) { $0 + Int64($1.reservation.bodyBytes + $1.reservation.limit) }
-        if let free = freeSpace(directory),
-           free < Int64(bodyBytes) + Int64(limit) + others + limits.diskMarginBytes {
+        // The image as sent stays on disk with the body, then with the
+        // image as kept; the other uploads being received may still write
+        // theirs. The real free space counts whatever else is on the disk.
+        let source = Int64(min(bodyBytes, limits.maxBytes))
+        let disk = source + Int64(max(bodyBytes, limit))
+        let others = pending.values.filter { !$0.published }.reduce(Int64(0)) { $0 + $1.reservation.diskBytes }
+        if let free = freeSpace(directory), free < disk + others + limits.diskMarginBytes {
             throw UploadStoreError.diskFull
         }
-        let reservation = UploadReservation(id: UUID(), bodyBytes: bodyBytes, limit: limit)
+        let reservation = UploadReservation(id: UUID(), bodyBytes: bodyBytes, limit: limit, diskBytes: disk)
         pending[reservation.id] = (reservation, false)
         return reservation
     }
+
+    /// The kept images' real sizes together.
+    private var keptBytesLocked: Int { records.values.reduce(0) { $0 + $1.stored.bytes } }
 
     /// A private folder for the reservation's files (the body as received,
     /// the image copied out of it).
@@ -211,16 +259,21 @@ final class APIUploadStore: @unchecked Sendable {
     /// folder) as a new upload: its record is written beside it, then both
     /// are moved into the folder - the record last, which is what makes it
     /// an upload, here and after a restart.
-    func publish(_ reservation: UploadReservation, imageAt imageURL: URL,
-                 info: UploadImageInfo, sha256: String, bytes: Int) throws -> APIUploadRecord {
+    func publish(_ reservation: UploadReservation, imageAt imageURL: URL, width: Int, height: Int,
+                 source: FileFacts, stored: FileFacts, profile: String) throws -> APIUploadRecord {
         lock.lock()
         defer { lock.unlock() }
-        guard let entry = pending[reservation.id], !entry.published, bytes > 0, bytes <= reservation.limit else {
+        guard let entry = pending[reservation.id], !entry.published, stored.bytes > 0,
+              stored.bytes <= reservation.limit else {
             throw UploadStoreError.io("the reservation is not open")
         }
+        var info = stat()
+        guard lstat(imageURL.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == stored.bytes else {
+            throw UploadStoreError.io("the image to keep is not the size it was said to be")
+        }
         let created = now()
-        let record = APIUploadRecord(id: UUID(), contentType: info.contentType, fileExtension: info.fileExtension,
-                                     width: info.width, height: info.height, bytes: bytes, sha256: sha256,
+        let record = APIUploadRecord(schemaVersion: APIUploadRecord.schemaVersion, id: UUID(), source: source,
+                                     stored: stored, normalizationProfile: profile, width: width, height: height,
                                      createdAt: created, expiresAt: created.addingTimeInterval(limits.ttlSeconds))
         let recordStaging = imageURL.deletingLastPathComponent().appendingPathComponent("record.json")
         let imageTarget = directory.appendingPathComponent(record.fileName)
@@ -376,7 +429,7 @@ final class APIUploadStore: @unchecked Sendable {
             return nil
         }
         var info = stat()
-        guard lstat(path(of: record), &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == record.bytes else {
+        guard lstat(path(of: record), &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == record.stored.bytes else {
             // Gone from the caches folder (or changed): not an upload any more.
             if useCounts[id] == nil { try? removeLocked(record) }
             return nil
@@ -440,16 +493,21 @@ final class APIUploadStore: @unchecked Sendable {
         let time = now()
         for name in names where name.hasPrefix("upload-") && name.hasSuffix(".json") {
             let url = directory.appendingPathComponent(name)
-            guard let data = fm.contents(atPath: url.path),
+            // Only a record of this form and profile, of a PNG kept in
+            // full: nothing missing is filled in, nothing else counts as
+            // normalized.
+            guard let data = fm.contents(atPath: url.path), data.count <= 64 << 10,
                   let record = try? Self.decoder.decode(APIUploadRecord.self, from: data),
-                  recordURL(record.id).lastPathComponent == name,
-                  ["png", "jpg", "webp"].contains(record.fileExtension) else {
+                  record.schemaVersion == APIUploadRecord.schemaVersion,
+                  record.normalizationProfile == APIUploadRecord.profile,
+                  record.stored.mime == "image/png",
+                  recordURL(record.id).lastPathComponent == name else {
                 unlink(url.path)
                 continue
             }
             var image = stat()
             if record.expiresAt > time, lstat(path(of: record), &image) == 0,
-               image.st_mode & S_IFMT == S_IFREG, image.st_size == record.bytes {
+               image.st_mode & S_IFMT == S_IFREG, image.st_size == record.stored.bytes {
                 records[record.id] = record
                 kept.insert(record.fileName)
                 kept.insert(name)

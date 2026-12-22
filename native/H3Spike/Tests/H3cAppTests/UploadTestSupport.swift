@@ -60,15 +60,20 @@ enum UploadTestSupport {
     }
 
     /// Stores `file` (already a checked picture) in `store`, as a received
-    /// upload would be.
-    static func storeUpload(_ file: Data, in store: APIUploadStore, info: UploadImageInfo? = nil) throws -> APIUploadRecord {
+    /// upload would be: a PNG as normalized (the current profile), anything
+    /// else as kept unnormalized.
+    static func storeUpload(_ file: Data, in store: APIUploadStore, info: UploadImageInfo? = nil,
+                            source: FileFacts? = nil) throws -> APIUploadRecord {
         let reservation = try store.reserve(bodyBytes: file.count + 200)
         defer { store.finish(reservation) }
         let staging = try store.makeStaging(for: reservation)
         let url = staging.appendingPathComponent("image")
         try file.write(to: url)
         let checked = try info ?? UploadImageInspector.inspect(url, declaredType: nil, maxPixels: 1 << 25, allowWebP: false)
-        return try store.publish(reservation, imageAt: url, info: checked, sha256: sha256(file), bytes: file.count)
+        let stored = FileFacts(mime: checked.contentType, bytes: file.count, sha256: sha256(file))
+        let profile = checked.contentType == "image/png" ? APIUploadRecord.profile : APIUploadRecord.unnormalizedProfile
+        return try store.publish(reservation, imageAt: url, width: checked.width, height: checked.height,
+                                 source: source ?? stored, stored: stored, profile: profile)
     }
 
     static func temporaryDirectory(_ name: String) throws -> URL {

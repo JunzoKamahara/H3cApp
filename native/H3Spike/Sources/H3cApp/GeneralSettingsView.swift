@@ -272,6 +272,8 @@ private struct APISettingsTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+
+            UploadHostsSection()
     }
 
     /// A curl command for this Mac that reads the token from its file and
@@ -295,5 +297,58 @@ private struct APISettingsTab: View {
         } label: {
             if copied == key { Text("コピーしました") } else { Text(title) }
         }
+    }
+}
+
+/// The names and ports, besides this Mac's own, that may upload and delete
+/// images (Tailscale names, a reverse proxy's name): each matched exactly,
+/// kept on this Mac only (UploadHostPolicy.extraHostsKey).
+private struct UploadHostsSection: View {
+    @State private var hosts = UploadHostPolicy.savedExtraHosts()
+    @State private var typed = ""
+    @State private var invalid = false
+
+    var body: some View {
+        Section("アップロードを許可する追加ホスト") {
+            if hosts.isEmpty {
+                Text("登録はありません").foregroundStyle(.secondary)
+            }
+            ForEach(hosts, id: \.self) { host in
+                HStack {
+                    Text(verbatim: host).textSelection(.enabled)
+                    Spacer()
+                    Button("削除") { save(hosts.filter { $0 != host }) }
+                }
+            }
+            HStack {
+                TextField("名前:ポート", text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                    .onChange(of: typed) { _, _ in invalid = false }
+                Button("追加", action: add)
+                    .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if invalid {
+                Text("「studio:8765」のように、名前とポートを入力してください。")
+                    .font(.caption).foregroundStyle(.red)
+            }
+            Text("登録した名前とポートの組でだけ、画像のアップロードと削除ができます。TailscaleのMagicDNS名（短い名前と完全な名前は別々に）やリバースプロキシの名前を、ポートまで含めて1件ずつ登録してください。ワイルドカードは使えません。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func add() {
+        guard let host = UploadHostPolicy.registrable(typed) else {
+            invalid = true
+            return
+        }
+        if !hosts.contains(host) { save(hosts + [host]) }
+        typed = ""
+    }
+
+    private func save(_ list: [String]) {
+        hosts = list
+        UserDefaults.standard.set(list, forKey: UploadHostPolicy.extraHostsKey)
     }
 }

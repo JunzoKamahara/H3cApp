@@ -2122,3 +2122,8 @@
 "ライセンスの条件に同意します" = "I agree to the license terms";
 "登録済みです: %@" = "Already registered: %@";
 "ダウンロード（%@）" = "Download (%@)";
+"アップロードを許可する追加ホスト" = "Extra hosts allowed to upload";
+"登録はありません" = "None registered";
+"名前:ポート" = "name:port";
+"「studio:8765」のように、名前とポートを入力してください。" = "Enter a name and a port, like “studio:8765”.";
+"登録した名前とポートの組でだけ、画像のアップロードと削除ができます。TailscaleのMagicDNS名（短い名前と完全な名前は別々に）やリバースプロキシの名前を、ポートまで含めて1件ずつ登録してください。ワイルドカードは使えません。" = "Images can be uploaded and deleted only through a registered name and port. Register each Tailscale MagicDNS name (the short and the full name separately) or reverse proxy name with its port, one at a time. Wildcards are not accepted.";

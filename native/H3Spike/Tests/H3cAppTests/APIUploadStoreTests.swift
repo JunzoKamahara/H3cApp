@@ -32,33 +32,102 @@ final class APIUploadStoreTests: XCTestCase {
         var limits = APIUploadLimits()
         limits.maxConcurrent = 2
         limits.quotaBytes = 1000
+        limits.maxStoredBytes = 500
         let store = makeStore(limits)
+        // Each holds the largest image as kept, whatever its body.
         let a = try store.reserve(bodyBytes: 600)
-        XCTAssertThrowsError(try store.reserve(bodyBytes: 600)) { XCTAssertEqual($0 as? UploadStoreError, .quota) }
-        let b = try store.reserve(bodyBytes: 300)
+        XCTAssertEqual(a.limit, 500)
+        let b = try store.reserve(bodyBytes: 10) // 1000 of 1000
         XCTAssertThrowsError(try store.reserve(bodyBytes: 10)) { XCTAssertEqual($0 as? UploadStoreError, .busy) }
         store.finish(a)
         store.finish(a) // again: nothing more
         XCTAssertEqual(store.receivingCount, 1)
         store.finish(b)
         XCTAssertEqual(store.receivingCount, 0)
-        XCTAssertThrowsError(try makeStore(free: 100 << 20).reserve(bodyBytes: 1000)) {
-            XCTAssertEqual($0 as? UploadStoreError, .diskFull)
-        }
+
+        limits.maxConcurrent = 3
+        let three = makeStore(limits)
+        let c = try three.reserve(bodyBytes: 10)
+        let d = try three.reserve(bodyBytes: 10)
+        XCTAssertThrowsError(try three.reserve(bodyBytes: 10)) { XCTAssertEqual($0 as? UploadStoreError, .quota) }
+        three.finish(c)
+        three.finish(d)
     }
 
-    /// A published upload counts at its own size, and the total is checked
-    /// against what is kept plus what is being received.
+    /// The defaults v1.1 rev. 3 gives: 160 MiB held for each image as kept,
+    /// 1 GiB in all, 32 MiB as sent.
+    func testTheLimitsAreThoseOfTheDesign() {
+        let limits = APIUploadLimits()
+        XCTAssertEqual(limits.maxStoredBytes, 167_772_160)
+        XCTAssertEqual(limits.quotaBytes, 1 << 30)
+        XCTAssertEqual(limits.maxBytes, 32 << 20)
+        XCTAssertEqual(limits.maxConcurrent, 2)
+    }
+
+    /// The disk: the image as sent beside the body, then beside the image as
+    /// kept, for this upload and the others being received, and the margin.
+    func testTheDiskIsCheckedForWhatAnUploadMayWrite() throws {
+        let limits = APIUploadLimits()
+        let need = Int64(1000) + Int64(limits.maxStoredBytes) + limits.diskMarginBytes
+        XCTAssertNoThrow(try makeStore(free: need).reserve(bodyBytes: 1000))
+        XCTAssertThrowsError(try makeStore(free: need - 1).reserve(bodyBytes: 1000)) {
+            XCTAssertEqual($0 as? UploadStoreError, .diskFull)
+        }
+        let big = Int64(limits.maxBodyBytes)
+        let bigNeed = Int64(limits.maxBytes) + Int64(limits.maxStoredBytes) + limits.diskMarginBytes
+        XCTAssertNoThrow(try makeStore(free: bigNeed).reserve(bodyBytes: Int(big)))
+        // A second at once needs room for both.
+        let store = makeStore(free: bigNeed * 2 - limits.diskMarginBytes - 1)
+        let first = try store.reserve(bodyBytes: Int(big))
+        XCTAssertThrowsError(try store.reserve(bodyBytes: Int(big))) { XCTAssertEqual($0 as? UploadStoreError, .diskFull) }
+        store.finish(first)
+    }
+
+    /// M06: what is held while an image is received gives way to its real
+    /// size once it is kept; with exactly the room held left a new upload
+    /// is taken, with a byte less it is 507.
     func testPublishedUploadsCountTowardsTheTotal() throws {
-        var limits = APIUploadLimits()
         let png = UploadTestSupport.png()
-        limits.quotaBytes = png.count * 2 + 250
+        var limits = APIUploadLimits()
+        limits.maxStoredBytes = png.count + 100
+        limits.quotaBytes = png.count + limits.maxStoredBytes
         let store = makeStore(limits)
-        _ = try UploadTestSupport.storeUpload(png, in: store)
-        _ = try UploadTestSupport.storeUpload(png, in: store)
-        XCTAssertEqual(store.count, 2)
-        XCTAssertNoThrow(store.finish(try store.reserve(bodyBytes: 250)))
-        XCTAssertThrowsError(try store.reserve(bodyBytes: 251)) { XCTAssertEqual($0 as? UploadStoreError, .quota) }
+        let record = try UploadTestSupport.storeUpload(png, in: store)
+        XCTAssertEqual(record.stored.bytes, png.count)
+        XCTAssertEqual(store.count, 1)
+        // Kept: its real size. Room for exactly one more held.
+        let next = try store.reserve(bodyBytes: 10)
+        XCTAssertThrowsError(try store.reserve(bodyBytes: 10)) { XCTAssertEqual($0 as? UploadStoreError, .quota) }
+        store.finish(next)
+        limits.quotaBytes -= 1
+        let short = APIUploadStore(directory: folder.appendingPathComponent("short"), limits: limits,
+                                   freeSpace: { _ in 1 << 40 })
+        let shortRecord = try UploadTestSupport.storeUpload(png, in: short)
+        XCTAssertThrowsError(try short.reserve(bodyBytes: 10)) { XCTAssertEqual($0 as? UploadStoreError, .quota) }
+        // Deleting gives back its real size.
+        try short.delete(shortRecord.id)
+        XCTAssertNoThrow(short.finish(try short.reserve(bodyBytes: 10)))
+    }
+
+    /// An image as kept larger than what was held, or not the size its
+    /// facts say, is not kept.
+    func testWhatIsKeptMustBeWhatWasHeld() throws {
+        var limits = APIUploadLimits()
+        limits.maxStoredBytes = 100
+        let store = makeStore(limits)
+        let reservation = try store.reserve(bodyBytes: 50)
+        defer { store.finish(reservation) }
+        let staging = try store.makeStaging(for: reservation)
+        let url = staging.appendingPathComponent("image")
+        try Data(count: 101).write(to: url)
+        let facts = FileFacts(mime: "image/png", bytes: 101, sha256: String(repeating: "0", count: 64))
+        XCTAssertThrowsError(try store.publish(reservation, imageAt: url, width: 1, height: 1, source: facts,
+                                               stored: facts, profile: APIUploadRecord.profile))
+        try Data(count: 99).write(to: url)
+        let wrong = FileFacts(mime: "image/png", bytes: 98, sha256: facts.sha256)
+        XCTAssertThrowsError(try store.publish(reservation, imageAt: url, width: 1, height: 1, source: wrong,
+                                               stored: wrong, profile: APIUploadRecord.profile))
+        XCTAssertEqual(store.count, 0)
     }
 
     func testAnUploadExpiresUnlessSomethingReadsIt() throws {
@@ -127,7 +196,7 @@ final class APIUploadStoreTests: XCTestCase {
         // The other's record says it ends sooner.
         let recordURL = uploads.appendingPathComponent("upload-\(expiring.id.uuidString.lowercased()).json")
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: recordURL)) as? [String: Any])
-        object["expiresAt"] = ISO8601DateFormatter().string(from: clock.now.addingTimeInterval(10))
+        object["expires_at"] = ISO8601DateFormatter().string(from: clock.now.addingTimeInterval(10))
         try FileManager.default.removeItem(at: recordURL)
         try JSONSerialization.data(withJSONObject: object).write(to: recordURL)
         clock.now += 60
@@ -158,5 +227,43 @@ final class APIUploadStoreTests: XCTestCase {
         XCTAssertEqual(store.pathVerdict(folder.appendingPathComponent("elsewhere.png").path), .allowed)
         XCTAssertEqual(record.ref, "upload:" + record.id.uuidString.lowercased())
         XCTAssertTrue(record.fileName.hasPrefix("upload-"))
+    }
+
+    /// M03: after a restart only records of schema 2, of the current
+    /// profile and of a PNG kept whole are uploads again; an image is never
+    /// opened to decide.
+    func testARestartTakesBackNormalizedRecordsOnly() throws {
+        let png = UploadTestSupport.png()
+        let first = makeStore()
+        let kept = try UploadTestSupport.storeUpload(png, in: first)
+        let unnormalized = try UploadTestSupport.storeUpload(UploadTestSupport.jpeg(), in: first)
+        XCTAssertEqual(unnormalized.normalizationProfile, APIUploadRecord.unnormalizedProfile)
+        let oldProfile = try UploadTestSupport.storeUpload(png, in: first)
+        let schemaOne = try UploadTestSupport.storeUpload(png, in: first)
+        let uploads = first.directory
+        func rewrite(_ record: APIUploadRecord, _ change: (inout [String: Any]) -> Void) throws {
+            let url = uploads.appendingPathComponent("upload-\(record.id.uuidString.lowercased()).json")
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            change(&object)
+            try FileManager.default.removeItem(at: url)
+            try JSONSerialization.data(withJSONObject: object).write(to: url)
+        }
+        try rewrite(oldProfile) { $0["normalization_profile"] = "srgb8-v1" }
+        try rewrite(schemaOne) { object in
+            // The first design's form: no schema, no stored facts.
+            object = ["id": object["id"]!, "contentType": "image/png", "fileExtension": "png", "width": 48,
+                      "height": 32, "bytes": png.count, "sha256": "00", "createdAt": object["created_at"]!,
+                      "expiresAt": object["expires_at"]!]
+        }
+        let second = makeStore()
+        XCTAssertEqual(second.record(kept.id), kept)
+        for gone in [unnormalized, oldProfile, schemaOne] {
+            XCTAssertNil(second.record(gone.id))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: second.path(of: gone)))
+        }
+        XCTAssertEqual(second.count, 1)
+        let json = kept.json(now: clock.now)
+        XCTAssertEqual(json["sha256"] as? String, UploadTestSupport.sha256(png))
+        XCTAssertNil(json["schema_version"])
     }
 }

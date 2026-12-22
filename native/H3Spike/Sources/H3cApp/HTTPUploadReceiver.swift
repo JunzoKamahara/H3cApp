@@ -124,8 +124,13 @@ struct APIUploadEndpoint: Sendable {
         guard isAuthorized(head) else { return APIToken.unauthorizedResponse() }
         if let reason = refusalReason() { return .error(503, reason, code: "unavailable") }
         do {
-            let record = try store.publish(reservation, imageAt: imageURL, info: info,
-                                           sha256: part.sha256, bytes: part.bytes)
+            // Until the normalizer is in (v1.1 C2) the image is kept as it
+            // was sent, marked so that it is never taken back as normalized;
+            // the shipped app takes no uploads meanwhile (UploadFeature).
+            let source = FileFacts(mime: info.contentType, bytes: part.bytes, sha256: part.sha256)
+            let record = try store.publish(reservation, imageAt: imageURL, width: info.width, height: info.height,
+                                           source: source, stored: source,
+                                           profile: APIUploadRecord.unnormalizedProfile)
             return .json(201, record.json(now: Date()))
         } catch let error as UploadStoreError {
             return error.response
