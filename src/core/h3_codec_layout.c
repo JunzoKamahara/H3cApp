@@ -254,3 +254,58 @@ char *h3_codec_prepared_key(const char *base, const h3_codecopsd_config *codec) 
         used += snprintf(key + used, length - (size_t)used, "%02x", digest[i]);
     return key;
 }
+
+int h3_codec_text_dropped(const uint8_t *dense_keep, size_t dense_rows,
+                          size_t tokens, size_t *dropped) {
+    if (!dense_keep) {
+        if (dense_rows && dense_rows != tokens) return 0;
+        *dropped = 0;
+        return 1;
+    }
+    if (dense_rows < tokens) return 0;
+    size_t zeros = 0;
+    for (size_t row = 0; row < dense_rows; row++) zeros += dense_keep[row] == 0;
+    if (zeros != dense_rows - tokens) return 0;
+    *dropped = zeros;
+    return 1;
+}
+
+void h3_codec_mask_drops(const h3_codecopsd_config *codec,
+                         size_t reference_count, uint8_t *const *dit,
+                         uint8_t *const *vlm, const size_t *tokens,
+                         const size_t *text_dropped,
+                         size_t known_text_dropped, size_t *dit_dropped,
+                         size_t *text_dropped_total) {
+    size_t dit_sum = 0, text_sum = 0;
+    for (size_t i = 0; i < codec->mask_count; i++) {
+        const h3_codecopsd_mask *mask = &codec->masks[i];
+        size_t kept = 0;
+        for (size_t t = 0; t < mask->count; t++) kept += mask->dit_keep[t] != 0;
+        dit_sum += mask->count - kept;
+    }
+    for (size_t index = 0; index < reference_count &&
+                           index < H3_CODECOPSD_MAX_REFERENCES; index++) {
+        if (!dit[index]) continue;
+        int given = 0;
+        for (size_t i = 0; i < codec->mask_count; i++)
+            given |= codec->masks[i].reference_index == index;
+        size_t dit_kept = 0, vlm_kept = 0;
+        for (size_t t = 0; t < tokens[index]; t++) {
+            dit_kept += dit[index][t] != 0;
+            vlm_kept += vlm[index][t] != 0;
+        }
+        if (!given) dit_sum += tokens[index] - dit_kept;
+        if (codec->prune_text_encoder && known_text_dropped == SIZE_MAX)
+            text_sum += text_dropped && text_dropped[index] != SIZE_MAX ?
+                        text_dropped[index] : tokens[index] - vlm_kept;
+    }
+    if (codec->prune_text_encoder && known_text_dropped != SIZE_MAX)
+        text_sum = known_text_dropped;
+    *dit_dropped = dit_sum;
+    *text_dropped_total = text_sum;
+}
+
+int h3_codec_rows_differ(size_t planned_text, size_t planned_dit,
+                         size_t text, size_t dit) {
+    return planned_text != text || planned_dit != dit;
+}

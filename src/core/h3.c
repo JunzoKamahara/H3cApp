@@ -722,40 +722,34 @@ int h3_plan_generation_ex(const h3_ctx *ctx, const char *prompt,
 
 /* Once the masks are known (computed, or restored with the conditioning):
  * the plan with the rows they leave out, before the text encoder. Returns
- * 0 with the error set when it would be refused. *text_tokens gets the
- * text encoder's count. */
+ * 0 with the error set when it would be refused. *text_tokens and
+ * *dit_tokens get its counts, the ones the generation must have once the
+ * masks' rows are left out; *planned becomes 0 when no plan can be made.
+ * known_text_dropped: the text encoder rows left out as the encoded
+ * presentation counts them (a conditioning cache hit), SIZE_MAX to count
+ * them from the masks (text_dropped: a video's count in Qwen's blocks). */
 static int h3_codec_actual_plan(h3_ctx *ctx, const char *prompt,
                                 const h3_params *params,
                                 const h3_codecopsd_config *codec,
                                 uint8_t *const *dit, uint8_t *const *vlm,
                                 const size_t *tokens,
                                 const size_t *text_dropped,
-                                size_t *text_tokens) {
+                                size_t known_text_dropped,
+                                size_t *text_tokens, size_t *dit_tokens,
+                                int *planned) {
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);
-    for (size_t i = 0; i < codec->mask_count; i++)
-        adjust.dit_dropped += h3_codec_mask_dropped(&codec->masks[i]);
-    for (size_t index = 0; index < params->reference_count &&
-                           index < H3_CODECOPSD_MAX_REFERENCES; index++) {
-        if (!dit[index]) continue;
-        int given = 0;
-        for (size_t i = 0; i < codec->mask_count; i++)
-            given |= codec->masks[i].reference_index == index;
-        size_t dit_kept = 0, vlm_kept = 0;
-        for (size_t t = 0; t < tokens[index]; t++) {
-            dit_kept += dit[index][t] != 0;
-            vlm_kept += vlm[index][t] != 0;
-        }
-        if (!given) adjust.dit_dropped += tokens[index] - dit_kept;
-        if (codec->prune_text_encoder)
-            adjust.text_dropped += text_dropped && text_dropped[index] != SIZE_MAX ?
-                                   text_dropped[index] : tokens[index] - vlm_kept;
-    }
+    h3_codec_mask_drops(codec, params->reference_count, dit, vlm, tokens,
+                        text_dropped, known_text_dropped,
+                        &adjust.dit_dropped, &adjust.text_dropped);
     h3_plan plan;
-    if (!h3_plan_generation_adjusted(ctx, prompt, params, &adjust, &plan))
-        return 1;   /* as before: the generation reports what it cannot read */
+    if (!h3_plan_generation_adjusted(ctx, prompt, params, &adjust, &plan)) {
+        *planned = 0;   /* the generation reports what it cannot read */
+        return 1;
+    }
     *text_tokens = plan.text_tokens;
+    *dit_tokens = plan.dit_tokens;
     fprintf(stderr, "h3: plan (CodecOPSD, actual counts): text encoder %zu "
             "tokens, DiT %zu tokens (%zu from references), peak about %.1f "
             "GiB in the %s\n", plan.text_tokens, plan.dit_tokens,
@@ -1173,11 +1167,22 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "cannot restore cached CodecOPSD masks");
             goto cleanup;
         }
-        if (codec_native && ref2va && codec_preflight &&
-            !h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,
-                                  native_vlm, native_tokens, NULL,
-                                  &planned_text_tokens))
-            goto cleanup;
+        if (codec_native && ref2va && codec_preflight) {
+            /* The text encoder rows the cached presentation left out; the
+             * per-block counts of its videos are not kept, and the DiT's
+             * masks would count a video's rows, not Qwen's. */
+            size_t text_left_out = SIZE_MAX;
+            if (!h3_codec_text_dropped(text.dense_keep, text.dense_rows,
+                                       text.tokens, &text_left_out))
+                fprintf(stderr, "h3: warning: the cached text encoder rows "
+                        "do not add up (%zu of %zu kept); planning from the "
+                        "masks\n", text.tokens, text.dense_rows);
+            if (!h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,
+                                      native_vlm, native_tokens, NULL,
+                                      text_left_out, &planned_text_tokens,
+                                      &planned_dit_tokens, &planned))
+                goto cleanup;
+        }
         if (!ref2va) {
             if (params->first_frame) keyframes[keyframe_count++] = 0;
             if (params->last_frame)
@@ -1433,8 +1438,9 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             if (codec_preflight &&
                 !h3_codec_actual_plan(ctx, prompt, params, codec, native_dit,
                                       native_vlm, native_tokens,
-                                      native_text_dropped,
-                                      &planned_text_tokens))
+                                      native_text_dropped, SIZE_MAX,
+                                      &planned_text_tokens,
+                                      &planned_dit_tokens, &planned))
                 goto cleanup;
         }
         size_t total_audio_samples = 0;
@@ -2122,12 +2128,6 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_set_error(ctx, "%s", detail);
         goto cleanup;
     }
-    if (planned && (planned_text_tokens != text.tokens ||
-                    planned_dit_tokens != layout.seq_len))
-        fprintf(stderr, "h3: warning: the plan counted %zu text and %zu DiT "
-                "tokens, the generation has %zu and %zu\n",
-                planned_text_tokens, planned_dit_tokens, text.tokens,
-                layout.seq_len);
     if (codec) {
         if (!h3_codecopsd_apply(ctx, params, &codec_effective, layout_references, &layout,
                                 &condition_video_rows,
@@ -2137,6 +2137,16 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_debug_hash("codecopsd condition video", condition_video_rows,
                       condition_video_elements * sizeof(*condition_video_rows));
     }
+    /* The plan counts the rows the masks leave out (given masks in the
+     * first plan, computed or restored ones once known): compare with the
+     * layout after they are left out. */
+    if (planned && h3_codec_rows_differ(planned_text_tokens,
+                                        planned_dit_tokens, text.tokens,
+                                        layout.seq_len))
+        fprintf(stderr, "h3: warning: the plan counted %zu text and %zu DiT "
+                "tokens, the generation has %zu and %zu\n",
+                planned_text_tokens, planned_dit_tokens, text.tokens,
+                layout.seq_len);
     h3_sigma_schedule sigmas;
     int flex = params->sampler == H3_SAMPLER_PIKA_FLEX;
     int step_rule;
