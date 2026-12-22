@@ -152,12 +152,16 @@ extension GenerationViewModel {
         if let earlier = earlierJobResponse(json) { return earlier }
         let clientID = json["client_request_id"] as? String
         let hash = APIJobStore.requestHash(json)
+        let kind = (json["kind"] as? String) == "image" ? "image" : "video"
+        let jobKind: GenerationKind = kind == "image" ? .image : .video
         // "from_form": uploads a draft without a project left in the form
-        // are held while the generation starts (404 for one gone).
+        // are held while the generation starts (404 for one gone); only
+        // those of the inputs it reads, not what the form keeps from
+        // another mode.
         var formHold: UploadLease?
         if (parsed["from_form"] as? NSNumber)?.boolValue == true {
-            if let refusal = formUploadsFolderRefusal() { return refusal }
-            switch holdFormUploadsForRequest() {
+            if let refusal = formUploadsFolderRefusal(kind: jobKind) { return refusal }
+            switch holdFormUploadsForRequest(kind: jobKind) {
             case .success(let lease): formHold = lease
             case .failure(let error): return error.response
             }
@@ -165,7 +169,6 @@ extension GenerationViewModel {
         defer { if let formHold { uploadStore.release(formHold) } }
         var forwarded = parsed
         forwarded.removeValue(forKey: "client_request_id")
-        let kind = (json["kind"] as? String) == "image" ? "image" : "video"
         let known = projectFileNames(kind: kind)
         let body = (try? JSONSerialization.data(withJSONObject: forwarded)) ?? request.body
         let response = handleGenerateRequest(HTTPRequest(method: request.method, path: request.path,
@@ -177,7 +180,7 @@ extension GenerationViewModel {
         apiJobs.add(job)
         // Uploads the job reads from the uploads folder (no project to copy
         // them into) are held until it ends.
-        holdFormUploads(forJob: job.id)
+        holdFormUploads(forJob: job.id, kind: jobKind)
         watchJob(job.id)
         var reply = ((try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any]) ?? ["ok": true]
         reply["job_id"] = job.id

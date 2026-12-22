@@ -1552,18 +1552,28 @@ final class GenerationViewModel: ObservableObject {
         runBatchItem(index: 1)
     }
 
+    // Design spec invariant #4: only the image state matching the
+    // *current* mode reaches the engine - the rest stays in the draft,
+    // untouched, for if the user switches back.
+    var effectiveFirstFramePath: String? {
+        creationMethod == .image && imageInputMode == .firstLastFrame ? firstFramePath : nil
+    }
+    var effectiveLastFramePath: String? {
+        creationMethod == .image && imageInputMode == .firstLastFrame ? lastFramePath : nil
+    }
+    var effectiveReferenceImages: [H3ReferenceInput] {
+        creationMethod == .image && imageInputMode == .referenceImage ? referenceImages : []
+    }
+
     private func makeRequest() -> GenerationRequest {
         let dimensions = sizeProfile.dimensions
         let requestedSeconds = seconds.clamped(to: currentSecondsRange)
         // A chain's clips set their own frame counts (chainClipRequest).
         let requestedFrames = Int(h3AlignedFrameCount(seconds: Double(min(requestedSeconds, secondsRange.upperBound))))
 
-        // Design spec invariant #4: only the image state matching the
-        // *current* mode reaches the engine - the rest stays in the draft,
-        // untouched, for if the user switches back.
-        let effectiveFirstFrame = (creationMethod == .image && imageInputMode == .firstLastFrame) ? firstFramePath : nil
-        let effectiveLastFrame = (creationMethod == .image && imageInputMode == .firstLastFrame) ? lastFramePath : nil
-        let effectiveReferences = (creationMethod == .image && imageInputMode == .referenceImage) ? referenceImages : []
+        let effectiveFirstFrame = effectiveFirstFramePath
+        let effectiveLastFrame = effectiveLastFramePath
+        let effectiveReferences = effectiveReferenceImages
 
         var params = H3GenerationParams()
         params.width = dimensions.width

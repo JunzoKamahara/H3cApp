@@ -62,8 +62,8 @@ class BundleEntitlementTests(unittest.TestCase):
         self.service(app, **decoder)
         return app
 
-    def check(self, app):
-        return subprocess.run(["/bin/sh", str(SCRIPT), str(app), DECODER_ID], capture_output=True, text=True)
+    def check(self, app, env=None):
+        return subprocess.run(["/bin/sh", str(SCRIPT), str(app), DECODER_ID], capture_output=True, text=True, env=env)
 
     def assertPasses(self, app):
         result = self.check(app)
@@ -100,6 +100,23 @@ class BundleEntitlementTests(unittest.TestCase):
         app = self.app()
         self.sign(app, {"com.apple.security.cs.allow-jit": True})
         self.assertRefuses(app, "Contents/MacOS/Test: entitlements")
+
+    def test_entitlements_that_cannot_be_converted_are_refused(self):
+        # What codesign printed decides, not its conversion to JSON: with a
+        # plutil that cannot convert it (a value JSON has no form for), code
+        # with entitlements still fails, and so does the decoder.
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "plutil").write_text("#!/bin/sh\necho 'cannot convert' >&2\nexit 1\n", encoding="utf-8")
+        (bin_dir / "plutil").chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+        app = self.app()
+        self.sign(app / "Contents/Frameworks/Helper", {"com.apple.security.cs.allow-jit": True})
+        self.sign(app)
+        result = self.check(app, env=env)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Contents/Frameworks/Helper: entitlements", result.stdout)
+        self.assertIn("Contents/XPCServices/H3cAppImageDecoder.xpc/Contents/MacOS/H3cAppImageDecoder: entitlements", result.stdout)
 
     def test_code_with_a_space_or_wildcard_in_its_name_is_checked(self):
         for name in ("Extra Helper", "Helper *", "[ab]Helper"):

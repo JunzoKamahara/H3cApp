@@ -126,6 +126,21 @@ class SkillCLI(unittest.TestCase):
                          b"--" + boundary + b'\r\nContent-Disposition: form-data; name="file"; filename="a \\"cat\\".png"\r\n'
                          b"Content-Type: image/png\r\n\r\n\x89PNG\r\n\x1a\npicture bytes\r\n--" + boundary + b"--\r\n")
 
+    def test_upload_waits_for_the_whole_conversion(self):
+        # The app may wait 30 s for the converter and convert for 60 s before
+        # it answers: the ordinary request's 60 s is not enough.
+        reply = {"upload_id": "u1", "ref": "upload:u1"}
+        self.http.side_effect = [response(reply, 201), response(reply, 201)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.png"
+            path.write_bytes(b"\x89PNG\r\n\x1a\npicture bytes")
+            self.assertEqual(self.invoke("upload", str(path)), 0)
+            self.assertEqual(self.invoke("upload", "--timeout", "300", str(path)), 0)
+            self.assertNotEqual(self.invoke("upload", "--timeout", "0", str(path)), 0)
+        timeouts = [call.kwargs["timeout"] for call in self.http.call_args_list]
+        self.assertEqual(timeouts, [cli.UPLOAD_TIMEOUT, 300])
+        self.assertGreaterEqual(cli.UPLOAD_TIMEOUT, 30 + 60 + 30)
+
     def test_delete_upload_takes_the_id_or_the_ref(self):
         empty = io.BytesIO(b"")
         empty.status = 204

@@ -310,10 +310,22 @@ extension GenerationViewModel {
         }
     }
 
+    /// The form's inputs a generation of `kind` reads: for a video the
+    /// images of the 作り方 in use (as makeRequest picks them), the sound
+    /// and, while a chain uses them, the custom clips' files; for an image
+    /// its reference pictures. formInputPaths also has what the form keeps
+    /// from another mode, which nothing reads: uploads named only there are
+    /// neither required nor held.
+    func activeFormInputPaths(kind: GenerationKind) -> [String] {
+        if kind == .image { return imageEditReferences }
+        return [effectiveFirstFramePath, effectiveLastFramePath, forcedAudioPath].compactMap { $0 }
+            + effectiveReferenceImages.map(\.path) + (usesCustomClips ? customClips.flatMap(\.paths) : [])
+    }
+
     /// Holds the uploads the form names (a draft made without a project)
     /// for the job just accepted, until it ends (releaseJobUploads).
-    func holdFormUploads(forJob id: String) {
-        let ids = uploadStore.ids(forPaths: formInputPaths)
+    func holdFormUploads(forJob id: String, kind: GenerationKind) {
+        let ids = uploadStore.ids(forPaths: activeFormInputPaths(kind: kind))
         guard !ids.isEmpty, let lease = try? uploadStore.acquire(ids, allowExpired: true) else { return }
         apiUploadLeases[id] = lease
     }
@@ -321,8 +333,8 @@ extension GenerationViewModel {
     /// For "from_form": a path in the form that reaches the uploads folders
     /// but is no kept upload's image (a staging file, the first design's
     /// folder), as the answer to give; nil when there is none.
-    func formUploadsFolderRefusal() -> HTTPResponse? {
-        let paths = formInputPaths.filter { uploadStore.id(forPath: $0) == nil }
+    func formUploadsFolderRefusal(kind: GenerationKind) -> HTTPResponse? {
+        let paths = activeFormInputPaths(kind: kind).filter { uploadStore.id(forPath: $0) == nil }
         guard !paths.isEmpty else { return nil }
         let snapshot = ProtectedPathSnapshot(uploadStore.protectedFolders)
         for path in paths {
@@ -333,8 +345,8 @@ extension GenerationViewModel {
 
     /// For "from_form": the uploads the form names, held while the
     /// generation starts (nil when it names none), or the 404 for one gone.
-    func holdFormUploadsForRequest() -> Result<UploadLease?, UploadStoreError> {
-        let ids = uploadStore.ids(forPaths: formInputPaths)
+    func holdFormUploadsForRequest(kind: GenerationKind) -> Result<UploadLease?, UploadStoreError> {
+        let ids = uploadStore.ids(forPaths: activeFormInputPaths(kind: kind))
         guard !ids.isEmpty else { return .success(nil) }
         do {
             return .success(try uploadStore.acquire(ids))
@@ -359,7 +371,7 @@ extension GenerationViewModel {
         generationHoldsUploads = generating
         if generating {
             guard generationUploadLeases.isEmpty else { return }
-            generationUploadLeases = uploadStore.ids(forPaths: formInputPaths).compactMap {
+            generationUploadLeases = uploadStore.ids(forPaths: activeFormInputPaths(kind: generationKind)).compactMap {
                 try? uploadStore.acquire([$0], allowExpired: true)
             }
         } else if !generationUploadLeases.isEmpty {

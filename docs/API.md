@@ -314,7 +314,10 @@ How long it is kept and how it is used:
   upload expires; generating from the form after that gets `404`. Once it has
   expired or been deleted the form still shows it as `upload:<upload_id>`.
   A generation started from the window with that form also keeps the form's
-  uploads while it runs (`DELETE` gets `409`).
+  uploads while it runs (`DELETE` gets `409`). Only the inputs that
+  generation reads count (the images of the creation method in use, an
+  image's references): an upload the form keeps from another method does
+  not stop it once it has gone.
 - `POST /api/validate` copies nothing; an upload it cannot use is answered
   with `200`, `"valid": false` and the `status` and `code` a generation would
   get.

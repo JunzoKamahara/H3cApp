@@ -1,4 +1,5 @@
 import XCTest
+import H3Engine
 @testable import H3cApp
 
 /// "upload:<upload_id>" in a request (GitHub issue #18): which fields take
@@ -217,6 +218,8 @@ final class UploadAPITests: XCTestCase {
     func testAFormUploadThatIsGoneIsStillNamedAsAnUpload() throws {
         let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
         let path = model.uploadStore.path(of: record)
+        model.creationMethod = .image
+        model.imageInputMode = .firstLastFrame
         model.firstFramePath = path
         XCTAssertEqual(model.handleUploadDelete(HTTPRequest(method: "DELETE", path: "/api/uploads/\(record.id.uuidString.lowercased())",
                                                             query: [:], headers: [:], body: Data())).status, 204)
@@ -240,14 +243,21 @@ final class UploadAPITests: XCTestCase {
         let first = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
         let second = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
         let gone = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        let unused = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        model.generationKind = .video
+        model.creationMethod = .image
+        model.imageInputMode = .firstLastFrame
         model.firstFramePath = model.uploadStore.path(of: first)
-        model.lastFramePath = model.uploadStore.path(of: gone)
-        model.imageEditReferences = [model.uploadStore.path(of: second)]
+        model.lastFramePath = model.uploadStore.path(of: second)
+        model.referenceImages = [H3ReferenceInput(path: model.uploadStore.path(of: gone))]
+        // What the form keeps from another mode or the image side: not read.
+        model.imageEditReferences = [model.uploadStore.path(of: unused)]
         XCTAssertEqual(delete(gone), 204)
         model.holdFormUploadsWhileGenerating(true)
         XCTAssertEqual(model.generationUploadLeases.count, 2)
         XCTAssertEqual(delete(first), 409)
         XCTAssertEqual(delete(second), 409)
+        XCTAssertEqual(delete(unused), 204)
         // Stopped and begun again at once (a batch's next video): still held.
         model.holdFormUploadsWhileGenerating(false)
         model.holdFormUploadsWhileGenerating(true)
@@ -261,10 +271,47 @@ final class UploadAPITests: XCTestCase {
         // A form without uploads holds nothing.
         model.firstFramePath = folder.appendingPathComponent("elsewhere.png").path
         model.lastFramePath = nil
+        model.referenceImages = []
         model.imageEditReferences = []
         model.holdFormUploadsWhileGenerating(true)
         XCTAssertTrue(model.generationUploadLeases.isEmpty)
         model.holdFormUploadsWhileGenerating(false)
+    }
+
+    /// The inputs a generation reads, by kind and 作り方: the form keeps the
+    /// others for when the user switches back, and nothing reads them.
+    func testOnlyTheInputsInUseAreActive() {
+        model.firstFramePath = "/f.png"
+        model.lastFramePath = "/l.png"
+        model.referenceImages = [H3ReferenceInput(path: "/r.png")]
+        model.imageEditReferences = ["/e.png"]
+        model.creationMethod = .text
+        XCTAssertEqual(model.activeFormInputPaths(kind: .video), [])
+        model.creationMethod = .image
+        model.imageInputMode = .firstLastFrame
+        XCTAssertEqual(model.activeFormInputPaths(kind: .video), ["/f.png", "/l.png"])
+        model.imageInputMode = .referenceImage
+        XCTAssertEqual(model.activeFormInputPaths(kind: .video), ["/r.png"])
+        XCTAssertEqual(model.activeFormInputPaths(kind: .image), ["/e.png"])
+        XCTAssertEqual(Set(model.formInputPaths), ["/f.png", "/l.png", "/r.png", "/e.png"])
+    }
+
+    /// A draft without a project put an upload in the first frame; the user
+    /// then switched to Text in the window and the upload went. Generating
+    /// from the form reads no image, so it is not refused for it.
+    func testAnUploadLeftInAnotherModeDoesNotBlockGeneratingFromTheForm() throws {
+        let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
+        model.creationMethod = .image
+        model.imageInputMode = .firstLastFrame
+        model.firstFramePath = model.uploadStore.path(of: record)
+        try model.uploadStore.delete(record.id)
+        XCTAssertEqual(object(model.handleGenerateWithJob(post("/api/generate", ["from_form": true])))["code"] as? String,
+                       "upload_not_found")
+        model.creationMethod = .text
+        let response = model.handleGenerateWithJob(post("/api/generate", ["from_form": true]))
+        XCTAssertNotEqual(response.status, 404)
+        XCTAssertNotEqual(object(response)["code"] as? String, "upload_not_found")
+        XCTAssertFalse(model.isGenerating)
     }
 
     /// The same through isGenerating itself, as every generation sets it
@@ -273,6 +320,7 @@ final class UploadAPITests: XCTestCase {
         let record = try UploadTestSupport.storeUpload(UploadTestSupport.png(), in: model.uploadStore)
         let delete = HTTPRequest(method: "DELETE", path: "/api/uploads/\(record.id.uuidString.lowercased())",
                                  query: [:], headers: [:], body: Data())
+        model.generationKind = .image
         model.imageEditReferences = [model.uploadStore.path(of: record)]
         model.imageReferenceCopyBegan()
         XCTAssertTrue(model.isGenerating)

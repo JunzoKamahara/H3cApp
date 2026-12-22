@@ -47,17 +47,21 @@ found_decoder=no
 while IFS= read -r file; do
     [ -f "$app/$file" ] || continue # (part of a name with a line break: refused above)
     file -b "$app/$file" | grep -q '^Mach-O' || continue
+    # What codesign printed decides; the JSON is only to compare and show it
+    # (a value JSON has no form for converts to nothing, and still fails).
     xml=$(codesign -d --entitlements - --xml "$app/$file" 2>/dev/null)
     if [ -n "$xml" ]; then
-        json=$(printf '%s' "$xml" | plutil -convert json -o - - 2>/dev/null)
+        json=$(printf '%s' "$xml" | plutil -convert json -o - - 2>/dev/null) || json=
+        shown=${json:-(not convertible to JSON)}
     else
         json=
+        shown=
     fi
     if [ "$file" = "$decoder_exe" ]; then
         found_decoder=yes
-        [ "$json" = "$sandbox" ] && echo "ok   $file: $json" || fail "$file: entitlements '$json', expected $sandbox"
+        [ -n "$xml" ] && [ "$json" = "$sandbox" ] && echo "ok   $file: $json" || fail "$file: entitlements '$shown', expected $sandbox"
     else
-        [ -z "$json" ] && echo "ok   $file: no entitlements" || fail "$file: entitlements '$json'"
+        [ -z "$xml" ] && echo "ok   $file: no entitlements" || fail "$file: entitlements '$shown'"
     fi
 done < "$list"
 [ "$found_decoder" = yes ] || fail "no decoder executable at $decoder_exe"

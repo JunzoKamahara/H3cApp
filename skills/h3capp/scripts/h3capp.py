@@ -66,6 +66,13 @@ def seconds(value):
     return number
 
 
+def positive_seconds(value):
+    number = seconds(value)
+    if number == 0:
+        raise argparse.ArgumentTypeError("expected a positive number of seconds")
+    return number
+
+
 def interval_seconds(value):
     number = seconds(value)
     if number == 0:
@@ -123,16 +130,24 @@ class WaitLimit(Exception):
     """The wait's own deadline passed while a request was in flight."""
 
 
+# How long an upload may go without the app's answer once its picture is
+# sent: the app waits up to 30 s for its converter, converts for up to 60 s
+# and then writes the PNG (docs/API.md), so the ordinary 60 s is not enough.
+UPLOAD_TIMEOUT = 180
+
+
 class Client:
     def __init__(self, base_url, token, timeout=60):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
 
-    def request(self, method, path, body=None, raw=False, deadline=None, data=None, content_type=None):
+    def request(self, method, path, body=None, raw=False, deadline=None, data=None, content_type=None,
+                timeout=None):
         """deadline (a time.monotonic() value) caps this request's timeout; a
         transport error once it has passed raises WaitLimit instead of exiting.
-        data and content_type send bytes as they are instead of a JSON body."""
+        data and content_type send bytes as they are instead of a JSON body.
+        timeout replaces the client's for this request."""
         if not path.startswith("/"):
             path = "/" + path
         url = self.base_url + path
@@ -146,7 +161,7 @@ class Client:
                 data = json.dumps(body).encode("utf-8")
                 headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        timeout = self.timeout
+        timeout = timeout or self.timeout
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -158,6 +173,9 @@ class Client:
             if deadline is not None and time.monotonic() >= deadline:
                 raise WaitLimit() from None
             eprint(f"API connection failed ({err}). Check H3cApp and its API settings.")
+            if path == "/api/uploads":
+                eprint("The app may still keep the picture (it expires in 24 hours); "
+                       "a longer --timeout waits for its answer.")
             if isinstance(body, dict) and body.get("client_request_id"):
                 eprint(f"Check jobs before retrying. Reuse client_request_id {body['client_request_id']} "
                        "with the same request if the reply was lost.")
@@ -187,9 +205,10 @@ class Client:
     def post(self, path, body=None, deadline=None):
         return self.request("POST", path, body, deadline=deadline)
 
-    def upload(self, file_path):
+    def upload(self, file_path, timeout=UPLOAD_TIMEOUT):
         """POST /api/uploads: one picture as multipart/form-data (the part
-        "file"), with Content-Length, as the app requires."""
+        "file"), with Content-Length, as the app requires; waiting `timeout`
+        seconds for the app's answer."""
         with open(file_path, "rb") as f:
             content = f.read()
         boundary = "h3capp-" + uuid.uuid4().hex
@@ -204,7 +223,7 @@ class Client:
                 f"Content-Type: {part_type}\r\n\r\n").encode("utf-8")
         data = head + content + f"\r\n--{boundary}--\r\n".encode()
         return self.request("POST", "/api/uploads", data=data,
-                            content_type=f"multipart/form-data; boundary={boundary}")[1]
+                            content_type=f"multipart/form-data; boundary={boundary}", timeout=timeout)[1]
 
 
 def fail_on_api_error(err):
@@ -450,6 +469,8 @@ def main():
     p.add_argument("output")
     p = sub.add_parser("upload", help="send a PNG, JPEG or WebP to the app (kept 24 hours); pass the printed ref as a path")
     p.add_argument("file")
+    p.add_argument("--timeout", type=positive_seconds, default=UPLOAD_TIMEOUT,
+                   help=f"seconds to wait for the app's answer once the picture is sent (default {UPLOAD_TIMEOUT})")
     p = sub.add_parser("delete-upload")
     p.add_argument("upload_id")
     p = sub.add_parser("get")
@@ -509,7 +530,7 @@ def main():
                 f.write(data)
             eprint(f"Wrote {len(data)} bytes to {args.output}")
         elif args.command == "upload":
-            print_json(client.upload(args.file))
+            print_json(client.upload(args.file, timeout=args.timeout))
         elif args.command == "delete-upload":
             upload_id = args.upload_id.removeprefix("upload:")
             client.request("DELETE", "/api/uploads/" + urllib.parse.quote(upload_id, safe=""))
