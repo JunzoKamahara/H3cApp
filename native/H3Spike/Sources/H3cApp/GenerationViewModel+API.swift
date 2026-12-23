@@ -841,13 +841,7 @@ extension GenerationViewModel {
                     }
                     // 参照を圧縮: the DiT rows before and after, per reference.
                     if let run = record.codecopsdRun {
-                        item["codecopsd"] = [
-                            "dit_sequence": [run.ditSequenceBefore, run.ditSequenceAfter],
-                            "text_rows": [run.textRowsBefore, run.textRowsAfter],
-                            "references": run.references.map {
-                                ["index": $0.index, "dit_total": $0.ditTotal, "dit_kept": $0.ditKept]
-                            },
-                        ] as [String: Any]
+                        item["codecopsd"] = run.apiItem
                     }
                 }
                 return item
@@ -864,13 +858,7 @@ extension GenerationViewModel {
                     if let source = record.sourceImage { item["source_image"] = source }
                     // 参照を圧縮: the DiT rows before and after, per reference.
                     if let run = record.codecopsdRun {
-                        item["codecopsd"] = [
-                            "dit_sequence": [run.ditSequenceBefore, run.ditSequenceAfter],
-                            "text_rows": [run.textRowsBefore, run.textRowsAfter],
-                            "references": run.references.map {
-                                ["index": $0.index, "dit_total": $0.ditTotal, "dit_kept": $0.ditKept]
-                            },
-                        ] as [String: Any]
+                        item["codecopsd"] = run.apiItem
                     }
                     if let clips = record.joinedClips {
                         item["joined_clips"] = clips
@@ -1956,6 +1944,8 @@ extension GenerationViewModel {
         // "codecopsd": true asks for 参照を圧縮（実験的）; omitted is off.
         // After everything it depends on (references, continuation, length,
         // attention, speed, layers) is in the form.
+        // Pika-H3-Flex keeps a switch of its own (codecopsdChoice).
+        var compress = false
         if let value = json["codecopsd"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
                 return .error(400, "\"codecopsd\" must be true or false")
@@ -1963,9 +1953,35 @@ extension GenerationViewModel {
             if number.boolValue, let block = codecopsdBlock {
                 return .error(400, "\"codecopsd\" \(block.apiMessage)")
             }
-            compressReferences = number.boolValue
-        } else {
-            compressReferences = false
+            compress = number.boolValue
+        }
+        compressReferences = compress && !usesPikaFlex
+        compressPikaReferences = compress && usesPikaFlex
+        // "codecopsd_correction": true adds 参照補正 (Pika-H3-Flex's Ref2VA
+        // adapter with "codecopsd": true); omitted is off. Its file is
+        // optional: a request for it without one is a 409, never run
+        // without the correction.
+        correctReferences = false
+        if let value = json["codecopsd_correction"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .error(400, "\"codecopsd_correction\" must be true or false")
+            }
+            if number.boolValue {
+                guard compress else {
+                    return .error(400, "\"codecopsd_correction\" needs \"codecopsd\": true")
+                }
+                guard usesPikaFlex else {
+                    return .error(400, "\"codecopsd_correction\" needs Pika-H3-Flex's Ref2VA adapter in \"loras\"")
+                }
+                correctReferences = true
+                if codecopsdCorrectionUnavailableReason != nil {
+                    correctReferences = false
+                    return .error(400, "\"codecopsd_correction\" cannot be combined with fast attention")
+                }
+                if let problem = CodecOPSDCorrection.shared.state.apiProblem {
+                    return .error(409, "\"codecopsd_correction\": \(problem)")
+                }
+            }
         }
         return nil
     }

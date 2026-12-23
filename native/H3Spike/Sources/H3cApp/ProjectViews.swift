@@ -989,7 +989,11 @@ struct ProjectVideosPanel: View {
         } else if draft.fastAttention {
             parts.append(AttentionMethod.fast.label)
         }
-        if draft.codecopsd == true { parts.append(String(localized: "参照を圧縮")) }
+        if draft.codecopsdCorrection == true {
+            parts.append(String(localized: "参照を圧縮＋参照補正"))
+        } else if draft.codecopsd == true || draft.codecopsdPika == true {
+            parts.append(String(localized: "参照を圧縮"))
+        }
         parts.append(String(localized: "シード \(record.seed)"))
         parts.append(record.joinedClips != nil
                      ? String(localized: "生成時間 合計\(formatElapsed(record.generationSeconds))")

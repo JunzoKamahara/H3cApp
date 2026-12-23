@@ -12,7 +12,8 @@ final class PikaFlexTests: XCTestCase {
     private var root: URL!
     private var saved: [String: Any] = [:]
     private static let lorasKey = "H3ModelLibrary.loras"
-    private static let keys = ["H3ModelLibrary.models", "H3ModelLibrary.activeModelID", lorasKey]
+    private static let keys = ["H3ModelLibrary.models", "H3ModelLibrary.activeModelID", lorasKey,
+                               "h3c-app.codecopsdCorrection"]
 
     override func setUp() async throws {
         for key in Self.keys {
@@ -29,6 +30,7 @@ final class PikaFlexTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        CodecOPSDCorrection.shared.useRegistration(path: nil, verifiedStamp: nil)
         for key in Self.keys {
             if let value = saved[key] { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
         }
@@ -274,10 +276,14 @@ final class PikaFlexTests: XCTestCase {
         XCTAssertEqual(model.effectiveSteps, 6)
         XCTAssertEqual(model.samplingSettings, .init(pikaFlex: true))
         XCTAssertNil(model.pikaFlexProblem)
-        // 参照を圧縮 stays chosen but is not used.
+        // 参照を圧縮 chosen for plain H3 does not turn it on under Pika,
+        // which has a switch of its own.
         model.compressReferences = true
         XCTAssertFalse(model.useCodecOPSD)
-        XCTAssertEqual(model.codecopsdBlock, .pikaFlex)
+        XCTAssertNil(model.codecopsdBlock)
+        model.codecopsdChoice = true
+        XCTAssertTrue(model.compressPikaReferences)
+        XCTAssertTrue(model.useCodecOPSD)
         // References left in the form do not count while it makes text to video.
         model.creationMethod = .text
         XCTAssertNotNil(model.pikaFlexProblem)
@@ -288,6 +294,85 @@ final class PikaFlexTests: XCTestCase {
         model.library.setEnabledLoRAs([ids[0]])
         XCTAssertNil(model.pikaFlexProblem)
         XCTAssertFalse(model.useCodecOPSD)
+    }
+
+    /// 参照補正: offered under Pika's Ref2VA with compression on, off again
+    /// with it, never run without its checked file, and kept in drafts and
+    /// records apart from the plain H3 switch.
+    func testReferenceCorrection() throws {
+        try store([entry(.ref2vaBF16, name: "pika-ref.safetensors")])
+        let model = GenerationViewModel()
+        model.creationMethod = .image
+        model.imageInputMode = .referenceImage
+        model.referenceImages = [.init(path: "/person.png"), .init(path: "/room.png")]
+        XCTAssertTrue(model.usesPikaFlex)
+        XCTAssertFalse(model.codecopsdCorrectionOffered)
+        model.codecopsdChoice = true
+        XCTAssertTrue(model.codecopsdCorrectionOffered)
+        XCTAssertFalse(model.useCodecOPSDCorrection, "off by default")
+        model.correctReferences = true
+        XCTAssertTrue(model.useCodecOPSDCorrection)
+        // No file: the generation is held back, never run without it.
+        XCTAssertNil(model.codecopsdCorrectionPath)
+        XCTAssertEqual(model.codecopsdCorrectionProblem, CodecOPSDCorrectionState.none.problem)
+        // A file of its size, checked: it runs that file.
+        let file = try sparseFile("codecopsd.safetensors", bytes: CodecOPSDCorrectionRelease.bytes)
+        XCTAssertTrue(CodecOPSDCorrectionRelease.mayBe(path: file), "refused as a LoRA of the list")
+        let stamp = try XCTUnwrap(LoRAFileStamp.of(path: file)).stamp
+        CodecOPSDCorrection.shared.useRegistration(path: file, verifiedStamp: stamp)
+        XCTAssertEqual(CodecOPSDCorrection.shared.state, .ready(file))
+        XCTAssertEqual(model.codecopsdCorrectionPath, file)
+        XCTAssertNil(model.codecopsdCorrectionProblem)
+        // Drafts: both switches and the correction, read back.
+        let draft = model.currentDraft()
+        XCTAssertEqual(draft.codecopsdPika, true)
+        XCTAssertEqual(draft.codecopsdCorrection, true)
+        XCTAssertNil(draft.codecopsd)
+        let decoded = try JSONDecoder().decode(ProjectDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(decoded.codecopsdPika, true)
+        XCTAssertEqual(decoded.codecopsdCorrection, true)
+        // Turning compression off turns the correction off.
+        model.codecopsdChoice = false
+        XCTAssertFalse(model.correctReferences)
+        XCTAssertFalse(model.useCodecOPSDCorrection)
+        // An older draft (only the plain H3 switch) starts Pika without it.
+        var old = draft
+        (old.codecopsd, old.codecopsdPika, old.codecopsdCorrection) = (true, nil, nil)
+        model.applyDraft(old, projectURL: nil)
+        XCTAssertTrue(model.compressReferences)
+        XCTAssertFalse(model.useCodecOPSD)
+        model.applyDraft(draft, projectURL: nil)
+        XCTAssertTrue(model.useCodecOPSDCorrection)
+        // A file changed in size, or gone: named, and held back.
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: file))
+        try handle.truncate(atOffset: 1024)
+        try handle.close()
+        XCTAssertEqual(CodecOPSDCorrection.shared.state, .mismatch(file))
+        XCTAssertNotNil(model.codecopsdCorrectionProblem)
+        try FileManager.default.removeItem(atPath: file)
+        XCTAssertEqual(CodecOPSDCorrection.shared.state, .missing(file))
+        XCTAssertTrue(model.codecopsdCorrectionProblem?.contains(file) ?? false)
+        // The API: 409 without the file, accepted with it.
+        let picture = root.appendingPathComponent("1.png").path
+        FileManager.default.createFile(atPath: picture, contents: Data([0]))
+        let body: [String: Any] = ["prompt": "a", "loras": ["pika-ref.safetensors"], "reference_paths": [picture],
+                                   "codecopsd": true, "codecopsd_correction": true]
+        var override = GenerationViewModel.SamplingOverride()
+        let refused = model.applyVideoGenerateBody(body, override: &override)
+        XCTAssertEqual(refused?.status, 409, refused.map { String(decoding: $0.body, as: UTF8.self) } ?? "")
+        let again = try sparseFile("again.safetensors", bytes: CodecOPSDCorrectionRelease.bytes)
+        CodecOPSDCorrection.shared.useRegistration(path: again, verifiedStamp: try XCTUnwrap(LoRAFileStamp.of(path: again)).stamp)
+        XCTAssertNil(model.applyVideoGenerateBody(body, override: &override))
+        XCTAssertTrue(model.useCodecOPSDCorrection)
+        XCTAssertEqual(model.codecopsdCorrectionPath, again)
+        // With the fast attention path, where this Mac has it: refused.
+        if model.fastAttentionAvailable {
+            model.fastAttention = true
+            XCTAssertNotNil(model.codecopsdCorrectionUnavailableReason)
+            XCTAssertFalse(model.useCodecOPSDCorrection)
+            XCTAssertEqual(model.applyVideoGenerateBody(body.merging(["fast_attention": true]) { $1 },
+                                                        override: &override)?.status, 400)
+        }
     }
 
     func testTheFormsOwnInputsReachTheRules() throws {
@@ -378,7 +463,18 @@ final class PikaFlexTests: XCTestCase {
         for bad in [["path": one, "sound": true], ["path": clip, "sound": 1], ["path": clip, "sound": "yes"]] as [[String: Any]] {
             XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one, bad]]))
         }
-        XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd": true]))
+        // 参照を圧縮 with the Ref2VA adapter, on its own switch.
+        XCTAssertNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd": true]))
+        XCTAssertTrue(model.compressPikaReferences)
+        XCTAssertFalse(model.compressReferences)
+        XCTAssertTrue(model.useCodecOPSD)
+        XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd_correction": true]))
+        XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd": true, "codecopsd_correction": 1]))
+        XCTAssertNotNil(apply(["loras": ["style"], "reference_paths": [one], "codecopsd": true, "codecopsd_correction": true]))
+        XCTAssertNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "codecopsd": true, "codecopsd_correction": false]))
+        XCTAssertFalse(model.correctReferences)
+        XCTAssertNil(apply(["loras": ["pika-ref"], "reference_paths": [one]]))
+        XCTAssertFalse(model.useCodecOPSD, "omitted is off")
         XCTAssertNotNil(apply(["loras": ["pika-ref"], "reference_paths": [one], "first_frame_path": two]))
         for body in [["references": [one]], ["reference_paths": [String]()], [:], ["first_frame_path": one]] as [[String: Any]] {
             XCTAssertNil(apply(body.merging(["loras": ["pika-ref"]]) { a, _ in a }))

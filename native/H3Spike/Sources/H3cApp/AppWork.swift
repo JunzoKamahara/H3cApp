@@ -15,7 +15,7 @@ struct AppActivity: Hashable {
     enum Kind: Hashable {
         case videoGeneration, imageGeneration, joining, upscaling, cacheBuild, importingVideo,
              importingImages, exportingJoined, projectFiles, refMod, download, modelImport,
-             textEncoder, imageModel, piH3, pikaFlex, guidePreparation
+             textEncoder, imageModel, piH3, pikaFlex, codecopsdCorrection, guidePreparation
     }
 
     let kind: Kind
@@ -41,6 +41,7 @@ struct AppActivity: Hashable {
         case .imageModel: what = String(localized: "画像モデルの準備")
         case .piH3: what = String(localized: "pi-H3の準備")
         case .pikaFlex: what = String(localized: "Pika-H3-Flexの準備")
+        case .codecopsdCorrection: what = String(localized: "参照補正モデルの準備")
         case .guidePreparation: what = String(localized: "制作設定ガイドの準備")
         }
         guard let place, !place.isEmpty else { return what }
@@ -140,6 +141,7 @@ final class AppWork: ObservableObject {
             }
             if PiH3Setup.shared.isBusy { list.append(AppActivity(kind: .piH3, place: nil)) }
             if PikaFlexSetup.shared.isBusy { list.append(AppActivity(kind: .pikaFlex, place: nil)) }
+            if CodecOPSDCorrection.shared.isBusy { list.append(AppActivity(kind: .codecopsdCorrection, place: nil)) }
             if GuideVideoSetup.shared.isBusy { list.append(AppActivity(kind: .guidePreparation, place: nil)) }
             if ModelDownloader.anyDownloading { list.append(AppActivity(kind: .download, place: nil)) }
             if ModelImporter.anyRunning { list.append(AppActivity(kind: .modelImport, place: nil)) }

@@ -123,6 +123,12 @@ struct ProjectDraft: Codable, Equatable {
     /// 参照を圧縮（実験的）: true when it was on. Absent otherwise and in
     /// drafts from before it.
     var codecopsd: Bool? = nil
+    /// The same switch under Pika-H3-Flex, kept apart so a choice made for
+    /// plain H3 never turns it on there: true when it was on. Absent
+    /// otherwise and in drafts from before it (off).
+    var codecopsdPika: Bool? = nil
+    /// 参照補正（実験的）, Pika-H3-Flex only: true when it was on.
+    var codecopsdCorrection: Bool? = nil
 
     /// The draft with every path in customClips passed through `map`.
     func mappingClipPaths(_ map: (String) -> String) -> ProjectDraft {
@@ -839,7 +845,9 @@ extension GenerationViewModel {
             solTau: solAttention ? solStrength.tau : nil,
             textEncoder: textEncoder == .standard ? nil : textEncoder.rawValue,
             ditLayerOrder: ditLayerOrder.storedValue,
-            codecopsd: compressReferences ? true : nil)
+            codecopsd: compressReferences ? true : nil,
+            codecopsdPika: compressPikaReferences ? true : nil,
+            codecopsdCorrection: correctReferences ? true : nil)
     }
 
     /// Puts a draft into the form. Relative paths resolve against
@@ -888,6 +896,8 @@ extension GenerationViewModel {
         if let tau = draft.solTau { solStrength = SolStrength(tau: tau) }
         textEncoder = draft.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
         compressReferences = draft.codecopsd ?? false
+        compressPikaReferences = draft.codecopsdPika ?? false
+        correctReferences = draft.codecopsdCorrection ?? false
         seedText = draft.seed
         seedFixed = draft.seedFixed
         let missing = draft.loras.filter { library.loraEntry(forPath: $0.path) == nil }.map(\.path)
@@ -1677,7 +1687,9 @@ extension ResolvedResult {
             modelFamily: draft.modelFamily,
             textEncoder: draft.textEncoder,
             codecopsd: record.codecopsdRun,
-            requestedCodecOPSD: draft.codecopsd ?? false)
+            requestedCodecOPSD: draft.codecopsd ?? false,
+            requestedPikaCodecOPSD: draft.codecopsdPika ?? false,
+            requestedCorrection: draft.codecopsdCorrection ?? false)
     }
 }
 
