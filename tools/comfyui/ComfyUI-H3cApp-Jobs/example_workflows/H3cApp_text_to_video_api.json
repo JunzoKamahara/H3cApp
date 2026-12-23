@@ -1,0 +1,33 @@
+{
+ "1": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+   "type": "minimax",
+   "device": "default"
+  }
+ },
+ "2": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "clip": [
+    "1",
+    0
+   ],
+   "text": "A tabby cat bats a ball of red yarn across a sunlit wooden floor, the yarn rolls and the cat pounces, soft afternoon light, quiet room ambience."
+  }
+ },
+ "3": {
+  "class_type": "H3cAppVideoFromConditioning",
+  "inputs": {
+   "conditioning": [
+    "2",
+    0
+   ],
+   "seconds": 2,
+   "size_profile": "landscape-medium",
+   "steps": 8,
+   "seed": 1919
+  }
+ }
+}

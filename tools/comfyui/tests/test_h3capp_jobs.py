@@ -211,6 +211,21 @@ class ClientTests(unittest.TestCase):
         header, _ = read_safetensors(safetensors)
         self.assertEqual(header["embedding"]["shape"], [3, W])
 
+    def test_sent_rows_are_kept_only_when_asked(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            with unittest.mock.patch.dict(os.environ, {"H3CAPP_SAVE_CONDITIONING": ""}):
+                self.run_node()
+            self.assertEqual(os.listdir(folder), [])
+            with unittest.mock.patch.dict(os.environ, {"H3CAPP_SAVE_CONDITIONING": folder}):
+                self.run_node()
+            sha = FakeH3cApp.state["sha"]
+            self.assertEqual(os.listdir(folder), [sha + ".safetensors"])
+            with open(os.path.join(folder, sha + ".safetensors"), "rb") as f:
+                kept = f.read()
+            self.assertEqual(kept, FakeH3cApp.state["body"].split(b"application/octet-stream\r\n\r\n")[1]
+                             .rsplit(b"\r\n--", 1)[0])
+
     def test_large_seed_goes_as_a_string(self):
         self.run_node(seed=2 ** 60)
         self.assertIn(b'"seed":"1152921504606846976"', FakeH3cApp.state["body"])

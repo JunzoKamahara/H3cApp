@@ -14,6 +14,8 @@ A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) genera
 
 Unzip into `ComfyUI/custom_nodes/`, so that you get `ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/`, then restart ComfyUI. It needs no other packages.
 
+`example_workflows/H3cApp_text_to_video.json` (drag into ComfyUI) wires **Load CLIP** (type `minimax`) → **CLIP Text Encode** → this node. `H3cApp_text_to_video_api.json` is the same graph in API format.
+
 ## The node: H3cApp Video from Conditioning (MiniMax H3)
 
 | Input | Meaning |
@@ -38,6 +40,8 @@ What the node does:
 5. Follows `GET /api/jobs/{id}` until the video is saved. Cancelling in ComfyUI cancels the H3cApp job.
 
 Not taken: negative conditioning or CFG (H3cApp's engine has none), pictures, videos or sounds to generate from, LoRAs, other models, and speed settings. H3cApp uses the defaults of its API for those.
+
+For checks, setting `H3CAPP_SAVE_CONDITIONING` to a folder before starting ComfyUI keeps each file sent there, as `<sha256>.safetensors`. It is off by default.
 
 H3cApp keeps the rows' digest, row count and source with the video, never the rows themselves. Its window and form are not changed.
 

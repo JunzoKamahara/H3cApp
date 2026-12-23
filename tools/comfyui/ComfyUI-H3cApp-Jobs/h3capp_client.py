@@ -337,6 +337,23 @@ class H3cAppClient:
             time.sleep(interval)
 
 
+def save_sent(safetensors, digest):
+    """For checks only, off unless H3CAPP_SAVE_CONDITIONING names a folder:
+    the file sent, as <sha256>.safetensors there (never replacing one)."""
+    folder = os.environ.get("H3CAPP_SAVE_CONDITIONING", "").strip()
+    if not folder:
+        return None
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, digest + ".safetensors")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return path
+    with os.fdopen(fd, "wb") as f:
+        f.write(safetensors)
+    return path
+
+
 def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=None, client_request_id="",
         base_url=DEFAULT_URL, token="", timeout=3600, interrupted=None, progress=None, log=print):
     """Checks, sends and waits: (MP4 path, job). The path is the file in the
@@ -351,6 +368,9 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     client = H3cAppClient(base_url, token)
     client.check_external(rows, len(safetensors), {k: v for k, v in params.items() if k != "client_request_id"})
     digest = rows_digest(bf16, rows)
+    saved = save_sent(safetensors, digest)
+    if saved:
+        log(f"H3cApp: kept the rows sent in {saved} (H3CAPP_SAVE_CONDITIONING)")
     log(f"H3cApp: sending {rows} rows ({len(safetensors)} bytes, sha256 {digest[:12]}...)")
     accepted = client.generate(params, safetensors)
     job_id = accepted["job_id"]

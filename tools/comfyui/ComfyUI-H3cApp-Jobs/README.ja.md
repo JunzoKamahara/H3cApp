@@ -14,6 +14,8 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 
 `ComfyUI/custom_nodes/` に展開し（`ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/` になる）、ComfyUIを再起動します。追加のパッケージは不要です。
 
+`example_workflows/H3cApp_text_to_video.json`（ComfyUIにドラッグ）は **Load CLIP**（type `minimax`）→ **CLIP Text Encode** → このノード、の構成です。`H3cApp_text_to_video_api.json` は同じものをAPI形式にしたものです。
+
 ## ノード：H3cApp Video from Conditioning (MiniMax H3)
 
 | 入力 | 意味 |
@@ -38,6 +40,8 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 5. 動画が保存されるまで `GET /api/jobs/{id}` を追います。ComfyUIで中止するとH3cAppのジョブも中止します。
 
 受けないもの：負条件・CFG（H3cAppのエンジンにない）、生成元にする画像・動画・音声、LoRA、他のモデル、速度の設定。これらはH3cAppのAPIの既定値になります。
+
+確認用に、ComfyUIを起動する前に環境変数 `H3CAPP_SAVE_CONDITIONING` にフォルダを指定すると、送ったファイルを `<sha256>.safetensors` としてそこに残します（既定ではオフ）。
 
 H3cAppが動画と一緒に記録するのは、行の識別値・行数・出力元だけで、行そのものは保存しません。H3cAppの画面とフォームは変わりません。
 
