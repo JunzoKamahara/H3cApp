@@ -148,6 +148,8 @@ class FakeH3cApp(BaseHTTPRequestHandler):
             state = s["final"] if s["polls"] >= 2 else "running"
             job = {"job_id": "J1", "state": state, "result": "/tmp/x.mp4" if state == "completed" else None,
                    "message": "the GPU ran out" if state == "failed" else None}
+            if state == "running":
+                job["progress"] = {"fraction": 0.5, "stage": "ノイズ除去", "detail": "4 / 8 ステップ"}
             return self.answer(200, job)
         self.answer(404, {})
 
@@ -285,6 +287,49 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(client.H3cAppError) as e:
             self.run_node(base_url="http://127.0.0.1:9")
         self.assertEqual(e.exception.code, "unreachable")
+        # ComfyUI's window takes these words for a network error of its own.
+        for words in ("Connection refused", "urlopen", "Errno"):
+            self.assertNotIn(words, str(e.exception))
+
+    def test_no_token_file(self):
+        missing = os.path.join(HERE, "no-such-token-file")
+        with unittest.mock.patch.object(client, "TOKEN_FILE", missing), \
+                unittest.mock.patch.dict(os.environ, {"H3CAPP_TOKEN": ""}):
+            # H3cApp not running (its token file goes when it quits).
+            with self.assertRaises(client.H3cAppError) as e:
+                self.run_node(token="", base_url="http://127.0.0.1:9")
+            self.assertEqual(e.exception.code, "unreachable")
+            # Running, but no token to be had.
+            with self.assertRaises(client.H3cAppError) as e:
+                self.run_node(token="")
+            self.assertEqual(e.exception.code, "no_token")
+
+    def test_wrong_token_says_what_to_do(self):
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node(token="other")
+        self.assertIn("Leave api_token empty", str(e.exception))
+
+    def test_progress_bar_follows_the_job(self):
+        seen = []
+
+        class ProgressBar:
+            def __init__(self, total):
+                self.total = total
+
+            def update_absolute(self, value, total=None):
+                seen.append((value, total))
+        comfy = type(sys)("comfy")
+        utils = type(sys)("comfy.utils")
+        utils.ProgressBar = ProgressBar
+        comfy.utils = utils
+        spec = importlib.util.spec_from_file_location("h3capp_jobs", os.path.join(PACKAGE, "__init__.py"),
+                                                      submodule_search_locations=[PACKAGE])
+        package = importlib.util.module_from_spec(spec)
+        with unittest.mock.patch.dict(sys.modules, {"comfy": comfy, "comfy.utils": utils, "h3capp_jobs": package}):
+            spec.loader.exec_module(package)
+            nodes = sys.modules["h3capp_jobs.nodes"]
+            self.run_node(progress=nodes._progress_bar(8))
+        self.assertEqual(seen, [(50, 100), (100, 100)])
 
 
 if __name__ == "__main__":

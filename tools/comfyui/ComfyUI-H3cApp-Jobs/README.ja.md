@@ -30,6 +30,9 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 | `timeout_seconds` | これを過ぎるとジョブを中止します。 |
 
 出力は `video_path`（H3cAppで開いているプロジェクトに保存されたMP4）と `job_id` です。
+ComfyUIはこれをノードの上に表示しないので、例のワークフローのように `video_path` をComfyUIの「Preview as Text」（`PreviewAny`）につないでください。
+
+進捗バーはH3cAppの画面の進捗に合わせて進みます。「生成後の制御」を使うと、ComfyUIは実行を送った直後に画面のseedを次の値に変えます。その実行で使ったseedは1つ前の値で、H3cAppのジョブと動画の名前に出ます。
 
 ノードがすること：
 
@@ -38,6 +41,8 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 3. `GET /api/capabilities` を読み、H3cAppが断るものは送る前に断ります。
 4. `POST /api/generate`（multipart/form-data）を1回だけ送り、H3cAppが返す行の識別値が送ったものと同じか確かめます。
 5. 動画が保存されるまで `GET /api/jobs/{id}` を追います。ComfyUIで中止するとH3cAppのジョブも中止します。
+
+エラーは原因を示します：H3cAppが起動していない・ローカルAPIがオフ（`unreachable`）、トークンが受け付けられない（401。同じMacなら `api_token` は空にする）、H3cAppが断った内容と理由、H3cApp側でジョブが失敗・中止された。
 
 受けないもの：負条件・CFG（H3cAppのエンジンにない）、生成元にする画像・動画・音声、LoRA、他のモデル、速度の設定。これらはH3cAppのAPIの既定値になります。
 

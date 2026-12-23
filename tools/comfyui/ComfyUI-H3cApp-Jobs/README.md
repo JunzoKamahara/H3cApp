@@ -30,6 +30,12 @@ Unzip into `ComfyUI/custom_nodes/`, so that you get `ComfyUI/custom_nodes/ComfyU
 | `timeout_seconds` | After this, the job is cancelled. |
 
 Outputs: `video_path`, the MP4 saved in the project open in H3cApp, and `job_id`.
+ComfyUI does not show them on the node: connect `video_path` to ComfyUI's
+"Preview as Text" (`PreviewAny`), as the example workflow does.
+
+The progress bar follows H3cApp's own. With "control after generate", ComfyUI
+changes the seed shown as soon as a run is queued: the seed a run used is the
+one before, and H3cApp's job and video name show it.
 
 What the node does:
 
@@ -38,6 +44,10 @@ What the node does:
 3. Reads `GET /api/capabilities` and refuses early what H3cApp would refuse.
 4. Sends one `POST /api/generate` (multipart/form-data) and checks the digest H3cApp reports for the rows.
 5. Follows `GET /api/jobs/{id}` until the video is saved. Cancelling in ComfyUI cancels the H3cApp job.
+
+Errors name the cause: H3cApp not running or its local API off (`unreachable`), a token H3cApp did not
+accept (401; leave `api_token` empty on the same Mac), what H3cApp refused and why, or a job that failed
+or was cancelled in H3cApp.
 
 Not taken: negative conditioning or CFG (H3cApp's engine has none), pictures, videos or sounds to generate from, LoRAs, other models, and speed settings. H3cApp uses the defaults of its API for those.
 

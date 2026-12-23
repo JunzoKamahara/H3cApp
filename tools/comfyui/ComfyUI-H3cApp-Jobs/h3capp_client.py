@@ -199,8 +199,8 @@ def read_token(token=""):
         with open(TOKEN_FILE, encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
-        raise H3cAppError("no API token: start H3cApp's local API, or give the token (H3cApp > Settings > API)",
-                          "no_token") from None
+        raise H3cAppError("no API token: H3cApp on this Mac has not made one (its local API is off), or give "
+                          "the token (H3cApp's General Settings > API)", "no_token") from None
 
 
 def multipart(params, safetensors):
@@ -223,10 +223,35 @@ def multipart(params, safetensors):
     return body, "multipart/form-data; boundary=" + boundary
 
 
+def _unreachable(base_url):
+    # Plain words: ComfyUI's window calls an error with "Connection refused"
+    # or "urlopen" in it a network error of ComfyUI's own.
+    return H3cAppError(f"H3cApp is not running at {base_url}, or its local API is off: start H3cApp and turn "
+                       "the local API on (H3cApp's General Settings > API)", "unreachable")
+
+
+def _answers(base_url, timeout=5):
+    """Whether anything answers HTTP at base_url (any status counts)."""
+    try:
+        with urllib.request.urlopen(base_url + "/api/capabilities", timeout=timeout):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
 class H3cAppClient:
     def __init__(self, base_url=DEFAULT_URL, token="", timeout=30):
         self.base_url = (base_url or DEFAULT_URL).rstrip("/")
-        self.token = read_token(token)
+        try:
+            self.token = read_token(token)
+        except H3cAppError:
+            # H3cApp removes its token file when it quits: say that it is
+            # not running rather than that a token is missing.
+            if not _answers(self.base_url):
+                raise _unreachable(self.base_url) from None
+            raise
         self.timeout = timeout
 
     def request(self, method, path, body=None, content_type=None, timeout=None):
@@ -246,12 +271,15 @@ class H3cAppClient:
             except ValueError:
                 answer = {}
             return e.code, answer
-        except (urllib.error.URLError, OSError) as e:
-            raise H3cAppError(f"H3cApp's local API does not answer at {self.base_url} ({e}); start H3cApp "
-                              "and turn the local API on", "unreachable") from None
+        except (urllib.error.URLError, OSError):
+            raise _unreachable(self.base_url) from None
 
     def capabilities(self):
         status, answer = self.request("GET", "/api/capabilities")
+        if status == 401:
+            raise H3cAppError("H3cApp did not accept the API token (401). Leave api_token empty to use the token "
+                              "of H3cApp on this Mac, or copy it from H3cApp's General Settings > API",
+                              answer.get("code") or "unauthorized", status)
         if status != 200:
             raise H3cAppError(f"GET /api/capabilities gave {status}: {answer.get('error', answer)}",
                               answer.get("code"), status)

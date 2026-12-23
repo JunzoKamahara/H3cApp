@@ -978,7 +978,12 @@ final class GenerationViewModel: ObservableObject {
         // Sweep anything a previous run left behind (crash, force quit) -
         // generated previews are meant to be throwaway unless the user
         // explicitly exports, which copies them out.
-        Self.sweepStaleTempFiles()
+        // Once per launch: a window opened later must not take the files of
+        // a run going on in another window.
+        if !Self.sweptStaleTempFiles {
+            Self.sweptStaleTempFiles = true
+            Self.sweepStaleTempFiles()
+        }
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -1047,11 +1052,17 @@ final class GenerationViewModel: ObservableObject {
     }
     private static var guideChange: (target: ObjectIdentifier, until: Date)?
 
-    private static func sweepStaleTempFiles() {
-        let directory = NSTemporaryDirectory()
+    /// The videos a run without a project left in the temp folder, and the
+    /// latents written next to them (also by a run that was stopped or
+    /// quit before its video was written). Once at launch, before anything runs.
+    private static var sweptStaleTempFiles = false
+
+    nonisolated static func sweepStaleTempFiles(in directory: String = NSTemporaryDirectory()) {
+        let directory = directory.hasSuffix("/") ? directory : directory + "/"
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return }
         // (h3c-app_ is the name before v0.6.)
-        for name in names where (name.hasPrefix("H3cApp_") || name.hasPrefix("h3c-app_")) && name.hasSuffix(".mp4") {
+        for name in names where (name.hasPrefix("H3cApp_") || name.hasPrefix("h3c-app_"))
+            && (name.hasSuffix(".mp4") || name.hasSuffix(".h3lt")) {
             try? FileManager.default.removeItem(atPath: directory + name)
         }
     }

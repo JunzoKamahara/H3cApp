@@ -289,15 +289,30 @@ extension GenerationViewModel {
                 guard let job = apiJobs.job(clientRequestID: clientID) else {
                     return .error(404, "no job has client_request_id \(clientID)")
                 }
-                return .json(200, job.json())
+                return .json(200, jobJSON(job))
             }
             let limit = request.query["limit"].flatMap(Int.init).map { max(1, min($0, APIJobStore.limit)) } ?? 50
-            return .json(200, ["jobs": apiJobs.jobs.suffix(limit).reversed().map { $0.json() },
+            return .json(200, ["jobs": apiJobs.jobs.suffix(limit).reversed().map { jobJSON($0) },
                                "active_job": apiJobs.activeID.map { $0 as Any } ?? NSNull()])
         }
         let id = String(request.path.dropFirst("/api/jobs/".count))
         guard let job = apiJobs.job(id) else { return .error(404, "no job \(id)") }
-        return .json(200, job.json())
+        return .json(200, jobJSON(job))
+    }
+
+    /// A job as the API shows it: while it is the one running, with
+    /// "progress" - the window's progress bar (0 to 1), stage and the
+    /// stage's detail (e.g. the step), elapsed and estimated remaining seconds.
+    func jobJSON(_ job: APIJob) -> [String: Any] {
+        var item = job.json()
+        guard !job.isFinished, apiJobs.activeID == job.id, isGenerating else { return item }
+        item["progress"] = [
+            "fraction": progressBarFraction.map { max(0, min(1, $0)) as Any } ?? NSNull(),
+            "stage": stageTitle, "detail": stageDetail,
+            "elapsed_seconds": elapsedSeconds,
+            "remaining_seconds": estimatedRemainingSeconds.map { $0 as Any } ?? NSNull(),
+        ] as [String: Any]
+        return item
     }
 
     /// POST /api/cancel: {"job_id"} cancels that job only, and only while it

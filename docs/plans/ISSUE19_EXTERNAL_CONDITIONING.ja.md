@@ -129,7 +129,7 @@ C1で書き出した35行を curl で送った。
   - CONDITIONING の検査：1件・バッチ1・`[1, 行数, 5120]`・1〜2,048行、`minimax_token_tags` が全1（無ければ MiniMax H3 のエンコーダ由来でないとして拒否）、`pooled_output` は None、行を隠す attention mask・範囲・時間区間・強さ・フック・参照などのキーは名前付きで拒否。削って合わせることはしない。
   - float32 を BF16（最近接偶数丸め）にして safetensors を作り、capabilities で形式・モデル・行数・設定の範囲を確かめてから `POST /api/generate` を1回送る。返った識別値（sha256）が送った行のものと違えばジョブを中止して失敗にする（識別値の計算はエンジンの `h3_text_rows_digest` と同じ）。
   - `GET /api/jobs/{id}` を追い、`completed` で `result`（プロジェクト内のMP4のパス）と job_id を返す。ComfyUI の中断・タイムアウトでは `POST /api/cancel` を送る。トークンは空ならこのMacのH3cAppのものを読む。
-  - 配布：`tools/comfyui/make_zip.sh` が `build/comfyui/ComfyUI-H3cApp-Jobs-0.1.0.zip` を作る（中身はこの1フォルダだけ、キャッシュ除外）。
+  - 配布：`tools/comfyui/make_zip.sh` が `build/comfyui/ComfyUI-H3cApp-Jobs-0.1.1.zip` を作る（中身はこの1フォルダだけ、キャッシュ除外）。
 - 設計文書にある「既存3ノード」（MacCheck版）はリポジトリ・このMac・Dropboxのどこにも見つからなかったため、このノード1つだけで始めた。
 - `docs/API.md`・`API.ja.md` に「外部で作った文章条件（ComfyUI）」の節。`skills/h3capp` に `generate-conditioning FILE` を追加（capabilities に項目がなければ送らない）。
 
@@ -216,6 +216,70 @@ Mac Studio（M4 Max・128 GB・macOS 26.6.2）の Claude Code セッションが
 ### 未確認
 
 - M5 24GB での ComfyUI との同居（Mac Studio の常駐量の合計は約28 GB）。
-- ComfyUI の画面からの実行（今回は API 用ワークフローと `comfy_run.py`）。
+- ComfyUI の画面からの実行（今回は API 用ワークフローと `comfy_run.py`）→ 下の C6 で実施。
 - ComfyUI の行とH3cApp自身の行での画質の比較（行が一致しないため潜在の比較はしていない）。
+
+## C6　実機受け入れ（2026-12-23）
+
+設計 v2 の受け入れ6項目。M5（24GB）は新しいテスト用プロジェクトで、終了後に元のプロジェクトを開き直した。設定はすべて `landscape-medium`・2秒・8ステップ。行は Mac Studio の ComfyUI が送ったもの（cat 35行・village 149行）と、M5 の内蔵32Bの行（cat 35行）。
+
+| 項目 | 結果 |
+|---|---|
+| 1 既存の経路 | JSON の生成（cat、seed 1919）完了。画像をアップロードして先頭フレームにした生成（`/api/validate` 200 → 完了、記録の `firstFrame` はプロジェクトに写した画像）。「既存3ノード」のComfyUIワークフローは見つからないため対象なし（C5） |
+| 2 潜在の一致 | M5 の32Bの行（別ID）が同じ seed の JSON の生成と映像・音声潜在でバイト一致（C1・C3・C5 に加えて4度目）。ComfyUI の行は送信前後の識別値が一致して完走（Mac Studio）。M5 で ComfyUI の行から作った潜在は、32Bの行からのものと全要素で異なる（エンコーダの量子化の違い。画質比較は未実施） |
+| 3 32Bなしのモデル | アプリに `text_encoder` フォルダのないモデル（`tokenizer.json`・`tokenizer_config.json` は空、ほかは本物へのリンク、int8 キャッシュは既存へのリンク）を登録・選択。capabilities `available: true`、受付・計画・生成とも成功し、映像・音声潜在が完全なモデルでの JSON の生成とバイト一致。ログは「no text encoder」。フォーム（LoRA を含む）は前後で同じ。終了後にモデルを戻し、登録とリンクを外した（本物のモデルと int8 キャッシュは不変） |
+| 4 重複・取り違え | 同じ依頼を同時に2本：202 と 200 `duplicate`（同じ job_id、0.034秒）。全文を送って応答を読まずに切断→同じIDで再送：200 `duplicate`、そのIDのジョブは1件。別IDで条件を ComfyUI cat → village → 32B の cat と替えると、それぞれ条件キャッシュが miss で、32Bの cat は JSON の生成とバイト一致（先の条件を使っていない） |
+| 5 一時ファイル・停止後 | 本文の途中切断、行の拒否（`invalid_conditioning`）、設定の拒否（`unsupported_param`）、APIの中止、画面の停止ボタン、生成中の終了（確認画面で「中断して終了」）→再起動のいずれの後も、受信由来の一時ファイルはなし（増えたのは api-jobs.json と Metal のキャッシュだけ）。生成中に終了したジョブは再起動後 `interrupted`。停止・中止・再起動の後の新しい依頼はどれも完了。**生成中の終了では一時フォルダに潜在（`H3cApp_<時刻>_1.h3lt`）が残り、次の起動でも消えなかった**（下の修正） |
+| 6 M5 と Mac Studio | 下表 |
+
+### 修正
+
+- 起動時の一時ファイルの掃除が動画（`.mp4`）だけで、生成中に終了したときに隣に書かれた潜在（`.h3lt`）が残っていた（Issue #19 以前からの動作）。潜在も消すようにし、掃除はウィンドウを開くたびではなく起動ごとに1回にした（後から開いたウィンドウが、別のウィンドウで走っている生成のファイルを消さないため）。同名の潜在を置いて起動すると消えることを実機で確認。`StaleTempFileTests`。
+- `GET /api/jobs/{id}` に、実行中のジョブだけ `progress`（`fraction` 0〜1＝画面の進捗バー、`stage`、`detail`、`elapsed_seconds`、`remaining_seconds`）を追加。実機で 0 → 0.95 まで単調に増え、完了後の応答には出ない。
+- ComfyUI ノード（Mac Studio の画面試験で分かったこと）：
+  - 進捗バーが 1/8 のまま→ ジョブの `progress` に合わせて 0〜100 で進める（古い応答では従来どおり開始と完了だけ）。
+  - `video_path` がノード上に出ない（ComfyUI は独自の `ui.text` を表示しない）→ 例のワークフローに ComfyUI 標準の「Preview as Text」（`PreviewAny`）をつなぎ、README に書いた。
+  - H3cApp を終了した状態でトークン欄が空だと「トークンがない」と出た→ トークンファイルがないときは H3cApp が応答するかを先に確かめ、応答しなければ「起動していない」と出す。
+  - トークン欄に値があると ComfyUI が「ネットワークエラー」と分類した（文言の「Connection refused」「urlopen」による）→ それらを含まない文言にした。401 は「api_token を空にするか、全体設定 > API のトークンを」と短くした。
+  - ツールチップのない入力（seconds・size_profile・steps・seed・server_url・timeout_seconds）に説明を付けた。
+  - ノードの試験は19件（到達不能時の文言、トークンファイルなしの2通り、401 の文言、進捗）。
+
+### M5 と Mac Studio（同じ条件、ComfyUI が作った行）
+
+| | M5 24GB（int8 キャッシュ） | Mac Studio M4 Max 128GB（SSDストリーミング） |
+|---|---|---|
+| ComfyUI のエンコード | —（M5 に ComfyUI なし） | 約11〜12秒（CPU・fp16、初回はエンコーダ読み込み込み） |
+| 受付（転送・検査・計画、35行 358 KB） | 0.009〜0.034秒 | 未計測 |
+| H3cApp のテキスト処理 | 0.3〜0.6秒（準備中の全体） | 未計測 |
+| ノイズ除去（8ステップ） | 49.8〜51.4秒 | 未計測 |
+| 映像・音声への変換 | 26.5〜26.9秒 | 未計測 |
+| ジョブ全体 | 約78秒 | 97〜100秒 |
+| メモリ | 空き最小 44〜45 %、スワップ 3.57 GB で試験中の増加 16 MiB 以内 | 空き最小 87 %、スワップ増加なし（H3cApp 11.4 GB・ComfyUI 17.3 GB） |
+
+- Mac Studio の M4 Max はテンソル用のハードウェアがないため int8 キャッシュを使わず SSD ストリーミングで動く（記録の `computeMode`）。ジョブ全体は M5 の方が速い。
+- 段階別の時間は M5 だけ（`/api/status` の段階を0.25秒ごとに記録する `tools/issue19/stage_timer.py`）。
+
+### Mac Studio での ComfyUI の画面からの実行（キットのブランチ版、修正前のノード 0.1.0）
+
+| 手順 | 結果 |
+|---|---|
+| ノードの追加 | 右クリック＞ノードを追加＞H3cApp に表示。入力・既定値・size_profile 18種・出力2つ。ツールチップは conditioning・api_token・ノードの説明のみ（→修正） |
+| ワークフロー（UI用JSON）を「開く」 | 3ノード・2リンク、欠けたノードなし |
+| 実行 | 緑枠が CLIPTextEncode → H3cApp のノードへ。107.08秒で完了（ジョブ97秒）、MP4 あり。進捗バーは13 %のまま、`video_path` はノード上に出ず history とメディアアセットのビューアにだけある（→修正） |
+| seed 固定で再実行 | 0.00秒、ジョブなし（ComfyUI のキャッシュ）。randomize は送った後に seed を変えるため1回目はキャッシュ、2回目で新しいジョブ（96.63秒） |
+| 画面から中止（約10秒後） | ComfyUI は中断、H3cApp のジョブは `cancelled`・出力なし。その後の実行は成功（96.56秒） |
+| トークン誤り | 赤枠とエラー表示。本文は「GET /api/capabilities gave 401: missing or wrong API token …」（ComfyUI のエラー報告では一部が伏せ字）（→文言を修正） |
+| H3cApp を終了した状態 | トークン欄が空：「no API token …」、値あり：ComfyUI が「ネットワークエラー」と表示（→修正） |
+| 長いプロンプト（village、149行） | 成功 111.61秒（ジョブ100秒） |
+| メモリ | 空き最小 87 %、スワップ増加なし |
+
+- 報告書には「M3 Ultra」とあるが、動画の記録の `deviceLine` は「Apple M4 Max」（前回と同じ機械）。
+
+### 未確認
+
+- 修正後のノードの ComfyUI 画面での表示（進捗・Preview as Text・エラー文言）。Mac Studio で確認する。
+- Mac Studio での段階別の時間。
+- M5 24GB での ComfyUI との同居（M5 に ComfyUI がない）。
+- 生成の途中で失敗した場合（失敗を起こす手段がない）、更新（Sparkle）での再起動。
+- ComfyUI の行と内蔵32Bの行での画質の比較。
 

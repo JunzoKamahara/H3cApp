@@ -29,5 +29,14 @@
    "steps": 8,
    "seed": 1919
   }
+ },
+ "4": {
+  "class_type": "PreviewAny",
+  "inputs": {
+   "source": [
+    "3",
+    0
+   ]
+  }
  }
 }

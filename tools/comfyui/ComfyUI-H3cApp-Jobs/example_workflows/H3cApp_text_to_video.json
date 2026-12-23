@@ -1,6 +1,6 @@
 {
- "last_node_id": 3,
- "last_link_id": 2,
+ "last_node_id": 4,
+ "last_link_id": 3,
  "nodes": [
   {
    "id": 1,
@@ -97,7 +97,9 @@
     {
      "name": "video_path",
      "type": "STRING",
-     "links": null
+     "links": [
+      3
+     ]
     },
     {
      "name": "job_id",
@@ -118,6 +120,39 @@
     "",
     3600
    ]
+  },
+  {
+   "id": 4,
+   "type": "PreviewAny",
+   "pos": [
+    1300,
+    120
+   ],
+   "size": [
+    420,
+    120
+   ],
+   "flags": {},
+   "order": 3,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "source",
+     "type": "*",
+     "link": 3
+    }
+   ],
+   "outputs": [
+    {
+     "name": "STRING",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "PreviewAny"
+   },
+   "widgets_values": []
   }
  ],
  "links": [
@@ -136,6 +171,14 @@
    3,
    0,
    "CONDITIONING"
+  ],
+  [
+   3,
+   3,
+   0,
+   4,
+   0,
+   "STRING"
   ]
  ],
  "groups": [],

@@ -15,18 +15,25 @@ def _interrupted():
 
 
 def _progress_bar(steps):
+    """ComfyUI's progress bar from H3cApp's job: its "progress" (0 to 1, the
+    window's bar) while it runs, or the state alone from an H3cApp without it."""
     try:
         from comfy.utils import ProgressBar
     except ImportError:
         return None
-    bar = ProgressBar(steps)
-    seen = {"state": None}
+    total = 100
+    bar = ProgressBar(total)
 
     def update(job):
-        if job.get("state") != seen["state"]:
-            seen["state"] = job.get("state")
-            bar.update_absolute(1 if seen["state"] == "running" else steps if seen["state"] == "completed" else 0,
-                                steps)
+        state, progress = job.get("state"), job.get("progress") or {}
+        fraction = progress.get("fraction")
+        if state == "completed":
+            value = total
+        elif state == "running" and isinstance(fraction, (int, float)):
+            value = max(1, min(total - 1, int(fraction * total)))
+        else:
+            value = 1 if state == "running" else 0
+        bar.update_absolute(value, total)
     return update
 
 
@@ -50,15 +57,19 @@ class H3cAppVideoFromConditioning:
             "required": {
                 "conditioning": ("CONDITIONING", {"tooltip": "Positive conditioning from ComfyUI's MiniMax H3 "
                                                              "text encoder (CLIP Text Encode)."}),
-                "seconds": ("INT", {"default": 5, "min": 1, "max": 15}),
-                "size_profile": (SIZE_PROFILES, {"default": "square-medium"}),
-                "steps": ("INT", {"default": 20, "min": 2, "max": 40}),
-                "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFFFFFFFFFF, "control_after_generate": True}),
+                "seconds": ("INT", {"default": 5, "min": 1, "max": 15, "tooltip": "Length of the video in seconds."}),
+                "size_profile": (SIZE_PROFILES, {"default": "square-medium", "tooltip": "Shape and size, as in "
+                                 "H3cApp: square/landscape/portrait, small/medium/large; -x2 doubles it after."}),
+                "steps": ("INT", {"default": 20, "min": 2, "max": 40, "tooltip": "Denoising steps (more: slower)."}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFFFFFFFFFF, "control_after_generate": True,
+                                 "tooltip": "The same seed and settings give the same video."}),
             },
             "optional": {
-                "server_url": ("STRING", {"default": client.DEFAULT_URL}),
+                "server_url": ("STRING", {"default": client.DEFAULT_URL, "tooltip": "H3cApp's local API on this "
+                               "Mac. The MP4 path given back is on the Mac running H3cApp."}),
                 "api_token": ("STRING", {"default": "", "tooltip": "Empty: read from H3cApp on this Mac."}),
-                "timeout_seconds": ("INT", {"default": 3600, "min": 60, "max": 86400}),
+                "timeout_seconds": ("INT", {"default": 3600, "min": 60, "max": 86400, "tooltip": "Seconds to wait "
+                                    "for the video; the H3cApp job is cancelled after that."}),
             },
         }
 

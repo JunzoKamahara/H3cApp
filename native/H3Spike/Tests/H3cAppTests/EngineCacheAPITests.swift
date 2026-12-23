@@ -60,3 +60,19 @@ final class EngineCacheAPITests: XCTestCase {
         XCTAssertEqual(cache["clear_while_generating"] as? Bool, false)
     }
 }
+
+/// What a generation leaves in the temp folder when the app is quit during
+/// it (GitHub issue #19, C6): swept at the next launch, latents included.
+final class StaleTempFileTests: XCTestCase {
+    func testTheLaunchSweepTakesVideosAndLatents() throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("sweep-\(UUID().uuidString)").path
+        try fm.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(atPath: directory) }
+        let gone = ["H3cApp_1798020414_1.h3lt", "H3cApp_1798020414_1.mp4", "h3c-app_1_0.mp4", "H3cApp_openh3_1.h3lt"]
+        let kept = ["H3cApp_notes.txt", "other_1.h3lt", "H3cApp-build-scratch.lock"]
+        for name in gone + kept { fm.createFile(atPath: directory + "/" + name, contents: Data([1])) }
+        GenerationViewModel.sweepStaleTempFiles(in: directory)
+        XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: directory)), Set(kept))
+    }
+}
