@@ -6,6 +6,29 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.14.6</title>
+<pubDate>Thu, 24 Dec 2026 06:04:42 +0900</pubDate>
+<sparkle:version>57</sparkle:version>
+<sparkle:shortVersionString>0.14.6</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.14.6</h2>
+<ul>
+<li>Pika-H3-Flex の参照画像用（Ref2VA）で「参照を圧縮（実験的）」が使えるようになり、その下に「参照補正を使う（実験的）」を加えました。圧縮したあとに人物や構図が崩れたときに試せる、任意の追加モデル（約 2.6GB）です。初めはオフです。</li>
+<li>参照補正モデルは、モデル管理 ＞ LoRA ＞「参照補正モデルを入手…」でダウンロードするか、手元のファイルを登録します。アプリが SHA-256 で照合します。</li>
+<li>ローカル API に <code>codecopsd_correction</code> を加えました。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.6">リリースノートの全文</a>・<a href="https://junzokamahara.github.io/H3cApp/guide.html#lora">使い方（追加モデル）</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.14.6</h2>
+<ul>
+<li>With Pika-H3-Flex for reference images (Ref2VA), "Compress references (experimental)" can be used, and under it "Correct references (experimental)": an optional extra model (about 2.6 GB) to try when a person or the composition breaks after compression. It is off by default.</li>
+<li>Get the reference correction model with Model Manager &gt; LoRA &gt; "Get the Reference Correction Model…", or register a file you already have. The app checks its SHA-256.</li>
+<li>The local API has <code>codecopsd_correction</code>.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.6">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/guide.html#lora">Guide (extra models)</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.14.6/H3cApp-0.14.6.dmg" length="30522995" type="application/x-apple-diskimage" sparkle:edSignature="jtLZpAZgVw1vXKXqkc5FbgGPJQXSJ+jZA3802ML7fWJBICLE8v3BHaBph3iQWEM39N9rkztubK0YrBmMUYIDCg=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.14.5</title>
 <pubDate>Tue, 22 Dec 2026 21:50:40 +0900</pubDate>
 <sparkle:version>56</sparkle:version>
@@ -139,6 +162,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: G4m+qVqaC4P+118rCsqhDqacPiu6bfbr7/4pegX24W/1UP1WUxToicLSZmEY0Ko5pWKUUbcDU5cGp/Rh19XrBg==
-length: 13782
+edSignature: oj58Doneyk2r29t8FSqkeOMARfOfNtBIp81xZKPMCGxTwOZlUfQ6thpTumFZwxgUGpc1Pwf9YugNVg4n0yedBw==
+length: 16123
 -->

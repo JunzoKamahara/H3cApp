@@ -295,6 +295,7 @@
 
       <h3>LoRAファイルを用意する</h3>
       <p>Pika-H3-Flex（6ステップ。元画像の色や細部の保持を重視）は、「<span class="ui">モデル管理</span>」の「<span class="ui">LoRA</span>」タブにある「<span class="ui">Pika-H3-Flexを入手…</span>」で、アプリからダウンロードできます（v0.14.4から）。文章・最初と最後の画像用と、参照画像用（Ref2VA）の2つがあります。推奨の解像度などは<a href="creation-guide.html">制作設定ガイドのページ</a>にあります。</p>
+      <p>参照画像用（Ref2VA）のPika-H3-Flexでは、参照の「<span class="ui">参照を圧縮（実験的）</span>」も使えます。圧縮したあとに人物や構図が崩れたときは、その下の「<span class="ui">参照補正を使う（実験的）</span>」を試せます（v0.14.6から、初めはオフ）。使うには、追加の参照補正モデル（約2.6GB、CodecOPSD-H3-Ref2VA）を「<span class="ui">モデル管理</span>」の「<span class="ui">LoRA</span>」タブにある「<span class="ui">参照補正モデルを入手…</span>」でダウンロードするか、手元のファイルを登録します。生成時間は長くなり、人物の見た目が変わる場合があります。注意の計算が「高速」のときは使えません。</p>
       <p>ほかのLoRAは、MiniMax H3用の <code>.safetensors</code> ファイルを自分で入手します。ほかの動画モデル用のLoRAは使えません。</p>
       <p>速く生成したいときは、lightx2vが公開している<a href="https://huggingface.co/lightx2v/Minimax-h3-Turbo">Minimax-h3-Turbo</a>（Hugging Face）が使えます。ファイル名で用途が分かれています。</p>
       <ul>
