@@ -888,7 +888,23 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         memset(codec_stats, 0, sizeof(*codec_stats));
         codec_stats->struct_size = size;
     }
-    if (!prompt || !*prompt) {
+    /* External text rows (Issue #19) stand for the prompt and for every
+     * text encoder: the prompt may then be empty and is not read. */
+    int external = h3_external_text_given(params);
+    if (external) {
+        char external_error[512];
+        if (!h3_external_text_check(params, external_error,
+                                    sizeof(external_error))) {
+            h3_set_error(ctx, "%s", external_error);
+            return NULL;
+        }
+        if (codec) {
+            h3_set_error(ctx, "external text rows cannot be combined with "
+                         "CodecOPSD");
+            return NULL;
+        }
+        prompt = "";
+    } else if (!prompt || !*prompt) {
         h3_set_error(ctx, "prompt must not be empty");
         return NULL;
     }
@@ -931,10 +947,17 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         h3_plan plan;
         h3_codecopsd_plan codec_plan;
         codec_plan.struct_size = sizeof(codec_plan);
-        codec_preflight = !preflight || strcmp(preflight, "0");
+        /* External rows are always planned, and a plan that cannot be
+         * made refuses them: nothing later reports for them. */
+        codec_preflight = external || !preflight || strcmp(preflight, "0");
         planned = codec_preflight && (codec ?
             h3_plan_generation_ex(ctx, prompt, params, codec, &codec_plan) :
             h3_plan_generation(ctx, prompt, params, &plan));
+        if (external && !planned) {
+            h3_set_error(ctx, "%s", plan.message[0] ? plan.message :
+                         "cannot plan the generation");
+            return NULL;
+        }
         if (planned && codec) {
             plan = codec_plan.plan;
             fprintf(stderr, "h3: plan (CodecOPSD, upper bound): pictures and videos are "
@@ -1139,7 +1162,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             h3_set_error(ctx, "the light text encoder %s", problem);
             goto cleanup;
         }
-    } else if (!h3_text_encoder_present(ctx->model_dir, ref2va)) {
+    } else if (!external && !h3_text_encoder_present(ctx->model_dir, ref2va)) {
         h3_set_error(ctx, "this model folder has no text encoder (%s): choose "
                      "a light text encoder", ref2va ? "Ref2VA/text_encoder" :
                      "FL2VA/text_encoder");
@@ -1350,6 +1373,8 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             goto cleanup;
         }
     }
+    /* External rows: no tokenizer, no pictures (h3_external_text_check). */
+    if (!external) {
     h3_progress_emit(&progress, "tokenizer", 0, 1);
     tokenizer = h3_tokenizer_load(tokenizer_path, detail, sizeof(detail));
     if (!tokenizer) {
@@ -1358,6 +1383,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
     h3_progress_emit(&progress, "tokenizer", 1, 1);
     if (progress.cancelled) goto cleanup;
+    }
     if (ref2va) {
         for (size_t index = 0; index < params->reference_count; index++) {
             const h3_reference *reference = &params->references[index];
@@ -2144,6 +2170,28 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
             free(condition_pixels[image]);
             condition_pixels[image] = NULL;
         }
+    } else if (external) {
+        /* The engine's own copy of the given rows: what the DiT reads and
+         * what the conditioning cache keeps. */
+        size_t rows = params->external_text_rows;
+        size_t count = rows * H3_TEXT_HIDDEN_SIZE;
+        text.values = malloc(count * sizeof(*text.values));
+        text.tags = malloc(rows);
+        if (!text.values || !text.tags) {
+            h3_set_error(ctx, "out of memory copying the external text rows");
+            goto cleanup;
+        }
+        memcpy(text.values, params->external_text_values,
+               count * sizeof(*text.values));
+        if (params->external_text_tags)
+            memcpy(text.tags, params->external_text_tags, rows);
+        else
+            memset(text.tags, 1, rows);
+        text.tokens = rows;
+        text.width = H3_TEXT_HIDDEN_SIZE;
+        fprintf(stderr, "h3: text rows given by the caller (%zu rows, %s); "
+                "no text encoder\n", rows, params->external_text_source);
+        h3_progress_emit(&progress, "text encoder", 50, 50);
     } else {
         if (!h3_tokenizer_encode(tokenizer, prompt, 1, &ids, &token_count,
                                  detail, sizeof(detail))) {
@@ -2259,6 +2307,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
     h3_debug_hash("text", text.values,
                   text.tokens * text.width * sizeof(*text.values));
+    h3_debug_hash("text tags", text.tags, text.tags ? text.tokens : 0);
     h3_debug_hash("condition video", condition_video_rows,
                   condition_video_elements * sizeof(*condition_video_rows));
     h3_debug_hash("condition audio", condition_audio_rows,

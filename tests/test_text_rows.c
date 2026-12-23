@@ -1,0 +1,475 @@
+/* External text rows (Issue #19): h3_text_rows_parse's strict reading of
+ * the safetensors file H3cApp's API takes, the digest that names the rows
+ * (and keys the conditioning cache), and the request checks shared by the
+ * plan and the generation. No GPU, no weights.
+ *
+ *   ./h3_text_rows_tests */
+#include "h3.h"
+#include "h3_private.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int checks;
+
+static void check(int condition, const char *what) {
+    checks++;
+    if (condition) return;
+    fprintf(stderr, "FAIL tests/test_text_rows.c: %s\n", what);
+    exit(1);
+}
+
+#define WIDTH H3_EXTERNAL_TEXT_WIDTH
+#define META "\"__metadata__\":{\"format_version\":\"1\"," \
+    "\"target_space\":\"minimax-h3-text-5120-pre-refiner\"," \
+    "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\"," \
+    "\"modality\":\"text\"}"
+
+typedef struct {
+    unsigned char *bytes;
+    size_t size;
+} blob;
+
+/* 8-byte length, the header, then `data` (data_size bytes). */
+static blob make(const char *header, const void *data, size_t data_size) {
+    size_t header_size = strlen(header);
+    blob out = {malloc(8 + header_size + data_size + 1), 8 + header_size +
+                                                         data_size};
+    for (int i = 0; i < 8; i++)
+        out.bytes[i] = (unsigned char)((uint64_t)header_size >> (8 * i));
+    memcpy(out.bytes + 8, header, header_size);
+    if (data_size) memcpy(out.bytes + 8 + header_size, data, data_size);
+    return out;
+}
+
+static char *format(const char *pattern, ...) {
+    static char text[8][4096];
+    static int slot;
+    char *out = text[slot++ & 7];
+    va_list arguments;
+    va_start(arguments, pattern);
+    vsnprintf(out, sizeof(text[0]), pattern, arguments);
+    va_end(arguments);
+    return out;
+}
+
+/* rows x WIDTH BF16 values (small finite numbers from `seed`), then
+ * `tag_bytes` tags of value `tag`. */
+static unsigned char *payload(size_t rows, unsigned seed, size_t tag_bytes,
+                              unsigned char tag) {
+    size_t value_bytes = rows * WIDTH * 2;
+    unsigned char *data = malloc(value_bytes + tag_bytes + 1);
+    uint16_t *values = (uint16_t *)data;
+    uint32_t state = seed * 2654435761u + 1;
+    for (size_t i = 0; i < rows * WIDTH; i++) {
+        state = state * 1664525u + 1013904223u;
+        /* sign, an exponent around 1.0, any mantissa: always finite */
+        values[i] = (uint16_t)((state >> 16 & 0x8000u) | 0x3f00u |
+                               (state >> 8 & 0x7fu));
+    }
+    memset(data + value_bytes, tag, tag_bytes);
+    return data;
+}
+
+static const char *tensors(size_t rows, int with_tags) {
+    size_t value_bytes = rows * WIDTH * 2;
+    if (!with_tags)
+        return format("\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                      "\"data_offsets\":[0,%zu]}", rows, WIDTH, value_bytes);
+    return format("\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                  "\"data_offsets\":[0,%zu]},\"tags\":{\"dtype\":\"U8\","
+                  "\"shape\":[%zu],\"data_offsets\":[%zu,%zu]}",
+                  rows, WIDTH, value_bytes, rows, value_bytes,
+                  value_bytes + rows);
+}
+
+static int parse(blob file, h3_text_rows *rows, char *error) {
+    int ok = h3_text_rows_parse(file.bytes, file.size, rows, error, 512);
+    free(file.bytes);
+    return ok;
+}
+
+/* The file is refused, with a reason, and leaves *rows empty. */
+static void refused(blob file, const char *what) {
+    h3_text_rows rows;
+    char error[512] = "";
+    int ok = parse(file, &rows, error);
+    if (ok) fprintf(stderr, "accepted: %s\n", what);
+    check(!ok, what);
+    check(error[0] != '\0', "a refusal says why");
+    check(!rows.values && !rows.tags && !rows.rows, "a refusal keeps nothing");
+}
+
+static void accepted(blob file, const char *what, h3_text_rows *rows) {
+    char error[512] = "";
+    int ok = parse(file, rows, error);
+    if (!ok) fprintf(stderr, "refused (%s): %s\n", what, error);
+    check(ok, what);
+}
+
+int main(void) {
+    const size_t rows = 7;
+    const size_t value_bytes = rows * WIDTH * 2;
+    unsigned char *with_tags = payload(rows, 1, rows, 1);
+    char digest[65];
+
+    /* ---- accepted, and the same rows give the same digest ---- */
+    h3_text_rows a, b;
+    accepted(make(format("{%s,%s}", tensors(rows, 1), META), with_tags,
+                  value_bytes + rows), "embedding, tags and metadata", &a);
+    check(a.rows == rows && a.values && a.tags, "rows copied out");
+    check(!memcmp(a.values, with_tags, value_bytes), "values as given");
+    check(a.tags[0] == 1 && a.tags[rows - 1] == 1, "tags as given");
+    check(!strcmp(a.source, H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B), "source");
+    check(strlen(a.digest) == 64, "a 64-digit digest");
+    check(h3_text_rows_digest(a.values, a.tags, a.rows, a.source, digest) &&
+          !strcmp(digest, a.digest), "the digest is h3_text_rows_digest");
+    check(h3_text_rows_digest(a.values, NULL, a.rows, a.source, digest) &&
+          !strcmp(digest, a.digest), "NULL tags digest as all 1");
+
+    accepted(make(format("{%s,%s}", tensors(rows, 0), META), with_tags,
+                  value_bytes), "tags left out", &b);
+    check(b.tags && b.tags[0] == 1 && b.tags[rows - 1] == 1,
+          "left-out tags become 1");
+    check(!strcmp(a.digest, b.digest), "tags left out: the same digest");
+    h3_text_rows_free(&b);
+
+    /* Order, spacing and padding of the header do not change the rows. */
+    const char *spaced = format(
+        "{ \"__metadata__\" : {\"modality\":\"text\",\"source_profile\":"
+        "\"qwen3-vl-32b-l50-pre-final-norm\",\"target_space\":"
+        "\"minimax-h3-text-5120-pre-refiner\",\"format_version\":\"1\"},\n"
+        "  \"tags\": {\"data_offsets\": [%zu, %zu], \"shape\": [%zu], "
+        "\"dtype\": \"U8\"},\n  \"embedding\": {\"shape\": [%zu, %d], "
+        "\"dtype\": \"BF16\", \"data_offsets\": [0, %zu]} }        ",
+        value_bytes, value_bytes + rows, rows, rows, WIDTH, value_bytes);
+    accepted(make(spaced, with_tags, value_bytes + rows),
+             "reordered, spaced, padded header", &b);
+    check(!strcmp(a.digest, b.digest), "reordered header: the same digest");
+    h3_text_rows_free(&b);
+
+    /* Tags stored before the embedding. */
+    {
+        unsigned char *swapped = malloc(value_bytes + rows);
+        memset(swapped, 1, rows);
+        memcpy(swapped + rows, with_tags, value_bytes);
+        accepted(make(format("{\"tags\":{\"dtype\":\"U8\",\"shape\":[%zu],"
+                             "\"data_offsets\":[0,%zu]},\"embedding\":{"
+                             "\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                             "\"data_offsets\":[%zu,%zu]},%s}", rows, rows,
+                             rows, WIDTH, rows, rows + value_bytes, META),
+                      swapped, value_bytes + rows), "tags stored first", &b);
+        check(!strcmp(a.digest, b.digest), "tags first: the same digest");
+        h3_text_rows_free(&b);
+        free(swapped);
+    }
+
+    /* One value changed: another digest. */
+    {
+        unsigned char *changed = malloc(value_bytes + rows);
+        memcpy(changed, with_tags, value_bytes + rows);
+        ((uint16_t *)changed)[rows * WIDTH / 2] ^= 1;
+        accepted(make(format("{%s,%s}", tensors(rows, 1), META), changed,
+                      value_bytes + rows), "one value changed", &b);
+        check(strcmp(a.digest, b.digest) != 0, "one value: another digest");
+        h3_text_rows_free(&b);
+        free(changed);
+    }
+    /* Another row count or source: another digest. */
+    check(h3_text_rows_digest(a.values, a.tags, rows - 1, a.source, digest) &&
+          strcmp(digest, a.digest) != 0, "fewer rows: another digest");
+    check(h3_text_rows_digest(a.values, a.tags, rows, "other", digest) &&
+          strcmp(digest, a.digest) != 0, "another source: another digest");
+
+    /* The smallest and the largest row counts. */
+    {
+        unsigned char *one = payload(1, 2, 0, 1);
+        accepted(make(format("{%s,%s}", tensors(1, 0), META), one, WIDTH * 2),
+                 "one row", &b);
+        h3_text_rows_free(&b);
+        free(one);
+        size_t most = H3_EXTERNAL_TEXT_MAX_ROWS;
+        unsigned char *many = payload(most, 3, most, 1);
+        accepted(make(format("{%s,%s}", tensors(most, 1), META), many,
+                      most * WIDTH * 2 + most), "2048 rows", &b);
+        check(b.rows == most, "2048 rows copied");
+        h3_text_rows_free(&b);
+        free(many);
+        unsigned char *too_many = payload(most + 1, 3, 0, 1);
+        refused(make(format("{%s,%s}", tensors(most + 1, 0), META), too_many,
+                     (most + 1) * WIDTH * 2), "2049 rows");
+        free(too_many);
+    }
+
+    /* ---- refused: the frame of the file ---- */
+    {
+        blob tiny = {malloc(4), 4};
+        memset(tiny.bytes, 0, 4);
+        refused(tiny, "shorter than 8 bytes");
+        blob big = make("{}", NULL, 0);
+        uint64_t length = (uint64_t)H3_EXTERNAL_TEXT_MAX_HEADER + 1;
+        for (int i = 0; i < 8; i++) big.bytes[i] = (unsigned char)(length >> (8 * i));
+        refused(big, "header length over 256 KiB");
+        blob past = make(format("{%s,%s}", tensors(rows, 0), META), with_tags,
+                         value_bytes);
+        uint64_t beyond = past.size;  /* longer than the file */
+        for (int i = 0; i < 8; i++) past.bytes[i] = (unsigned char)(beyond >> (8 * i));
+        refused(past, "header length past the end");
+        refused(make(format("{%s,%s", tensors(rows, 0), META), with_tags,
+                     value_bytes), "unterminated JSON");
+        refused(make(format("{%s,%s}x", tensors(rows, 0), META), with_tags,
+                     value_bytes), "a byte after the JSON object");
+        refused(make(format("{%s,%s}", tensors(rows, 0), META), with_tags,
+                     value_bytes - 1), "truncated data");
+        refused(make(format("{%s,%s}", tensors(rows, 0), META), with_tags,
+                     value_bytes + 1), "a trailing data byte");
+        refused(make("{" META "}", NULL, 0), "no embedding");
+    }
+
+    /* ---- refused: keys ---- */
+    refused(make(format("{%s,%s,%s}", tensors(rows, 0), tensors(rows, 0), META),
+                 with_tags, value_bytes), "embedding named twice");
+    refused(make(format("{%s,%s,%s}", tensors(rows, 0), META, META),
+                 with_tags, value_bytes), "metadata named twice");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"dtype\":\"BF16\","
+                        "\"shape\":[%zu,%d],\"data_offsets\":[0,%zu]},%s}",
+                        rows, WIDTH, value_bytes, META), with_tags,
+                 value_bytes), "a tensor field named twice");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[0,%zu],\"extra\":1},%s}",
+                        rows, WIDTH, value_bytes, META), with_tags,
+                 value_bytes), "an unknown tensor field");
+    refused(make(format("{%s,\"ids\":{\"dtype\":\"U8\",\"shape\":[%zu],"
+                        "\"data_offsets\":[%zu,%zu]},%s}", tensors(rows, 0),
+                        rows, value_bytes, value_bytes + rows, META),
+                 with_tags, value_bytes + rows), "an extra tensor");
+
+    /* ---- refused: metadata ---- */
+    refused(make(format("{%s}", tensors(rows, 0)), with_tags, value_bytes),
+            "no metadata");
+    const char *metadata_cases[][2] = {
+        {"{\"format_version\":\"2\",\"target_space\":\"minimax-h3-text-5120-pre-refiner\","
+         "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\",\"modality\":\"text\"}",
+         "format_version 2"},
+        {"{\"format_version\":\"1\",\"target_space\":\"minimax-h3-text-5376\","
+         "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\",\"modality\":\"text\"}",
+         "another target_space"},
+        {"{\"format_version\":\"1\",\"target_space\":\"minimax-h3-text-5120-pre-refiner\","
+         "\"source_profile\":\"qwen3-vl-4b-l28\",\"modality\":\"text\"}",
+         "an unknown source_profile"},
+        {"{\"format_version\":\"1\",\"target_space\":\"minimax-h3-text-5120-pre-refiner\","
+         "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\",\"modality\":\"image\"}",
+         "modality image"},
+        {"{\"format_version\":\"1\",\"target_space\":\"minimax-h3-text-5120-pre-refiner\","
+         "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\"}",
+         "modality missing"},
+        {"{\"format_version\":\"1\",\"target_space\":\"minimax-h3-text-5120-pre-refiner\","
+         "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\",\"modality\":\"text\","
+         "\"producer\":\"x\"}", "an unknown metadata key"},
+        {"{\"format_version\":\"1\",\"format_version\":\"1\",\"target_space\":"
+         "\"minimax-h3-text-5120-pre-refiner\",\"source_profile\":"
+         "\"qwen3-vl-32b-l50-pre-final-norm\",\"modality\":\"text\"}",
+         "a metadata key twice"},
+        {"{\"format_version\":\"1\",\"target_space\":\"minimax-h3-text-5120-pre-refiner\","
+         "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\",\"modality\":\"t\\u00e9xt\"}",
+         "a non-ASCII escape"},
+        {"{\"format_version\":1,\"target_space\":\"minimax-h3-text-5120-pre-refiner\","
+         "\"source_profile\":\"qwen3-vl-32b-l50-pre-final-norm\",\"modality\":\"text\"}",
+         "a metadata number"},
+    };
+    for (size_t i = 0; i < sizeof(metadata_cases) / sizeof(metadata_cases[0]); i++)
+        refused(make(format("{%s,\"__metadata__\":%s}", tensors(rows, 0),
+                            metadata_cases[i][0]), with_tags, value_bytes),
+                metadata_cases[i][1]);
+
+    /* ---- refused: dtype, shape, offsets ---- */
+    refused(make(format("{\"embedding\":{\"dtype\":\"F32\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[0,%zu]},%s}", rows, WIDTH,
+                        value_bytes, META), with_tags, value_bytes), "F32");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[1,%zu,%d],"
+                        "\"data_offsets\":[0,%zu]},%s}", rows, WIDTH,
+                        value_bytes, META), with_tags, value_bytes),
+            "[1, N, 5120] (batch axis kept)");
+    {
+        size_t projected = rows * 5376 * 2;
+        unsigned char *wide = payload(rows * 2, 4, 0, 1);
+        refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,5376],"
+                            "\"data_offsets\":[0,%zu]},%s}", rows, projected,
+                            META), wide, projected), "5376 wide (projected)");
+        free(wide);
+    }
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[0,%d],"
+                        "\"data_offsets\":[0,0]},%s}", WIDTH, META), NULL, 0),
+            "0 rows");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[%zu,0]},%s}", rows, WIDTH,
+                        value_bytes, META), with_tags, value_bytes),
+            "begin after end");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[0,%zu]},%s}", rows, WIDTH,
+                        value_bytes - 2, META), with_tags, value_bytes - 2),
+            "offsets shorter than the shape");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[2,%zu]},%s}", rows, WIDTH,
+                        value_bytes + 2, META), with_tags, value_bytes + 2),
+            "a gap before the first tensor");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[0,%zu]},\"tags\":{\"dtype\":\"U8\","
+                        "\"shape\":[%zu],\"data_offsets\":[%zu,%zu]},%s}",
+                        rows, WIDTH, value_bytes, rows, value_bytes - 1,
+                        value_bytes - 1 + rows, META), with_tags,
+                 value_bytes + rows - 1), "overlapping tensors");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[0,%zu]},\"tags\":{\"dtype\":\"U8\","
+                        "\"shape\":[%zu],\"data_offsets\":[%zu,%zu]},%s}",
+                        rows, WIDTH, value_bytes, rows, value_bytes + 1,
+                        value_bytes + 1 + rows, META), with_tags,
+                 value_bytes + rows + 1), "a gap between tensors");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":"
+                        "[4611686018427387904,%d],\"data_offsets\":[0,0]},%s}",
+                        WIDTH, META), NULL, 0), "a row count that overflows");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":"
+                        "[99999999999999999999,%d],\"data_offsets\":[0,0]},%s}",
+                        WIDTH, META), NULL, 0), "a number past 64 bits");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[07,%d],"
+                        "\"data_offsets\":[0,%zu]},%s}", WIDTH, value_bytes,
+                        META), with_tags, value_bytes), "a leading zero");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[7.0,%d],"
+                        "\"data_offsets\":[0,%zu]},%s}", WIDTH, value_bytes,
+                        META), with_tags, value_bytes), "a fraction");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[0,%zu]},\"tags\":{\"dtype\":\"I64\","
+                        "\"shape\":[%zu],\"data_offsets\":[%zu,%zu]},%s}",
+                        rows, WIDTH, value_bytes, rows, value_bytes,
+                        value_bytes + rows, META), with_tags,
+                 value_bytes + rows), "tags of another dtype");
+    refused(make(format("{\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%d],"
+                        "\"data_offsets\":[0,%zu]},\"tags\":{\"dtype\":\"U8\","
+                        "\"shape\":[%zu],\"data_offsets\":[%zu,%zu]},%s}",
+                        rows, WIDTH, value_bytes, rows - 1, value_bytes,
+                        value_bytes + rows - 1, META), with_tags,
+                 value_bytes + rows - 1), "fewer tags than rows");
+
+    /* ---- refused: values ---- */
+    {
+        unsigned char *bad = malloc(value_bytes + rows);
+        uint16_t specials[] = {0x7fc0u /* NaN */, 0x7f80u /* +Inf */,
+                               0xff80u /* -Inf */};
+        const char *names[] = {"a NaN", "an Inf", "a -Inf"};
+        for (int i = 0; i < 3; i++) {
+            memcpy(bad, with_tags, value_bytes + rows);
+            ((uint16_t *)bad)[rows * WIDTH - 1] = specials[i];
+            refused(make(format("{%s,%s}", tensors(rows, 1), META), bad,
+                         value_bytes + rows), names[i]);
+        }
+        for (int tag = 0; tag <= 2; tag += 2) {
+            memcpy(bad, with_tags, value_bytes + rows);
+            bad[value_bytes + 3] = (unsigned char)tag;
+            refused(make(format("{%s,%s}", tensors(rows, 1), META), bad,
+                         value_bytes + rows),
+                    tag ? "a tag of 2" : "a picture tag (0) in format 1");
+        }
+        free(bad);
+    }
+
+    /* ---- the request checks (h3_external_text_check) ---- */
+    {
+        char error[512];
+        h3_params params = H3_PARAMS_DEFAULT;
+        check(!h3_external_text_given(&params), "a plain request");
+        check(h3_external_text_check(&params, error, sizeof(error)),
+              "a plain request passes");
+        params.external_text_values = a.values;
+        params.external_text_tags = a.tags;
+        params.external_text_rows = a.rows;
+        params.external_text_source = a.source;
+        check(h3_external_text_given(&params), "an external request");
+        check(h3_external_text_check(&params, error, sizeof(error)),
+              "external rows pass");
+        params.external_text_tags = NULL;
+        check(h3_external_text_check(&params, error, sizeof(error)),
+              "external rows without tags pass");
+
+        h3_params changed = params;
+        changed.external_text_source = "qwen3-vl-4b-l28";
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "an unknown source is refused");
+        changed = params;
+        changed.external_text_source = NULL;
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "no source is refused");
+        changed = params;
+        changed.external_text_rows = 0;
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "0 rows are refused");
+        changed = params;
+        changed.external_text_values = NULL;
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "rows without values are refused");
+        changed = params;
+        changed.external_text_rows = H3_EXTERNAL_TEXT_MAX_ROWS + 1;
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "too many rows are refused");
+
+        h3_reference reference = {H3_REFERENCE_IMAGE, "x.png", 0, 0, 0, 0};
+        changed = params;
+        changed.references = &reference;
+        changed.reference_count = 1;
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "references are refused");
+        changed = params;
+        changed.first_frame = "x.png";
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "a first frame is refused");
+        changed = params;
+        changed.forced_audio_path = "x.wav";
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "a given sound is refused");
+        changed = params;
+        changed.continue_latent_path = "x.h3lt";
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "a continuation is refused");
+        changed = params;
+        changed.initial_latent_path = "x.h3lt";
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "an initial latent is refused");
+        changed = params;
+        changed.text_projection = "key.safetensors";
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "a light text encoder is refused");
+        setenv("H3_TEXT_ROWS_FILE", "rows.safetensors", 1);
+        check(!h3_external_text_check(&params, error, sizeof(error)),
+              "H3_TEXT_ROWS_FILE with them is refused");
+        unsetenv("H3_TEXT_ROWS_FILE");
+        setenv("H3_TEXT_PROJECTION", "key.safetensors", 1);
+        check(!h3_external_text_check(&params, error, sizeof(error)),
+              "H3_TEXT_PROJECTION with them is refused");
+        unsetenv("H3_TEXT_PROJECTION");
+
+        uint8_t *picture_tags = malloc(a.rows);
+        memset(picture_tags, 1, a.rows);
+        picture_tags[2] = 0;
+        changed = params;
+        changed.external_text_tags = picture_tags;
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "picture tags are refused");
+        free(picture_tags);
+        uint16_t *nan_values = malloc(value_bytes);
+        memcpy(nan_values, a.values, value_bytes);
+        nan_values[5] = 0x7fc0u;
+        changed = params;
+        changed.external_text_values = nan_values;
+        check(!h3_external_text_check(&changed, error, sizeof(error)),
+              "a non-finite value is refused");
+        free(nan_values);
+    }
+
+    h3_text_rows_free(&a);
+    check(!a.values && !a.rows, "free empties");
+    h3_text_rows_free(&a);  /* twice is harmless */
+    free(with_tags);
+    printf("ok: %d checks (external text rows)\n", checks);
+    return 0;
+}

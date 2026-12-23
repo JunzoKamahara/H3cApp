@@ -285,6 +285,41 @@ int main(int argc, char **argv) {
         codec.masks = g_masks;
         codec.mask_count = g_mask_count;
     }
+    /* H3SPIKE_TEXT_ROWS=<file.safetensors>: external text rows (Issue #19)
+     * in place of the prompt and the text encoder, read strictly as H3cApp's
+     * API reads them (h3_text_rows_parse). The prompt argument is then not
+     * used. */
+    h3_text_rows external_rows;
+    memset(&external_rows, 0, sizeof(external_rows));
+    const char *text_rows_path = getenv("H3SPIKE_TEXT_ROWS");
+    if (text_rows_path && *text_rows_path) {
+        FILE *file = fopen(text_rows_path, "rb");
+        long length = -1;
+        unsigned char *bytes = NULL;
+        if (file && fseek(file, 0, SEEK_END) == 0) length = ftell(file);
+        if (file && length >= 0 && fseek(file, 0, SEEK_SET) == 0)
+            bytes = malloc(length ? (size_t)length : 1);
+        int read_ok = bytes && fread(bytes, 1, (size_t)length, file) ==
+                                   (size_t)length;
+        if (file) fclose(file);
+        char error[512] = "";
+        if (!read_ok || !h3_text_rows_parse(bytes, (size_t)length,
+                                            &external_rows, error,
+                                            sizeof(error))) {
+            fprintf(stderr, "H3SPIKE_TEXT_ROWS %s: %s\n", text_rows_path,
+                    read_ok ? error : "cannot read the file");
+            free(bytes);
+            return 1;
+        }
+        free(bytes);
+        params.external_text_values = external_rows.values;
+        params.external_text_tags = external_rows.tags;
+        params.external_text_rows = external_rows.rows;
+        params.external_text_source = external_rows.source;
+        prompt = "";
+        printf("External text rows: %zu rows, %s, sha256 %s\n",
+               external_rows.rows, external_rows.source, external_rows.digest);
+    }
     h3_result *result = codecopsd
         ? h3_generate_ex(ctx, prompt, &params, &codec, &codec_stats)
         : h3_generate(ctx, prompt, &params);
@@ -316,6 +351,7 @@ int main(int argc, char **argv) {
                (unsigned long long)h3_gpu_ccv_attention_dispatch_count());
     printf("Output written to: %s\n", output_path);
     h3_result_free(result);
+    h3_text_rows_free(&external_rows);
     if (g_dump) fclose(g_dump);
     h3_free(ctx);
     return 0;

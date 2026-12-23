@@ -387,6 +387,20 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
                                  int render_width, int render_height,
                                  int ref2va) {
     h3_key key = {0};
+    /* External text rows (Issue #19): named by their content alone - no
+     * prompt, path or file time - and text only, so nothing else shapes
+     * the conditioning. */
+    if (h3_external_text_given(params)) {
+        char digest[65];
+        if (!h3_text_rows_digest(params->external_text_values,
+                                 params->external_text_tags,
+                                 params->external_text_rows,
+                                 params->external_text_source, digest) ||
+            !h3_key_append(&key, "mode=%d|external-text=%zu:%s", ref2va,
+                           params->external_text_rows, digest))
+            goto failed;
+        return key.text;
+    }
     if (!h3_key_append(&key, "mode=%d|prompt=%zu:%s", ref2va,
                        strlen(prompt), prompt)) goto failed;
     /* Text rows from a projection are other rows than the text encoder's. */

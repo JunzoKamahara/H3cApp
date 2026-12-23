@@ -355,6 +355,22 @@ typedef struct {
     const char *text_encoder_directory;
     const char *text_encoder_lora;
     float text_encoder_lora_strength;
+    /* Text rows computed by another program (Issue #19: ComfyUI's MiniMax
+     * H3 text encoder) in place of the prompt and of every text encoder:
+     * BF16 [external_text_rows, 5120], what H3's own text encoder gives
+     * (external_text_source names how they were made, one of
+     * H3_EXTERNAL_TEXT_SOURCES), and external_text_tags [rows], 1 for a
+     * language row (NULL: every row is language). Usually from
+     * h3_text_rows_parse. Read during h3_plan_generation and h3_generate
+     * only; the engine copies what it keeps (the conditioning cache, keyed
+     * by the rows' content). The prompt may then be empty and is not read;
+     * no tokenizer runs and no text encoder weights are read. Text only:
+     * no pictures, references, given audio, continuation, initial latent,
+     * light text encoder or CodecOPSD. */
+    const uint16_t *external_text_values;
+    const uint8_t *external_text_tags;
+    size_t external_text_rows;
+    const char *external_text_source;
 } h3_params;
 
 enum {
@@ -615,6 +631,47 @@ typedef struct {
  * that check. */
 int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                        const h3_params *params, h3_plan *plan);
+
+/* External text rows (h3_params.external_text_values), as sent to H3cApp's
+ * API: a safetensors file with `embedding` BF16 [rows, 5120], an optional
+ * `tags` U8 [rows] (format 1: every tag 1, text only) and exactly these
+ * `__metadata__` strings: format_version H3_EXTERNAL_TEXT_FORMAT_VERSION,
+ * target_space H3_EXTERNAL_TEXT_TARGET_SPACE, source_profile one of
+ * H3_EXTERNAL_TEXT_SOURCES and modality "text". */
+#define H3_EXTERNAL_TEXT_FORMAT_VERSION "1"
+#define H3_EXTERNAL_TEXT_TARGET_SPACE "minimax-h3-text-5120-pre-refiner"
+/* H3's own text encoder: Qwen3-VL-32B, layer 50, before its final norm. */
+#define H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B "qwen3-vl-32b-l50-pre-final-norm"
+#define H3_EXTERNAL_TEXT_SOURCES { H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B }
+#define H3_EXTERNAL_TEXT_WIDTH 5120
+#define H3_EXTERNAL_TEXT_MAX_ROWS 2048
+/* The largest safetensors header h3_text_rows_parse reads. */
+#define H3_EXTERNAL_TEXT_MAX_HEADER (256u << 10)
+
+typedef struct {
+    uint16_t *values;   /* BF16 [rows, H3_EXTERNAL_TEXT_WIDTH], owned */
+    uint8_t *tags;      /* [rows], owned; all 1 when the file had none */
+    size_t rows;
+    char source[64];    /* source_profile */
+    /* SHA-256 (hex) of the normalized rows: h3_text_rows_digest. Two files
+     * with the same rows, tags (given or left out) and source agree,
+     * whatever their header's order or spacing. */
+    char digest[65];
+} h3_text_rows;
+
+/* Checks `size` bytes of safetensors at `bytes` strictly (the header's
+ * length, duplicate or unknown keys, dtype and shape, offsets that cover
+ * the data exactly, overflow, non-finite values, tags, metadata) and copies
+ * the rows out. Returns 1, or 0 with the reason in error and *rows empty. */
+int h3_text_rows_parse(const void *bytes, size_t size, h3_text_rows *rows,
+                       char *error, size_t error_size);
+void h3_text_rows_free(h3_text_rows *rows);
+/* The digest of h3_text_rows (64 hex digits and a NUL into digest), over
+ * the source, the row count and width, the BF16 values and the tags (NULL:
+ * every tag 1). The conditioning cache keys external rows by it. Returns 0
+ * on invalid arguments. */
+int h3_text_rows_digest(const uint16_t *values, const uint8_t *tags,
+                        size_t rows, const char *source, char digest[65]);
 
 /* Generate media, delivering decoded frames incrementally through on_frame. */
 h3_result *h3_generate(h3_ctx *ctx, const char *prompt,

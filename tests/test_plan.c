@@ -246,6 +246,26 @@ int main(void) {
           "a 2048x2048 image needs more vision memory");
     check(two_images.reference_video_frames == 0, "images are not videos");
 
+    /* External text rows (Issue #19): no text encoder runs - the text
+     * stage is the rows' copies, not the 32B's estimate. */
+    {
+        h3_plan_input input = {ram24, 1, 1, 1, 0, 120, 0, 5800, 5660, 0,
+                               NULL, 0, 0, 0, 0.0, 0, 0};
+        h3_plan own, given;
+        h3_plan_compute(&input, &own);
+        input.external_text = 1;
+        input.external_text_bytes = 3ull * 120 * (5120 * 2 + 1);
+        h3_plan_compute(&input, &given);
+        check(given.text_encoder_bytes == input.external_text_bytes,
+              "external rows: the text stage holds the rows only");
+        check(own.text_encoder_bytes > 4 * given.text_encoder_bytes,
+              "external rows: far below the 32B text encoder");
+        check(given.dit_bytes == own.dit_bytes,
+              "external rows: the DiT is planned for the same rows");
+        check(strcmp(given.peak_stage, "text encoder") != 0,
+              "external rows: the text stage is not the peak");
+    }
+
     printf("ok: %d checks (generation plan)\n", checks);
     return 0;
 }

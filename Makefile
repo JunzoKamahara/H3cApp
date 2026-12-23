@@ -38,7 +38,7 @@ LDLIBS := $(FRAMEWORKS) -licucore -lm $(MINOS_FLAG)
 # The generation engine (libh3.a) and the upscale module (libh3upscale.a:
 # SwiftVR, SeedVR2, the latent upscaler). The upscale module uses the
 # engine, never the other way round.
-LIB_C := h3.c h3_image.c h3_conditioning.c h3_text_rows.c h3_params.c h3_references.c h3_plan_generation.c h3_host.c h3_safetensors.c h3_weights.c h3_text_encoder.c h3_text_projection.c h3_qwen35_encoder.c \
+LIB_C := h3.c h3_image.c h3_conditioning.c h3_text_rows.c h3_external_text.c h3_params.c h3_references.c h3_plan_generation.c h3_host.c h3_safetensors.c h3_weights.c h3_text_encoder.c h3_text_projection.c h3_qwen35_encoder.c \
 	h3_dit_schedule.c h3_dit.c h3_dit_weights.c h3_dit_setup.c h3_dit_block.c h3_dit_fbc_log.c h3_lora.c h3_hyperflow.c h3_model_family.c \
 	h3_video_vae.c h3_video_encoder.c h3_audio_vae.c h3_image_vae.c h3_pixel_head.c \
 	h3_vision_encoder.c h3_multimodal.c h3_attention_cache.c h3_adaln_curve.c \
@@ -171,6 +171,11 @@ $(BIN)/h3_generate_cli: $(OBJ)/h3_generate_cli.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) \
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
 
 $(BIN)/h3_tests: $(OBJ)/test_h3.o $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+# External text rows (Issue #19): the strict safetensors reader, the digest
+# and the request checks. No GPU, no weights.
+$(BIN)/h3_text_rows_tests: $(OBJ)/test_text_rows.o $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
 # CodecOPSD host pieces (layout compaction, the 17-frame clip grid, the
@@ -447,7 +452,7 @@ $(BIN)/h3_vsr_run: $(OBJ)/vsr_run.o $(LIB_OBJ)
 $(BIN)/h3_semantic_vae_test: $(OBJ)/test_semantic_vae.o $(LIB_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
 
-test: h3_tests h3_codecopsd_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_extract_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_real_vsr_test h3_gguf_header_tests h3_quant_tests h3_metal_tests h3_bf16_tests h3_tokenizer_tests h3_text_tests \
+test: h3_tests h3_text_rows_tests h3_codecopsd_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temporal_tests h3_lora_extract_tests h3_vsr_tests h3_vsr_cache_tests h3_vsr_reae_tests h3_vsr_wan_tests h3_vsr_session_tests h3_vsr_tapconv_tests h3_real_vsr_test h3_gguf_header_tests h3_quant_tests h3_metal_tests h3_bf16_tests h3_tokenizer_tests h3_text_tests \
 	h3_audio_gpu_tests h3_determinism_tests h3_real_audio_vae_test \
 	h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_model_family_tests h3_frame_latent_tests h3_reference_noise_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
@@ -455,6 +460,7 @@ test: h3_tests h3_codecopsd_tests h3_sdpa_tests h3_seedvr2_tests h3_seedvr2_temp
 	h3_real_ref_video_text_test h3_hyperflow_tests h3_hyperflow_real_tests
 
 	$(BIN)/h3_tests
+	$(BIN)/h3_text_rows_tests
 	$(BIN)/h3_codecopsd_tests
 	$(BIN)/h3_hyperflow_tests
 	$(BIN)/h3_hyperflow_real_tests
@@ -601,7 +607,7 @@ PROGRAMS := h3_llm h3_llm_worker h3_options h3_model_family_tests build_attentio
 	h3_lora_extract_tests h3_seedvr2_cli h3_tokenizer_tests h3_text_tests \
 	h3_audio_gpu_tests h3_quant_tests h3_gguf_header_tests h3_determinism_tests \
 	h3_repro_check h3_codec_cache_check h3_clip_encode_check h3_clip_fast_check h3_real_audio_vae_test h3_real_audio_encoder_test h3_real_video_encoder_test \
-	h3_video_encoder_chunks_test h3_plan_tests h3_frame_latent_tests h3_reference_noise_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
+	h3_video_encoder_chunks_test h3_plan_tests h3_text_rows_tests h3_frame_latent_tests h3_reference_noise_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
 	h3_real_qwen_vision_test h3_real_multimodal_text_test h3_real_ref_video_text_test h3_real_prompt_test \
 	h3_real_dit_block_test h3_real_dit_schedule_test h3_real_dit_test h3_image_dit_probe h3_image_text_embed h3_text_projection_embed h3_qwen35_embed h3_tokenize h3_text_rows_batch h3_image_vae_check h3_image_dit_check h3_image_cli h3_image_latent_reencode h3_image_reference_encode h3_semantic_dit_test \
 	h3_dit_bench h3_dit_bench_864 h3_real_video_vae_test h3_real_vsr_test \

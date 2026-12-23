@@ -247,7 +247,9 @@ void h3_plan_compute(const h3_plan_input *input, h3_plan *plan) {
                  text_score_heads * text_tokens * text_tokens * 4.0) +
             text_tokens * text_fallback_chunked_per_token;
     int depth = input->text_prefetch_depth > 1 ? input->text_prefetch_depth : 1;
-    plan->text_encoder_bytes = input->light_text_encoder_bytes ?
+    plan->text_encoder_bytes = input->external_text ?
+        input->external_text_bytes :
+        input->light_text_encoder_bytes ?
         input->light_text_encoder_bytes :
         (uint64_t)(text_fixed +
         (depth - 1) * text_per_prefetch + text_tokens * text_per_token +

@@ -120,6 +120,13 @@ int h3_forced_audio_clean(const h3_params *params);
 char *h3_prepared_key(const char *conditioning,
                              const h3_params *params,
                              int render_width, int render_height);
+/* h3_external_text.c: h3_params.external_text_* (Issue #19). Whether any
+ * of them is set, and whether they make a request the engine takes (with
+ * the reason in error when not). */
+int h3_external_text_given(const h3_params *params);
+int h3_external_text_check(const h3_params *params, char *error,
+                           size_t error_size);
+
 /* h3_text_rows.c: the diagnostics H3_TEXT_ROWS_FILE and H3_TEXT_INPUT_DUMP. */
 int h3_text_rows_load(const char *path, h3_text_embedding *output,
                       char *error, size_t error_size);
