@@ -278,13 +278,20 @@ extension GenerationViewModel {
                           "POST /api/generate", "POST /api/cancel", "GET /api/jobs", "GET /api/jobs/{id}",
                           "GET /api/status", "GET /api/project",
                           "GET /api/text-encoders", "GET /api/models", "GET /api/image-models",
-                          "POST /api/uploads", "DELETE /api/uploads/{upload_id}"],
+                          "POST /api/uploads", "DELETE /api/uploads/{upload_id}",
+                          "GET /api/cache", "POST /api/cache/clear"],
             // Images sent from another device (POST /api/uploads), named
             // as "ref" ("upload:<upload_id>") in the fields under "fields".
             "uploads": uploadCapabilities,
             // Issue #19: text conditioning made elsewhere (ComfyUI), sent
             // to POST /api/generate as multipart/form-data.
             "external_conditioning": externalConditioningCapabilities,
+            // What the engine keeps between generations (not GPU memory in
+            // use), and freeing it while nothing runs.
+            "cache": ["info": "GET /api/cache", "clear": "POST /api/cache/clear", "gpu_memory": false,
+                      "clear_while_generating": false,
+                      "items": ["conditioning", "refined_text", "adaln", "prepared_dit", "video_decoder"],
+                      "keeps": ["models", "loras", "uploads", "int8 cache file"]] as [String: Any],
             "validate": ["kinds": ["video"], "changes_nothing": true],
             "draft": ["kinds": ["video"], "starts_generation": false, "revision_field": "expected_form_revision"],
             "jobs": ["client_request_id": true, "duplicate_returns_same_job": true,

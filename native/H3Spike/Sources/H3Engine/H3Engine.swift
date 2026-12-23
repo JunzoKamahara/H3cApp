@@ -688,6 +688,40 @@ private let h3LatentPreviewTrampoline: h3_latent_preview_callback = { previewPtr
     return bridge.cancelFlag.isCancelled ? 1 : 0
 }
 
+/// What the engine keeps between generations, read at `takenAt` (on the
+/// engine's queue, never during a generation). Not the GPU memory in use:
+/// the model weights and the working buffers of a run are not in it.
+public struct H3CacheInfo: Sendable, Equatable {
+    public var conditioningEntries: Int
+    public var conditioningBytes: Int
+    public var refinedTextBytes: Int
+    public var adalnBytes: Int
+    /// A DiT or video decoder kept ready (their sizes are not counted).
+    public var preparedDiT: Bool
+    public var videoDecoder: Bool
+    public var takenAt: Date
+
+    public init(conditioningEntries: Int = 0, conditioningBytes: Int = 0, refinedTextBytes: Int = 0,
+                adalnBytes: Int = 0, preparedDiT: Bool = false, videoDecoder: Bool = false, takenAt: Date) {
+        self.conditioningEntries = conditioningEntries
+        self.conditioningBytes = conditioningBytes
+        self.refinedTextBytes = refinedTextBytes
+        self.adalnBytes = adalnBytes
+        self.preparedDiT = preparedDiT
+        self.videoDecoder = videoDecoder
+        self.takenAt = takenAt
+    }
+
+    init(_ raw: h3_cache_info, takenAt: Date) {
+        self.init(conditioningEntries: Int(raw.embedding_entries), conditioningBytes: Int(raw.embedding_bytes),
+                  refinedTextBytes: Int(raw.refined_text_bytes), adalnBytes: Int(raw.adaln_bytes),
+                  preparedDiT: raw.prepared_dit != 0, videoDecoder: raw.video_decoder != 0, takenAt: takenAt)
+    }
+
+    /// The bytes counted: conditioning, refined text and AdaLN.
+    public var countedBytes: Int { conditioningBytes + refinedTextBytes + adalnBytes }
+}
+
 public final class H3Engine: @unchecked Sendable {
     /// Every generation and cache build in the process runs on this one
     /// serial queue, so two can never overlap - not from a batch starting
@@ -702,6 +736,11 @@ public final class H3Engine: @unchecked Sendable {
     private let ctx: OpaquePointer
     private let modelDirectory: String
     private var currentCancelFlag: CancelFlag?
+    /// Generations asked of this engine and not yet finished, and the cache
+    /// as last read on workQueue (GET /api/cache, POST /api/cache/clear).
+    private let cacheStateLock = NSLock()
+    private var pendingGenerations = 0
+    private var lastCacheInfoValue: H3CacheInfo?
     private var currentCacheBuildCancelFlag: CancelFlag?
     private var currentRefModExtractCancelFlag: CancelFlag?
 
@@ -739,6 +778,66 @@ public final class H3Engine: @unchecked Sendable {
 
     deinit {
         h3_free(ctx)
+    }
+
+    /// The cache as last read: after each generation and each cacheInfo or
+    /// clearCache call. nil before the first.
+    public var lastCacheInfo: H3CacheInfo? {
+        cacheStateLock.lock(); defer { cacheStateLock.unlock() }
+        return lastCacheInfoValue
+    }
+
+    /// Whether a generation has been asked of this engine and not finished.
+    public var hasPendingGeneration: Bool {
+        cacheStateLock.lock(); defer { cacheStateLock.unlock() }
+        return pendingGenerations > 0
+    }
+
+    /// Reads the cache on workQueue (so never during a generation) and
+    /// keeps it as lastCacheInfo. Call on workQueue only.
+    @discardableResult
+    private func recordCacheInfo() -> H3CacheInfo {
+        var raw = h3_cache_info()
+        h3_cache_get_info(ctx, &raw)
+        let info = H3CacheInfo(raw, takenAt: Date())
+        cacheStateLock.lock()
+        lastCacheInfoValue = info
+        cacheStateLock.unlock()
+        return info
+    }
+
+    /// The cache read on workQueue once the work ahead of it is done;
+    /// `done` runs there.
+    public func cacheInfo(_ done: @escaping @Sendable (H3CacheInfo) -> Void) {
+        Self.workQueue.async { [self] in done(self.recordCacheInfo()) }
+    }
+
+    /// Frees what the engine keeps between generations (conditioning,
+    /// refined text, AdaLN, a prepared DiT or decoder) on workQueue. If a
+    /// generation of this engine has been asked for by then, nothing is
+    /// freed and `done` gets cleared false. Models, LoRAs and uploads are
+    /// not touched.
+    public func clearCache(_ done: @escaping @Sendable (_ cleared: Bool, _ before: H3CacheInfo,
+                                                       _ after: H3CacheInfo) -> Void) {
+        Self.workQueue.async { [self] in
+            let before = self.recordCacheInfo()
+            guard !self.hasPendingGeneration else {
+                done(false, before, before)
+                return
+            }
+            h3_cache_clear(self.ctx)
+            done(true, before, self.recordCacheInfo())
+        }
+    }
+
+    private func generationAsked() {
+        cacheStateLock.lock(); pendingGenerations += 1; cacheStateLock.unlock()
+    }
+
+    /// On workQueue at the end of a generation.
+    private func generationEnded() {
+        cacheStateLock.lock(); pendingGenerations -= 1; cacheStateLock.unlock()
+        recordCacheInfo()
     }
 
     public var device: H3DeviceInfo? {
@@ -843,9 +942,13 @@ public final class H3Engine: @unchecked Sendable {
             self.currentCancelFlag = cancelFlag
             let bridge = GenerationBridge(continuation: continuation, cancelFlag: cancelFlag)
             let bridgeHandle = Unmanaged.passRetained(bridge)
+            self.generationAsked()
 
             Self.workQueue.async { [self] in
-                defer { bridgeHandle.release() }
+                defer {
+                    self.generationEnded()
+                    bridgeHandle.release()
+                }
                 // Read through self, so the engine - and the context h3_free
                 // releases in deinit - lives until this job has finished.
                 let ctx = self.ctx

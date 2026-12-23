@@ -387,6 +387,38 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   job (`200`, `"duplicate": true`), with others `409`
   `client_request_id_conflict`.
 
+### What the engine keeps between generations
+
+`GET /api/cache` reports what the engine keeps to start the next generation
+sooner. This is not the GPU memory in use: the model weights and a
+generation's working memory are not in it.
+
+```json
+{"taken_at": "2026-12-23T09:12:30.512Z", "fresh": true, "generating": false,
+ "items": {"conditioning": {"entries": 1, "bytes": 3061760}, "refined_text": {"bytes": 734003},
+           "adaln": {"bytes": 0}, "prepared_dit": {"kept": false, "bytes": null},
+           "video_decoder": {"kept": false, "bytes": null}},
+ "counted_bytes": 3795763, "kept_between_generations": ["conditioning", "refined_text", "adaln during a batch"],
+ "note": "…"}
+```
+
+- It is read on the engine's queue, never during a generation. While one
+  runs, the answer is the reading after the previous generation
+  (`"fresh": false`; `taken_at` says when).
+- `conditioning` is the last prompt's (or external rows') encoded text and
+  references. `refined_text` is the token refiner's output. `adaln` is the
+  AdaLN schedule, kept during a batch. A prepared DiT or video decoder is
+  reported as kept or not; its size is not counted.
+
+`POST /api/cache/clear` frees all of it when nothing runs, and answers with the
+readings before and after (`200`, `"cleared": true`, `freed_counted_bytes`).
+While a generation, a batch or an int8 cache build is under way, it answers
+`409` `busy`. It also answers `409` when a generation was asked for before the
+engine's queue reached the clear; then nothing is freed. If other work holds
+the queue for more than 10 seconds, it answers `202` `"state": "queued"`, and
+`GET /api/cache` shows when the clear is done. Models, LoRAs, uploads and the
+int8 cache file are not touched. The next generation encodes its text again.
+
 ## Sharing the GPU (H3cApp Prompt Helper's local LLM)
 
 H3cApp and H3cApp Prompt Helper's local LLM (`h3_llm_worker`) share the GPU through `flock(2)` on `~/Library/Application Support/H3cApp/gpu.lock`. The worker takes it exclusively before it loads its weights and keeps it until it exits; H3cApp holds it shared while it generates, joins clips, enlarges or makes a RefMod (its windows do not stop each other). While the worker holds it, H3cApp does not start a generation, an enlargement or a RefMod and says why (`409` over the API, `problems` from `POST /api/validate`); while H3cApp holds it, the worker does not load and exits with `gpu_busy`. If either process dies, the kernel releases the lock. What the file contains (the worker's `pid` and so on) only says who holds it.

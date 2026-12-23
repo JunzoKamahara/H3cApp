@@ -351,6 +351,29 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - フォーム・プロンプト・LoRAは読みも変えもしません。動画は今開いているプロジェクトに保存し、その記録はプロンプトが空で `externalConditioning`（識別値・行数・出力元）を持ちます。行そのものは保存しません。ジョブ（`GET /api/jobs/{job_id}`）は `external_conditioning` を持ち、`completed` になると `result` と `outputs[].path` が入ります。`POST /api/cancel {"job_id"}` でも画面の停止でも `cancelled` になります。
 - 同じ設定・同じ行で `client_request_id` を送り直すと同じジョブが返り（`200`、`"duplicate": true`）、内容が違えば `409` `client_request_id_conflict` です。
 
+### エンジンが生成の間に保持しているもの
+
+`GET /api/cache` は、次の生成を早く始めるためにエンジンが保持しているものを返します。GPUの使用量ではありません。モデルの重みや生成中の作業メモリは含みません。
+
+```json
+{"taken_at": "2026-12-23T09:12:30.512Z", "fresh": true, "generating": false,
+ "items": {"conditioning": {"entries": 1, "bytes": 3061760}, "refined_text": {"bytes": 734003},
+           "adaln": {"bytes": 0}, "prepared_dit": {"kept": false, "bytes": null},
+           "video_decoder": {"kept": false, "bytes": null}},
+ "counted_bytes": 3795763, "kept_between_generations": ["conditioning", "refined_text", "adaln during a batch"],
+ "note": "…"}
+```
+
+- 値はエンジンの直列キュー上で読み、生成中には読みません。生成中は前の生成が終わった時点の値を返します（`"fresh": false`、時点は `taken_at`）。
+- `conditioning` は直前のプロンプト（または外部の行）のエンコード結果と参照です。`refined_text` はトークン精錬の出力、`adaln` はバッチ中に保持するAdaLNの予定表です。準備済みのDiTと動画デコーダは、保持しているかどうかだけを返し、大きさは数えません。
+
+`POST /api/cache/clear` は、何も動いていないときにこれらをすべて解放し、解放前後の値を返します（`200`、`"cleared": true`、`freed_counted_bytes`）。
+
+- 生成・バッチ・int8キャッシュの作成中は `409` `busy` を返します。
+- キューが解放の順番に来る前に生成が依頼された場合も `409` で、何も解放しません。
+- ほかの作業がキューを10秒より長く使っているときは `202` `"state": "queued"` を返します。解放が済んだかどうかは `GET /api/cache` で分かります。
+- モデル・LoRA・アップロード・int8キャッシュのファイルには触れません。次の生成では文章をもう一度エンコードします。
+
 ## GPU の共有（H3cApp Prompt Helper のローカルの LLM）
 
 H3cApp と H3cApp Prompt Helper のローカルの LLM（`h3_llm_worker`）は、`~/Library/Application Support/H3cApp/gpu.lock` を `flock(2)` で取り合って GPU を分ける。ワーカーは重みを読む前にこのファイルを排他で取り、終わるまで持つ。H3cApp は生成・クリップの結合・拡大・RefMod の作成のあいだ共有で持つ（ウィンドウどうしは止め合わない）。ワーカーが持っているあいだ、H3cApp は生成・拡大・RefMod を始めず、理由を返す（API では`409`、`POST /api/validate`では`problems`）。H3cApp が持っているあいだ、ワーカーは読み込まずに`gpu_busy`で終わる。どちらのプロセスが落ちても、ロックはカーネルが外す。ファイルの中身（ワーカーの`pid`など）は、だれが持っているかを示すためだけのもの。

@@ -943,6 +943,8 @@ final class GenerationViewModel: ObservableObject {
     /// Where POST /api/uploads keeps the images (the tests give their own).
     var uploadStore: APIUploadStore = .shared
     private var batchState: BatchState?
+    /// Whether a batch (or a single video run as one) is under way.
+    var isRunningBatch: Bool { batchState != nil }
 
     private(set) var engine: H3Engine?
     private var generationTask: Task<Void, Never>?

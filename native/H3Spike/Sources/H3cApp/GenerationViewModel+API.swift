@@ -68,6 +68,10 @@ extension GenerationViewModel {
             return await handleGenerateWithUploads(request)
         case ("POST", "/api/cancel"):
             return handleCancelRequest(request)
+        case ("GET", "/api/cache"):
+            return await handleCacheRequest()
+        case ("POST", "/api/cache/clear"):
+            return await handleCacheClearRequest()
         case ("POST", "/api/window/show"):
             // {"panel": "advanced_settings" | "model_manager" | "none",
             //  "section"?: 詳細設定's tab - "basic", "speed", "lora" - or
