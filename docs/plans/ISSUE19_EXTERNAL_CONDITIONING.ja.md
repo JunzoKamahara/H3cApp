@@ -121,7 +121,7 @@ C1で書き出した35行を curl で送った。
 - プロジェクトを開いていないときの出力（一時フォルダの動画。次の生成で置き換わる）。
 - ComfyUI が実際に作った条件、ComfyUI との同居時のメモリ（C5・C6）。
 
-## C5　機能通知・ComfyUIノード・文書（実装済み、ComfyUI本体での結合は未実施）
+## C5　機能通知・ComfyUIノード・文書（実装済み、ComfyUI本体での結合は下の「Mac Studio での結合」）
 
 - `GET /api/capabilities` に `external_conditioning` を追加（`api_version` は4のまま）：`available`（通常H3のとき true）、`model_families`、パート名・型・上限、safetensors の形式（メタデータ4項目の許可値、`embedding` BF16 `[rows, 5120]`、任意の `tags` U8 全1、1〜2,048行）、本文上限・同時数・時間制限、`negative`・`cfg`・`loras`・`validate` は false、`params`（各値の範囲と既定値。`kind` は `video`、`count` は1、`size_profile` は `<形>-<大きさ>[-x2]` の18種、旧名と `custom-WxH` も可）、`refused_params`、結果の取り方、記録する項目（行そのものは保存しない）。
 - `kind` は C3 から `video` だけを受け、他は400 `invalid_params`（`count` は1のみ）。capabilities にも同じ値を出す。
@@ -194,4 +194,28 @@ ComfyUI と PyTorch はこのMacにないため、ノードを ComfyUI と同じ
 - バッチの途中での解放（受付時に409になる経路のみ確認）。
 - 受付の確認と解放の実行のあいだに生成が依頼される場合（再確認の経路）は、実機では起こしていない。
 - AdaLN を保持しているバッチ直後や、外部の行（2,048行など大きいもの）の後の値。
+
+## Mac Studio での ComfyUI 結合（2026-12-23）
+
+Mac Studio（M4 Max・128 GB・macOS 26.6.2）の Claude Code セッションが、NAS のキットの手順で実施した。ComfyUI v0.49.0（commit 81ede54、torch 2.16.0、Python 3.15.3、mps）を新しく用意し、ノードは ZIP から `custom_nodes` に展開、H3cApp はキットのブランチ版（C5 時点、通常 H3「MiniMax-H3 GGUF」、LoRA なし）。テキストエンコーダは ComfyUI 公式の `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`（15.7 GB）で、NVFP4 のまま読めたが、ComfyUI は CPU・fp16 に展開して動かした。テスト用プロジェクトで生成し、終了後に元のプロジェクトを開き直した。`landscape-medium`・2秒・8ステップ。
+
+| 手順 | 結果 |
+|---|---|
+| 短いプロンプト（cat、seed 1919、初回） | 成功 110.3秒（うち H3cApp のジョブ 98秒、エンコーダ読み込みとエンコード約12秒）。35行。MP4 は HEVC 672×384・56フレーム＋AAC 2.33秒 |
+| 同じ文で seed 1920 | 成功 98.3秒。ComfyUI はエンコード結果を再利用し、H3cApp は条件キャッシュがヒット |
+| 長いプロンプト（village、seed 2025） | 成功 110.3秒。149行・1,526,221バイトの送信 |
+| 40秒で ComfyUI を中断 | ノードは `execution_interrupted`、H3cApp のジョブは `cancelled`（`cancel_requested` true、出力なし） |
+| 送受信の識別値 | ComfyUI が送ったファイル（`H3CAPP_SAVE_CONDITIONING`）から計算した sha256 と、H3cApp のジョブの `external_conditioning.sha256` が4回とも一致（M5 で再計算しても一致）。タグはすべて1、メタデータは `qwen3-vl-32b-l50-pre-final-norm` |
+| ComfyUI の行と H3cApp の32B（GGUF、M5）の行 | 行数は 35/35・149/149 で一致。トークンIDも H3cApp のトークナイザ（`h3_tokenizer_encode`、M5 と同じ tokenizer.json・tokenizer_config.json）と全位置で一致。cosine は cat 平均 0.99518・最小 0.98920、village 平均 0.99353・最小 0.67043。値のバイト一致はなし |
+| メモリ（2秒ごと） | 空きの最小 87 %、スワップ 3,048.88 MiB で試験前から変化なし。常駐の最大は H3cApp 11,415 MiB、ComfyUI 17,246 MiB（エンコーダ読み込み後ほぼ 15.5 GB で一定） |
+
+- village で cosine が 0.99 未満の3行（行20 `' kn'` 0.670、行33 `' w'` 0.880、行122 `' c'` 0.931）は、どれも2トークンに分かれた単語の先頭の短いかけら。次のかけらの行は約0.997で、ずれはその1行だけ。トークンIDは両者で同じなので、エンコーダの量子化・計算精度の違い（NVFP4 を CPU・fp16、GGUF）によるもの。
+- 映像は両プロンプトとも内容に合っていた（Mac Studio 側の目視、0・28・55フレーム）。音声は数値のみ（cat 平均 −45.5 dB、village 平均 −43.0 dB）で、耳では聞いていない。
+- ComfyUI の torch テンソルから BF16 にする経路（M5 では未確認だったもの）は、識別値の一致で確認できた。
+
+### 未確認
+
+- M5 24GB での ComfyUI との同居（Mac Studio の常駐量の合計は約28 GB）。
+- ComfyUI の画面からの実行（今回は API 用ワークフローと `comfy_run.py`）。
+- ComfyUI の行とH3cApp自身の行での画質の比較（行が一致しないため潜在の比較はしていない）。
 
