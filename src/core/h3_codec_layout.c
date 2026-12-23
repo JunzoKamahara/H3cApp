@@ -1,4 +1,5 @@
 #include "h3_codec_layout.h"
+#include "h3_codec_mask.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <stdarg.h>
@@ -309,3 +310,81 @@ int h3_codec_rows_differ(size_t planned_text, size_t planned_dit,
                          size_t text, size_t dit) {
     return planned_text != text || planned_dit != dit;
 }
+
+/* What CodecOPSD supports (docs/plans/CODECOPSD_SPEC.ja.md): Ref2VA with at
+ * least one picture or video reference, masks on those, the reference-row
+ * LoRA without token reduction or the fast attention paths. With Pika H3
+ * Flex (its Ref2VA adapter) the LoRA runs at strength 1 or not at all.
+ * Shared by planning and generation: NULL when the settings can run,
+ * otherwise the reason, written into `error`. */
+#define H3_CODEC_REFUSE(...) do { snprintf(error, size, __VA_ARGS__); \
+                                  return error; } while (0)
+const char *h3_codecopsd_problem(const h3_params *params,
+                                 const h3_codecopsd_config *codec,
+                                 char *error, size_t size) {
+    if (!codec) return NULL;
+    if (!params) H3_CODEC_REFUSE("generation parameters are required");
+    if (params->sampler == H3_SAMPLER_PIKA_FLEX &&
+        codec->struct_size >= sizeof(*codec) &&
+        codec->strength != 0.0f && codec->strength != 1.0f)
+        H3_CODEC_REFUSE("Pika H3 Flex takes the CodecOPSD reference-row LoRA "
+                        "at strength 1 or none");
+    if (codec->struct_size < sizeof(*codec) ||
+        codec->profile_version != H3_CODECOPSD_PROFILE_VERSION) {
+        H3_CODEC_REFUSE("CodecOPSD settings of an unknown version");
+    }
+    if (!(codec->strength >= 0.0f) || codec->strength > 4.0f ||
+        (codec->strength > 0.0f && !codec->adapter_path)) {
+        H3_CODEC_REFUSE("CodecOPSD strength must be 0 to 4, and a positive "
+                     "one needs the adapter file");
+    }
+    if (codec->strength > 0.0f &&
+        (params->token_reduction || params->fast_attention ||
+         params->sparse_attention)) {
+        H3_CODEC_REFUSE("CodecOPSD reference-row LoRA runs without token "
+                     "reduction, fast attention or Sol attention");
+    }
+    if (!params->reference_count) {
+        H3_CODEC_REFUSE("CodecOPSD needs Ref2VA picture or video references");
+    }
+    size_t visual = 0;
+    for (size_t index = 0; index < params->reference_count; index++) {
+        h3_reference_kind kind = params->references[index].kind;
+        if (kind == H3_REFERENCE_REFMOD) {
+            H3_CODEC_REFUSE("CodecOPSD does not take RefMod references yet");
+        }
+        if (kind != H3_REFERENCE_AUDIO) visual++;
+    }
+    if (!visual || visual > H3_CODECOPSD_MAX_REFERENCES) {
+        H3_CODEC_REFUSE("CodecOPSD needs 1 to %d picture or video references",
+                     H3_CODECOPSD_MAX_REFERENCES);
+    }
+    if (params->continue_latent_path) {
+        H3_CODEC_REFUSE("CodecOPSD does not take clip continuation yet");
+    }
+    if (codec->mask_count && !codec->masks) {
+        H3_CODEC_REFUSE("CodecOPSD masks are missing");
+    }
+    if (codec->mask_method > H3_CODEC_MASK_NATIVE_V2 ||
+        (codec->prune_text_encoder && !codec->mask_method)) {
+        H3_CODEC_REFUSE("CodecOPSD: unknown mask method, or text encoder "
+                     "pruning without one");
+    }
+
+    for (size_t i = 0; i < codec->mask_count; i++) {
+        const h3_codecopsd_mask *mask = &codec->masks[i];
+        if (mask->reference_index >= params->reference_count ||
+            params->references[mask->reference_index].kind == H3_REFERENCE_AUDIO ||
+            !mask->dit_keep || !mask->count) {
+            H3_CODEC_REFUSE("CodecOPSD mask %zu names no picture or video "
+                         "reference", i);
+        }
+        for (size_t j = 0; j < i; j++)
+            if (codec->masks[j].reference_index == mask->reference_index) {
+                H3_CODEC_REFUSE("CodecOPSD masks name reference %zu twice",
+                             mask->reference_index + 1);
+            }
+    }
+    return NULL;
+}
+#undef H3_CODEC_REFUSE

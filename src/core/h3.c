@@ -452,84 +452,14 @@ static h3_dit_attention_mode h3_resolve_attention_mode(const h3_params *params) 
     return H3_DIT_ATTENTION_MPS;
 }
 
-/* What unit 1 of CodecOPSD supports (docs/plans/CODECOPSD_SPEC.ja.md): Ref2VA
- * with at least one picture or video reference, fixed masks on those, no
- * reference-row LoRA yet. */
+
+/* h3_codecopsd_problem (h3_codec_layout.c) as the generation's error. */
 static int h3_codecopsd_check(h3_ctx *ctx, const h3_params *params,
                               const h3_codecopsd_config *codec) {
-    if (!codec) return 1;
-    if (params->sampler == H3_SAMPLER_PIKA_FLEX) {
-        h3_set_error(ctx, "Pika H3 Flex P0 cannot use CodecOPSD");
-        return 0;
-    }
-    if (codec->struct_size < sizeof(*codec) ||
-        codec->profile_version != H3_CODECOPSD_PROFILE_VERSION) {
-        h3_set_error(ctx, "CodecOPSD settings of an unknown version");
-        return 0;
-    }
-    if (!(codec->strength >= 0.0f) || codec->strength > 4.0f ||
-        (codec->strength > 0.0f && !codec->adapter_path)) {
-        h3_set_error(ctx, "CodecOPSD strength must be 0 to 4, and a positive "
-                     "one needs the adapter file");
-        return 0;
-    }
-    if (codec->strength > 0.0f &&
-        (params->token_reduction || params->fast_attention ||
-         params->sparse_attention)) {
-        h3_set_error(ctx, "CodecOPSD reference-row LoRA runs without token "
-                     "reduction, fast attention or Sol attention");
-        return 0;
-    }
-    if (!params->reference_count) {
-        h3_set_error(ctx, "CodecOPSD needs Ref2VA picture or video references");
-        return 0;
-    }
-    size_t visual = 0;
-    for (size_t index = 0; index < params->reference_count; index++) {
-        h3_reference_kind kind = params->references[index].kind;
-        if (kind == H3_REFERENCE_REFMOD) {
-            h3_set_error(ctx, "CodecOPSD does not take RefMod references yet");
-            return 0;
-        }
-        if (kind != H3_REFERENCE_AUDIO) visual++;
-    }
-    if (!visual || visual > H3_CODECOPSD_MAX_REFERENCES) {
-        h3_set_error(ctx, "CodecOPSD needs 1 to %d picture or video references",
-                     H3_CODECOPSD_MAX_REFERENCES);
-        return 0;
-    }
-    if (params->continue_latent_path) {
-        h3_set_error(ctx, "CodecOPSD does not take clip continuation yet");
-        return 0;
-    }
-    if (codec->mask_count && !codec->masks) {
-        h3_set_error(ctx, "CodecOPSD masks are missing");
-        return 0;
-    }
-    if (codec->mask_method > H3_CODEC_MASK_NATIVE_V2 ||
-        (codec->prune_text_encoder && !codec->mask_method)) {
-        h3_set_error(ctx, "CodecOPSD: unknown mask method, or text encoder "
-                     "pruning without one");
-        return 0;
-    }
-
-    for (size_t i = 0; i < codec->mask_count; i++) {
-        const h3_codecopsd_mask *mask = &codec->masks[i];
-        if (mask->reference_index >= params->reference_count ||
-            params->references[mask->reference_index].kind == H3_REFERENCE_AUDIO ||
-            !mask->dit_keep || !mask->count) {
-            h3_set_error(ctx, "CodecOPSD mask %zu names no picture or video "
-                         "reference", i);
-            return 0;
-        }
-        for (size_t j = 0; j < i; j++)
-            if (codec->masks[j].reference_index == mask->reference_index) {
-                h3_set_error(ctx, "CodecOPSD masks name reference %zu twice",
-                             mask->reference_index + 1);
-                return 0;
-            }
-    }
-    return 1;
+    char error[256];
+    if (!h3_codecopsd_problem(params, codec, error, sizeof(error))) return 1;
+    h3_set_error(ctx, "%s", error);
+    return 0;
 }
 
 /* Leaves the rows the masks drop out of the layout and of the (already
@@ -689,11 +619,10 @@ int h3_plan_generation_ex(const h3_ctx *ctx, const char *prompt,
     uint32_t size = plan->struct_size;
     memset(plan, 0, sizeof(*plan));
     plan->struct_size = size;
-    if (codec && params && params->sampler == H3_SAMPLER_PIKA_FLEX) {
-        snprintf(plan->plan.message, sizeof(plan->plan.message),
-                 "Pika H3 Flex P0 cannot use CodecOPSD");
+    /* The same refusals as the generation (h3_codecopsd_check). */
+    if (h3_codecopsd_problem(params, codec, plan->plan.message,
+                             sizeof(plan->plan.message)))
         return 0;
-    }
     h3_plan_adjust adjust;
     memset(&adjust, 0, sizeof(adjust));
     adjust.extra_resident_bytes = h3_codec_resident_bytes(codec);

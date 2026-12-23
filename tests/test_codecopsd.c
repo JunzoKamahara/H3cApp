@@ -499,6 +499,59 @@ static void test_rows_differ(void) {
     CHECK(h3_codec_rows_differ(1552, 5007, 1552, 6624));
 }
 
+/* The rule planning and generation share (h3_codecopsd_problem): Pika H3
+ * Flex with its Ref2VA references may prune, and takes the reference-row
+ * LoRA at strength 1 or none. */
+static void test_problem(void) {
+    char error[256];
+    h3_reference refs[3] = {{0}};
+    refs[0].kind = H3_REFERENCE_IMAGE;
+    refs[1].kind = H3_REFERENCE_VIDEO;
+    refs[2].kind = H3_REFERENCE_AUDIO;
+    h3_params params = H3_PARAMS_DEFAULT;
+    params.references = refs;
+    params.reference_count = 3;
+    h3_codecopsd_config codec = {0};
+    codec.struct_size = sizeof(codec);
+    codec.profile_version = H3_CODECOPSD_PROFILE_VERSION;
+    codec.mask_method = H3_CODEC_MASK_NATIVE_V1;
+    codec.prune_text_encoder = 1;
+    CHECK(!h3_codecopsd_problem(&params, NULL, error, sizeof(error)));
+    CHECK(!h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    params.sampler = H3_SAMPLER_PIKA_FLEX;
+    CHECK(!h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    codec.adapter_path = "/nonexistent/codecopsd_ref2va.safetensors";
+    codec.strength = 1.0f;
+    CHECK(!h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    codec.strength = 0.5f;
+    CHECK(h3_codecopsd_problem(&params, &codec, error, sizeof(error)) == error);
+    CHECK(strstr(error, "strength 1 or none"));
+    params.sampler = H3_SAMPLER_EULER;
+    CHECK(!h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    params.sampler = H3_SAMPLER_PIKA_FLEX;
+    codec.strength = 1.0f;
+    params.fast_attention = 1;
+    CHECK(h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    CHECK(strstr(error, "fast attention"));
+    codec.strength = 0.0f;
+    CHECK(!h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    params.fast_attention = 0;
+    codec.strength = 1.0f;
+    codec.adapter_path = NULL;
+    CHECK(h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    codec.adapter_path = "/nonexistent/codecopsd_ref2va.safetensors";
+    params.reference_count = 0;
+    CHECK(h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    params.reference_count = 1;
+    refs[0].kind = H3_REFERENCE_AUDIO;
+    CHECK(h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    refs[0].kind = H3_REFERENCE_REFMOD;
+    CHECK(h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    codec.struct_size = 8;
+    CHECK(h3_codecopsd_problem(&params, &codec, error, sizeof(error)));
+    CHECK(strstr(error, "unknown version"));
+}
+
 int main(void) {
     test_clip_grid();
     test_spec_example();
@@ -510,6 +563,7 @@ int main(void) {
     test_plan_drops();
     test_text_dropped();
     test_rows_differ();
+    test_problem();
     printf("h3_codecopsd_tests: %d checks passed\n", tests_run);
     return 0;
 }
