@@ -63,8 +63,11 @@ The node needs nothing of macOS: ComfyUI on Linux (an NVIDIA GPU runs the
 
 - Reach the Mac through an SSH tunnel (Remote Login on on the Mac), which
   keeps the traffic encrypted and `server_url` as it is:
-  `ssh -L 8420:127.0.0.1:8420 <user>@<mac>.local`. With the tunnel,
-  `server_url` names this machine, so set `copy_video` to `yes`.
+  `ssh -L 8420:127.0.0.1:8420 <user>@<mac>.local`. Keep the local port
+  8420 - H3cApp takes a generation only when the port in the address is its
+  own (`403 host_not_allowed` otherwise), so no H3cApp of this machine may
+  hold it. With the tunnel, `server_url` names this machine, so set
+  `copy_video` to `yes`.
 - Or turn on H3cApp's General Settings > "use the API from other devices on
   the same network" and set `server_url` to `http://<mac>.local:8420` or the
   Mac's address. That traffic is plain HTTP: a trusted network only.

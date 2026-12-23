@@ -4,16 +4,20 @@
 
   comfy_run.py <api workflow.json> [--text TEXT | --text-file F] [--seed N]
                [--seconds N] [--size P] [--steps N] [--clip NAME]
+               [--server-url URL] [--copy-video auto|yes|no]
                [--comfy http://127.0.0.1:8188] [--cancel-after S] [--out result.json]
 
 Sets the CLIPTextEncode text, the CLIPLoader file and the H3cApp node's
 settings, posts it to /prompt, polls /history/<id>, and prints the H3cApp
 node's video_path (or ComfyUI's error). --cancel-after interrupts ComfyUI
 after that many seconds (POST /interrupt), to check that the H3cApp job is
-cancelled too. Standard library only.
+cancelled too. When the video_path is a file on this machine (copy_video),
+its size and SHA-256 are added to the result. Standard library only.
 """
 import argparse
+import hashlib
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -39,6 +43,8 @@ def main():
     p.add_argument("--size")
     p.add_argument("--steps", type=int)
     p.add_argument("--clip", help="text encoder file name in models/text_encoders")
+    p.add_argument("--server-url", help="the H3cApp node's server_url")
+    p.add_argument("--copy-video", choices=["auto", "yes", "no"], help="the H3cApp node's copy_video")
     p.add_argument("--comfy", default="http://127.0.0.1:8188")
     p.add_argument("--cancel-after", type=float)
     p.add_argument("--timeout", type=float, default=7200)
@@ -60,7 +66,7 @@ def main():
         elif kind == "H3cAppVideoFromConditioning":
             node_id = key
             for name, value in (("seed", a.seed), ("seconds", a.seconds), ("size_profile", a.size),
-                                ("steps", a.steps)):
+                                ("steps", a.steps), ("server_url", a.server_url), ("copy_video", a.copy_video)):
                 if value is not None:
                     inputs[name] = value
     if node_id is None:
@@ -89,6 +95,11 @@ def main():
         time.sleep(2)
     else:
         result["status"] = "timeout"
+    for path in ((result.get("outputs") or {}).get("text") or []):
+        if isinstance(path, str) and os.path.isfile(path):
+            with open(path, "rb") as f:
+                result.setdefault("files", []).append({"path": path, "bytes": os.path.getsize(path),
+                                                       "sha256": hashlib.sha256(f.read()).hexdigest()})
     print(json.dumps(result, indent=1, ensure_ascii=False))
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:

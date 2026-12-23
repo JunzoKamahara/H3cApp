@@ -338,8 +338,12 @@ class H3cAppClient:
         status, answer = self.request("POST", "/api/generate", body, content_type, timeout=max(self.timeout, 150))
         if status in (200, 202) and answer.get("job_id"):
             return answer
+        hint = ""
+        if answer.get("code") == "host_not_allowed":
+            hint = (" - through an SSH tunnel, forward the same port number as H3cApp's: "
+                    "ssh -L 8420:127.0.0.1:8420 <user>@<mac>, server_url http://127.0.0.1:8420")
         raise H3cAppError(f"H3cApp refused the generation ({status} {answer.get('code', '')}): "
-                          f"{answer.get('error', answer)}", answer.get("code"), status)
+                          f"{answer.get('error', answer)}{hint}", answer.get("code"), status)
 
     def job(self, job_id):
         status, answer = self.request("GET", "/api/jobs/" + job_id)

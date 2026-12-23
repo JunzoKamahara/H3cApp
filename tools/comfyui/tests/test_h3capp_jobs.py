@@ -168,6 +168,8 @@ class FakeH3cApp(BaseHTTPRequestHandler):
         if self.path == "/api/cancel":
             s["cancelled"] = json.loads(body)["job_id"]
             return self.answer(200, {"ok": True})
+        if s.get("refuse_host"):
+            return self.answer(403, {"error": "this Host may not upload", "code": "host_not_allowed"})
         s["content_type"] = self.headers["Content-Type"]
         s["body"] = body
         self.answer(202, {"job_id": "J1", "state": "running", "external_conditioning": {"sha256": s["sha"]}})
@@ -352,6 +354,13 @@ class ClientTests(unittest.TestCase):
             self.run_node(copy_video="yes", output_dir=folder)
         self.assertEqual(e.exception.code, "unsupported_version")
         self.assertIsNone(FakeH3cApp.state.get("content_type"))  # refused before sending
+
+    def test_a_host_refusal_names_the_tunnel_port(self):
+        FakeH3cApp.state["refuse_host"] = True
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node()
+        self.assertEqual(e.exception.code, "host_not_allowed")
+        self.assertIn("ssh -L 8420:127.0.0.1:8420", str(e.exception))
 
     def test_no_token_for_another_machine(self):
         missing = os.path.join(HERE, "no-such-token-file")
