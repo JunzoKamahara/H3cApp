@@ -250,14 +250,14 @@ Mac Studio（M4 Max・128 GB・macOS 26.6.2）の Claude Code セッションが
 |---|---|---|
 | ComfyUI のエンコード | —（M5 に ComfyUI なし） | 約11〜12秒（CPU・fp16、初回はエンコーダ読み込み込み） |
 | 受付（転送・検査・計画、35行 358 KB） | 0.009〜0.034秒 | 未計測 |
-| H3cApp のテキスト処理 | 0.3〜0.6秒（準備中の全体） | 未計測 |
-| ノイズ除去（8ステップ） | 49.8〜51.4秒 | 未計測 |
-| 映像・音声への変換 | 26.5〜26.9秒 | 未計測 |
-| ジョブ全体 | 約78秒 | 97〜100秒 |
+| H3cApp のテキスト処理 | 0.3〜0.6秒（準備中の全体） | 0.3秒（準備中の全体） |
+| ノイズ除去（8ステップ） | 49.8〜51.4秒 | 73.4〜75.7秒 |
+| 映像・音声への変換 | 26.5〜26.9秒 | 22.3〜27.3秒 |
+| ジョブ全体 | 約78秒 | 96〜101秒 |
 | メモリ | 空き最小 44〜45 %、スワップ 3.57 GB で試験中の増加 16 MiB 以内 | 空き最小 87 %、スワップ増加なし（H3cApp 11.4 GB・ComfyUI 17.3 GB） |
 
-- Mac Studio の M4 Max はテンソル用のハードウェアがないため int8 キャッシュを使わず SSD ストリーミングで動く（記録の `computeMode`）。ジョブ全体は M5 の方が速い。
-- 段階別の時間は M5 だけ（`/api/status` の段階を0.25秒ごとに記録する `tools/issue19/stage_timer.py`）。
+- Mac Studio の M4 Max はテンソル用のハードウェアがないため int8 キャッシュを使わず SSD ストリーミングで動く（記録の `computeMode`）。差はノイズ除去（1ステップ約9.2〜9.5秒、M5 は約6.3秒）で、変換はほぼ同じ。
+- 段階別の時間は `/api/status` の段階を0.25秒ごとに記録する `tools/issue19/stage_timer.py` で、両方とも ComfyUI が作った行（cat 35行の seed 1919・1920、village 149行）。Mac Studio は修正後のキット2で計測（1回目の前にキャッシュを解放し、条件キャッシュは miss・hit・miss）。
 
 ### Mac Studio での ComfyUI の画面からの実行（キットのブランチ版、修正前のノード 0.1.0）
 
@@ -275,10 +275,23 @@ Mac Studio（M4 Max・128 GB・macOS 26.6.2）の Claude Code セッションが
 
 - 報告書には「M3 Ultra」とあるが、動画の記録の `deviceLine` は「Apple M4 Max」（前回と同じ機械）。
 
+### Mac Studio での修正後のノード 0.1.1（キット2、7ac853b のアプリ）
+
+| 手順 | 結果 |
+|---|---|
+| UI用ワークフローを開く | 4ノード（Preview as Text を含む）・3リンク、欠けたノードなし |
+| 実行（cat、seed 1919） | 進捗バーが 1 → 18 → 29 → 39 → 49 → 68 → 77 → 88 → 95 % と進んで完了。Preview as Text に MP4 のパス。106.74秒（ジョブ97秒） |
+| ツールチップ | 6つの入力すべてに表示 |
+| トークン誤り | 「H3cApp did not accept the API token (401). Leave api_token empty …」。エラー報告でも伏せ字なしで読める |
+| H3cApp を終了（トークン欄が空・値あり） | どちらも「H3cApp is not running at … or its local API is off …」。値ありでも「ネットワークエラー」にならない（エラー報告では URL だけ伏せ字） |
+| 中止（約10秒後） | ジョブは `cancelled`・出力なし。その後の実行は完了し、Preview as Text が新しいパスに変わる |
+| メモリ | 空き最小 87 %、スワップ増加なし（H3cApp 11.4 GB・ComfyUI 17.3 GB） |
+
+- 後の実行がエラーで終わっても、Preview as Text には前に成功した実行のパスが残る（ComfyUI の表示の仕組み。エラーはノードの赤枠とトーストで分かる）。
+- 機械は Mac16,9・Apple M4 Max（記録の `deviceLine` と system_profiler）。前回までの報告書の「M3 Ultra」は誤りと Mac Studio 側が訂正した。
+
 ### 未確認
 
-- 修正後のノードの ComfyUI 画面での表示（進捗・Preview as Text・エラー文言）。Mac Studio で確認する。
-- Mac Studio での段階別の時間。
 - M5 24GB での ComfyUI との同居（M5 に ComfyUI がない）。
 - 生成の途中で失敗した場合（失敗を起こす手段がない）、更新（Sparkle）での再起動。
 - ComfyUI の行と内蔵32Bの行での画質の比較。
