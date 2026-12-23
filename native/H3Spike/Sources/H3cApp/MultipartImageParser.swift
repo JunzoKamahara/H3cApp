@@ -243,6 +243,19 @@ enum MultipartForm {
     /// Checks a part header (its lines, without the blank line) and returns
     /// its Content-Type, if any.
     private static func checkPartHeader(_ data: Data, field: String) throws -> String? {
+        let header = try partHeader(data)
+        guard header.names == [field] else {
+            throw MultipartError.malformed("the part must be named \"\(field)\"")
+        }
+        return header.contentType
+    }
+
+    /// A part header (its lines, without the blank line): the names its
+    /// Content-Disposition gives and its Content-Type, if any (lowercased,
+    /// without parameters). Refuses lines without a colon, a header given
+    /// twice, a Content-Transfer-Encoding and a disposition that is not
+    /// form-data. The file name, if given, is not used for anything.
+    static func partHeader(_ data: Data) throws -> (names: [String], contentType: String?) {
         guard let text = String(data: data, encoding: .utf8) else {
             throw MultipartError.malformed("the part's header is not UTF-8")
         }
@@ -267,14 +280,11 @@ enum MultipartForm {
             throw MultipartError.malformed("the part's Content-Disposition must be form-data")
         }
         let names = parameters.filter { $0.name == "name" }.map(\.value)
-        guard names == [field] else {
-            throw MultipartError.malformed("the part must be named \"\(field)\"")
-        }
-        // The file name, if given, is not used for anything.
-        return headers["content-type"].map {
+        let contentType = headers["content-type"].map {
             ($0.split(separator: ";", maxSplits: 1).first.map(String.init) ?? $0)
                 .trimmingCharacters(in: .whitespaces).lowercased()
         }
+        return (names, contentType)
     }
 }
 

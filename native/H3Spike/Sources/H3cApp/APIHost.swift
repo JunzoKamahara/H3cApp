@@ -58,9 +58,16 @@ final class APIHost: ObservableObject {
                 let closing = valueOnMainActor(timeout: 5) { AppWork.shared.isClosingForUpdate } ?? true
                 return closing ? "H3cApp is getting ready to update and restart; try again once it has restarted" : nil
             })
+        // POST /api/generate as multipart/form-data, with text conditioning
+        // made elsewhere (ExternalConditioning.swift), likewise.
+        let conditioned = ExternalGenerateEndpoint(
+            slots: Self.externalIntakeSlots,
+            isAuthorized: { head in box.authorizes(head.request()) },
+            refusalReason: uploads.refusalReason,
+            submit: { submission, _ in Self.submitExternal(submission) })
         let server = HTTPServer(port: h3APIPort, acceptsExternal: allowsExternalAccess,
                                 gate: { head in box.authorizes(head.request()) ? nil : APIToken.unauthorizedResponse() },
-                                streamRoutes: [uploads.route],
+                                streamRoutes: [uploads.route, conditioned.route],
                                 hosts: APIHostPolicy(acceptsExternal: allowsExternalAccess,
                                                      ownNames: { Self.ownHostNames() })) { request in
             guard box.authorizes(request) else { return APIToken.unauthorizedResponse() }
@@ -85,6 +92,19 @@ final class APIHost: ObservableObject {
         self.token = token
         isListening = true
         startUploadSweeps()
+    }
+
+    /// Bodies with text conditioning being received, across restarts of
+    /// the server.
+    nonisolated static let externalIntakeSlots = ExternalIntakeSlots()
+
+    /// A checked generation with external conditioning. Running it (a job
+    /// apart from the form) comes next (issue #19, C3); until then the
+    /// checked rows are described and nothing is run.
+    nonisolated static func submitExternal(_ submission: ExternalGenerateSubmission) -> HTTPResponse {
+        .json(501, ["error": "generating from external conditioning is not available yet",
+                    "code": "external_conditioning_unavailable",
+                    "external_conditioning": submission.rows.summary])
     }
 
     /// Uploads whose day is up go: now, then every ten minutes while the

@@ -49,5 +49,32 @@
 ### 未確認
 
 - 同じ条件で seed だけ変えた2本目の条件キャッシュ再利用（CLI は1回で終わるため。アプリ経路の C3 で確認する）。
-- ComfyUI が実際に作った条件、Swift の HTTP 受信、アプリでのジョブ実行（C2 以降）。
+- ComfyUI が実際に作った条件、アプリでのジョブ実行（C3 以降）。
+
+## C2　受信（実装済み）
+
+- 経路：`POST /api/generate` は `Content-Type` が `multipart/form-data` のときだけ大容量経路へ（`HTTPServer.StreamRoute.accepts`）。JSON は従来どおり1 MiBの経路。multipart の生成は画像アップロードと同じ厳しいHost規則を使う。
+- パート：`params`（`application/json`、1 MiB以下、JSONオブジェクト）と `positive_conditioning`（`application/octet-stream` か `application/x-safetensors`、21,235,720バイト以下）を各1回。順序は自由、ファイル名は読まない。未知・重複・欠落・空・名前なしは400、パート超過413、型違い・型なし415。枠組みの規則（先頭が境界、Content-Transfer-Encodingなし、パートヘッダ16 KiB以下、終端の後はCRLFだけ）は画像と同じ。
+- 受信：本文の上限22,349,832バイト（Content-Lengthで本文を読む前に413）。同時に受けるのは2件まで（超えると429 `intake_busy`）。無通信20秒・全体120秒で408。
+- 検証：safetensors はエンジンと同じ `h3_text_rows_parse` で検査し、BF16・タグ・出力元・SHA-256 だけをメモリに残す。**一時ファイルは作らない**（本文はメモリで受けて検査後に捨てる。最大約22 MB×2件）。成功・拒否・途中切断・時間切れのどれでも受信枠は戻る。
+- 受付の後：トークンの再確認と停止中・更新準備中の確認をしてから、ジョブ側（C3）へ渡す。C3 までは 501 `external_conditioning_unavailable` で、検査済みの識別値・行数・出力元を返すだけで何も実行しない。
+
+### 試験
+
+- `ExternalConditioningTests` 14件：識別値（タグあり・なし・格納順で同じ、1要素・行数で別）、エンジンの読み込みの拒否、C1で書き出した行の識別値がCLIと一致、パート順・境界・終端CRLFなし、境界に似た内容、未知・重複・欠落・空・型違い・型なし・超過、前置き・終端後の余り・閉じ境界なし・転送符号化・途中切れ、paramsがオブジェクトでない、HTTP経由での受付、JSONの生成は従来経路、本文前の拒否（トークン・Host・本文超過）、途中切断と時間切れ後に枠が0、同時数超過の429、2,048行の受付と2,049行の拒否。
+- `swift test` 全体：309件、失敗0、スキップ24（C のコードは C1 から変えていない）。
+
+### 実機（このブランチのアプリ、2026-12-23）
+
+C1で書き出した35行を curl で送った。
+
+| 送ったもの | 応答 |
+|---|---|
+| タグあり | 501、sha256 `27c9523d…f302b`・35行（CLIと同じ識別値） |
+| タグなし・パート順逆・`application/x-safetensors` | 501、同じ識別値 |
+| `negative_conditioning` を追加 | 400 `unknown_part` |
+| トークンなし | 401 |
+| Host `evil.example:8420` | 403 `host_not_allowed` |
+| `params` が `text/plain` | 415 `unsupported_part_type` |
+| JSON の `/api/validate`、`/api/status` | 従来どおり |
 - アプリ側はまだ外部条件を使わない。`h3_params` が大きくなったため `make libh3.a` の後に Swift を再ビルドする必要があり、再ビルドした `swift build` と `swift test`（H3cAppTests 295件、失敗0、スキップ24）は通過した。

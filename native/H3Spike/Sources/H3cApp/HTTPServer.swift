@@ -226,14 +226,33 @@ final class HTTPServer {
     typealias Gate = @Sendable (HTTPRequestHead) -> HTTPResponse?
 
     /// A route that reads its own (large) body, on the connection's thread,
-    /// after the head passed every check: an image upload. It must have a
+    /// after the head passed every check: an image upload, or a generation
+    /// sent with its text conditioning as multipart/form-data. It must have a
     /// Content-Length (411 otherwise) and a head of at most `maxHeadBytes`
     /// (431). Its handler answers, or returns nil to close without one.
+    /// `accepts` picks, by the head, which requests to the method and path
+    /// it takes: the others go on as small requests (POST /api/generate as
+    /// JSON stays as it was).
     struct StreamRoute: Sendable {
         let method: String
         let path: String
         let maxHeadBytes: Int
+        let accepts: @Sendable (HTTPRequestHead) -> Bool
         let handle: @Sendable (HTTPRequestHead, HTTPBodyReader) -> HTTPResponse?
+
+        init(method: String, path: String, maxHeadBytes: Int,
+             accepts: @escaping @Sendable (HTTPRequestHead) -> Bool = { _ in true },
+             handle: @escaping @Sendable (HTTPRequestHead, HTTPBodyReader) -> HTTPResponse?) {
+            self.method = method
+            self.path = path
+            self.maxHeadBytes = maxHeadBytes
+            self.accepts = accepts
+            self.handle = handle
+        }
+
+        func takes(_ head: HTTPRequestHead) -> Bool {
+            method == head.method && path == head.path && accepts(head)
+        }
     }
 
     private let port: UInt16
@@ -285,10 +304,21 @@ final class HTTPServer {
         self.router = router
     }
 
-    /// The requests that keep or delete an upload.
+    /// The requests that keep or delete an upload, and those that send a
+    /// file to generate from (POST /api/generate as multipart/form-data):
+    /// these take the stricter Host rule (APIHostPolicy).
     static func isUploadRequest(_ head: HTTPRequestHead) -> Bool {
         (head.method == "POST" && head.path == "/api/uploads")
             || (head.method == "DELETE" && head.path.hasPrefix("/api/uploads/"))
+            || (head.method == "POST" && head.path == "/api/generate" && isMultipart(head))
+    }
+
+    /// Whether the head's Content-Type is multipart/form-data (its media
+    /// type, matched without regard to case; the parameters are not read).
+    static func isMultipart(_ head: HTTPRequestHead) -> Bool {
+        guard let value = head.headers["content-type"] else { return false }
+        let semicolon = value.firstIndex(of: ";") ?? value.endIndex
+        return value[..<semicolon].trimmingCharacters(in: .whitespaces).lowercased() == "multipart/form-data"
     }
 
     /// Throws a short human-readable message (not a full Error type - the
@@ -390,7 +420,7 @@ final class HTTPServer {
         }
         if let refusal = refusal(of: head) { return Self.write(refusal, to: client) }
 
-        if let route = streamRoutes.first(where: { $0.method == head.method && $0.path == head.path }) {
+        if let route = streamRoutes.first(where: { $0.takes(head) }) {
             guard head.byteCount <= route.maxHeadBytes else {
                 return Self.write(.error(431, "the request head is too large for an upload"), to: client)
             }
