@@ -368,7 +368,26 @@ public struct H3GenerationParams: Sendable {
     /// finds redundant (native-v1 masks), and with H3's own text encoder
     /// show it only the kept vision tokens. No adapter weights.
     public var codecopsd = false
+    /// h3_params.external_text_*: text rows made elsewhere (GitHub issue
+    /// #19) in place of the prompt and every text encoder. Handed to the
+    /// engine only for the length of the C call.
+    public var externalText: H3ExternalText? = nil
     public init() {}
+}
+
+/// Checked text rows for h3_params.external_text_*: BF16 [rows, 5120]
+/// (little-endian), a tag per row, and the source_profile they came from.
+public struct H3ExternalText: Sendable, Equatable {
+    public var values: Data
+    public var tags: Data
+    public var rows: Int
+    public var sourceProfile: String
+    public init(values: Data, tags: Data, rows: Int, sourceProfile: String) {
+        self.values = values
+        self.tags = tags
+        self.rows = rows
+        self.sourceProfile = sourceProfile
+    }
 }
 
 /// The CodecOPSD settings version this engine speaks
@@ -469,6 +488,36 @@ private func withTextEncoder<R>(_ params: H3GenerationParams, _ cParams: inout h
                 cParams.text_encoder_directory = directory
                 cParams.text_encoder_lora = lora
                 cParams.text_encoder_lora_strength = params.textEncoderLoRAStrength
+                return withExternalText(params.externalText, &cParams, body)
+            }
+        }
+    }
+}
+
+/* The external rows' bytes, valid only inside body (the engine copies what
+ * it keeps). A count that does not match the bytes hands over nothing. */
+private func withExternalText<R>(_ text: H3ExternalText?, _ cParams: inout h3_params,
+                                 _ body: (inout h3_params) -> R) -> R {
+    guard let text, text.rows > 0, text.values.count == text.rows * Int(H3_EXTERNAL_TEXT_WIDTH) * 2, text.tags.count == text.rows else {
+        cParams.external_text_values = nil
+        cParams.external_text_tags = nil
+        cParams.external_text_rows = 0
+        cParams.external_text_source = nil
+        return body(&cParams)
+    }
+    return text.values.withUnsafeBytes { values in
+        text.tags.withUnsafeBytes { tags in
+            text.sourceProfile.withCString { source in
+                cParams.external_text_values = values.bindMemory(to: UInt16.self).baseAddress
+                cParams.external_text_tags = tags.bindMemory(to: UInt8.self).baseAddress
+                cParams.external_text_rows = text.rows
+                cParams.external_text_source = source
+                defer {
+                    cParams.external_text_values = nil
+                    cParams.external_text_tags = nil
+                    cParams.external_text_rows = 0
+                    cParams.external_text_source = nil
+                }
                 return body(&cParams)
             }
         }
@@ -718,7 +767,7 @@ public final class H3Engine: @unchecked Sendable {
     /// the request cannot be planned (a reference that cannot be read, say);
     /// the generation then reports that itself.
     public func plan(prompt: String, params: H3GenerationParams) -> H3GenerationPlan? {
-        let promptText = prompt.isEmpty ? " " : prompt
+        let promptText = prompt.isEmpty && params.externalText == nil ? " " : prompt
         var cParams = h3_params()
         cParams.width = params.width
         cParams.height = params.height
@@ -777,7 +826,11 @@ public final class H3Engine: @unchecked Sendable {
             }
         }
         }
-        guard planned != 0 else { return nil }
+        guard planned != 0 else {
+            let reason = withUnsafeBytes(of: plan.message) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+            NSLog("h3: the generation could not be planned - %@", reason)
+            return nil
+        }
         var answer = H3GenerationPlan(plan)
         answer.codecopsd = codecopsdPlan
         return answer
@@ -899,6 +952,9 @@ public final class H3Engine: @unchecked Sendable {
                       params.forcedAudioPath == nil ? 0 : 1, params.forcedAudioOffset,
                       params.continueLatentPath == nil ? 0 : 1, params.continueFrames,
                       params.latentPreviewEvery, cParams.seed)
+                if let text = params.externalText {
+                    NSLog("h3: external text rows - %d rows from %@", text.rows, text.sourceProfile)
+                }
                 if let projection = params.textProjection {
                     NSLog("h3: light text encoder - %@ on %@%@", projection,
                           params.textEncoderDirectory ?? "(none)",

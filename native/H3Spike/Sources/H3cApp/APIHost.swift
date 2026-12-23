@@ -98,13 +98,13 @@ final class APIHost: ObservableObject {
     /// the server.
     nonisolated static let externalIntakeSlots = ExternalIntakeSlots()
 
-    /// A checked generation with external conditioning. Running it (a job
-    /// apart from the form) comes next (issue #19, C3); until then the
-    /// checked rows are described and nothing is run.
+    /// A checked generation with external conditioning, handed to the
+    /// primary model's window on the main actor (GenerationViewModel+External.swift),
+    /// which accepts it as a job or refuses it.
     nonisolated static func submitExternal(_ submission: ExternalGenerateSubmission) -> HTTPResponse {
-        .json(501, ["error": "generating from external conditioning is not available yet",
-                    "code": "external_conditioning_unavailable",
-                    "external_conditioning": submission.rows.summary])
+        valueOnMainActor(timeout: 15) { AppModels.shared.primary.submitExternalGenerate(submission) }
+            ?? .error(503, "H3cApp did not take the request in time; look it up by client_request_id (GET /api/jobs) before sending it again",
+                      code: "unavailable")
     }
 
     /// Uploads whose day is up go: now, then every ten minutes while the

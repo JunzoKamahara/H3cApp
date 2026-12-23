@@ -557,6 +557,8 @@ struct ResolvedResult {
     /// also for a record from before the run statistics.
     var codecopsd: H3CodecOPSDRun? = nil
     var requestedCodecOPSD = false
+    /// Made from text conditioning computed elsewhere (no prompt).
+    var externalConditioning: ExternalConditioningRecord? = nil
 
     var seedDecimalString: String { String(seed) }
 

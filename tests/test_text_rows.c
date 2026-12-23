@@ -419,6 +419,12 @@ int main(void) {
         changed.reference_count = 1;
         check(!h3_external_text_check(&changed, error, sizeof(error)),
               "references are refused");
+        /* An empty array from Swift or another caller may have an address. */
+        changed = params;
+        changed.references = &reference;
+        changed.reference_count = 0;
+        check(h3_external_text_check(&changed, error, sizeof(error)),
+              "an empty reference array with an address is taken");
         changed = params;
         changed.first_frame = "x.png";
         check(!h3_external_text_check(&changed, error, sizeof(error)),

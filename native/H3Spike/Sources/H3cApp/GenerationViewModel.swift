@@ -1465,6 +1465,12 @@ final class GenerationViewModel: ObservableObject {
         var soundLateness: Double = 0
         /// Continuing an enlarged copy: how to enlarge the new clip after.
         var enlargeAfter: ContinuationSource.Enlargement? = nil
+        /// An API job that follows this generation itself (external
+        /// conditioning, GitHub issue #19): its output is recorded from the
+        /// saved video, not found among the project's files.
+        var jobID: String? = nil
+        /// Text conditioning made elsewhere: what the record says of it.
+        var externalConditioning: ExternalConditioningRecord? = nil
     }
 
     private struct BatchState {
@@ -1516,6 +1522,17 @@ final class GenerationViewModel: ObservableObject {
             return
         }
         startGenerating(count: count)
+    }
+
+    /// Runs one prepared request, made without the form (an API job with
+    /// external conditioning): the same run as a one-video batch.
+    func startPreparedRequest(_ request: GenerationRequest, seed: UInt64?) {
+        guard engine != nil, !isGenerating else { return }
+        Self.jobStarts += 1
+        chainRun = nil
+        batchState = BatchState(total: 1, firstSeed: seed, request: request, planned: nil)
+        samplingOverride = nil
+        runBatchItem(index: 1)
     }
 
     private func startGenerating(count: Int?) {
@@ -1763,6 +1780,7 @@ final class GenerationViewModel: ObservableObject {
 
         generationTask = Task {
             var succeeded = false
+            var cancelled = false
             do {
                 for try await event in engine.generate(prompt: request.prompt, outputPath: outputPath, params: params) {
                     switch event {
@@ -1788,9 +1806,11 @@ final class GenerationViewModel: ObservableObject {
                 }
             } catch is CancellationError {
                 self.phase = String(localized: "生成を中止しました")
+                cancelled = true
             } catch {
                 if case H3EngineError.cancelled = error {
                     self.phase = String(localized: "生成を中止しました")
+                    cancelled = true
                 } else {
                     self.errorMessage = Self.userFacingMessage(for: error)
                 }
@@ -1801,6 +1821,9 @@ final class GenerationViewModel: ObservableObject {
             self.isCancelling = false
             self.denoisePreviewImage = nil
             self.stopElapsedTimer()
+            if let jobID = request.jobID {
+                self.externalJobEnded(jobID, succeeded: succeeded, cancelled: cancelled)
+            }
             // Next video of the batch, unless this one failed or the batch
             // was cancelled.
             if succeeded, index < batch.total, self.batchState != nil, self.engineState == .ready {
@@ -1862,7 +1885,8 @@ final class GenerationViewModel: ObservableObject {
             soundLateness: request.soundLateness,
             latentSoundLateness: request.soundLateness,
             sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)),
-            codecopsdRun: result.codecopsd)
+            codecopsdRun: result.codecopsd,
+            externalConditioning: request.externalConditioning)
         GenerationMetadata.tag(url, record: record)
         if let projectURL = request.projectURL {
             if let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,
@@ -1923,8 +1947,10 @@ final class GenerationViewModel: ObservableObject {
             modelFamily: request.draft.modelFamily,
             textEncoder: request.draft.textEncoder,
             codecopsd: result.codecopsd,
-            requestedCodecOPSD: request.params.codecopsd)
+            requestedCodecOPSD: request.params.codecopsd,
+            externalConditioning: request.externalConditioning)
         loadActualDuration(for: url)
+        if let jobID = request.jobID { externalJobProduced(jobID, video: url) }
     }
 
     // 指定秒数と実際のメディア長は一致するとは限らない（design spec 7章:
@@ -1953,6 +1979,11 @@ final class GenerationViewModel: ObservableObject {
 
     func cancel() {
         guard isGenerating else { return }
+        // The API job it stops, whoever stops it (this window or the API),
+        // is recorded as cancelled.
+        if let active = apiJobs.activeID, apiJobs.job(active)?.isFinished == false {
+            apiJobs.update(active) { $0.cancelRequested = true }
+        }
         // Stops the rest of a batch too.
         batchState = nil
         isCancelling = true
@@ -2154,7 +2185,13 @@ final class GenerationViewModel: ObservableObject {
     /// without starting generation, restoring the original seed *policy*
     /// (random stays random) rather than pinning the exact value.
     func applyDraft(from result: ResolvedResult) {
-        prompt = result.prompt
+        // Text conditioning made elsewhere is not kept: the prompt in the
+        // form stays, and the rest of the settings come back.
+        if result.externalConditioning == nil {
+            prompt = result.prompt
+        } else {
+            projectMessage = ExternalConditioningRecord.restoreNotice
+        }
         creationMethod = result.creationMethod
         if let imageInputMode = result.imageInputMode { self.imageInputMode = imageInputMode }
         sizeProfile = result.sizeProfile

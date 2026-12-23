@@ -582,7 +582,7 @@ struct ProjectVideosPanel: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    Text(record.draft.prompt)
+                    Text(record.shownPrompt)
                         .font(.caption)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -763,7 +763,7 @@ struct ProjectVideosPanel: View {
                     .truncationMode(.middle)
                 if let record = video.record {
                     Text(summary(record)).font(.caption).foregroundStyle(.secondary)
-                    Text(record.draft.prompt).font(.caption).lineLimit(1).truncationMode(.tail)
+                    Text(record.shownPrompt).font(.caption).lineLimit(1).truncationMode(.tail)
                 }
             }
             Spacer()

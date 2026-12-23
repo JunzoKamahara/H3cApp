@@ -590,7 +590,8 @@ int h3_external_text_check(const h3_params *params, char *error,
             return 0;
         }
     const char *problem = NULL;
-    if (params->reference_count || params->references)
+    /* By the count: a caller's empty array may still have an address. */
+    if (params->reference_count)
         problem = "references";
     else if (params->first_frame || params->last_frame ||
              params->first_frame_latent || params->last_frame_latent)

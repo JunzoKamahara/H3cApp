@@ -32,6 +32,9 @@ struct APIJob: Codable, Equatable {
     var cancelRequested: Bool
     /// The project's files when the job was accepted (to find its own).
     var knownFiles: [String]
+    /// A generation from text conditioning made elsewhere: what it was
+    /// given (never the rows). Absent otherwise.
+    var externalConditioning: ExternalConditioningRecord? = nil
 
     var isFinished: Bool { ["completed", "failed", "cancelled", "interrupted"].contains(state) }
 
@@ -48,6 +51,7 @@ struct APIJob: Codable, Equatable {
         item["started_at"] = startedAt.map { format.string(from: $0) as Any } ?? NSNull()
         item["finished_at"] = finishedAt.map { format.string(from: $0) as Any } ?? NSNull()
         item["cancel_requested"] = cancelRequested
+        if let externalConditioning { item["external_conditioning"] = externalConditioning.json }
         // The video or image to show for it: a chain's joined video, else the last one.
         item["result"] = (outputs.first(where: \.joinedClips) ?? outputs.last).map { $0.path as Any } ?? NSNull()
         return item
@@ -80,14 +84,27 @@ final class APIJobStore {
         }
     }
 
-    func save() {
+    /// Writes the record; false when it could not be written.
+    @discardableResult
+    func save() -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         if jobs.count > Self.limit { jobs.removeFirst(jobs.count - Self.limit) }
-        guard let data = try? encoder.encode(jobs) else { return }
+        guard let data = try? encoder.encode(jobs) else { return false }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: fileURL, options: .atomic)
+        return (try? data.write(to: fileURL, options: .atomic)) != nil
+    }
+
+    /// Adds a job only if the record with it can be written: false (and the
+    /// job left out) otherwise, so nothing runs that the record lacks.
+    func addSaved(_ job: APIJob) -> Bool {
+        jobs.append(job)
+        guard save() else {
+            jobs.removeAll { $0.id == job.id }
+            return false
+        }
+        return true
     }
 
     func job(_ id: String) -> APIJob? { jobs.first { $0.id == id } }
@@ -225,7 +242,7 @@ extension GenerationViewModel {
         }
     }
 
-    private func finishJob(_ id: String) {
+    func finishJob(_ id: String) {
         guard let job = apiJobs.job(id), !job.isFinished else { return }
         let known = Set(job.knownFiles)
         let sameProject = job.projectPath == project?.url.path

@@ -224,6 +224,10 @@ struct ProjectVideoRecord: Codable {
     /// 参照を圧縮: what it left out (H3CodecOPSDRun; draft.codecopsd says
     /// it was asked for). Absent when it was off.
     var codecopsdRun: H3CodecOPSDRun? = nil
+    /// Made from text conditioning computed elsewhere (the API, GitHub issue
+    /// #19): its digest, row count and source - the rows themselves are not
+    /// kept. draft.prompt is then empty. Absent otherwise.
+    var externalConditioning: ExternalConditioningRecord? = nil
 }
 
 struct OpenProject: Equatable {
@@ -1557,6 +1561,12 @@ extension GenerationViewModel {
         var draft = record.draft
         draft.seedFixed = true
         draft.seed = record.seed
+        // Text conditioning made elsewhere is not kept: the form's prompt
+        // stays, and the rest of the settings come back.
+        if record.externalConditioning != nil {
+            draft.prompt = prompt
+            projectMessage = ExternalConditioningRecord.restoreNotice
+        }
         // The record is a file in the folder, which anyone could have written.
         noteInputsNamedOnDisk(draft.inputPaths(in: project.url), for: project.url, keeping: formInputPaths)
         let missing = applyDraft(draft, projectURL: project.url)
@@ -1677,7 +1687,8 @@ extension ResolvedResult {
             modelFamily: draft.modelFamily,
             textEncoder: draft.textEncoder,
             codecopsd: record.codecopsdRun,
-            requestedCodecOPSD: draft.codecopsd ?? false)
+            requestedCodecOPSD: draft.codecopsd ?? false,
+            externalConditioning: record.externalConditioning)
     }
 }
 
