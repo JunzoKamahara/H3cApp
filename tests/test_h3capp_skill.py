@@ -141,6 +141,30 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(timeouts, [cli.UPLOAD_TIMEOUT, 300])
         self.assertGreaterEqual(cli.UPLOAD_TIMEOUT, 30 + 60 + 30)
 
+    def test_generate_conditioning_sends_the_two_parts(self):
+        caps = {"external_conditioning": {"available": True}}
+        job = {"job_id": "j1", "state": "running"}
+        self.http.side_effect = [response(caps), response(job, 202), response({"api_version": 4})]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rows.safetensors"
+            path.write_bytes(b"SAFETENSORS")
+            self.assertEqual(self.invoke("generate-conditioning", str(path), "--size", "square-medium",
+                                         "--seconds", "2", "--seed", "7", "--client-request-id", "c1"), 0)
+            self.assertEqual(json.loads(self.stdout), job)
+            request = self.http.call_args_list[1].args[0]
+            self.assertTrue(request.full_url.endswith("/api/generate"))
+            boundary = request.get_header("Content-type").split("boundary=", 1)[1].encode()
+            params = json.dumps({"kind": "video", "seconds": 2, "size_profile": "square-medium", "seed": 7,
+                                 "client_request_id": "c1"}).encode()
+            self.assertEqual(request.data,
+                             b"--" + boundary + b'\r\nContent-Disposition: form-data; name="params"\r\n'
+                             b"Content-Type: application/json\r\n\r\n" + params + b"\r\n--" + boundary +
+                             b'\r\nContent-Disposition: form-data; name="positive_conditioning"\r\n'
+                             b"Content-Type: application/octet-stream\r\n\r\nSAFETENSORS\r\n--" + boundary + b"--\r\n")
+            # An app without the field gets nothing sent.
+            self.assertEqual(self.invoke("generate-conditioning", str(path)), 2)
+        self.assertEqual(len(self.http.call_args_list), 3)
+
     def test_delete_upload_takes_the_id_or_the_ref(self):
         empty = io.BytesIO(b"")
         empty.status = 204

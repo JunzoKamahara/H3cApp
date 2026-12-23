@@ -117,7 +117,46 @@ C1で書き出した35行を curl で送った。
 
 ### 未確認
 
-- 画面の停止ボタンでの中止（APIの中止と同じ関数を通るが、実機では押していない）。
+- 画面の停止ボタンでの中止 → C5 で確認済み。
 - プロジェクトを開いていないときの出力（一時フォルダの動画。次の生成で置き換わる）。
 - ComfyUI が実際に作った条件、ComfyUI との同居時のメモリ（C5・C6）。
+
+## C5　機能通知・ComfyUIノード・文書（実装済み、ComfyUI本体での結合は未実施）
+
+- `GET /api/capabilities` に `external_conditioning` を追加（`api_version` は4のまま）：`available`（通常H3のとき true）、`model_families`、パート名・型・上限、safetensors の形式（メタデータ4項目の許可値、`embedding` BF16 `[rows, 5120]`、任意の `tags` U8 全1、1〜2,048行）、本文上限・同時数・時間制限、`negative`・`cfg`・`loras`・`validate` は false、`params`（各値の範囲と既定値。`kind` は `video`、`count` は1、`size_profile` は `<形>-<大きさ>[-x2]` の18種、旧名と `custom-WxH` も可）、`refused_params`、結果の取り方、記録する項目（行そのものは保存しない）。
+- `kind` は C3 から `video` だけを受け、他は400 `invalid_params`（`count` は1のみ）。capabilities にも同じ値を出す。
+- ComfyUIノード：`tools/comfyui/ComfyUI-H3cApp-Jobs/`（`__init__.py`・`nodes.py`・`h3capp_client.py`・README英日・LICENSE・pyproject.toml）。ノードは1つ「H3cApp Video from Conditioning (MiniMax H3)」。標準ライブラリのみ（torch は ComfyUI のテンソルを BF16 に丸めるときだけ使う）。
+  - CONDITIONING の検査：1件・バッチ1・`[1, 行数, 5120]`・1〜2,048行、`minimax_token_tags` が全1（無ければ MiniMax H3 のエンコーダ由来でないとして拒否）、`pooled_output` は None、行を隠す attention mask・範囲・時間区間・強さ・フック・参照などのキーは名前付きで拒否。削って合わせることはしない。
+  - float32 を BF16（最近接偶数丸め）にして safetensors を作り、capabilities で形式・モデル・行数・設定の範囲を確かめてから `POST /api/generate` を1回送る。返った識別値（sha256）が送った行のものと違えばジョブを中止して失敗にする（識別値の計算はエンジンの `h3_text_rows_digest` と同じ）。
+  - `GET /api/jobs/{id}` を追い、`completed` で `result`（プロジェクト内のMP4のパス）と job_id を返す。ComfyUI の中断・タイムアウトでは `POST /api/cancel` を送る。トークンは空ならこのMacのH3cAppのものを読む。
+  - 配布：`tools/comfyui/make_zip.sh` が `build/comfyui/ComfyUI-H3cApp-Jobs-0.1.0.zip` を作る（中身はこの1フォルダだけ、キャッシュ除外）。
+- 設計文書にある「既存3ノード」（MacCheck版）はリポジトリ・このMac・Dropboxのどこにも見つからなかったため、このノード1つだけで始めた。
+- `docs/API.md`・`API.ja.md` に「外部で作った文章条件（ComfyUI）」の節。`skills/h3capp` に `generate-conditioning FILE` を追加（capabilities に項目がなければ送らない）。
+
+### 試験
+
+- ノード：`python3 -I -m unittest discover -s tools/comfyui/tests` 15件（CONDITIONING の受理と拒否9種、BF16 丸め、safetensors の配置、C1 の35行で識別値とファイルが一致・float32 経由で値が変わらない、multipart、偽サーバーでの送信1回・大きいseedは文字列・送る前の拒否4種・失敗ジョブ・識別値不一致で中止・中断で中止・トークン違い・接続不可）。
+- `ExternalGenerateJobTests` に capabilities の試験（params の一覧が受理するキーと一致、拒否一覧が理由付き拒否と一致、サイズ名がすべて解釈できる、上限値が受信側と同じ）。`ExternalConditioningTests` に160行（1.6 MB、JSONの1 MiB超え）の受信を追加（2,048行・約21 MBの受信は C2 から）。
+- skill：`test_h3capp_skill.py` に2パートの送信と、項目のない版には送らない試験。32件通過。
+- `swift test` 全体：317件、失敗0、スキップ24（C のコードは C3 から変えていない）。
+
+### 実機（M5・24GB、このブランチのアプリ、2026-12-23）
+
+ComfyUI と PyTorch はこのMacにないため、ノードを ComfyUI と同じ方法（フォルダをパッケージとして読み込む）で読み込み、内蔵32Bが長いプロンプトから作った149行（1,526,221バイト）を ComfyUI の CONDITIONING と同じ形（float32 `[1, 149, 5120]`、`{"pooled_output": None, "minimax_token_tags": [1]*149}`）で渡した。テスト用プロジェクトを新規作成し、終了後に元のプロジェクトを開き直した。`landscape-medium`・2秒・8ステップ。
+
+| 手順 | 結果 |
+|---|---|
+| JSONの生成（同じプロンプト、seed 2025） | 完了 86.3秒 |
+| ノード（149行、seed 2025） | 完了 78.8秒、MP4 はプロジェクト内にあり、672×384・56フレーム・音声2.33秒。映像・音声潜在がJSONの生成とバイト一致。ジョブの sha256 はノードの計算と一致 |
+| ノード実行中に画面の停止ボタン | ジョブは `cancelled`（`cancel_requested` true、出力なし）、ノードは `[cancelled]` で失敗として終了 |
+| 2,048行（20,974,289バイト）の本文を7件（うち2件同時）受信 | 行の検査後に400 `unsupported_param`。アプリの常駐メモリは初回に +121 MiB（2件同時の時点）、その後は同じ操作で +20 MiB の上下のみで増え続けない |
+
+- 初回の実行で、capabilities の `size_profile` が旧名（`landscapeNative` など）を並べていたため、ノードの事前確認が `landscape-medium` を拒否した。アプリ自体はどちらも受けるので、capabilities を `<形>-<大きさ>[-x2]` の一覧に直した。
+- エンジンのログ：「text rows given by the caller (149 rows, …); no text encoder」。
+
+### 未確認
+
+- ComfyUI 本体が作った CONDITIONING（実際の `minimax_token_tags`・dtype・層の選び方、torch テンソルからの BF16 化）と、ComfyUI の UI でのノードの表示・中断。
+- ComfyUI との同居時のメモリ（M5 24GB）、Mac Studio 128GB での結合（C6）。
+- C4（キャッシュ照会・解放）。
 

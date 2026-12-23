@@ -330,6 +330,63 @@ How long it is kept and how it is used:
   `upload:` refs, so a retry gets its job (`200`, `"duplicate": true`) even
   after the uploads are gone.
 
+### Text conditioning made elsewhere (ComfyUI)
+
+A client that encodes the text itself, such as ComfyUI with MiniMax H3's
+text encoder, can send the rows to `POST /api/generate` as
+`multipart/form-data`, with no prompt. H3cApp then skips its own text encoder
+(it need not be installed). `GET /api/capabilities` describes what is taken
+under `external_conditioning`; a client that does not find it sends nothing.
+The ComfyUI node in `tools/comfyui/ComfyUI-H3cApp-Jobs` does all of this.
+
+```sh
+TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "square-medium", "seed": 7};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "state": "running", "external_conditioning": {"sha256": "…", "rows": 35,
+#      "source_profile": "qwen3-vl-32b-l50-pre-final-norm", …}, …}
+```
+
+- Two parts, each once, in either order: `params` (`application/json`, a JSON
+  object, at most 1 MiB) and `positive_conditioning`
+  (`application/octet-stream` or `application/x-safetensors`). An unknown,
+  repeated, missing or empty part gets `400`, a part too large `413`, another
+  type `415`. `Content-Length` is required; the body is at most
+  `max_body_bytes` (about 22 MB), two such bodies are taken at once (`429`
+  `intake_busy`), and nothing is written to disk.
+- The safetensors: `embedding` BF16 `[rows, 5120]` (1 to 2,048 rows, finite
+  values), optional `tags` U8 `[rows]` all 1 (text only), and `__metadata__`
+  with `format_version` `1`, `target_space`
+  `minimax-h3-text-5120-pre-refiner`, `source_profile`
+  `qwen3-vl-32b-l50-pre-final-norm` (Qwen3-VL-32B after layer 50, before the
+  final norm: H3's own text rows) and `modality` `text`. Nothing else is
+  taken (`400` `invalid_conditioning`).
+- `params` takes `seconds` (1 to 15, default 5), `size_profile` (default
+  `square`, 512×512), `steps` (2 to 40, default 20), `seed` (default random;
+  a decimal string beyond 2^53), `client_request_id`, `kind` (`video` only)
+  and `count` (1 only). The keys of a JSON generation that do not apply are
+  refused with the reason (`400` `unsupported_param`): `prompt`, negative
+  conditioning and guidance (the engine has no CFG), pictures, videos and
+  sounds to generate from, continuing and chaining, LoRAs, `text_encoder`,
+  `from_form` and speed settings. Others get `unknown_param`. What `params`
+  does not name is as a JSON generation that leaves it out.
+- Plain MiniMax-H3 only (`409` `unsupported_model`), one generation at a time
+  (`409` `busy`). The generation is planned before it is accepted (`400`
+  `plan_failed`, `too_large`).
+- It never reads or changes the form, the prompt or the LoRAs. The video is
+  saved in the project open now. Its record has an empty prompt and
+  `externalConditioning` (digest, rows, source); the rows themselves are
+  not kept. The job (`GET /api/jobs/{job_id}`) has `external_conditioning`
+  and, once `completed`, `result` and `outputs[].path`.
+  `POST /api/cancel {"job_id"}` and the window's Stop both end it
+  `cancelled`.
+- A `client_request_id` resent with the same settings and rows gets the same
+  job (`200`, `"duplicate": true`), with others `409`
+  `client_request_id_conflict`.
+
 ## Sharing the GPU (H3cApp Prompt Helper's local LLM)
 
 H3cApp and H3cApp Prompt Helper's local LLM (`h3_llm_worker`) share the GPU through `flock(2)` on `~/Library/Application Support/H3cApp/gpu.lock`. The worker takes it exclusively before it loads its weights and keeps it until it exits; H3cApp holds it shared while it generates, joins clips, enlarges or makes a RefMod (its windows do not stop each other). While the worker holds it, H3cApp does not start a generation, an enlargement or a RefMod and says why (`409` over the API, `problems` from `POST /api/validate`); while H3cApp holds it, the worker does not load and exits with `gpu_busy`. If either process dies, the kernel releases the lock. What the file contains (the worker's `pid` and so on) only says who holds it.

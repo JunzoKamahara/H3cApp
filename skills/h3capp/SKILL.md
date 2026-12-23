@@ -192,7 +192,11 @@ job is running but cannot verify who started it.
 prints `upload_id`, `ref`, size and `expires_at`; it waits up to 180 seconds
 for the app's answer (`--timeout SECONDS`), as the app may queue the
 conversion for 30 seconds and convert for 60. `delete-upload ID` (or the
-`ref`) deletes it. `get PATH` and `post PATH --json FILE` reach other
+`ref`) deletes it. `generate-conditioning FILE.safetensors --size square-medium
+--seconds 5 --wait` generates from text conditioning made elsewhere, such as
+ComfyUI's MiniMax H3 text encoder, with no prompt (format and limits under
+`external_conditioning` in `capabilities`; plain MiniMax-H3 only, no LoRA, no
+negative conditioning). `get PATH` and `post PATH --json FILE` reach other
 endpoints in `docs/API.md`.
 Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job,
 2 for invalid input, failed validation or another HTTP error, 3 for a

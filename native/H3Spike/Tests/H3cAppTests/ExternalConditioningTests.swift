@@ -329,9 +329,15 @@ final class ExternalConditioningTests: XCTestCase {
         XCTAssertEqual(try exchange(request(payload) + payload).status, 202)
     }
 
-    /// The largest conditioning allowed (2,048 rows) gets through whole.
+    /// The largest conditioning allowed (2,048 rows) gets through whole, and
+    /// so does one of 160 rows (1.6 MB: past the 1 MiB of a JSON request).
     func testTheLargestConditioningIsTaken() throws {
         try start()
+        let medium = body([params(), conditioning(Self.safetensors(rows: 160))])
+        XCTAssertGreaterThan(medium.count, 1 << 20)
+        let taken = try exchange(request(medium) + medium)
+        XCTAssertEqual(taken.status, 202)
+        XCTAssertEqual(taken.json["rows"] as? Int, 160)
         let payload = body([params(), conditioning(Self.safetensors(rows: 2048))])
         XCTAssertLessThanOrEqual(payload.count, ExternalConditioningLimits().maxBodyBytes)
         let response = try exchange(request(payload) + payload)

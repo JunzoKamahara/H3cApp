@@ -1,0 +1,9 @@
+[project]
+name = "comfyui-h3capp-jobs"
+description = "MiniMax H3 videos with sound from H3cApp on this Mac, with text conditioning made in ComfyUI."
+version = "0.1.0"
+license = { file = "LICENSE" }
+dependencies = []
+
+[tool.comfy]
+DisplayName = "H3cApp Jobs"

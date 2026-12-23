@@ -329,6 +329,28 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   ので、アップロードが消えた後の再送でも同じジョブ（`200`、
   `"duplicate": true`）が返ります。
 
+### 外部で作った文章条件（ComfyUI）
+
+ComfyUIのMiniMax H3テキストエンコーダのように、文章を自分でエンコードするクライアントは、その行を `POST /api/generate` に `multipart/form-data` で送れます（プロンプトなし）。H3cAppは自分のテキストエンコーダを使わず、入っていなくても動きます。何を受けるかは `GET /api/capabilities` の `external_conditioning` にあり、この項目がない版にはクライアントは送りません。`tools/comfyui/ComfyUI-H3cApp-Jobs` のComfyUIノードがこれを全部行います。
+
+```sh
+TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "square-medium", "seed": 7};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "state": "running", "external_conditioning": {"sha256": "…", "rows": 35,
+#      "source_profile": "qwen3-vl-32b-l50-pre-final-norm", …}, …}
+```
+
+- パートは2つを各1回、順序は自由：`params`（`application/json`、JSONオブジェクト、1 MiB以下）と `positive_conditioning`（`application/octet-stream` か `application/x-safetensors`）。未知・重複・欠落・空のパートは `400`、大きすぎれば `413`、型違いは `415`。`Content-Length` が必要で、本文は `max_body_bytes`（約22 MB）まで。同時に受けるのは2件（`429` `intake_busy`）で、ディスクには何も書きません。
+- safetensors：`embedding` BF16 `[行数, 5120]`（1〜2,048行、有限値）、任意の `tags` U8 `[行数]`（すべて1＝文章のみ）、`__metadata__` は `format_version` `1`、`target_space` `minimax-h3-text-5120-pre-refiner`、`source_profile` `qwen3-vl-32b-l50-pre-final-norm`（Qwen3-VL-32Bの50層目の後・最終正規化の前＝H3自身の文章の行）、`modality` `text`。それ以外は受けません（`400` `invalid_conditioning`）。
+- `params` が受けるのは `seconds`（1〜15、既定5）、`size_profile`（既定 `square`＝512×512）、`steps`（2〜40、既定20）、`seed`（既定は乱数、2^53を超えるなら10進の文字列）、`client_request_id`、`kind`（`video` のみ）、`count`（1のみ）。JSONの生成のキーで当てはまらないものは理由付きで断ります（`400` `unsupported_param`）：`prompt`、負条件・ガイダンス（エンジンにCFGがない）、生成元にする画像・動画・音声、続き・連結、LoRA、`text_encoder`、`from_form`、速度の設定。それ以外は `unknown_param`。`params` で指定しないものは、JSONの生成で省略したときと同じです。
+- 通常のMiniMax-H3のみ（`409` `unsupported_model`）、生成は一度に1件（`409` `busy`）。受け付ける前に生成を計画します（`400` `plan_failed`、`too_large`）。
+- フォーム・プロンプト・LoRAは読みも変えもしません。動画は今開いているプロジェクトに保存し、その記録はプロンプトが空で `externalConditioning`（識別値・行数・出力元）を持ちます。行そのものは保存しません。ジョブ（`GET /api/jobs/{job_id}`）は `external_conditioning` を持ち、`completed` になると `result` と `outputs[].path` が入ります。`POST /api/cancel {"job_id"}` でも画面の停止でも `cancelled` になります。
+- 同じ設定・同じ行で `client_request_id` を送り直すと同じジョブが返り（`200`、`"duplicate": true`）、内容が違えば `409` `client_request_id_conflict` です。
+
 ## GPU の共有（H3cApp Prompt Helper のローカルの LLM）
 
 H3cApp と H3cApp Prompt Helper のローカルの LLM（`h3_llm_worker`）は、`~/Library/Application Support/H3cApp/gpu.lock` を `flock(2)` で取り合って GPU を分ける。ワーカーは重みを読む前にこのファイルを排他で取り、終わるまで持つ。H3cApp は生成・クリップの結合・拡大・RefMod の作成のあいだ共有で持つ（ウィンドウどうしは止め合わない）。ワーカーが持っているあいだ、H3cApp は生成・拡大・RefMod を始めず、理由を返す（API では`409`、`POST /api/validate`では`problems`）。H3cApp が持っているあいだ、ワーカーは読み込まずに`gpu_busy`で終わる。どちらのプロセスが落ちても、ロックはカーネルが外す。ファイルの中身（ワーカーの`pid`など）は、だれが持っているかを示すためだけのもの。

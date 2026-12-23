@@ -226,6 +226,44 @@ class Client:
                             content_type=f"multipart/form-data; boundary={boundary}", timeout=timeout)[1]
 
 
+    def generate_conditioning(self, file_path, params):
+        """POST /api/generate with text conditioning made elsewhere (issue
+        #19): the parts "params" (JSON) and "positive_conditioning" (the
+        safetensors in GET /api/capabilities, "external_conditioning")."""
+        with open(file_path, "rb") as f:
+            content = f.read()
+        text = json.dumps(params).encode("utf-8")
+        boundary = "h3capp-" + uuid.uuid4().hex
+        while boundary.encode() in content or boundary.encode() in text:
+            boundary = "h3capp-" + uuid.uuid4().hex
+        data = (f'--{boundary}\r\nContent-Disposition: form-data; name="params"\r\n'
+                "Content-Type: application/json\r\n\r\n").encode() + text + (
+                f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="positive_conditioning"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
+        return self.request("POST", "/api/generate", data=data,
+                            content_type=f"multipart/form-data; boundary={boundary}", timeout=UPLOAD_TIMEOUT)[1]
+
+
+def cmd_generate_conditioning(client, args):
+    caps = client.get("/api/capabilities").get("external_conditioning")
+    if not isinstance(caps, dict):
+        eprint("This H3cApp does not take external conditioning; update it.")
+        return EXIT_ERROR
+    params = {"kind": "video"}
+    for key, value in (("seconds", args.seconds), ("size_profile", args.size), ("steps", args.steps),
+                       ("seed", args.seed)):
+        if value is not None:
+            params[key] = value
+    params["client_request_id"] = args.client_request_id or f"agent-{uuid.uuid4()}"
+    reply = client.generate_conditioning(args.file, params)
+    if not args.wait:
+        print_json(reply)
+        return EXIT_OK
+    job_id = reply.get("job_id")
+    eprint(f"Accepted job {job_id} (client_request_id {params['client_request_id']})")
+    return finish(wait_for_job(client, job_id, args.interval, args.timeout, args.quiet))
+
+
 def fail_on_api_error(err):
     if err.status == 401:
         eprint("401: the token was refused. Read the token file again (the app makes a new one each "
@@ -471,6 +509,19 @@ def main():
     p.add_argument("file")
     p.add_argument("--timeout", type=positive_seconds, default=UPLOAD_TIMEOUT,
                    help=f"seconds to wait for the app's answer once the picture is sent (default {UPLOAD_TIMEOUT})")
+    p = sub.add_parser("generate-conditioning",
+                       help="generate a video from text conditioning made elsewhere (a safetensors file, "
+                            "capabilities' external_conditioning): no prompt")
+    p.add_argument("file")
+    p.add_argument("--size", help="size_profile, e.g. square-medium, landscape-medium")
+    p.add_argument("--seconds", type=int)
+    p.add_argument("--steps", type=int)
+    p.add_argument("--seed", type=int)
+    p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
+    p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
+    p.add_argument("--interval", type=interval_seconds, default=5)
+    p.add_argument("--timeout", type=seconds, default=0)
+    p.add_argument("--quiet", action="store_true")
     p = sub.add_parser("delete-upload")
     p.add_argument("upload_id")
     p = sub.add_parser("get")
@@ -531,6 +582,8 @@ def main():
             eprint(f"Wrote {len(data)} bytes to {args.output}")
         elif args.command == "upload":
             print_json(client.upload(args.file, timeout=args.timeout))
+        elif args.command == "generate-conditioning":
+            return cmd_generate_conditioning(client, args)
         elif args.command == "delete-upload":
             upload_id = args.upload_id.removeprefix("upload:")
             client.request("DELETE", "/api/uploads/" + urllib.parse.quote(upload_id, safe=""))

@@ -1,0 +1,46 @@
+# ComfyUI-H3cApp-Jobs
+
+A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) generate a MiniMax H3 video, with its sound, from text conditioning made in ComfyUI. H3cApp runs on the same Mac. It skips its own text encoder (Qwen3-VL-32B), and needs none installed.
+
+**Status:** phase 1a of issue #19. It has been tested with H3cApp's own conditioning sent the way ComfyUI hands it over. It has not yet been tested with conditioning made by ComfyUI itself.
+
+## What it needs
+
+- H3cApp with external conditioning: `GET /api/capabilities` has `external_conditioning`. The local API must be on.
+- The plain MiniMax-H3 video model active in H3cApp, with no extra LoRA.
+- In ComfyUI: MiniMax H3's text encoder (Qwen3-VL-32B), with **CLIP Text Encode** giving the positive conditioning. Do not change the layer (no CLIP Set Last Layer). H3cApp expects the hidden state after layer 50, before the final norm. The node cannot check this from the tensor.
+
+## Install
+
+Unzip into `ComfyUI/custom_nodes/`, so that you get `ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/`, then restart ComfyUI. It needs no other packages.
+
+## The node: H3cApp Video from Conditioning (MiniMax H3)
+
+| Input | Meaning |
+|---|---|
+| `conditioning` | One positive conditioning, text only. |
+| `seconds` | 1 to 15 seconds. |
+| `size_profile` | `square-medium` (512×512) and so on. `-x2` sizes are upscaled. Sizes larger than this Mac allows are refused by H3cApp. |
+| `steps` | 2 to 40. |
+| `seed` | Same seed and conditioning give the same video. |
+| `server_url` | `http://127.0.0.1:8420` by default. |
+| `api_token` | Leave empty: the node reads H3cApp's token on this Mac. |
+| `timeout_seconds` | After this, the job is cancelled. |
+
+Outputs: `video_path`, the MP4 saved in the project open in H3cApp, and `job_id`.
+
+What the node does:
+
+1. Checks the conditioning. It takes one entry, batch 1, `[1, rows, 5120]`, with 1 to 2,048 rows. Every `minimax_token_tags` value must be 1 (text only). It takes no attention mask that hides rows, no area, time range or strength, no hooks and no references. Anything else is refused with the reason; nothing is dropped to make it fit.
+2. Rounds the values to BF16 and writes them as the safetensors H3cApp takes.
+3. Reads `GET /api/capabilities` and refuses early what H3cApp would refuse.
+4. Sends one `POST /api/generate` (multipart/form-data) and checks the digest H3cApp reports for the rows.
+5. Follows `GET /api/jobs/{id}` until the video is saved. Cancelling in ComfyUI cancels the H3cApp job.
+
+Not taken: negative conditioning or CFG (H3cApp's engine has none), pictures, videos or sounds to generate from, LoRAs, other models, and speed settings. H3cApp uses the defaults of its API for those.
+
+H3cApp keeps the rows' digest, row count and source with the video, never the rows themselves. Its window and form are not changed.
+
+## License
+
+MIT (see `LICENSE`).

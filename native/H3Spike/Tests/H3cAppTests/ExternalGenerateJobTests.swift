@@ -169,4 +169,48 @@ final class ExternalGenerateJobTests: XCTestCase {
         XCTAssertEqual(model.apiJobs.jobs.count, jobsBefore)
         XCTAssertFalse(model.isGenerating)
     }
+
+    /// GET /api/capabilities says what is taken, in the terms the engine and
+    /// the params check use (the ComfyUI node reads this before it sends).
+    func testCapabilitiesDescribeExternalConditioning() throws {
+        let model = GenerationViewModel()
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: model.capabilitiesResponse().body) as? [String: Any])
+        XCTAssertEqual(body["api_version"] as? Int, 4)
+        let caps = try XCTUnwrap(body["external_conditioning"] as? [String: Any])
+        XCTAssertEqual(caps["available"] as? Bool, model.modelFamily == .h3)
+        XCTAssertEqual(caps["model_families"] as? [String], ["h3"])
+        XCTAssertEqual(caps["negative"] as? Bool, false)
+        XCTAssertEqual(caps["validate"] as? Bool, false)
+        let format = try XCTUnwrap(caps["format"] as? [String: Any])
+        let metadata = try XCTUnwrap(format["metadata"] as? [String: [String]])
+        XCTAssertEqual(metadata["format_version"], ["1"])
+        XCTAssertEqual(metadata["target_space"], ["minimax-h3-text-5120-pre-refiner"])
+        XCTAssertEqual(metadata["source_profile"], ["qwen3-vl-32b-l50-pre-final-norm"])
+        XCTAssertEqual(format["rows"] as? [Int], [1, 2048])
+        let parts = try XCTUnwrap(caps["parts"] as? [String: [String: Any]])
+        XCTAssertEqual(parts["positive_conditioning"]?["max_bytes"] as? Int, ExternalConditioningLimits().maxConditioningBytes)
+        XCTAssertEqual(parts["params"]?["max_bytes"] as? Int, 1 << 20)
+        XCTAssertEqual(caps["max_body_bytes"] as? Int, ExternalConditioningLimits().maxBodyBytes)
+        // The params listed are exactly the ones taken; the refused ones are
+        // the ones refused with a reason.
+        let params = try XCTUnwrap(caps["params"] as? [String: [String: Any]])
+        XCTAssertEqual(Set(params.keys), ExternalVideoSpec.keys)
+        XCTAssertEqual(params["kind"]?["values"] as? [String], ["video"])
+        XCTAssertEqual(params["count"]?["values"] as? [Int], [1])
+        XCTAssertEqual(params["seconds"]?["default"] as? Int, ExternalVideoSpec().seconds)
+        XCTAssertEqual(params["steps"]?["max"] as? Int, 40)
+        let sizes = try XCTUnwrap(params["size_profile"]?["values"] as? [String])
+        XCTAssertEqual(sizes.count, 18)
+        XCTAssertTrue(sizes.contains("landscape-medium"))
+        XCTAssertTrue(sizes.allSatisfy { SizeProfile(rawValue: $0) != nil })
+        let defaultSize = try XCTUnwrap(params["size_profile"]?["default"] as? String)
+        XCTAssertEqual(SizeProfile(rawValue: defaultSize), ExternalVideoSpec().sizeProfile)
+        XCTAssertEqual(Set(caps["refused_params"] as? [String] ?? []), Set(ExternalVideoSpec.refusedKeys.keys))
+        // The node's size names (shape-tier[-x2]) all parse.
+        for shape in ["square", "landscape", "portrait"] {
+            for tier in ["small", "medium", "large"] {
+                for x2 in ["", "-x2"] { XCTAssertNotNil(SizeProfile(rawValue: "\(shape)-\(tier)\(x2)")) }
+            }
+        }
+    }
 }

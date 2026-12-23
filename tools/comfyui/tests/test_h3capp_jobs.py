@@ -1,0 +1,276 @@
+"""Tests of the ComfyUI node's client, without ComfyUI, torch or H3cApp:
+python3 -I -m unittest discover -s tools/comfyui/tests -v"""
+import importlib.util
+import json
+import os
+import struct
+import sys
+import threading
+import unittest
+import unittest.mock
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PACKAGE = os.path.join(os.path.dirname(HERE), "ComfyUI-H3cApp-Jobs")
+spec = importlib.util.spec_from_file_location("h3capp_client", os.path.join(PACKAGE, "h3capp_client.py"))
+client = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(client)
+
+C1_ROWS = os.path.expanduser("~/H3cApp-models/issue19-run/out/rowsA.safetensors")
+W = client.WIDTH
+
+
+def cond(rows=3, fill=0.5, **extras):
+    tensor = [[[fill + 0.001 * r] * W for r in range(rows)]]
+    meta = {"pooled_output": None, "minimax_token_tags": [1] * rows}
+    meta.update(extras)
+    return [[tensor, meta]]
+
+
+def read_safetensors(data):
+    n = struct.unpack("<Q", data[:8])[0]
+    header = json.loads(data[8:8 + n])
+    return header, data[8 + n:]
+
+
+def bf16_to_float(bits):
+    return struct.unpack("<f", struct.pack("<I", bits << 16))[0]
+
+
+class ConditioningTests(unittest.TestCase):
+    def test_plain_text_conditioning(self):
+        bf16, rows = client.conditioning_rows(cond(3))
+        self.assertEqual(rows, 3)
+        self.assertEqual(len(bf16), 3 * W * 2)
+        first = struct.unpack("<H", bf16[:2])[0]
+        self.assertEqual(bf16_to_float(first), 0.5)
+
+    def test_tags_may_be_nested_or_missing_mask(self):
+        c = cond(2)
+        c[0][1]["minimax_token_tags"] = [[1, 1]]
+        c[0][1]["attention_mask"] = [[1, 1]]
+        self.assertEqual(client.conditioning_rows(c)[1], 2)
+
+    def test_refusals(self):
+        cases = {
+            "two entries": cond(2) + cond(2),
+            "batch 2": [[[[[0.0] * W] * 2] * 2, {"minimax_token_tags": [1, 1]}]],
+            "width": [[[[[0.0] * 4096] * 2], {"minimax_token_tags": [1, 1]}]],
+            "picture rows": cond(3, minimax_token_tags=[1, 0, 1]),
+            "masked rows": cond(3, attention_mask=[1, 1, 0]),
+            "pooled": cond(2, pooled_output=[0.0]),
+            "area": cond(2, area=(64, 64, 0, 0)),
+            "time range": cond(2, start_percent=0.2),
+            "wrong tag count": cond(3, minimax_token_tags=[1, 1]),
+        }
+        for name, value in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(client.H3cAppError) as e:
+                    client.conditioning_rows(value)
+                self.assertEqual(e.exception.code, "invalid_conditioning")
+        no_tags = cond(2)
+        del no_tags[0][1]["minimax_token_tags"]
+        with self.assertRaises(client.H3cAppError):
+            client.conditioning_rows(no_tags)
+        with self.assertRaises(client.H3cAppError):
+            client.conditioning_rows(cond(3), max_rows=2)
+        with self.assertRaises(client.H3cAppError):
+            client.conditioning_rows(cond(1, fill=float("inf")))
+
+    def test_bf16_rounds_to_nearest_even(self):
+        # 1 + 2^-8 is halfway between two BF16 values: to the even one (1.0);
+        # 1 + 3*2^-8 is halfway too: to the even one above.
+        values = [1.0, 1.0 + 2 ** -8, 1.0 + 3 * 2 ** -8, -2.5, 1.0 + 2 ** -8 + 2 ** -20]
+        bits = struct.unpack("<5H", client._bf16_bytes_from_floats(values))
+        self.assertEqual(bits, (0x3F80, 0x3F80, 0x3F82, 0xC020, 0x3F81))
+
+
+class FormatTests(unittest.TestCase):
+    def test_pack_layout(self):
+        bf16, rows = client.conditioning_rows(cond(4))
+        data = client.pack_rows(bf16, rows)
+        header, payload = read_safetensors(data)
+        self.assertEqual(header["__metadata__"], {"format_version": "1", "modality": "text",
+                                                  "source_profile": client.SOURCE_PROFILE,
+                                                  "target_space": client.TARGET_SPACE})
+        self.assertEqual(header["embedding"], {"dtype": "BF16", "shape": [4, W], "data_offsets": [0, 4 * W * 2]})
+        self.assertEqual(header["tags"]["shape"], [4])
+        self.assertEqual(payload, bf16 + b"\x01" * 4)
+        self.assertEqual(struct.unpack("<Q", data[:8])[0] % 8, 0)
+
+    @unittest.skipUnless(os.path.exists(C1_ROWS), "C1's rows are not on this Mac")
+    def test_same_file_and_digest_as_c1(self):
+        with open(C1_ROWS, "rb") as f:
+            data = f.read()
+        header, payload = read_safetensors(data)
+        rows = header["embedding"]["shape"][0]
+        bf16 = payload[:rows * W * 2]
+        self.assertEqual(client.rows_digest(bf16, rows),
+                         "27c9523d60be46f8838b854ac51d2662db85a5859bd6cfc8af2e36bcd83f302b")
+        # Float32 values that are exactly these BF16 values come back unchanged.
+        floats = [bf16_to_float(b) for b in struct.unpack(f"<{rows * W}H", bf16)]
+        tensor = [[floats[r * W:(r + 1) * W] for r in range(rows)]]
+        again, n = client.conditioning_rows([[tensor, {"pooled_output": None, "minimax_token_tags": [1] * rows}]])
+        self.assertEqual((again, n), (bf16, rows))
+
+    def test_multipart(self):
+        body, content_type = client.multipart({"seconds": 2}, b"SAFE--TENSORS")
+        boundary = content_type.split("boundary=")[1].encode()
+        self.assertTrue(body.startswith(b"--" + boundary + b"\r\n"))
+        self.assertTrue(body.endswith(b"--" + boundary + b"--\r\n"))
+        self.assertIn(b'name="params"\r\nContent-Type: application/json\r\n\r\n{"seconds":2}\r\n', body)
+        self.assertIn(b"Content-Type: application/octet-stream\r\n\r\nSAFE--TENSORS\r\n", body)
+
+
+class FakeH3cApp(BaseHTTPRequestHandler):
+    """GET /api/capabilities, POST /api/generate, GET /api/jobs/{id}, POST /api/cancel."""
+    state = {}
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        s = self.state
+        if self.headers.get("Authorization") != "Bearer test-token":
+            return self.answer(401, {"code": "unauthorized"})
+        if self.path == "/api/capabilities":
+            return self.answer(200, s["capabilities"])
+        if self.path.startswith("/api/jobs/"):
+            s["polls"] += 1
+            state = s["final"] if s["polls"] >= 2 else "running"
+            job = {"job_id": "J1", "state": state, "result": "/tmp/x.mp4" if state == "completed" else None,
+                   "message": "the GPU ran out" if state == "failed" else None}
+            return self.answer(200, job)
+        self.answer(404, {})
+
+    def do_POST(self):
+        s = self.state
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/api/cancel":
+            s["cancelled"] = json.loads(body)["job_id"]
+            return self.answer(200, {"ok": True})
+        s["content_type"] = self.headers["Content-Type"]
+        s["body"] = body
+        self.answer(202, {"job_id": "J1", "state": "running", "external_conditioning": {"sha256": s["sha"]}})
+
+
+def capabilities(**changes):
+    caps = {"available": True,
+            "format": {"metadata": {"format_version": ["1"], "target_space": [client.TARGET_SPACE],
+                                    "source_profile": [client.SOURCE_PROFILE], "modality": ["text"]},
+                       "rows": [1, 2048]},
+            "parts": {"positive_conditioning": {"max_bytes": 21235720}},
+            "params": {"kind": {"values": ["video"]}, "count": {"values": [1]},
+                       "seconds": {"min": 1, "max": 15}, "steps": {"min": 2, "max": 40},
+                       "size_profile": {"values": ["square-medium", "landscape-medium"]},
+                       "seed": {"min": 0, "max": "18446744073709551615"}, "client_request_id": {}}}
+    caps.update(changes)
+    return {"api_version": 4, "external_conditioning": caps}
+
+
+class ClientTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeH3cApp)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+
+    def setUp(self):
+        bf16, rows = client.conditioning_rows(cond(3))
+        FakeH3cApp.state = {"capabilities": capabilities(), "polls": 0, "final": "completed",
+                            "sha": client.rows_digest(bf16, rows)}
+
+    def run_node(self, **kw):
+        args = dict(seconds=2, size_profile="landscape-medium", steps=8, seed=1919, base_url=self.url,
+                    token="test-token", log=lambda *_: None)
+        args.update(kw)
+        with unittest.mock.patch.object(client.time, "sleep", lambda _: None):
+            return client.run(cond(3), **args)
+
+    def test_sends_once_and_returns_the_video(self):
+        path, job = self.run_node()
+        self.assertEqual((path, job["job_id"]), ("/tmp/x.mp4", "J1"))
+        s = FakeH3cApp.state
+        self.assertTrue(s["content_type"].startswith("multipart/form-data; boundary="))
+        params = json.loads(s["body"].split(b"application/json\r\n\r\n")[1].split(b"\r\n")[0])
+        self.assertEqual(params, {"kind": "video", "seconds": 2, "size_profile": "landscape-medium",
+                                  "steps": 8, "seed": 1919})
+        safetensors = s["body"].split(b"application/octet-stream\r\n\r\n")[1]
+        header, _ = read_safetensors(safetensors)
+        self.assertEqual(header["embedding"]["shape"], [3, W])
+
+    def test_large_seed_goes_as_a_string(self):
+        self.run_node(seed=2 ** 60)
+        self.assertIn(b'"seed":"1152921504606846976"', FakeH3cApp.state["body"])
+
+    def test_refused_before_sending(self):
+        cases = {
+            "no field": ({"api_version": 4}, "unsupported_version"),
+            "other format": (capabilities(format={"metadata": {"format_version": ["2"]}}), "unsupported_version"),
+            "other model": (capabilities(available=False), "unsupported_model"),
+            "too many rows": (capabilities(format={"metadata": capabilities()["external_conditioning"]["format"]
+                                                   ["metadata"], "rows": [1, 2]}), "invalid_conditioning"),
+        }
+        for name, (caps, code) in cases.items():
+            with self.subTest(name):
+                FakeH3cApp.state["capabilities"] = caps
+                FakeH3cApp.state.pop("body", None)
+                with self.assertRaises(client.H3cAppError) as e:
+                    self.run_node()
+                self.assertEqual(e.exception.code, code)
+                self.assertNotIn("body", FakeH3cApp.state)
+        FakeH3cApp.state["capabilities"] = capabilities()
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node(seconds=30)
+        self.assertEqual(e.exception.code, "invalid_params")
+
+    def test_failed_job(self):
+        FakeH3cApp.state["final"] = "failed"
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node()
+        self.assertEqual(e.exception.code, "failed")
+        self.assertIn("the GPU ran out", str(e.exception))
+
+    def test_digest_mismatch_cancels(self):
+        FakeH3cApp.state["sha"] = "0" * 64
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node()
+        self.assertEqual(e.exception.code, "digest_mismatch")
+        self.assertEqual(FakeH3cApp.state.get("cancelled"), "J1")
+
+    def test_interrupt_cancels_the_job(self):
+        class Stop(Exception):
+            pass
+
+        def interrupted():
+            if FakeH3cApp.state["polls"] >= 1:
+                raise Stop()
+        with self.assertRaises(Stop):
+            self.run_node(interrupted=interrupted)
+        self.assertEqual(FakeH3cApp.state.get("cancelled"), "J1")
+
+    def test_wrong_token(self):
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node(token="other")
+        self.assertEqual(e.exception.status, 401)
+
+    def test_unreachable(self):
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node(base_url="http://127.0.0.1:9")
+        self.assertEqual(e.exception.code, "unreachable")
+
+
+if __name__ == "__main__":
+    unittest.main()

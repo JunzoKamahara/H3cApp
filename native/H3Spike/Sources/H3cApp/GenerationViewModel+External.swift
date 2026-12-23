@@ -57,6 +57,12 @@ struct ExternalVideoSpec: Equatable {
     var steps = 20
     var seed: UInt64?
 
+    /// The preset sizes as "<shape>-<tier>[-x2]" (each also has an older
+    /// name where it had one, such as "square" for square-medium).
+    static let presetNames: [String] = AspectShape.allCases.flatMap { shape in
+        SizeTier.allCases.flatMap { tier in ["", "-x2"].map { "\(shape.rawValue)-\(tier.rawValue)\($0)" } }
+    }
+
     /// Every key the params may have.
     static let keys: Set<String> = ["kind", "client_request_id", "count", "seconds", "size_profile", "steps", "seed"]
 
@@ -382,5 +388,80 @@ extension GenerationViewModel {
             }
         }
         if apiJobs.activeID == id { apiJobs.activeID = nil }
+    }
+}
+
+extension GenerationViewModel {
+    /// GET /api/capabilities' "external_conditioning": what a client such
+    /// as the ComfyUI node checks before it sends conditioning. A client
+    /// that finds no such field does not send any.
+    var externalConditioningCapabilities: [String: Any] {
+        let limits = ExternalConditioningLimits()
+        let width = ExternalTextRows.width
+        let rows = ExternalTextRows.maxRows
+        return [
+            // Whether a request would be taken now as far as the model
+            // goes; a running generation still gives 409 busy.
+            "available": modelFamily == .h3,
+            "model_families": ["h3"],
+            "endpoint": "POST /api/generate",
+            "content_type": "multipart/form-data",
+            "requires_content_length": true,
+            "parts": [
+                "params": ["required": true, "content_types": ExternalConditioningLimits.paramsTypes.sorted(),
+                           "max_bytes": limits.maxParamsBytes, "is": "a JSON object"] as [String: Any],
+                "positive_conditioning": ["required": true,
+                                          "content_types": ExternalConditioningLimits.conditioningTypes.sorted(),
+                                          "max_bytes": limits.maxConditioningBytes, "is": "safetensors"] as [String: Any],
+            ],
+            "format": [
+                "container": "safetensors",
+                "metadata": ["format_version": [ExternalTextRows.formatVersion],
+                             "target_space": [ExternalTextRows.targetSpace],
+                             "source_profile": ExternalTextRows.sourceProfiles,
+                             "modality": ["text"]],
+                "tensors": ["embedding": ["dtype": "BF16", "shape": ["rows", width], "required": true] as [String: Any],
+                            "tags": ["dtype": "U8", "shape": ["rows"], "values": [1], "required": false] as [String: Any]],
+                "rows": [1, rows],
+                "finite_values_only": true,
+            ] as [String: Any],
+            "max_body_bytes": limits.maxBodyBytes,
+            "max_concurrent": limits.maxConcurrent,
+            "idle_timeout_seconds": limits.idleTimeoutSeconds,
+            "body_timeout_seconds": limits.bodyTimeoutSeconds,
+            "inputs": ["text"],
+            "negative": false,
+            "cfg": false,
+            "loras": false,
+            "validate": false,
+            "params": [
+                "kind": ["values": ["video"], "default": "video"] as [String: Any],
+                "count": ["values": [1], "default": 1] as [String: Any],
+                "seconds": ["min": secondsRange.lowerBound,
+                            "max": secondsRange.upperBound, "default": ExternalVideoSpec().seconds],
+                // The presets as "<shape>-<tier>[-x2]"; the older names
+                // ("square", "landscapeNative", ...) and
+                // "custom-<W>x<H>[-x2]" within this Mac's limit are taken too.
+                "size_profile": ["default": "square-medium",
+                                 "values": ExternalVideoSpec.presetNames,
+                                 "also": ["older names", "custom-<W>x<H>[-x2]"]] as [String: Any],
+                "steps": ["min": stepsRange.lowerBound,
+                          "max": stepsRange.upperBound, "default": ExternalVideoSpec().steps],
+                "seed": ["min": 0, "max": String(UInt64.max), "default": "random",
+                         "as": "a number up to 2^53 or a decimal string"] as [String: Any],
+                "client_request_id": ["max_length": 128, "duplicate_returns_same_job": true] as [String: Any],
+            ] as [String: Any],
+            "refused_params": ExternalVideoSpec.refusedKeys.keys.sorted(),
+            // The settings the params do not name: as a JSON generation
+            // that leaves them out.
+            "fixed": ["compute_mode": "the API's default", "dit_layers": "all", "attention": "standard",
+                      "text_encoder": "none (the conditioning replaces it)"],
+            "result": ["job": "GET /api/jobs/{job_id}", "states": ["running", "completed", "failed", "cancelled"],
+                       "outputs": "outputs[].path: the MP4 in the project open in H3cApp (or a temporary folder)",
+                       "cancel": "POST /api/cancel {\"job_id\"}"] as [String: Any],
+            // What is kept: never the rows themselves.
+            "records": ["stores_conditioning": false, "keeps": ["sha256", "rows", "source_profile", "target_space",
+                                                                "format_version"]] as [String: Any],
+        ]
     }
 }
