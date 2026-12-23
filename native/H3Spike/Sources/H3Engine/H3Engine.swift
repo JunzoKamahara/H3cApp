@@ -366,8 +366,13 @@ public struct H3GenerationParams: Sendable {
     /// CodecOPSD ("compress references", experimental): leave out the
     /// reference rows the in-process analysis of the pictures and videos
     /// finds redundant (native-v1 masks), and with H3's own text encoder
-    /// show it only the kept vision tokens. No adapter weights.
+    /// show it only the kept vision tokens.
     public var codecopsd = false
+    /// With `codecopsd`: the reference-row LoRA (参照補正, CodecOPSD-H3-Ref2VA,
+    /// checked by the app against its published SHA-256) applied to the kept
+    /// reference rows at strength 1; nil runs the pruning alone. Only offered
+    /// with Pika-H3-Flex's Ref2VA adapter.
+    public var codecopsdAdapterPath: String?
     public init() {}
 }
 
@@ -398,6 +403,10 @@ public struct H3CodecOPSDRun: Sendable, Equatable, Codable {
     public let ditSequenceAfter: Int
     public let textRowsBefore: Int
     public let textRowsAfter: Int
+    /// 参照補正: the reference-row LoRA's strength and the SHA-256 of the
+    /// file it was read from; nil (absent in older records): pruning alone.
+    public var correctionStrength: Float? = nil
+    public var correctionSHA256: String? = nil
 }
 
 /// h3_plan_generation_ex's answer beside the dense plan: the masks are not
@@ -414,8 +423,9 @@ public struct H3CodecOPSDPlan: Sendable, Equatable {
 }
 
 extension H3GenerationParams {
-    /// The engine's settings for `codecopsd`: native-v1 masks, no LoRA,
-    /// text-encoder pruning with H3's own text encoder only.
+    /// The engine's settings for `codecopsd`: native-v1 masks, no LoRA
+    /// (withCodecOPSDConfig adds the 参照補正 file), text-encoder pruning
+    /// with H3's own text encoder only.
     var codecopsdConfig: h3_codecopsd_config? {
         guard codecopsd else { return nil }
         var config = h3_codecopsd_config()
@@ -456,6 +466,19 @@ func withOptionalCString<R>(_ string: String?, _ body: (UnsafePointer<CChar>?) -
         return string.withCString(body)
     }
     return body(nil)
+}
+
+/* The CodecOPSD settings for a call, nil when it is off: with
+ * codecopsdAdapterPath the reference-row LoRA at strength 1, its path alive
+ * until body returns (the plan and the generation see the same settings). */
+func withCodecOPSDConfig<R>(_ params: H3GenerationParams,
+                            _ body: (UnsafeMutablePointer<h3_codecopsd_config>?) -> R) -> R {
+    guard var config = params.codecopsdConfig else { return body(nil) }
+    return withOptionalCString(params.codecopsdAdapterPath) { adapter in
+        config.adapter_path = adapter
+        config.strength = adapter == nil ? 0 : 1
+        return withUnsafeMutablePointer(to: &config) { body($0) }
+    }
 }
 
 /* The light text encoder's three paths, alive for the call: sets them (and
@@ -758,18 +781,20 @@ public final class H3Engine: @unchecked Sendable {
                             cParams.loras = loraBuffer.baseAddress
                             cParams.lora_count = loraBuffer.count
                             return withTextEncoder(params, &cParams) { cParams in
-                                guard var codec = params.codecopsdConfig else {
-                                    return h3_plan_generation(ctx, promptC, &cParams, &plan)
+                                withCodecOPSDConfig(params) { codec in
+                                    guard let codec else {
+                                        return h3_plan_generation(ctx, promptC, &cParams, &plan)
+                                    }
+                                    var codecPlan = h3_codecopsd_plan()
+                                    codecPlan.struct_size = UInt32(MemoryLayout<h3_codecopsd_plan>.size)
+                                    let planned = h3_plan_generation_ex(ctx, promptC, &cParams, codec, &codecPlan)
+                                    plan = codecPlan.plan
+                                    codecopsdPlan = H3CodecOPSDPlan(
+                                        needsMask: codecPlan.needs_mask != 0,
+                                        limitedSpeedup: codecPlan.limited_speedup != 0,
+                                        pictureShare: codecPlan.picture_share)
+                                    return planned
                                 }
-                                var codecPlan = h3_codecopsd_plan()
-                                codecPlan.struct_size = UInt32(MemoryLayout<h3_codecopsd_plan>.size)
-                                let planned = h3_plan_generation_ex(ctx, promptC, &cParams, &codec, &codecPlan)
-                                plan = codecPlan.plan
-                                codecopsdPlan = H3CodecOPSDPlan(
-                                    needsMask: codecPlan.needs_mask != 0,
-                                    limitedSpeedup: codecPlan.limited_speedup != 0,
-                                    pictureShare: codecPlan.picture_share)
-                                return planned
                             }
                         }
                     }
@@ -947,11 +972,13 @@ public final class H3Engine: @unchecked Sendable {
                                         cParams.loras = loraBuffer.baseAddress
                                         cParams.lora_count = loraBuffer.count
                                         return withTextEncoder(params, &cParams) { cParams in
-                                            guard var codec = params.codecopsdConfig else {
-                                                return h3_generate(ctx, promptC, &cParams)
+                                            withCodecOPSDConfig(params) { codec in
+                                                guard let codec else {
+                                                    return h3_generate(ctx, promptC, &cParams)
+                                                }
+                                                codecStats.struct_size = UInt32(MemoryLayout<h3_codecopsd_stats>.size)
+                                                return h3_generate_ex(ctx, promptC, &cParams, codec, &codecStats)
                                             }
-                                            codecStats.struct_size = UInt32(MemoryLayout<h3_codecopsd_stats>.size)
-                                            return h3_generate_ex(ctx, promptC, &cParams, &codec, &codecStats)
                                         }
                                     }
                                     }
@@ -978,6 +1005,7 @@ public final class H3Engine: @unchecked Sendable {
                     )
                     if let codec = params.codecopsdConfig {
                         genResult.codecopsd = H3CodecOPSDRun(codecStats, config: codec)
+                        if params.codecopsdAdapterPath != nil { genResult.codecopsd?.correctionStrength = 1 }
                         NSLog("h3: CodecOPSD - DiT %d -> %d rows, text %d -> %d rows",
                               Int(codecStats.dit_sequence_before), Int(codecStats.dit_sequence_after),
                               Int(codecStats.text_rows_before), Int(codecStats.text_rows_after))

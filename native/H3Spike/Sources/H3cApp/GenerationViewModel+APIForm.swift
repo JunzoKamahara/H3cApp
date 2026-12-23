@@ -33,6 +33,8 @@ struct GenerateFormSnapshot {
     let fastAttention: Bool
     let textEncoder: TextEncoderChoice
     let compressReferences: Bool
+    let compressPikaReferences: Bool
+    let correctReferences: Bool
     let solAttention: Bool
     let solStrength: SolStrength
     let seedFixed: Bool
@@ -61,7 +63,8 @@ extension GenerationViewModel {
             customClips: customClips, computeMode: computeMode, speedMode: speedMode,
             denoiseReuse: denoiseReuse, ditLayers: ditLayers, ditLayerOrder: ditLayerOrder,
             fastAttention: fastAttention, textEncoder: textEncoder,
-            compressReferences: compressReferences, solAttention: solAttention,
+            compressReferences: compressReferences, compressPikaReferences: compressPikaReferences,
+            correctReferences: correctReferences, solAttention: solAttention,
             solStrength: solStrength, seedFixed: seedFixed, seedText: seedText,
             creationMethod: creationMethod, imageInputMode: imageInputMode,
             firstFramePath: firstFramePath, lastFramePath: lastFramePath, referenceImages: referenceImages,
@@ -95,6 +98,8 @@ extension GenerationViewModel {
         fastAttention = saved.fastAttention
         textEncoder = saved.textEncoder
         compressReferences = saved.compressReferences
+        compressPikaReferences = saved.compressPikaReferences
+        correctReferences = saved.correctReferences
         solAttention = saved.solAttention
         solStrength = saved.solStrength
         seedFixed = saved.seedFixed
@@ -328,16 +333,31 @@ extension GenerationViewModel {
                                               // Chosen per video: {"path", "sound": true}.
                                               "video_sound": true] as [String: Any]] as [String: Any],
                 ] as [String: Any],
-                "excludes": ["refmod references", "codecopsd", "chained lengths", "continue_from", "forced_audio_path",
+                "excludes": ["refmod references", "chained lengths", "continue_from", "forced_audio_path",
                              "other loras", "speed_mode", "reuse", "dit_layers below 50", "hyperflow"],
+                // 参照を圧縮 with the Ref2VA adapter, not FL2VA ("codecopsd").
+                "codecopsd": ["ref2va": true, "fl2va": false],
             ],
             // "codecopsd": true (参照を圧縮, experimental): in-process masks
-            // of the reference pictures and videos, no adapter weights.
+            // of the reference pictures and videos. The adapter (参照補正,
+            // "codecopsd_correction": true) only with Pika-H3-Flex's Ref2VA
+            // adapter, from its own optional file; nothing else needs it.
             "codecopsd": [
                 "available": modelFamily == .h3,
                 "profile_version": Int(H3CodecOPSDProfile.version),
                 "mask_algorithm": "native-v1",
                 "adapter": false,
+                "correction": [
+                    "field": "codecopsd_correction",
+                    "with": ["pika_flex ref2va"],
+                    "needs": ["codecopsd true", "attention other than fast"],
+                    "model": CodecOPSDCorrectionRelease.repo,
+                    "bytes": CodecOPSDCorrectionRelease.bytes,
+                    "sha256": CodecOPSDCorrectionRelease.sha256,
+                    "required": false,
+                    "state": CodecOPSDCorrection.shared.state.apiName,
+                    "strength": 1,
+                ] as [String: Any],
                 "needs": ["reference_paths with a picture or video"],
                 // An image edit ("kind": "image" with "references"):
                 // MiniMax H3 Image, not P-H3-Image.

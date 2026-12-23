@@ -53,11 +53,22 @@ final class CodecOPSDTests: XCTestCase {
         XCTAssertEqual(decoded.schemaVersion, 1)
         XCTAssertTrue(run.summary.contains("9,576"))
         XCTAssertTrue(run.summary.contains("2,987"))
+        // Older records have no correction; one with it says so.
+        XCTAssertNil(run.correctionStrength)
+        XCTAssertNil(run.apiItem["correction"])
+        var corrected = run
+        corrected.correctionStrength = 1
+        corrected = corrected.recordingCorrection
+        XCTAssertEqual(corrected.correctionSHA256, CodecOPSDCorrectionRelease.sha256)
+        XCTAssertTrue(corrected.summary.contains("参照補正"))
+        XCTAssertNotNil(corrected.apiItem["correction"])
+        let back = try JSONDecoder().decode(H3CodecOPSDRun.self, from: JSONEncoder().encode(corrected))
+        XCTAssertEqual(back, corrected)
     }
 
     func testRefusalsHaveMessages() {
         let all: [CodecOPSDBlock] = [.notReferences, .refmod, .noVisualReference, .hyperflow, .continuation,
-                                     .chained, .solAttention, .tokenReduction, .layerSkip]
+                                     .chained, .solAttention, .tokenReduction, .layerSkip, .pikaFlex]
         XCTAssertEqual(Set(all.map(\.apiMessage)).count, all.count)
         XCTAssertEqual(Set(all.map(\.label)).count, all.count)
     }

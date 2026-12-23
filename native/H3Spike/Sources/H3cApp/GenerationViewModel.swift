@@ -298,6 +298,10 @@ final class GenerationViewModel: ObservableObject {
     /// 参照を圧縮（実験的）, beside the references (CodecOPSD.swift): the
     /// form's switch; useCodecOPSD is whether a generation would use it.
     @Published var compressReferences = false
+    /// The same switch for Pika-H3-Flex (codecopsdChoice), kept apart.
+    @Published var compressPikaReferences = false
+    /// 参照補正（実験的） under Pika-H3-Flex (useCodecOPSDCorrection).
+    @Published var correctReferences = false
     /// 参照を圧縮 on an image edit (MiniMax H3 Image).
     @Published var compressImageReferences = false
     // The 詳細設定 dialog, opened from the composer's button.
@@ -664,6 +668,10 @@ final class GenerationViewModel: ObservableObject {
         guard let engine, generationKind == .video, references || usesPikaFlex, pikaFlexProblem == nil,
               !isChained else { return nil }
         let params = planParams()
+        // 参照補正: whether it is asked for and which file (as it is now).
+        let correctionKey = useCodecOPSDCorrection
+            ? "correction|" + (codecopsdCorrectionPath.flatMap { LoRAFileStamp.of(path: $0).map { "\($0.stamp)" } } ?? "none")
+            : ""
         let inputs = [params.firstFrame, params.lastFrame].map { $0 ?? "" }
             + params.loras.map { "\($0.path)|\($0.strength)" } + ["\(params.pikaFlex)"]
         let referenceKeys = params.references.map {
@@ -673,7 +681,7 @@ final class GenerationViewModel: ObservableObject {
         return (["\(ObjectIdentifier(engine).hashValue)", prompt, "\(params.width)x\(params.height)", "\(params.renderWidth)x\(params.renderHeight)",
                  "\(params.frames)", "\(params.ssdStreaming)", params.attentionCachePath ?? "",
                  params.continueLatentPath ?? "",
-                 "\(params.continueFrames)", "\(params.codecopsd)"] + inputs + referenceKeys).joined(separator: "\n")
+                 "\(params.continueFrames)", "\(params.codecopsd)", correctionKey] + inputs + referenceKeys).joined(separator: "\n")
     }
 
     /// The plan while it still describes the form, else nil.
@@ -706,6 +714,7 @@ final class GenerationViewModel: ObservableObject {
         params.continueLatentPath = continuation?.latentURL.path
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
         params.codecopsd = useCodecOPSD
+        params.codecopsdAdapterPath = codecopsdCorrectionPath
         return params
     }
 
@@ -1354,6 +1363,7 @@ final class GenerationViewModel: ObservableObject {
             return problem
         }
         if let pikaFlexProblem { return pikaFlexProblem }
+        if let codecopsdCorrectionProblem { return codecopsdCorrectionProblem }
         if effectiveComputeMode == .attentionCache {
             if !supportsInt8Cache {
                 return String(localized: "このGPUではint8キャッシュを使えません。詳細設定の「計算方式」でSSDストリーミングを選んでください")
@@ -1624,6 +1634,7 @@ final class GenerationViewModel: ObservableObject {
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
         textEncoder.apply(to: &params)
         params.codecopsd = useCodecOPSD
+        params.codecopsdAdapterPath = codecopsdCorrectionPath
         params.latentPreviewEvery = denoisePreviewActive
             ? DenoisePreviewRenderer.interval(steps: Int(params.steps), reuse: effectiveDenoiseReuse) : 0
 
@@ -1654,7 +1665,10 @@ final class GenerationViewModel: ObservableObject {
         draft.fastAttention = params.fastAttention
         draft.solTau = params.solTau
         draft.textEncoder = textEncoder == .standard ? nil : textEncoder.rawValue
-        draft.codecopsd = params.codecopsd ? true : nil
+        // What ran: Pika-H3-Flex's switch is its own (codecopsdChoice).
+        draft.codecopsd = params.codecopsd && !params.pikaFlex ? true : nil
+        draft.codecopsdPika = params.codecopsd && params.pikaFlex ? true : nil
+        draft.codecopsdCorrection = params.codecopsdAdapterPath != nil ? true : nil
         if isHyperFlow {
             // What actually ran: the form keeps its own values for when a
             // plain H3 model is used again.
@@ -1862,7 +1876,7 @@ final class GenerationViewModel: ObservableObject {
             soundLateness: request.soundLateness,
             latentSoundLateness: request.soundLateness,
             sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)),
-            codecopsdRun: result.codecopsd)
+            codecopsdRun: result.codecopsd?.recordingCorrection)
         GenerationMetadata.tag(url, record: record)
         if let projectURL = request.projectURL {
             if let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,
@@ -1922,8 +1936,10 @@ final class GenerationViewModel: ObservableObject {
             continueFrames: request.draft.continueFrames ?? continuationFrames,
             modelFamily: request.draft.modelFamily,
             textEncoder: request.draft.textEncoder,
-            codecopsd: result.codecopsd,
-            requestedCodecOPSD: request.params.codecopsd)
+            codecopsd: result.codecopsd?.recordingCorrection,
+            requestedCodecOPSD: request.params.codecopsd && !request.params.pikaFlex,
+            requestedPikaCodecOPSD: request.params.codecopsd && request.params.pikaFlex,
+            requestedCorrection: request.params.codecopsdAdapterPath != nil)
         loadActualDuration(for: url)
     }
 
@@ -2169,6 +2185,8 @@ final class GenerationViewModel: ObservableObject {
         if let tau = result.solTau { solStrength = SolStrength(tau: tau) }
         textEncoder = result.textEncoder.flatMap(TextEncoderChoice.init(rawValue:)) ?? .standard
         compressReferences = result.requestedCodecOPSD
+        compressPikaReferences = result.requestedPikaCodecOPSD
+        correctReferences = result.requestedCorrection
         // The used seed stays in the field either way, so switching to
         // 固定する later reproduces that run.
         seedText = result.seedDecimalString

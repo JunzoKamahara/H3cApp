@@ -57,6 +57,8 @@ struct CreationFormView: View {
     /// The input file shown in Quick Look (clicking its name).
     @State private var quickLookURL: URL?
     @State private var showingClipEditor = false
+    @State private var showingCorrectionSetup = false
+    @ObservedObject private var correction = CodecOPSDCorrection.shared
     /// The image model whose setup sheet is open.
     @State private var imageModelSetup: H3ImageModel?
     @State private var showingImageSeed = false
@@ -571,7 +573,7 @@ struct CreationFormView: View {
             // back when the form allows it again.
             Toggle("参照を圧縮（実験的）", isOn: Binding(
                 get: { viewModel.useCodecOPSD },
-                set: { viewModel.compressReferences = $0 }))
+                set: { viewModel.codecopsdChoice = $0 }))
                 .disabled(viewModel.codecopsdUnavailableReason != nil)
                 .help("参照の画像・動画を解析し、動きや細かい模様の少ない部分を生成の計算から外します。参照動画が長いほど速くなりますが、外した部分（動かない背景など）が参照どおりにならないことがあります。")
             Group {
@@ -584,6 +586,51 @@ struct CreationFormView: View {
             .font(.caption)
             .foregroundStyle(palette.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
+            if viewModel.codecopsdCorrectionOffered {
+                codecopsdCorrectionToggle
+                    .padding(.leading, H3Spacing.md)
+                    .padding(.top, 4)
+            }
+        }
+        .sheet(isPresented: $showingCorrectionSetup) {
+            CodecOPSDCorrectionSetupView { showingCorrectionSetup = false }
+        }
+    }
+
+    /// 参照補正（実験的）(CodecOPSDCorrection.swift), under 参照を圧縮 with
+    /// Pika-H3-Flex: off by default, and off again when compression is.
+    private var codecopsdCorrectionToggle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("参照補正を使う（実験的）", isOn: Binding(
+                get: { viewModel.useCodecOPSDCorrection },
+                set: { viewModel.correctReferences = $0 }))
+                .disabled(viewModel.codecopsdCorrectionUnavailableReason != nil)
+                .help("圧縮で残した参照の行だけを、専用の追加モデル（CodecOPSD-H3-Ref2VA）で補います。")
+            Group {
+                if let reason = viewModel.codecopsdCorrectionUnavailableReason {
+                    Text(reason)
+                } else {
+                    Text("圧縮後に人物や構図が崩れたときにお試しください。生成時間が長くなり、人物の見た目が変わる場合があります。")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(palette.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            if viewModel.useCodecOPSDCorrection, correction.state.path == nil {
+                if let problem = correction.state.problem, correction.state != .none {
+                    Text(problem)
+                        .font(.caption)
+                        .foregroundStyle(palette.errorColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if correction.state != .checking {
+                    Button("参照補正モデルを入手（約\(guideGigabytes(CodecOPSDCorrectionRelease.bytes))）…") {
+                        showingCorrectionSetup = true
+                    }
+                    .controlSize(.small)
+                    .disabled(viewModel.isGenerating)
+                }
+            }
         }
     }
 

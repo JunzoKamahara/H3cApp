@@ -557,6 +557,10 @@ struct ResolvedResult {
     /// also for a record from before the run statistics.
     var codecopsd: H3CodecOPSDRun? = nil
     var requestedCodecOPSD = false
+    /// The same for Pika-H3-Flex (draft.codecopsdPika), and 参照補正
+    /// (draft.codecopsdCorrection).
+    var requestedPikaCodecOPSD = false
+    var requestedCorrection = false
 
     var seedDecimalString: String { String(seed) }
 
@@ -654,7 +658,9 @@ struct ResolvedResult {
         }
         if let codecopsd {
             lines.append(codecopsd.summary)
-        } else if requestedCodecOPSD {
+        } else if requestedCorrection {
+            lines.append(String(localized: "参照を圧縮＋参照補正"))
+        } else if requestedCodecOPSD || requestedPikaCodecOPSD {
             lines.append(String(localized: "参照を圧縮"))
         }
         if let joinedClipCount {

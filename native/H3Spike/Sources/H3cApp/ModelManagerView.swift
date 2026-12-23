@@ -48,6 +48,7 @@ struct ModelManagerView: View {
     @State private var movingLoRA = false
     @State private var loraMoveError: String?
     @State private var showingPikaFlexSetup = false
+    @State private var showingCorrectionSetup = false
 
     private struct PendingLoRA: Identifiable {
         let id = UUID()
@@ -387,6 +388,8 @@ struct ModelManagerView: View {
                     .help("LoRAフォルダ（\(defaultLoRADirectory)）をFinderで開きます。ここにファイルを入れてから「追加…」で選べます。")
                 Button("Pika-H3-Flexを入手…") { showingPikaFlexSetup = true }
                     .help("元画像の色や細部の保持を重視する、6ステップの追加モデルをダウンロードします。")
+                Button("参照補正モデルを入手…") { showingCorrectionSetup = true }
+                    .help("Pika-H3-Flexで参照を圧縮したとき、残した参照を補う追加モデル（CodecOPSD-H3-Ref2VA）を登録します。LoRAの一覧には入りません。")
                 Button("追加…") { addLoRA() }
                     .disabled(movingLoRA)
             }
@@ -394,6 +397,9 @@ struct ModelManagerView: View {
         }
         .sheet(isPresented: $showingPikaFlexSetup) {
             PikaFlexSetupView(library: library) { showingPikaFlexSetup = false }
+        }
+        .sheet(isPresented: $showingCorrectionSetup) {
+            CodecOPSDCorrectionSetupView { showingCorrectionSetup = false }
         }
         .confirmationDialog("LoRAフォルダへ移しますか？", isPresented: Binding(
             get: { pendingProtectedLoRA != nil }, set: { if !$0 { pendingProtectedLoRA = nil } }
@@ -603,6 +609,11 @@ struct ModelManagerView: View {
         try? FileManager.default.createDirectory(atPath: defaultLoRADirectory, withIntermediateDirectories: true)
         guard let path = chooseFile(allowedContentTypes: safetensorsTypes, startingIn: defaultLoRADirectory) else { return }
         loraMoveError = nil
+        // 参照補正's file is no LoRA of the list (CodecOPSDCorrection.swift).
+        if CodecOPSDCorrectionRelease.mayBe(path: path) {
+            loraMoveError = String(localized: "このファイルは参照補正モデル（CodecOPSD-H3-Ref2VA）のようです。「参照補正モデルを入手…」から登録してください。")
+            return
+        }
         if let folder = protectedFolderName(for: path) {
             pendingProtectedLoRA = PendingLoRA(path: path, folderName: folder)
         } else {

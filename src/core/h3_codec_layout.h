@@ -122,4 +122,13 @@ void h3_codec_mask_drops(const h3_codecopsd_config *codec,
 int h3_codec_rows_differ(size_t planned_text, size_t planned_dit,
                          size_t text, size_t dit);
 
+/* Why the settings cannot run with these parameters, written into error
+ * (and returned), or NULL when they can; NULL codec: nothing to refuse.
+ * The one rule for planning and generation (h3_plan_generation_ex,
+ * h3_generate_ex). With Pika H3 Flex the reference-row LoRA runs at
+ * strength 1 or not at all. */
+const char *h3_codecopsd_problem(const h3_params *params,
+                                 const h3_codecopsd_config *codec,
+                                 char *error, size_t size);
+
 #endif
