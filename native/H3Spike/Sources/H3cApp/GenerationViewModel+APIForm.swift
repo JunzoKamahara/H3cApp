@@ -275,7 +275,7 @@ extension GenerationViewModel {
             "app_version": Self.appVersion,
             "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev",
             "endpoints": ["GET /api/capabilities", "POST /api/validate", "POST /api/draft",
-                          "POST /api/generate", "POST /api/cancel", "GET /api/jobs", "GET /api/jobs/{id}",
+                          "POST /api/generate", "POST /api/cancel", "GET /api/jobs", "GET /api/jobs/{id}", "GET /api/jobs/{id}/result",
                           "GET /api/status", "GET /api/project",
                           "GET /api/text-encoders", "GET /api/models", "GET /api/image-models",
                           "POST /api/uploads", "DELETE /api/uploads/{upload_id}",

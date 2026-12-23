@@ -458,6 +458,8 @@ extension GenerationViewModel {
                       "text_encoder": "none (the conditioning replaces it)"],
             "result": ["job": "GET /api/jobs/{job_id}", "states": ["running", "completed", "failed", "cancelled"],
                        "outputs": "outputs[].path: the MP4 in the project open in H3cApp (or a temporary folder)",
+                       "progress": "progress.fraction (0 to 1) while running",
+                       "file": "GET /api/jobs/{job_id}/result (the MP4 itself, for a client on another machine)",
                        "cancel": "POST /api/cancel {\"job_id\"}"] as [String: Any],
             // What is kept: never the rows themselves.
             "records": ["stores_conditioning": false, "keeps": ["sha256", "rows", "source_profile", "target_space",

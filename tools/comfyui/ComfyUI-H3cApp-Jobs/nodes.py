@@ -1,5 +1,7 @@
 """ComfyUI node: a MiniMax H3 video and its sound from H3cApp, with text
 conditioning made in ComfyUI (issue #19, phase 1a)."""
+import os
+
 from . import h3capp_client as client
 
 SIZE_PROFILES = [f"{shape}-{tier}{x2}" for shape in ("square", "landscape", "portrait")
@@ -12,6 +14,14 @@ def _interrupted():
     except ImportError:
         return
     mm.throw_exception_if_processing_interrupted()
+
+
+def _output_directory():
+    try:
+        import folder_paths
+    except ImportError:
+        return None
+    return folder_paths.get_output_directory()
 
 
 def _progress_bar(steps):
@@ -70,20 +80,31 @@ class H3cAppVideoFromConditioning:
                 "api_token": ("STRING", {"default": "", "tooltip": "Empty: read from H3cApp on this Mac."}),
                 "timeout_seconds": ("INT", {"default": 3600, "min": 60, "max": 86400, "tooltip": "Seconds to wait "
                                     "for the video; the H3cApp job is cancelled after that."}),
+                "copy_video": (["auto", "yes", "no"], {"default": "auto", "tooltip": "Download the MP4 into "
+                               "ComfyUI's output folder (output/H3cApp) and give that path. auto: only when H3cApp "
+                               "runs on another machine; no: give the path on the Mac running H3cApp."}),
             },
         }
 
     def generate(self, conditioning, seconds, size_profile, steps, seed, server_url=client.DEFAULT_URL,
-                 api_token="", timeout_seconds=3600):
+                 api_token="", timeout_seconds=3600, copy_video="auto"):
+        output = _output_directory()
         try:
             path, job = client.run(conditioning, seconds=seconds, size_profile=size_profile, steps=steps,
                                    seed=seed, base_url=server_url, token=api_token, timeout=timeout_seconds,
-                                   interrupted=_interrupted, progress=_progress_bar(steps))
+                                   interrupted=_interrupted, progress=_progress_bar(steps), copy_video=copy_video,
+                                   output_dir=os.path.join(output, "H3cApp") if output else None)
         except client.H3cAppError as e:
             code = f" [{e.code}]" if e.code else ""
             raise RuntimeError(f"H3cApp{code}: {e}") from None
         print(f"H3cApp: {path}")
-        return {"ui": {"text": [path]}, "result": (path, job["job_id"])}
+        ui = {"text": [path]}
+        if job.get("downloaded_to") and output and os.path.dirname(path) == os.path.join(output, "H3cApp"):
+            # In ComfyUI's output folder: shown as a video, as ComfyUI's own
+            # video nodes show theirs.
+            ui.update(images=[{"filename": os.path.basename(path), "subfolder": "H3cApp", "type": "output"}],
+                      animated=[True])
+        return {"ui": ui, "result": (path, job["job_id"])}
 
 
 NODE_CLASS_MAPPINGS = {"H3cAppVideoFromConditioning": H3cAppVideoFromConditioning}

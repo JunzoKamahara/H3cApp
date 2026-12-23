@@ -28,6 +28,7 @@ Unzip into `ComfyUI/custom_nodes/`, so that you get `ComfyUI/custom_nodes/ComfyU
 | `server_url` | `http://127.0.0.1:8420` by default. |
 | `api_token` | Leave empty: the node reads H3cApp's token on this Mac. |
 | `timeout_seconds` | After this, the job is cancelled. |
+| `copy_video` | `auto`: download the MP4 into ComfyUI's `output/H3cApp` when H3cApp runs on another machine (below). |
 
 Outputs: `video_path`, the MP4 saved in the project open in H3cApp, and `job_id`.
 ComfyUI does not show them on the node: connect `video_path` to ComfyUI's
@@ -54,6 +55,26 @@ Not taken: negative conditioning or CFG (H3cApp's engine has none), pictures, vi
 For checks, setting `H3CAPP_SAVE_CONDITIONING` to a folder before starting ComfyUI keeps each file sent there, as `<sha256>.safetensors`. It is off by default.
 
 H3cApp keeps the rows' digest, row count and source with the video, never the rows themselves. Its window and form are not changed.
+
+## H3cApp on another machine (Linux ComfyUI and the like)
+
+The node needs nothing of macOS: ComfyUI on Linux (an NVIDIA GPU runs the
+32B text encoder) can send to H3cApp on a Mac.
+
+- Reach the Mac through an SSH tunnel (Remote Login on on the Mac), which
+  keeps the traffic encrypted and `server_url` as it is:
+  `ssh -L 8420:127.0.0.1:8420 <user>@<mac>.local`. With the tunnel,
+  `server_url` names this machine, so set `copy_video` to `yes`.
+- Or turn on H3cApp's General Settings > "use the API from other devices on
+  the same network" and set `server_url` to `http://<mac>.local:8420` or the
+  Mac's address. That traffic is plain HTTP: a trusted network only.
+- Give the token: `api_token`, or `H3CAPP_TOKEN` in ComfyUI's environment
+  (it is in H3cApp's General Settings > API, and stays the same while access
+  from other devices is on).
+- `copy_video` (`auto` by default) downloads the MP4 when `server_url` is not
+  this machine, into ComfyUI's `output/H3cApp` (never replacing a file), and
+  the node then gives that path and shows the video. `yes` always downloads,
+  `no` gives the path on the Mac.
 
 ## License
 

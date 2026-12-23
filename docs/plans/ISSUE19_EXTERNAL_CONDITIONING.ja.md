@@ -296,3 +296,25 @@ Mac Studio（M4 Max・128 GB・macOS 26.6.2）の Claude Code セッションが
 - 生成の途中で失敗した場合（失敗を起こす手段がない）、更新（Sparkle）での再起動。
 - ComfyUI の行と内蔵32Bの行での画質の比較。
 
+
+## ほかの機械からの利用：ジョブの結果の受け取り（2026-12-23）
+
+- `GET /api/jobs/{id}/result`：ジョブの結果ファイル（MP4、画像なら PNG）を返す。ファイルは応答を作るときに開き、1 MiB ずつ送る（全体をメモリに読まない）。完了前は `409` `job_not_completed`、結果なしは `404` `no_result`、ファイルが移動・削除・置き換えられたら `410` `result_gone`。`Content-Length` と `Content-Disposition` 付き。capabilities の `endpoints` と `external_conditioning.result.file` に載る。
+- ノード 0.2.0：入力 `copy_video`（`auto`・`yes`・`no`、既定 `auto`）。`auto` は `server_url` がこの機械（127.0.0.1・localhost・::1）でなければ、MP4 を ComfyUI の `output/H3cApp` に `.part` で受けて名前を変え（同名は置き換えない）、そのパスを返して動画として表示する。SSH トンネルでは `server_url` が 127.0.0.1 になるので `yes` を使う。トークンファイルがなく、ほかの機械を指しているときは `api_token` か `H3CAPP_TOKEN` を求める `no_token` になる。
+- 試験：Swift 324（失敗 0、スキップ 24）、ノード 25（ResourceWarning なし）。
+
+### 実機（M5・24GB、このブランチのアプリ、試験プロジェクト）
+
+| 確認 | 結果 |
+|---|---|
+| ノード（`copy_video=yes`、ComfyUI の行 35 行・2 秒） | `output/H3cApp/20261223-201413_seed1919.mp4` に保存。プロジェクトの MP4 とバイト一致（725,258 バイト） |
+| `GET /api/jobs/{id}/result` | 200、`video/mp4`、`Content-Length` 725,258、ファイル名付き、プロジェクトの MP4 と同じ SHA-256 |
+| 実行中・中止したジョブ | どちらも 409 `job_not_completed` |
+| ないジョブ | 404 `no_job` |
+| MP4 を移動 → 戻す | 410 `result_gone` → 200 |
+| ダウンロード中の中断 | 保存先に `.part` も残らない |
+
+### 未確認
+
+- 実際に別の機械（Linux の ComfyUI）から、SSH トンネルと同じネットワーク経由で接続する試験。この Mac で「ほかの機器からの接続」をオンにする試験もしていない（ユーザーの設定を変えるため）。
+- ComfyUI の画面での動画の表示（`ui.images` と `animated`）。この Mac に ComfyUI がない。

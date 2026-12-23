@@ -38,6 +38,9 @@ struct APIJob: Codable, Equatable {
 
     var isFinished: Bool { ["completed", "failed", "cancelled", "interrupted"].contains(state) }
 
+    /// The video or image to show for it: a chain's joined video, else the last one.
+    var resultPath: String? { (outputs.first(where: \.joinedClips) ?? outputs.last)?.path }
+
     func json() -> [String: Any] {
         let format = ISO8601DateFormatter()
         var item: [String: Any] = ["job_id": id, "kind": kind, "state": state,
@@ -52,8 +55,7 @@ struct APIJob: Codable, Equatable {
         item["finished_at"] = finishedAt.map { format.string(from: $0) as Any } ?? NSNull()
         item["cancel_requested"] = cancelRequested
         if let externalConditioning { item["external_conditioning"] = externalConditioning.json }
-        // The video or image to show for it: a chain's joined video, else the last one.
-        item["result"] = (outputs.first(where: \.joinedClips) ?? outputs.last).map { $0.path as Any } ?? NSNull()
+        item["result"] = resultPath.map { $0 as Any } ?? NSNull()
         return item
     }
 }
@@ -295,9 +297,44 @@ extension GenerationViewModel {
             return .json(200, ["jobs": apiJobs.jobs.suffix(limit).reversed().map { jobJSON($0) },
                                "active_job": apiJobs.activeID.map { $0 as Any } ?? NSNull()])
         }
-        let id = String(request.path.dropFirst("/api/jobs/".count))
-        guard let job = apiJobs.job(id) else { return .error(404, "no job \(id)") }
+        let rest = String(request.path.dropFirst("/api/jobs/".count))
+        if rest.hasSuffix("/result") {
+            return jobResultResponse(id: String(rest.dropLast("/result".count)))
+        }
+        guard let job = apiJobs.job(rest) else { return .error(404, "no job \(rest)") }
         return .json(200, jobJSON(job))
+    }
+
+    /// GET /api/jobs/<id>/result: the job's result file itself (its MP4, or
+    /// a picture's PNG), so a client on another machine can have it. 409
+    /// until the job has completed; 410 once the file was moved, deleted or
+    /// (a run without a project) replaced by the next result.
+    func jobResultResponse(id: String) -> HTTPResponse {
+        Self.resultResponse(for: apiJobs.job(id), id: id)
+    }
+
+    nonisolated static func resultResponse(for job: APIJob?, id: String) -> HTTPResponse {
+        guard let job else { return .error(404, "no job \(id)", code: "no_job") }
+        guard job.state == "completed" else {
+            return .json(409, ["error": "job \(id) is \(job.state); its result is there once it has completed",
+                               "code": "job_not_completed", "state": job.state])
+        }
+        guard let path = job.resultPath, !path.isEmpty else {
+            return .error(404, "job \(id) has no result file", code: "no_result")
+        }
+        guard let file = ResponseFile(path: path) else {
+            return .error(410, "the result of job \(id) is no longer at \(path) (moved, deleted or replaced)",
+                          code: "result_gone")
+        }
+        let name = (path as NSString).lastPathComponent
+        let types = ["mp4": "video/mp4", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"]
+        let type = types[(name as NSString).pathExtension.lowercased()] ?? "application/octet-stream"
+        let safeName = String(name.unicodeScalars.map { $0.isASCII && $0 != "\"" && $0 != "\\" && $0.value >= 0x20 ? Character($0) : "_" })
+        var response = HTTPResponse(status: 200, headers: ["Content-Type": type,
+                                                          "Content-Disposition": "attachment; filename=\"\(safeName)\"",
+                                                          "X-H3cApp-Job": id])
+        response.file = file
+        return response
     }
 
     /// A job as the API shows it: while it is the one running, with

@@ -13,6 +13,7 @@ import os
 import struct
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -223,6 +224,12 @@ def multipart(params, safetensors):
     return body, "multipart/form-data; boundary=" + boundary
 
 
+def is_local(base_url):
+    """Whether base_url names this machine (H3cApp's files are then here too)."""
+    host = urllib.parse.urlsplit(base_url or DEFAULT_URL).hostname or ""
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
 def _unreachable(base_url):
     # Plain words: ComfyUI's window calls an error with "Connection refused"
     # or "urlopen" in it a network error of ComfyUI's own.
@@ -235,7 +242,8 @@ def _answers(base_url, timeout=5):
     try:
         with urllib.request.urlopen(base_url + "/api/capabilities", timeout=timeout):
             return True
-    except urllib.error.HTTPError:
+    except urllib.error.HTTPError as e:
+        e.close()
         return True
     except (urllib.error.URLError, OSError, ValueError):
         return False
@@ -251,6 +259,10 @@ class H3cAppClient:
             # not running rather than that a token is missing.
             if not _answers(self.base_url):
                 raise _unreachable(self.base_url) from None
+            if not is_local(self.base_url):
+                raise H3cAppError(f"no API token for H3cApp at {self.base_url}: give its token (H3cApp's General "
+                                  "Settings > API, with access from other devices on) in api_token or "
+                                  "H3CAPP_TOKEN", "no_token") from None
             raise
         self.timeout = timeout
 
@@ -266,10 +278,11 @@ class H3cAppClient:
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as response:
                 return response.status, json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as e:
-            try:
-                answer = json.loads(e.read() or b"{}")
-            except ValueError:
-                answer = {}
+            with e:
+                try:
+                    answer = json.loads(e.read() or b"{}")
+                except ValueError:
+                    answer = {}
             return e.code, answer
         except (urllib.error.URLError, OSError):
             raise _unreachable(self.base_url) from None
@@ -365,6 +378,73 @@ class H3cAppClient:
             time.sleep(interval)
 
 
+    def download(self, job_id, folder, interrupted=None, chunk=1 << 20):
+        """The job's result file (GET /api/jobs/{id}/result) saved in
+        `folder` under its own name (never replacing a file): its path.
+        Written to a .part file and renamed once whole."""
+        req = urllib.request.Request(f"{self.base_url}/api/jobs/{job_id}/result",
+                                     headers={"Authorization": "Bearer " + self.token})
+        try:
+            response = urllib.request.urlopen(req, timeout=max(self.timeout, 60))
+        except urllib.error.HTTPError as e:
+            with e:
+                try:
+                    answer = json.loads(e.read() or b"{}")
+                except ValueError:
+                    answer = {}
+            raise H3cAppError(f"H3cApp did not send the video of job {job_id} ({e.code} {answer.get('code', '')}): "
+                              f"{answer.get('error', '')}".rstrip(": "), answer.get("code") or "download_failed",
+                              e.code) from None
+        except (urllib.error.URLError, OSError):
+            raise _unreachable(self.base_url) from None
+        with response:
+            name = _attachment_name(response.headers.get("Content-Disposition")) or f"{job_id}.mp4"
+            length = response.headers.get("Content-Length")
+            os.makedirs(folder, exist_ok=True)
+            path = _free_path(os.path.join(folder, name))
+            part = path + ".part"
+            received = 0
+            try:
+                with open(part, "wb") as f:
+                    while True:
+                        if interrupted:
+                            interrupted()
+                        data = response.read(chunk)
+                        if not data:
+                            break
+                        f.write(data)
+                        received += len(data)
+                if length is not None and received != int(length):
+                    raise H3cAppError(f"the video of job {job_id} arrived cut short ({received} of {length} bytes)",
+                                      "download_failed")
+                os.replace(part, path)
+            except BaseException:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+                raise
+        return path
+
+
+def _attachment_name(disposition):
+    """The file name in a Content-Disposition header, as a plain base name."""
+    if not disposition or "filename=" not in disposition:
+        return None
+    name = disposition.split("filename=", 1)[1].strip().strip('"')
+    name = os.path.basename(name.replace("\\", "/"))
+    return name if name and name not in (".", "..") else None
+
+
+def _free_path(path):
+    stem, ext = os.path.splitext(path)
+    n = 1
+    while os.path.exists(path) or os.path.exists(path + ".part"):
+        path = f"{stem}_{n}{ext}"
+        n += 1
+    return path
+
+
 def save_sent(safetensors, digest):
     """For checks only, off unless H3CAPP_SAVE_CONDITIONING names a folder:
     the file sent, as <sha256>.safetensors there (never replacing one)."""
@@ -383,9 +463,11 @@ def save_sent(safetensors, digest):
 
 
 def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=None, client_request_id="",
-        base_url=DEFAULT_URL, token="", timeout=3600, interrupted=None, progress=None, log=print):
+        base_url=DEFAULT_URL, token="", timeout=3600, interrupted=None, progress=None, log=print,
+        copy_video="no", output_dir=None):
     """Checks, sends and waits: (MP4 path, job). The path is the file in the
-    project open in H3cApp (same Mac)."""
+    project open in H3cApp; with copy_video "yes" (or "auto" and H3cApp on
+    another machine) the MP4 is downloaded into output_dir and that is the path."""
     bf16, rows = conditioning_rows(conditioning)
     safetensors = pack_rows(bf16, rows)
     params = {"kind": "video", "seconds": int(seconds), "size_profile": size_profile, "steps": int(steps)}
@@ -394,7 +476,12 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     if client_request_id:
         params["client_request_id"] = client_request_id
     client = H3cAppClient(base_url, token)
-    client.check_external(rows, len(safetensors), {k: v for k, v in params.items() if k != "client_request_id"})
+    caps = client.check_external(rows, len(safetensors), {k: v for k, v in params.items() if k != "client_request_id"})
+    copy = copy_video if copy_video in ("yes", "no") else ("no" if is_local(client.base_url) else "yes")
+    can_send = bool((caps.get("result") or {}).get("file"))
+    if copy == "yes" and not can_send and copy_video == "yes":
+        raise H3cAppError("this H3cApp cannot send the video to another machine; update H3cApp, or set "
+                          "copy_video to no", "unsupported_version")
     digest = rows_digest(bf16, rows)
     saved = save_sent(safetensors, digest)
     if saved:
@@ -412,4 +499,11 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     path = job.get("result")
     if not path:
         raise H3cAppError(f"the H3cApp job {job_id} completed with no video", "no_output")
+    if copy == "yes":
+        if not can_send:
+            log(f"H3cApp: this H3cApp cannot send the video; {path} is on the machine running H3cApp")
+            return path, job
+        path = client.download(job_id, output_dir or os.path.join(os.getcwd(), "H3cApp"), interrupted=interrupted)
+        job = dict(job, downloaded_to=path)
+        log(f"H3cApp: downloaded the video to {path}")
     return path, job

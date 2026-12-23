@@ -134,11 +134,50 @@ struct HTTPRefusal: Error {
     init(_ response: HTTPResponse) { self.response = response }
 }
 
+/// A file sent as a response body, opened when the response is made (so a
+/// rename or delete after that does not change what is sent) and read in
+/// chunks on the connection's thread - never whole into memory.
+final class ResponseFile: @unchecked Sendable {
+    let descriptor: Int32
+    let length: Int
+
+    /// nil unless `path` is a regular file that can be read.
+    init?(path: String) {
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            close(fd)
+            return nil
+        }
+        descriptor = fd
+        length = Int(info.st_size)
+    }
+
+    deinit { close(descriptor) }
+
+    /// Sends the file after the head; false when the client went away.
+    func send(to socket: Int32) -> Bool {
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        var offset = 0
+        while offset < length {
+            let n = buffer.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, min($0.count, length - offset), off_t(offset)) }
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { return false }
+            guard HTTPServer.sendAll(Data(buffer[0 ..< n]), to: socket) else { return false }
+            offset += n
+        }
+        return true
+    }
+}
+
 struct HTTPResponse: Sendable {
     var status: Int
     var statusText: String
     var headers: [String: String]
     var body: Data
+    /// Sent in place of `body` when set.
+    var file: ResponseFile?
 
     init(status: Int, statusText: String? = nil, headers: [String: String] = [:], body: Data = Data()) {
         self.status = status
@@ -492,13 +531,18 @@ final class HTTPServer {
 
     static func write(_ response: HTTPResponse, to socket: Int32) {
         var headers = response.headers.filter { $0.key.lowercased() != "content-length" }
-        if !response.hasNoBody { headers["Content-Length"] = "\(response.body.count)" }
+        if !response.hasNoBody { headers["Content-Length"] = "\(response.file?.length ?? response.body.count)" }
         headers["Connection"] = "close"
         var head = "HTTP/1.1 \(response.status) \(response.statusText)\r\n"
         for (key, value) in headers { head += "\(key): \(value)\r\n" }
         head += "\r\n"
 
         var payload = Data(head.utf8)
+        if let file = response.file, !response.hasNoBody {
+            guard sendAll(payload, to: socket) else { return }
+            _ = file.send(to: socket)
+            return
+        }
         if !response.hasNoBody { payload.append(response.body) }
         sendAll(payload, to: socket)
     }

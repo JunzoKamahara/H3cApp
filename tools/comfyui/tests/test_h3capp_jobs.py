@@ -143,6 +143,15 @@ class FakeH3cApp(BaseHTTPRequestHandler):
             return self.answer(401, {"code": "unauthorized"})
         if self.path == "/api/capabilities":
             return self.answer(200, s["capabilities"])
+        if self.path == "/api/jobs/J1/result":
+            video = s.get("video", b"")
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Disposition", 'attachment; filename="../20261223-190231_seed1919.mp4"')
+            self.send_header("Content-Length", str(s.get("claimed_length", len(video))))
+            self.end_headers()
+            self.wfile.write(video)
+            return
         if self.path.startswith("/api/jobs/"):
             s["polls"] += 1
             state = s["final"] if s["polls"] >= 2 else "running"
@@ -188,6 +197,7 @@ class ClientTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.server.server_close()
 
     def setUp(self):
         bf16, rows = client.conditioning_rows(cond(3))
@@ -290,6 +300,68 @@ class ClientTests(unittest.TestCase):
         # ComfyUI's window takes these words for a network error of its own.
         for words in ("Connection refused", "urlopen", "Errno"):
             self.assertNotIn(words, str(e.exception))
+
+    def test_is_local(self):
+        for url in ("http://127.0.0.1:8420", "http://localhost:8420", "http://[::1]:8420"):
+            self.assertTrue(client.is_local(url), url)
+        for url in ("http://mac-studio.local:8420", "http://192.168.1.5:8420"):
+            self.assertFalse(client.is_local(url), url)
+
+    def download_folder(self):
+        import tempfile
+        folder = tempfile.mkdtemp(prefix="h3capp-download-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
+        return folder
+
+    def test_copy_video_downloads_the_result(self):
+        FakeH3cApp.state["capabilities"] = capabilities(result={"file": "GET /api/jobs/{job_id}/result"})
+        FakeH3cApp.state["video"] = bytes(range(256)) * 9000
+        folder = self.download_folder()
+        path, job = self.run_node(copy_video="yes", output_dir=folder)
+        # The name H3cApp gave, as a plain name inside the folder.
+        self.assertEqual(path, os.path.join(folder, "20261223-190231_seed1919.mp4"))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), FakeH3cApp.state["video"])
+        self.assertEqual(job["downloaded_to"], path)
+        # A second one does not replace the first.
+        FakeH3cApp.state["polls"] = 0
+        again, _ = self.run_node(copy_video="yes", output_dir=folder)
+        self.assertEqual(again, os.path.join(folder, "20261223-190231_seed1919_1.mp4"))
+        self.assertEqual(sorted(os.listdir(folder)), ["20261223-190231_seed1919.mp4", "20261223-190231_seed1919_1.mp4"])
+
+    def test_copy_video_auto_on_this_machine_gives_the_path(self):
+        FakeH3cApp.state["capabilities"] = capabilities(result={"file": "GET /api/jobs/{job_id}/result"})
+        folder = self.download_folder()
+        path, job = self.run_node(copy_video="auto", output_dir=folder)
+        self.assertEqual(path, "/tmp/x.mp4")
+        self.assertNotIn("downloaded_to", job)
+        self.assertEqual(os.listdir(folder), [])
+
+    def test_a_cut_short_download_leaves_nothing(self):
+        FakeH3cApp.state["capabilities"] = capabilities(result={"file": "GET /api/jobs/{job_id}/result"})
+        FakeH3cApp.state["video"] = b"x" * 1000
+        FakeH3cApp.state["claimed_length"] = 2000
+        folder = self.download_folder()
+        with self.assertRaises(client.H3cAppError):
+            self.run_node(copy_video="yes", output_dir=folder)
+        self.assertEqual(os.listdir(folder), [])
+
+    def test_an_h3capp_that_cannot_send_the_video(self):
+        folder = self.download_folder()
+        with self.assertRaises(client.H3cAppError) as e:
+            self.run_node(copy_video="yes", output_dir=folder)
+        self.assertEqual(e.exception.code, "unsupported_version")
+        self.assertIsNone(FakeH3cApp.state.get("content_type"))  # refused before sending
+
+    def test_no_token_for_another_machine(self):
+        missing = os.path.join(HERE, "no-such-token-file")
+        with unittest.mock.patch.object(client, "TOKEN_FILE", missing), \
+                unittest.mock.patch.dict(os.environ, {"H3CAPP_TOKEN": ""}), \
+                unittest.mock.patch.object(client, "is_local", lambda _url: False):
+            with self.assertRaises(client.H3cAppError) as e:
+                self.run_node(token="")
+        self.assertEqual(e.exception.code, "no_token")
+        self.assertIn("api_token or H3CAPP_TOKEN", str(e.exception))
 
     def test_no_token_file(self):
         missing = os.path.join(HERE, "no-such-token-file")

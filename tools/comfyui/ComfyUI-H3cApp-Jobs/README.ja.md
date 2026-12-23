@@ -28,6 +28,7 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 | `server_url` | 既定は `http://127.0.0.1:8420`。 |
 | `api_token` | 空のままでよい（このMacのH3cAppのトークンを読みます）。 |
 | `timeout_seconds` | これを過ぎるとジョブを中止します。 |
+| `copy_video` | `auto`：H3cAppがほかの機械で動いているときに、MP4をComfyUIの `output/H3cApp` にダウンロードします（下記）。 |
 
 出力は `video_path`（H3cAppで開いているプロジェクトに保存されたMP4）と `job_id` です。
 ComfyUIはこれをノードの上に表示しないので、例のワークフローのように `video_path` をComfyUIの「Preview as Text」（`PreviewAny`）につないでください。
@@ -49,6 +50,15 @@ ComfyUIはこれをノードの上に表示しないので、例のワークフ�
 確認用に、ComfyUIを起動する前に環境変数 `H3CAPP_SAVE_CONDITIONING` にフォルダを指定すると、送ったファイルを `<sha256>.safetensors` としてそこに残します（既定ではオフ）。
 
 H3cAppが動画と一緒に記録するのは、行の識別値・行数・出力元だけで、行そのものは保存しません。H3cAppの画面とフォームは変わりません。
+
+## ほかの機械のH3cApp（LinuxのComfyUIなど）
+
+ノードはmacOSのものを使わないので、Linux上のComfyUI（32BのテキストエンコーダをNVIDIAのGPUで動かせます）から、MacのH3cAppに送れます。
+
+- SSHのトンネルでMacにつなぐ方法（Macで「リモートログイン」をオン）：通信が暗号化され、`server_url` はそのままで使えます。`ssh -L 8420:127.0.0.1:8420 <ユーザー名>@<Mac名>.local`。トンネルでは `server_url` がこの機械を指すので、`copy_video` は `yes` にします。
+- H3cAppの全体設定で「同じネットワークのほかの機器からAPIを使えるようにする」をオンにし、`server_url` を `http://<Mac名>.local:8420` かMacのアドレスにする方法：通信は暗号化されないHTTPなので、信頼できるネットワークだけで使ってください。
+- トークンは `api_token` か、ComfyUIの環境変数 `H3CAPP_TOKEN` で渡します（H3cAppの全体設定 > API にあり、ほかの機器からの接続をオンにしている間は変わりません）。
+- `copy_video`（既定は `auto`）：`server_url` がこの機械でなければ、MP4をComfyUIの `output/H3cApp` にダウンロードし（同名のファイルは置き換えない）、そのパスを返して動画を表示します。`yes` は常にダウンロード、`no` はMac上のパスを返します。
 
 ## ライセンス
 
