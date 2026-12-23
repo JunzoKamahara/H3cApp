@@ -74,8 +74,8 @@ typedef struct {
 } h3_lora;
 
 /* What h3_lora_inspect found in an adapter file. Tensors outside the DiT
- * block and token-refiner projections (e.g. adaln_proj, final_layer,
- * proj_out) are counted in `unsupported` and ignored. */
+ * block, token-refiner and supported AdaLN projections are counted
+ * in `unsupported`. */
 typedef struct {
     int blocks;          /* DiT blocks (of 50) with at least one projection */
     int refiner_blocks;  /* token-refiner blocks (of 2) touched */
@@ -91,9 +91,9 @@ typedef struct {
      * re-noise rule, audio_sigma_shift is 0 when not given. */
     int sampler;
     float audio_sigma_shift;
-    /* DiT blocks whose AdaLN projection the adapter also patches (LMS
-     * Sharp's "curve branches": factors on the 8-dim curve input of a
-     * curve-form checkpoint). Applied only with such a checkpoint. */
+    /* DiT blocks with AdaLN factors (excludes final modulation).
+     * Dense factors need the original time embedder. Curve factors
+     * require a curve of matching width. */
     int adaln_blocks;
     /* A pi-H3 adapter (Lakonik/pi-H3, its single-file ComfyUI layout): the
      * LoRA factors of a 2- or 4-step student plus tensors that replace the

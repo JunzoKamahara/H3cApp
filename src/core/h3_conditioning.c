@@ -473,7 +473,7 @@ char *h3_prepared_key(const char *conditioning,
             &key,
             "%s|shape=%dx%dx%d|steps=%d|layers=%d|order=%d|reuse-core=%d|reduce=%d"
             "|row-fc2=%d|reference-rope=%d|ssd-streaming=%d"
-            "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%.6g|clean-audio=%d",
+            "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%a|clean-audio=%d",
             conditioning, render_width, render_height, params->frames,
             params->steps, params->dit_layers,
             params->dit_layers < H3_DEFAULT_DIT_LAYERS ? params->dit_layer_order : 0,
@@ -498,29 +498,37 @@ char *h3_prepared_key(const char *conditioning,
     }
     /* The same adapter and step count can run two different schedules.
      * Keep the ordinary six-step control separate from the Flex AdaLN. */
-    int flex_grid = params->sampler == H3_SAMPLER_PIKA_FLEX;
-    if (flex_grid && !h3_key_append(&key, "|grid=pika-flex-v1")) {
+    if (params->sampler == H3_SAMPLER_PIKA_FLEX &&
+        !h3_key_append(&key, "|grid=pika-flex-v1")) {
         free(key.text);
         return NULL;
     }
-    /* For Flex retain the file size and mtime as well as the path.
-     * Keep the original representation for all other requests. */
-    for (size_t index = 0; index < params->lora_count; index++) {
-        const h3_lora *adapter = &params->loras[index];
-        int added = flex_grid
-            ? h3_key_file(&key, "flex-adapter", adapter->path) &&
-              h3_key_append(&key, "@%.6g", (double)adapter->strength)
-            : h3_key_append(&key, "|lora=%s@%.6g", adapter->path,
-                            (double)adapter->strength);
-        if (!added) {
+    /* The DiT's weights carry its LoRA patches, so a different adapter set
+     * or strength needs a different prepared DiT. */
+    const char *off = h3_option("H3_LORA_NO_ADALN");
+    if (!h3_key_file(&key, "adaln-curve", h3_option("H3_ADALN_CURVE")) ||
+        (params->lora_count && !h3_key_append(&key, "|skip-adaln=%d",
+                                             off && *off && strcmp(off, "0")))) {
+        free(key.text);
+        return NULL;
+    }
+    const char *time_embedder = h3_option("H3_TIME_EMBEDDER");
+    if (params->lora_count && time_embedder && *time_embedder &&
+        !h3_key_file(&key, "time-embedder", time_embedder)) {
+        free(key.text);
+        return NULL;
+    }
+    for (size_t index = 0; index < params->lora_count; index++)
+        if (!h3_key_file(&key, "lora", params->loras[index].path) ||
+            !h3_key_append(&key, "@%a",
+                           (double)params->loras[index].strength)) {
             free(key.text);
             return NULL;
         }
-    }
     /* A custom video schedule changes the baked AdaLN values too. */
     for (int index = 0; params->video_sigmas &&
                         index < params->video_sigma_count; index++)
-        if (!h3_key_append(&key, "%s%.7g", index ? "," : "|sigmas=",
+        if (!h3_key_append(&key, "%s%a", index ? "," : "|sigmas=",
                            (double)params->video_sigmas[index])) {
             free(key.text);
             return NULL;
