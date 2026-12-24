@@ -55,7 +55,8 @@ reads your prompts, paths and results and writes files as you, so the token
 is what keeps it yours. The app makes a new token each time it starts and
 writes it to `~/Library/Application Support/H3cApp/api-token`, a file only
 your account can read (mode `0600`), and deletes the file when it quits
-normally; read the file each time a script starts rather than keeping a copy
+(from the menu, or on SIGTERM as `kill` sends; not when it crashes or is
+force-quit); read the file each time a script starts rather than keeping a copy
 of the token. **H3cApp > 全体設定…** (General Settings, ⌥⌘,) shows the
 addresses and the token with buttons to copy them (and a curl example),
 and **作り直す…** replaces the token at once. Do not put the token on a

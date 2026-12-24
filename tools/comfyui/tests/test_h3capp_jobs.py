@@ -413,5 +413,71 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(seen, [(50, 100), (100, 100)])
 
 
+class WebTests(unittest.TestCase):
+    """js/h3capp_video_preview.js: ComfyUI serves it (WEB_DIRECTORY), and a
+    run that returns no video takes the previous run's player away."""
+    SCRIPT = os.path.join(PACKAGE, "js", "h3capp_video_preview.js")
+
+    def test_comfyui_finds_the_script(self):
+        comfy = type(sys)("comfy")
+        utils = type(sys)("comfy.utils")
+        comfy.utils = utils
+        spec = importlib.util.spec_from_file_location("h3capp_jobs", os.path.join(PACKAGE, "__init__.py"),
+                                                      submodule_search_locations=[PACKAGE])
+        package = importlib.util.module_from_spec(spec)
+        with unittest.mock.patch.dict(sys.modules, {"comfy": comfy, "comfy.utils": utils, "h3capp_jobs": package}):
+            spec.loader.exec_module(package)
+        self.assertIn("WEB_DIRECTORY", package.__all__)
+        folder = os.path.normpath(os.path.join(PACKAGE, package.WEB_DIRECTORY))
+        self.assertEqual(os.listdir(folder), ["h3capp_video_preview.js"])
+
+    def test_a_run_without_video_drops_the_old_player(self):
+        import shutil
+        import subprocess
+        import tempfile
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("no Node.js")
+        with open(self.SCRIPT, encoding="utf-8") as f:
+            script = f.read()
+        head = 'import { app } from "../../scripts/app.js";'
+        self.assertIn(head, script)
+        script = script.replace(head, "const app = { registerExtension(e) { globalThis.registered = e; } };")
+        script += """
+const results = [];
+function Node() {}
+Node.prototype.onExecuted = function (o) { this.seen = (this.seen ?? 0) + 1; return "base"; };
+registered.beforeRegisterNodeDef(Node, { name: "H3cAppVideoFromConditioning" });
+function Other() {}
+registered.beforeRegisterNodeDef(Other, { name: "SaveImage" });
+results.push(Other.prototype.onExecuted === undefined);
+const player = () => { const w = { name: "video-preview", type: "video", removed: 0 };
+                       w.onRemove = () => { w.removed++; }; return w; };
+const n = new Node();
+let w = player();
+n.widgets = [{ name: "seed" }, w];
+n.videoContainer = {}; n.imgs = [{}]; n.previewMediaType = "video";
+// copy_video=yes: the run's video stays.
+results.push(n.onExecuted({ text: ["/o/H3cApp/a.mp4"], images: [{ filename: "a.mp4" }], animated: [true] }) === "base");
+results.push(n.widgets.length === 2 && n.videoContainer !== undefined && w.removed === 0);
+// auto on the same Mac: only the path, the old player goes.
+results.push(n.onExecuted({ text: ["/Movies/b.mp4"] }) === "base");
+results.push(n.widgets.length === 1 && n.widgets[0].name === "seed" && w.removed === 1);
+results.push(n.videoContainer === undefined && n.imgs === undefined && n.previewMediaType === undefined);
+results.push(n.seen === 2);
+// No output at all (a cached run's empty message) and no player: nothing breaks.
+n.onExecuted(undefined);
+results.push(n.widgets.length === 1);
+console.log(JSON.stringify(results));
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "check.mjs")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(script)
+            out = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [True] * 8)
+
+
 if __name__ == "__main__":
     unittest.main()

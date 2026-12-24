@@ -57,6 +57,12 @@ final class AppWork: ObservableObject {
     /// nothing new starts.
     @Published private(set) var isClosingForUpdate = false
 
+    /// SIGTERM came (`kill`, `pkill`, launchd): the app quits as the menu's
+    /// quit does, without asking - a signal has nobody to answer.
+    private(set) var isQuittingOnSignal = false
+
+    func quitOnSignal() { isQuittingOnSignal = true }
+
     private let sources: [() -> [AppActivity]]
     /// Undoes what closing for the update set up (untitled projects kept
     /// for the relaunch: UpdateKeep).
@@ -212,6 +218,10 @@ enum QuitGuard {
         if work.isClosingForUpdate { return .terminateNow }
         let running = work.activities()
         guard !running.isEmpty else { return .terminateNow }
+        if work.isQuittingOnSignal {
+            log.notice("SIGTERM while running \(running.map(\.label).joined(separator: ", "), privacy: .public): quit")
+            return .terminateNow
+        }
         let answer = ask(running)
         log.notice("quit asked while running \(running.map(\.label).joined(separator: ", "), privacy: .public): \(answer == .quit ? "quit" : "stay", privacy: .public)")
         return answer == .quit ? .terminateNow : .terminateCancel
@@ -231,10 +241,37 @@ enum QuitGuard {
 }
 
 final class H3cAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { QuitSignal.install() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             QuitGuard.reply(work: AppWork.shared, ask: QuitGuard.askWithAlert)
         }
+    }
+}
+
+/// SIGTERM ends the app the way the menu's quit does: open projects saved,
+/// temporary previews deleted and the local API's token file removed (it
+/// stayed behind when the signal simply killed the process). Running work
+/// is interrupted without asking.
+@MainActor
+enum QuitSignal {
+    private static var source: DispatchSourceSignal?
+
+    static func install() {
+        guard source == nil else { return }
+        signal(SIGTERM, SIG_IGN)
+        let watch = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        watch.setEventHandler {
+            MainActor.assumeIsolated {
+                AppWork.shared.quitOnSignal()
+                NSApp.terminate(nil)
+            }
+        }
+        watch.resume()
+        source = watch
     }
 }
 

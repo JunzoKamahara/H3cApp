@@ -77,7 +77,8 @@ The node needs nothing of macOS: ComfyUI on Linux (an NVIDIA GPU runs the
 - `copy_video` (`auto` by default) downloads the MP4 when `server_url` is not
   this machine, into ComfyUI's `output/H3cApp` (never replacing a file), and
   the node then gives that path and shows the video. `yes` always downloads,
-  `no` gives the path on the Mac.
+  `no` gives the path on the Mac. A run that gives no video takes the
+  previous run's video away from under the node (`js/`, loaded by ComfyUI).
 
 ## License
 

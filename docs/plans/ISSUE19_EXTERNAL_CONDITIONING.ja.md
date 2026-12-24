@@ -348,6 +348,17 @@ M5（クライアント、ノードの `h3capp_client`）→ SSH トンネル �
 - 同じ seed・設定の MP4 は大きさが同じで SHA-256 は毎回違う（C1 の「MP4 全体のバイト一致は求めない」のとおり）。
 - H3cApp を SIGTERM で終了すると `api-token` のファイルが残る（次の起動で作り直される）。
 
+### 直したこと（キット 4 の後）
+
+- ノード 0.2.1：同じページで `yes` の後に `auto` や `no` を実行すると前の動画プレーヤーが残っていたのは、ComfyUI のフロントエンド（1.61.21）が、動画を含まない出力では前の動画の部品（`video-preview`）を外さないため（`useNodePreview` の `showPreview` は URL がないと何もしない）。ノードの出力だけでは消せないので、`js/h3capp_video_preview.js`（`WEB_DIRECTORY`）を加え、このノードの `onExecuted` で動画のない出力なら前のプレーヤーを外す。試験：ノード 28（Node.js で拡張の動きを確かめる 1 件、`WEB_DIRECTORY` 1 件を追加）。ComfyUI の画面ではまだ試していない。
+- アプリ：SIGTERM（`kill`・`pkill`・launchd）で終了すると `api-token` が残っていた。SIGTERM をメニューの終了と同じ経路（`NSApp.terminate`、プロジェクトの保存、トークンファイルの削除）に通し、作業中でも確認なしで終わる。試験：Swift 325（失敗 0、スキップ 24。`testSIGTERMQuitsWithoutAsking` を追加）。
+
+| 実機（M5、このブランチのアプリ、試験プロジェクト） | 結果 |
+|---|---|
+| 生成中（外部の行 35 行・2 秒、走り始めて 15 秒）に SIGTERM | 0.1 秒で終了、確認の画面なし、`api-token` なし。次の起動で試験プロジェクトが開く |
+| 待機中に SIGTERM | 0.1 秒で終了、`api-token` なし |
+| メニューの終了（AppleScript の quit） | 終了、`api-token` なし（従来どおり） |
+
 ### 未確認
 
 - Linux の ComfyUI からの接続。ComfyUI の画面からトンネル越しにほかの機械の H3cApp を使う試験（キット 3、M5 に Mac Studio から届く経路がなく実施せず）。H3cApp の「ほかの機器からの接続」をオンにした LAN 直結の試験。
