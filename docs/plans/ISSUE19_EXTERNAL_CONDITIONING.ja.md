@@ -322,7 +322,32 @@ Mac Studio（M4 Max・128 GB・macOS 26.6.2）の Claude Code セッションが
 | 同じポートのトンネル（`[::1]:8420` → 127.0.0.1:8420） | 生成できた。`copy_video=auto` は M5 上のパス、`yes` はダウンロードしてプロジェクトの MP4 とバイト一致（約 78 秒） |
 | 鍵の制限（`command="cat …api-token"`・`restrict,port-forwarding,permitopen="127.0.0.1:8420"`） | SSH で受け取ったトークンがファイルと一致。ほかのコマンドもトークンを出すだけ、8420 以外への転送と端末は拒否 |
 
+### 別の機械どうしの SSH トンネル（キット 4、2026-12-24）
+
+M5（クライアント、ノードの `h3capp_client`）→ SSH トンネル → Mac Studio（M4 Max・128 GB）の H3cApp（b404865 のアプリ）。Mac Studio の `authorized_keys` に上と同じ制限付きの鍵。M5 は VPN 経由で、`.local` の名前は通らず IP で接続。生成は landscape-medium・8 steps。
+
+| 確認 | 結果 |
+|---|---|
+| SSH でトークンを受け取る | 64 文字。ほかのコマンドも同じトークンを出すだけ |
+| 22 番への転送 | `administratively prohibited` で拒否 |
+| トンネル越しの capabilities | API v4、`external_conditioning.result.file` あり |
+| `copy_video=yes`（35 行・2 秒） | M5 にダウンロード、3,472,481 バイト。Mac Studio のプロジェクトの MP4 と同じ SHA-256（98 秒） |
+| `copy_video=auto`（35 行・2 秒） | ダウンロードせず、Mac Studio 上のパスを返す（96 秒） |
+| `copy_video=yes`（149 行・5 秒） | M5 にダウンロード、8,237,492 バイト。プロジェクトの MP4 と同じ SHA-256（245 秒）。HEVC 672×384・AAC |
+| 25 秒で中止 | `cancelled`、MP4 は増えない |
+| トンネルを閉じた後 | `unreachable`「H3cApp is not running at http://127.0.0.1:8420 …」 |
+
+### Mac Studio の ComfyUI の画面（ノード 0.2.0、キット 4）
+
+| 確認 | 結果 |
+|---|---|
+| `copy_video` のツールチップ | 表示される |
+| `copy_video=yes` | ノードの下に動画が出て再生できる（672×384・2.33 秒）。Preview as Text は `ComfyUI/output/H3cApp/…mp4`。プロジェクトの MP4 と同じ SHA-256。AAC 2 ch 32 kHz の音声トラックあり（音は聞いていない） |
+| `copy_video=auto`（同じ機械） | ダウンロードせず、プロジェクトの MP4 のパス。ノードの出力に動画なし。ただし同じページで `yes` の直後に実行すると、前回の動画プレーヤーが画面に残る（ノードの出力は text だけ。ComfyUI のフロントエンド側の表示の残り）。ページを読み込み直すと出ない |
+
+- 同じ seed・設定の MP4 は大きさが同じで SHA-256 は毎回違う（C1 の「MP4 全体のバイト一致は求めない」のとおり）。
+- H3cApp を SIGTERM で終了すると `api-token` のファイルが残る（次の起動で作り直される）。
+
 ### 未確認
 
-- 実際に別の機械（Linux の ComfyUI）から、SSH トンネルと同じネットワーク経由で接続する試験（Mac Studio 用のキット 3 は用意済み、M5 のリモートログインがオフのため未実施）。この Mac で「ほかの機器からの接続」をオンにする試験もしていない（ユーザーの設定を変えるため）。
-- ComfyUI の画面での動画の表示（`ui.images` と `animated`）。この Mac に ComfyUI がない。
+- Linux の ComfyUI からの接続。ComfyUI の画面からトンネル越しにほかの機械の H3cApp を使う試験（キット 3、M5 に Mac Studio から届く経路がなく実施せず）。H3cApp の「ほかの機器からの接続」をオンにした LAN 直結の試験。
