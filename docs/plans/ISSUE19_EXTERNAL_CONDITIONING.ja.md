@@ -350,7 +350,7 @@ M5（クライアント、ノードの `h3capp_client`）→ SSH トンネル �
 
 ### 直したこと（キット 4 の後）
 
-- ノード 0.2.1：同じページで `yes` の後に `auto` や `no` を実行すると前の動画プレーヤーが残っていたのは、ComfyUI のフロントエンド（1.61.21）が、動画を含まない出力では前の動画の部品（`video-preview`）を外さないため（`useNodePreview` の `showPreview` は URL がないと何もしない）。ノードの出力だけでは消せないので、`js/h3capp_video_preview.js`（`WEB_DIRECTORY`）を加え、このノードの `onExecuted` で動画のない出力なら前のプレーヤーを外す。試験：ノード 28（Node.js で拡張の動きを確かめる 1 件、`WEB_DIRECTORY` 1 件を追加）。ComfyUI の画面ではまだ試していない。
+- ノード 0.2.1：同じページで `yes` の後に `auto` や `no` を実行すると前の動画プレーヤーが残っていたのは、ComfyUI のフロントエンド（1.61.21）が、動画を含まない出力では前の動画の部品（`video-preview`）を外さないため（`useNodePreview` の `showPreview` は URL がないと何もしない）。ノードの出力だけでは消せないので、`js/h3capp_video_preview.js`（`WEB_DIRECTORY`）を加え、このノードの `onExecuted` で動画のない出力なら前のプレーヤーを外す。試験：ノード 28（Node.js で拡張の動きを確かめる 1 件、`WEB_DIRECTORY` 1 件を追加）。
 - アプリ：SIGTERM（`kill`・`pkill`・launchd）で終了すると `api-token` が残っていた。SIGTERM をメニューの終了と同じ経路（`NSApp.terminate`、プロジェクトの保存、トークンファイルの削除）に通し、作業中でも確認なしで終わる。試験：Swift 325（失敗 0、スキップ 24。`testSIGTERMQuitsWithoutAsking` を追加）。
 
 | 実機（M5、このブランチのアプリ、試験プロジェクト） | 結果 |
@@ -358,6 +358,22 @@ M5（クライアント、ノードの `h3capp_client`）→ SSH トンネル �
 | 生成中（外部の行 35 行・2 秒、走り始めて 15 秒）に SIGTERM | 0.1 秒で終了、確認の画面なし、`api-token` なし。次の起動で試験プロジェクトが開く |
 | 待機中に SIGTERM | 0.1 秒で終了、`api-token` なし |
 | メニューの終了（AppleScript の quit） | 終了、`api-token` なし（従来どおり） |
+
+
+### Mac Studio の ComfyUI の画面（ノード 0.2.1、キット 5、2026-12-25）
+
+ComfyUI 0.49.0（フロントエンド 1.61.21、`--listen 0.0.0.0 --port 8188`）、アプリ b404865、試験プロジェクト。2 秒・8 steps。ページを再読み込みせずに続けて実行。`h3capp_video_preview.js` は 200 で読まれ、拡張 `H3cApp.Jobs.VideoPreview` が登録される。コンソールにこのスクリプトのエラーなし。
+
+| 順 | `copy_video`・シード | 時間 | ノードの下 |
+|---|---|---|---|
+| 1 | yes・1919 | 106.2 秒 | 動画が出て再生できる |
+| 2 | auto・1920 | 96.7 秒 | 前のプレーヤーが消える（video 要素なし）。Preview as Text は H3cApp 側のパス |
+| 3 | yes・1921 | 96.8 秒 | 新しい動画が出て再生できる |
+| 4 | no・1922 | 97.7 秒 | プレーヤーは残らない |
+
+- yes の 2 本は `output/H3cApp` のファイルとプロジェクトのファイルで SHA-256 が一致。
+- プレーヤーが消えたあともノードの高さは前のまま（約 479）で、下に空きが残る。
+- 終了はメニューから、`api-token` は消える。
 
 ### 未確認
 
