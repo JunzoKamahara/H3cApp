@@ -1,11 +1,13 @@
-"""H3cApp's local API, as the ComfyUI nodes use it (issue #19, phases 1a and 1b).
+"""H3cApp's local API, as the ComfyUI nodes use it (issue #19, phases 1a, 1b and 2).
 
 Standard library only. ComfyUI's CONDITIONING for MiniMax H3 is checked and
 written as the safetensors H3cApp takes (GET /api/capabilities,
 "external_conditioning"), sent once to POST /api/generate as
 multipart/form-data, and the job is followed with GET /api/jobs/{id} until
-its MP4 is saved. Torch is only touched through the tensors ComfyUI hands
-over; nothing here imports it.
+its MP4 is saved. Phase 2: a generation can stop at its latents, given
+back as ComfyUI's MiniMax H3 audio-video latent, and such latents are sent
+to POST /api/decode. Torch is only touched through the tensors ComfyUI hands
+over; nothing here imports it unless ComfyUI gave a torch tensor.
 """
 import hashlib
 import json
@@ -227,6 +229,169 @@ def unpack_rows(blob, max_rows=2048):
 
 
 # ---------------------------------------------------------------------------
+# Latents (phase 2): ComfyUI's MiniMax H3 audio-video LATENT <-> the
+# safetensors H3cApp gives and takes (GET /api/capabilities, "decode").
+
+LATENT_FORMAT_VERSION = "1"
+LATENT_SPACE = "minimax-h3-av-normalized"
+LATENT_FAMILY = "minimax-h3"
+MAX_FRAMES = 362
+MAX_PIXELS = 768 * 1344
+# The largest latents file: 362 frames at 768 x 1344 (h3_av_latents_max_file_size).
+MAX_LATENT_FILE = 41_636_616 + (64 << 10)
+
+
+def frames_for_latent_t(latent_t):
+    """The frame count (17k + 5) whose video latent has `latent_t` frames
+    (5k + 2), or None."""
+    if latent_t < 7 or (latent_t - 2) % 5:
+        return None
+    return (latent_t - 2) // 5 * 17 + 5
+
+
+def audio_latent_t(frames):
+    """The audio latent's length for `frames` frames: frames x 5 / 3, rounded
+    (never a tie for 17k + 5 frames)."""
+    return (frames * 5 + 1) // 3
+
+
+def check_latent_shape(latent_t, latent_h, latent_w, audio_t):
+    """(frames, width, height) of latents of this shape, or the reason they
+    are not H3's."""
+    frames = frames_for_latent_t(latent_t)
+    if frames is None or frames > MAX_FRAMES:
+        raise H3cAppError(f"the video latent has {latent_t} frames; MiniMax H3's have 5k + 2, from 7 to "
+                          f"{(MAX_FRAMES - 5) // 17 * 5 + 2} (22 to {MAX_FRAMES} frames)", "invalid_latents")
+    width, height = latent_w * 16, latent_h * 16
+    if latent_w < 2 or latent_h < 2 or latent_w % 2 or latent_h % 2 or width * height > MAX_PIXELS:
+        raise H3cAppError(f"the video latent is {latent_h} x {latent_w} ({width}x{height}); H3cApp decodes "
+                          "even sizes within 768 x 1344", "invalid_latents")
+    if audio_t != audio_latent_t(frames):
+        raise H3cAppError(f"the audio latent has {audio_t} frames; {frames} frames have {audio_latent_t(frames)}",
+                          "invalid_latents")
+    return frames, width, height
+
+
+def _f32_bytes(tensor, name):
+    """Little-endian float32 bytes of a torch tensor or nested lists, all finite."""
+    if hasattr(tensor, "detach") and hasattr(tensor, "dtype"):
+        import torch  # only when ComfyUI gave a torch tensor
+
+        t = tensor.detach().to("cpu", torch.float32).contiguous()
+        if not torch.isfinite(t).all():
+            raise H3cAppError(f"the {name} has a value that is not finite", "invalid_latents")
+        return t.numpy().astype("<f4").tobytes()
+    flat = []
+
+    def walk(value):
+        if isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+        else:
+            flat.append(float(value))
+    walk(_tensor_list(tensor))
+    if any(v != v or v in (float("inf"), float("-inf")) for v in flat):
+        raise H3cAppError(f"the {name} has a value that is not finite", "invalid_latents")
+    return struct.pack(f"<{len(flat)}f", *flat)
+
+
+def latent_arrays(latent):
+    """(video bytes, audio bytes, (T, H, W, A)) of ComfyUI's MiniMax H3
+    audio-video LATENT: {"samples": NestedTensor((video [1, 24, T, H, W],
+    audio [1, 32, 2, A]))}. Batch 1, float32 little-endian; a video-only or
+    noise-masked latent is refused with the reason."""
+    if not isinstance(latent, dict) or "samples" not in latent:
+        raise H3cAppError("this is not ComfyUI's LATENT (a dict with \"samples\")", "invalid_latents")
+    if latent.get("noise_mask") is not None:
+        raise H3cAppError("the latent has a noise mask; H3cApp decodes whole latents only", "invalid_latents")
+    tensors = getattr(latent["samples"], "tensors", None)
+    if not isinstance(tensors, (list, tuple)) or len(tensors) != 2:
+        raise H3cAppError("the latent is not MiniMax H3's audio-video latent (video and audio, as Empty MiniMax H3 "
+                          "AV Latent or a sampler with MiniMax H3 gives it)", "invalid_latents")
+    video, audio = tensors
+    vs, as_ = _shape(video), _shape(audio)
+    if len(vs) != 5 or vs[0] != 1 or vs[1] != 24:
+        raise H3cAppError(f"the video latent is {list(vs)}; MiniMax H3's is [1, 24, T, H, W] (batch 1)",
+                          "invalid_latents")
+    if len(as_) != 4 or as_[0] != 1 or as_[1] != 32 or as_[2] != 2:
+        raise H3cAppError(f"the audio latent is {list(as_)}; MiniMax H3's is [1, 32, 2, A] (batch 1)",
+                          "invalid_latents")
+    dims = (vs[2], vs[3], vs[4], as_[3])
+    check_latent_shape(*dims)
+    return _f32_bytes(video, "video latent"), _f32_bytes(audio, "audio latent"), dims
+
+
+def pack_latents(video, audio, dims):
+    """The safetensors H3cApp takes (POST /api/decode): video_latent F32
+    [24, T, H, W], audio_latent F32 [32, 2, A] and the seven metadata strings."""
+    latent_t, latent_h, latent_w, audio_t = dims
+    frames, width, height = check_latent_shape(*dims)
+    if len(video) != 24 * latent_t * latent_h * latent_w * 4 or len(audio) != 64 * audio_t * 4:
+        raise H3cAppError("the latents' bytes do not match their shape", "invalid_latents")
+    header = {
+        "__metadata__": {"format_version": LATENT_FORMAT_VERSION, "latent_space": LATENT_SPACE,
+                         "model_family": LATENT_FAMILY, "frames": str(frames), "fps": "24",
+                         "width": str(width), "height": str(height)},
+        "video_latent": {"dtype": "F32", "shape": [24, latent_t, latent_h, latent_w],
+                         "data_offsets": [0, len(video)]},
+        "audio_latent": {"dtype": "F32", "shape": [32, 2, audio_t],
+                         "data_offsets": [len(video), len(video) + len(audio)]},
+    }
+    head = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("ascii")
+    head += b" " * (-len(head) % 8)
+    return struct.pack("<Q", len(head)) + head + video + audio
+
+
+def latents_digest(video, audio, dims):
+    """The digest H3cApp reports for these latents (h3_av_latents_digest):
+    the shape, the frame count and the float32 values."""
+    latent_t, latent_h, latent_w, audio_t = dims
+    frames = frames_for_latent_t(latent_t) or 0
+    digest = hashlib.sha256(b"h3-av-latents\0v1\0")
+    digest.update(struct.pack("<QQQQQ", latent_t, latent_h, latent_w, audio_t, frames))
+    digest.update(video)
+    digest.update(audio)
+    return digest.hexdigest()
+
+
+def unpack_latents(blob):
+    """(video bytes, audio bytes, (T, H, W, A)) of a latents file as H3cApp
+    writes it ("output": "latent"): checked, never trimmed to fit."""
+    def refuse(why):
+        return H3cAppError(f"H3cApp sent a latents file that is not as described: {why}", "invalid_latents")
+    if len(blob) < 8:
+        raise refuse("too short")
+    n = struct.unpack("<Q", blob[:8])[0]
+    if n > len(blob) - 8 or n > 64 << 10:
+        raise refuse("its header is cut short")
+    try:
+        header = json.loads(blob[8:8 + n])
+    except ValueError:
+        raise refuse("its header is not JSON") from None
+    meta = header.get("__metadata__") or {}
+    if (meta.get("format_version"), meta.get("latent_space"), meta.get("model_family"), meta.get("fps")) != \
+            (LATENT_FORMAT_VERSION, LATENT_SPACE, LATENT_FAMILY, "24"):
+        raise refuse(f"another format ({meta})")
+    if set(header) != {"__metadata__", "video_latent", "audio_latent"}:
+        raise refuse(f"tensors {sorted(k for k in header if k != '__metadata__')}")
+    video, audio = header["video_latent"], header["audio_latent"]
+    vs, as_ = video.get("shape", []), audio.get("shape", [])
+    if video.get("dtype") != "F32" or len(vs) != 4 or vs[0] != 24:
+        raise refuse(f"video_latent {video.get('dtype')} {vs}")
+    if audio.get("dtype") != "F32" or len(as_) != 3 or as_[:2] != [32, 2]:
+        raise refuse(f"audio_latent {audio.get('dtype')} {as_}")
+    dims = (vs[1], vs[2], vs[3], as_[2])
+    frames, width, height = check_latent_shape(*dims)
+    if (meta.get("frames"), meta.get("width"), meta.get("height")) != (str(frames), str(width), str(height)):
+        raise refuse(f"metadata {meta} for a {width}x{height}, {frames}-frame latent")
+    data = blob[8 + n:]
+    vb, ab = 24 * dims[0] * dims[1] * dims[2] * 4, 64 * dims[3] * 4
+    if video.get("data_offsets") != [0, vb] or audio.get("data_offsets") != [vb, vb + ab] or len(data) != vb + ab:
+        raise refuse("the tensors' bytes do not match their shapes")
+    return data[:vb], data[vb:], dims
+
+
+# ---------------------------------------------------------------------------
 # HTTP
 
 
@@ -247,8 +412,9 @@ def read_token(token="", base_url=None):
                           "the token (H3cApp's General Settings > API)", "no_token") from None
 
 
-def multipart(params, safetensors):
-    """(body, content type) with the parts `params` and `positive_conditioning`."""
+def multipart(params, safetensors, part="positive_conditioning"):
+    """(body, content type) with the parts `params` and `part`
+    (positive_conditioning, or latent for POST /api/decode)."""
     boundary = "h3capp-" + uuid.uuid4().hex
     while boundary.encode() in safetensors:
         boundary = "h3capp-" + uuid.uuid4().hex
@@ -259,7 +425,7 @@ def multipart(params, safetensors):
         b"Content-Type: application/json\r\n\r\n",
         json.dumps(params, separators=(",", ":")).encode("utf-8"), b"\r\n",
         b"--" + b + b"\r\n",
-        b'Content-Disposition: form-data; name="positive_conditioning"; filename="conditioning.safetensors"\r\n',
+        f'Content-Disposition: form-data; name="{part}"; filename="{part}.safetensors"\r\n'.encode("ascii"),
         b"Content-Type: application/octet-stream\r\n\r\n",
         safetensors, b"\r\n",
         b"--" + b + b"--\r\n",
@@ -399,6 +565,44 @@ class H3cAppClient:
                     "ssh -L 8420:127.0.0.1:8420 <user>@<mac>, server_url http://127.0.0.1:8420")
         raise H3cAppError(f"H3cApp refused the generation ({status} {answer.get('code', '')}): "
                           f"{answer.get('error', answer)}{hint}", answer.get("code"), status)
+
+    def check_latent_output(self):
+        """The capabilities' "decode" format, refused here when this H3cApp
+        cannot stop at the latents."""
+        caps = self.capabilities()
+        output = ((caps.get("external_conditioning") or {}).get("params") or {}).get("output") or {}
+        if "latent" not in output.get("values", []):
+            raise H3cAppError("this H3cApp cannot stop at the latents (\"output\": \"latent\"); update it",
+                              "unsupported_version")
+        return caps
+
+    def check_decode(self, size):
+        """The capabilities' "decode", refused here with the reason when this
+        H3cApp would refuse the latents anyway."""
+        caps = self.capabilities().get("decode")
+        if not isinstance(caps, dict):
+            raise H3cAppError("this H3cApp cannot decode latents (POST /api/decode); update it", "unsupported_version")
+        meta = (caps.get("format") or {}).get("metadata") or {}
+        if LATENT_FORMAT_VERSION not in meta.get("format_version", []) or LATENT_SPACE not in meta.get("latent_space", []) \
+                or LATENT_FAMILY not in meta.get("model_family", []):
+            raise H3cAppError("this H3cApp takes another latents format; update the node or H3cApp",
+                              "unsupported_version")
+        if not caps.get("available"):
+            raise H3cAppError("H3cApp's active video model cannot decode MiniMax H3 latents (plain MiniMax-H3 only); "
+                              "choose it in H3cApp", "unsupported_model")
+        limit = ((caps.get("parts") or {}).get("latent") or {}).get("max_bytes")
+        if limit and size > limit:
+            raise H3cAppError(f"the latents are {size} bytes; this H3cApp takes at most {limit}", "part_too_large")
+        return caps
+
+    def decode(self, params, latents):
+        """POST /api/decode: the accepted job."""
+        body, content_type = multipart(params, latents, part="latent")
+        status, answer = self.request("POST", "/api/decode", body, content_type, timeout=max(self.timeout, 150))
+        if status in (200, 202) and answer.get("job_id"):
+            return answer
+        raise H3cAppError(f"H3cApp refused to decode the latents ({status} {answer.get('code', '')}): "
+                          f"{answer.get('error', answer)}", answer.get("code"), status)
 
     def encode_text(self, prompt, client_request_id=""):
         """POST /api/encode/text: the accepted job."""
@@ -567,12 +771,45 @@ def save_sent(safetensors, digest):
     return path
 
 
+def _copy_choice(copy_video, client, caps):
+    """("yes" or "no", whether this H3cApp can send its result file)."""
+    copy = copy_video if copy_video in ("yes", "no") else ("no" if is_local(client.base_url) else "yes")
+    can_send = bool((caps.get("result") or {}).get("file"))
+    if copy == "yes" and not can_send and copy_video == "yes":
+        raise H3cAppError("this H3cApp cannot send the video to another machine; update H3cApp, or set "
+                          "copy_video to no", "unsupported_version")
+    return copy, can_send
+
+
+def _video_of(client, job, copy, can_send, output_dir, interrupted, log):
+    """(MP4 path, job) of a completed job: the path on the Mac running H3cApp,
+    or the downloaded copy's with copy "yes"."""
+    job_id = job["job_id"]
+    path = job.get("result")
+    if not path:
+        raise H3cAppError(f"the H3cApp job {job_id} completed with no video", "no_output")
+    if copy == "yes":
+        if not can_send:
+            log(f"H3cApp: this H3cApp cannot send the video; {path} is on the machine running H3cApp")
+            return path, job
+        path = client.download(job_id, output_dir or os.path.join(os.getcwd(), "H3cApp"), interrupted=interrupted)
+        job = dict(job, downloaded_to=path)
+        log(f"H3cApp: downloaded the video to {path}")
+    return path, job
+
+
 def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=None, client_request_id="",
         base_url=DEFAULT_URL, token="", timeout=3600, interrupted=None, progress=None, log=print,
-        copy_video="no", output_dir=None, pi_h3_adapter=""):
+        copy_video="no", output_dir=None, pi_h3_adapter="", output="video"):
     """Checks, sends and waits: (MP4 path, job). The path is the file in the
     project open in H3cApp; with copy_video "yes" (or "auto" and H3cApp on
-    another machine) the MP4 is downloaded into output_dir and that is the path."""
+    another machine) the MP4 is downloaded into output_dir and that is the path.
+
+    With output "latent" H3cApp stops after the DiT and nothing is saved in
+    its project: ((video bytes, audio bytes, (T, H, W, A)), job), the
+    latents checked against the digest H3cApp reports for them."""
+    if output not in ("video", "latent"):
+        raise H3cAppError(f"output must be video or latent, not {output!r}", "invalid_params")
     bf16, rows = conditioning_rows(conditioning)
     safetensors = pack_rows(bf16, rows)
     params = {"kind": "video", "seconds": int(seconds), "size_profile": size_profile, "steps": int(steps)}
@@ -585,13 +822,13 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
         # A pi-H3 adapter registered in H3cApp, at its own strength and
         # sampling; steps must be its own count (2 or 4).
         params["loras"] = [adapter]
+    if output == "latent":
+        params["output"] = "latent"
     client = H3cAppClient(base_url, token)
+    if output == "latent":
+        client.check_latent_output()
     caps = client.check_external(rows, len(safetensors), {k: v for k, v in params.items() if k != "client_request_id"})
-    copy = copy_video if copy_video in ("yes", "no") else ("no" if is_local(client.base_url) else "yes")
-    can_send = bool((caps.get("result") or {}).get("file"))
-    if copy == "yes" and not can_send and copy_video == "yes":
-        raise H3cAppError("this H3cApp cannot send the video to another machine; update H3cApp, or set "
-                          "copy_video to no", "unsupported_version")
+    copy, can_send = _copy_choice(copy_video, client, caps)
     digest = rows_digest(bf16, rows)
     saved = save_sent(safetensors, digest)
     if saved:
@@ -606,17 +843,50 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
                           "digest_mismatch")
     log(f"H3cApp: job {job_id} {accepted.get('state')}")
     job = client.wait(job_id, timeout=timeout, interrupted=interrupted, progress=progress)
-    path = job.get("result")
-    if not path:
-        raise H3cAppError(f"the H3cApp job {job_id} completed with no video", "no_output")
-    if copy == "yes":
-        if not can_send:
-            log(f"H3cApp: this H3cApp cannot send the video; {path} is on the machine running H3cApp")
-            return path, job
-        path = client.download(job_id, output_dir or os.path.join(os.getcwd(), "H3cApp"), interrupted=interrupted)
-        job = dict(job, downloaded_to=path)
-        log(f"H3cApp: downloaded the video to {path}")
-    return path, job
+    if output == "latent":
+        return _latents_of(client, job, log), job
+    return _video_of(client, job, copy, can_send, output_dir, interrupted, log)
+
+
+def _latents_of(client, job, log):
+    """(video bytes, audio bytes, dims) of a completed "output": "latent" job,
+    checked against the digest it reports."""
+    job_id = job["job_id"]
+    video, audio, dims = unpack_latents(client.result_bytes(job_id, limit=MAX_LATENT_FILE))
+    reported = (job.get("latents") or {}).get("sha256")
+    digest = latents_digest(video, audio, dims)
+    if not reported:
+        raise H3cAppError(f"the H3cApp job {job_id} reports no latents", "no_output")
+    if reported != digest:
+        raise H3cAppError(f"the latents H3cApp sent are not the ones it reports (sha256 {digest[:12]}... vs "
+                          f"{reported[:12]}...)", "digest_mismatch")
+    log(f"H3cApp: latents {list(dims)} (sha256 {digest[:12]}...)")
+    return video, audio, dims
+
+
+def decode(latent, client_request_id="", base_url=DEFAULT_URL, token="", timeout=1800, interrupted=None,
+           progress=None, log=print, copy_video="no", output_dir=None):
+    """ComfyUI's MiniMax H3 audio-video LATENT decoded by H3cApp's own VAEs
+    (POST /api/decode) into an MP4 in the project open in H3cApp: (MP4 path,
+    job), the path as run() gives it."""
+    video, audio, dims = latent_arrays(latent)
+    safetensors = pack_latents(video, audio, dims)
+    digest = latents_digest(video, audio, dims)
+    client = H3cAppClient(base_url, token)
+    caps = client.check_decode(len(safetensors))
+    copy, can_send = _copy_choice(copy_video, client, caps)
+    params = {"client_request_id": client_request_id} if client_request_id else {}
+    log(f"H3cApp: sending latents {list(dims)} ({len(safetensors)} bytes, sha256 {digest[:12]}...)")
+    accepted = client.decode(params, safetensors)
+    job_id = accepted["job_id"]
+    sent = (accepted.get("latents") or {}).get("sha256")
+    if sent and sent != digest:
+        client.cancel(job_id)
+        raise H3cAppError(f"H3cApp read other latents than were sent (sha256 {sent[:12]}... vs {digest[:12]}...)",
+                          "digest_mismatch")
+    log(f"H3cApp: decode job {job_id} {accepted.get('state')}")
+    job = client.wait(job_id, timeout=timeout, interrupted=interrupted, progress=progress)
+    return _video_of(client, job, copy, can_send, output_dir, interrupted, log)
 
 
 def encode(prompt, base_url=DEFAULT_URL, token="", timeout=900, client_request_id="", interrupted=None,

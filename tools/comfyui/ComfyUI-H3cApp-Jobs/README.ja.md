@@ -2,9 +2,9 @@
 
 ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com/JunzoKamahara/H3cApp) にMiniMax H3の動画を音声付きで生成させるノードです。H3cAppは自分のテキストエンコーダ（Qwen3-VL-32B）を使わないので、入っていなくても動きます。
 
-もう1つのノード **H3cApp Text Encode** は、H3cApp自身のテキストエンコーダでプロンプトからその条件を作ります（Phase 1b）。
+もう1つのノード **H3cApp Text Encode** は、H3cApp自身のテキストエンコーダでプロンプトからその条件を作ります（Phase 1b）。さらに2つのノードが、生成を潜在のところで、ComfyUIのMiniMax H3の音声付き動画の `LATENT` として分けます（Phase 2）：**H3cApp Latent from Conditioning** はH3cAppのDiTだけを、**H3cApp Decode Latent** はH3cAppのVAEだけを動かします。
 
-**状況：** Issue #19 の Phase 1a と 1b。動画のノードはMac StudioのComfyUI 0.49.0で確認済みです。文章エンコードのノードは、ComfyUIの画面を通さずにH3cAppに対して確認しています。
+**状況：** Issue #19 の Phase 1a・1b・2。動画・文章エンコード・pi-H3 はMac StudioのComfyUI 0.49.0で確認済みです。潜在の2つのノード（0.5.0）は、ComfyUIの画面を通さずにH3cAppに対して確認しています。ComfyUI自身のMiniMax H3のサンプラーやVAEとの組み合わせはまだ確かめていません。
 
 ## 必要なもの
 
@@ -67,6 +67,18 @@ H3cApp自身のテキストエンコーダ（H3cAppを動かしているMacのQw
 出力：`conditioning`。float32 `[1, 行数, 5120]` と `{"pooled_output": None, "minimax_token_tags": 全1}` で、ComfyUIのMiniMax H3テキストエンコーダと同じ形です。torchを使います（ComfyUIにあります）。
 
 `GET /api/capabilities` に `text_encode` があるH3cAppと、テキストエンコーダが入った通常のMiniMax-H3モデルが必要です。`POST /api/encode/text` を送ってジョブを追い、`GET /api/jobs/{id}/result` からファイルを受け取り、H3cAppが返す識別値と行が合うか確かめます。軽量テキストエンコーダは選べません（その行はMiniMax H3自身のものではないため）。
+
+## ノード：H3cApp Latent from Conditioning と H3cApp Decode Latent (MiniMax H3)
+
+動画のノードがすることを潜在のところで2つに分け、H3cAppのDiTとVAEの間にComfyUIのノードを挟んだり、どちらかをComfyUIのものに置き換えたりできるようにします。
+
+**H3cApp Latent from Conditioning** の入力は動画のノードと同じで、`copy_video` と `-x2` の大きさ（復号の後で拡大するため）がありません。H3cAppはDiTの後で止まり（`"output": "latent"`）、プロジェクトには何も保存しません。出力の `latent` はComfyUIのMiniMax H3の音声付き動画の潜在、`{"samples": NestedTensor((video [1, 24, T, H/16, W/16], audio [1, 32, 2, A]))}` で、float32・正規化済みです。**Empty MiniMax H3 AV Latent** やMiniMax H3を使うComfyUIのサンプラーと同じ形です。自前の画素ヘッドを持つpi-H3アダプタは断ります（その絵はこの潜在から作られないため）。
+
+**H3cApp Decode Latent** はその潜在を受け取り、H3cAppの映像と音声のVAEで音声付きのMP4に復号させ、H3cAppで開いているプロジェクトに保存します（`POST /api/decode`）。出力は `video_path` と `job_id` で、`copy_video` は動画のノードと同じです。H3cAppに残る動画の記録は、潜在の識別値・長さ・大きさだけで、プロンプトや設定はありません。受け付けるのは、バッチ1、ノイズマスクなし、22〜362フレーム（17k+5）、768×1344以内で偶数の潜在の大きさです。それ以外は、送る前に理由を付けて断ります。
+
+潜在はsafetensorsのファイル（`video_latent` F32 `[24, T, H, W]`、`audio_latent` F32 `[32, 2, A]`、メタデータ `format_version`・`latent_space`・`model_family`・`frames`・`fps`・`width`・`height`）で受け渡し、行きも帰りもH3cAppが示すSHA-256と照らし合わせます。同じMacでは、H3cApp Latent from Conditioning → H3cApp Decode Latent で、同じ設定とシードの動画のノードと同じフレームと音になります。MP4のファイル自体はバイト単位では一致しません。H.265のハードウェアエンコーダは、同じフレームでも毎回同じバイト列を作らないためです。
+
+`example_workflows/H3cApp_latent_split.json`（と `_api.json`）は **H3cApp Text Encode** → **H3cApp Latent from Conditioning** → **H3cApp Decode Latent** の構成です。
 
 ## ほかの機械のH3cApp（LinuxのComfyUIなど）
 

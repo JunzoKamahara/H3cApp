@@ -5,7 +5,7 @@ import { app } from "../../scripts/app.js";
 // still showed the previous video under the node. When a run's output has no
 // video, the old player goes, so the node shows only what this run returned,
 // and the node shrinks back to the height of what is left.
-const NODE = "H3cAppVideoFromConditioning";
+const NODES = ["H3cAppVideoFromConditioning", "H3cAppDecodeLatent"];
 
 export function forgetVideo(node) {
     const widgets = node.widgets ?? [];
@@ -32,7 +32,7 @@ export function forgetVideo(node) {
 export const extension = {
     name: "H3cApp.Jobs.VideoPreview",
     beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData?.name !== NODE) return;
+        if (!NODES.includes(nodeData?.name)) return;
         const onExecuted = nodeType.prototype.onExecuted;
         nodeType.prototype.onExecuted = function (output) {
             const result = onExecuted?.apply(this, arguments);

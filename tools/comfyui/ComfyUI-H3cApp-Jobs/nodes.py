@@ -1,6 +1,7 @@
 """ComfyUI nodes: a MiniMax H3 video and its sound from H3cApp, with text
-conditioning made in ComfyUI (issue #19, phase 1a), and H3cApp's own text
-encoder on a prompt, giving that conditioning (phase 1b)."""
+conditioning made in ComfyUI (issue #19, phase 1a), H3cApp's own text
+encoder on a prompt, giving that conditioning (phase 1b), and H3cApp's DiT
+and VAEs apart through ComfyUI's MiniMax H3 audio-video LATENT (phase 2)."""
 import os
 
 from . import h3capp_client as client
@@ -103,13 +104,126 @@ class H3cAppVideoFromConditioning:
             code = f" [{e.code}]" if e.code else ""
             raise RuntimeError(f"H3cApp{code}: {e}") from None
         print(f"H3cApp: {path}")
-        ui = {"text": [path]}
-        if job.get("downloaded_to") and output and os.path.dirname(path) == os.path.join(output, "H3cApp"):
-            # In ComfyUI's output folder: shown as a video, as ComfyUI's own
-            # video nodes show theirs.
-            ui.update(images=[{"filename": os.path.basename(path), "subfolder": "H3cApp", "type": "output"}],
-                      animated=[True])
-        return {"ui": ui, "result": (path, job["job_id"])}
+        return {"ui": _video_ui(path, job, output), "result": (path, job["job_id"])}
+
+
+class _Nested:
+    """ComfyUI's NestedTensor where ComfyUI is not there (tests): .tensors."""
+
+    def __init__(self, tensors):
+        self.tensors = list(tensors)
+        self.is_nested = True
+
+
+def latent_from_arrays(video, audio, dims):
+    """ComfyUI's MiniMax H3 audio-video LATENT from H3cApp's float32 latents,
+    as Empty MiniMax H3 AV Latent and its samplers give it: {"samples":
+    NestedTensor((video [1, 24, T, H, W], audio [1, 32, 2, A]))}."""
+    import torch
+
+    latent_t, latent_h, latent_w, audio_t = dims
+    v = torch.frombuffer(bytearray(video), dtype=torch.float32).view(1, 24, latent_t, latent_h, latent_w)
+    a = torch.frombuffer(bytearray(audio), dtype=torch.float32).view(1, 32, 2, audio_t)
+    try:
+        from comfy.nested_tensor import NestedTensor
+    except ImportError:
+        NestedTensor = _Nested
+    return {"samples": NestedTensor((v, a))}
+
+
+def _video_ui(path, job, output):
+    ui = {"text": [path]}
+    if job.get("downloaded_to") and output and os.path.dirname(path) == os.path.join(output, "H3cApp"):
+        # In ComfyUI's output folder: shown as a video, as ComfyUI's own
+        # video nodes show theirs.
+        ui.update(images=[{"filename": os.path.basename(path), "subfolder": "H3cApp", "type": "output"}],
+                  animated=[True])
+    return ui
+
+
+class H3cAppLatentFromConditioning:
+    """As H3cApp Video from Conditioning, but H3cApp stops after its DiT and
+    gives the latents, as ComfyUI's MiniMax H3 audio-video LATENT, for
+    ComfyUI's own nodes (its VAE Decode, latent upscaling) or H3cApp Decode
+    Latent. Nothing is saved in H3cApp's project."""
+
+    CATEGORY = "H3cApp"
+    FUNCTION = "generate"
+    RETURN_TYPES = ("LATENT", "STRING")
+    RETURN_NAMES = ("latent", "job_id")
+    DESCRIPTION = ("Runs H3cApp's MiniMax H3 DiT on text conditioning made in ComfyUI and gives the video and audio "
+                   "latents (ComfyUI's MiniMax H3 AV latent, normalized, batch 1) without decoding them. Sizes "
+                   "without -x2; plain MiniMax H3 or a pi-H3 adapter without its own pixel head.")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        types = H3cAppVideoFromConditioning.INPUT_TYPES()
+        required = dict(types["required"])
+        required["size_profile"] = ([p for p in SIZE_PROFILES if not p.endswith("-x2")],
+                                    {"default": "square-medium", "tooltip": "Shape and size, as in H3cApp: "
+                                     "square/landscape/portrait, small/medium/large (no -x2: that is made after "
+                                     "decoding)."})
+        optional = {k: v for k, v in types["optional"].items() if k != "copy_video"}
+        optional["timeout_seconds"] = ("INT", {"default": 3600, "min": 60, "max": 86400, "tooltip": "Seconds to "
+                                       "wait for the latents; the H3cApp job is cancelled after that."})
+        return {"required": required, "optional": optional}
+
+    def generate(self, conditioning, seconds, size_profile, steps, seed, server_url=client.DEFAULT_URL,
+                 api_token="", timeout_seconds=3600, pi_h3_adapter=""):
+        try:
+            (video, audio, dims), job = client.run(
+                conditioning, seconds=seconds, size_profile=size_profile, steps=steps, seed=seed,
+                base_url=server_url, token=api_token, timeout=timeout_seconds, interrupted=_interrupted,
+                progress=_progress_bar(steps), pi_h3_adapter=pi_h3_adapter, output="latent")
+        except client.H3cAppError as e:
+            code = f" [{e.code}]" if e.code else ""
+            raise RuntimeError(f"H3cApp{code}: {e}") from None
+        return (latent_from_arrays(video, audio, dims), job["job_id"])
+
+
+class H3cAppDecodeLatent:
+    """Decodes ComfyUI's MiniMax H3 audio-video LATENT with H3cApp's own
+    video and audio VAEs into an MP4 with sound, saved in the project open in
+    H3cApp, and gives its path (or the downloaded copy's)."""
+
+    CATEGORY = "H3cApp"
+    FUNCTION = "decode"
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("video_path", "job_id")
+    OUTPUT_NODE = True
+    DESCRIPTION = ("Decodes a MiniMax H3 audio-video latent (from a sampler with MiniMax H3, or H3cApp Latent from "
+                   "Conditioning) with H3cApp's VAEs into an MP4 with sound. Batch 1, no noise mask, 22 to 362 "
+                   "frames, within 768 x 1344. The video's record in H3cApp keeps only the latents' digest.")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "latent": ("LATENT", {"tooltip": "MiniMax H3's audio-video latent (video and audio)."}),
+            },
+            "optional": {
+                "server_url": ("STRING", {"default": client.DEFAULT_URL, "tooltip": "H3cApp's local API. The MP4 "
+                               "path given back is on the Mac running H3cApp."}),
+                "api_token": ("STRING", {"default": "", "tooltip": "Empty: read from H3cApp on this Mac."}),
+                "timeout_seconds": ("INT", {"default": 1800, "min": 60, "max": 86400, "tooltip": "Seconds to wait "
+                                    "for the video; the H3cApp job is cancelled after that."}),
+                "copy_video": (["auto", "yes", "no"], {"default": "auto", "tooltip": "Download the MP4 into "
+                               "ComfyUI's output folder (output/H3cApp) and give that path. auto: only when H3cApp "
+                               "runs on another machine; no: give the path on the Mac running H3cApp."}),
+            },
+        }
+
+    def decode(self, latent, server_url=client.DEFAULT_URL, api_token="", timeout_seconds=1800, copy_video="auto"):
+        output = _output_directory()
+        try:
+            path, job = client.decode(latent, base_url=server_url, token=api_token, timeout=timeout_seconds,
+                                      interrupted=_interrupted, progress=_progress_bar(1), copy_video=copy_video,
+                                      output_dir=os.path.join(output, "H3cApp") if output else None)
+        except client.H3cAppError as e:
+            code = f" [{e.code}]" if e.code else ""
+            raise RuntimeError(f"H3cApp{code}: {e}") from None
+        print(f"H3cApp: {path}")
+        return {"ui": _video_ui(path, job, output), "result": (path, job["job_id"])}
 
 
 def conditioning_from_rows(bf16, rows):
@@ -161,6 +275,10 @@ class H3cAppTextEncode:
 
 
 NODE_CLASS_MAPPINGS = {"H3cAppVideoFromConditioning": H3cAppVideoFromConditioning,
-                       "H3cAppTextEncode": H3cAppTextEncode}
+                       "H3cAppTextEncode": H3cAppTextEncode,
+                       "H3cAppLatentFromConditioning": H3cAppLatentFromConditioning,
+                       "H3cAppDecodeLatent": H3cAppDecodeLatent}
 NODE_DISPLAY_NAME_MAPPINGS = {"H3cAppVideoFromConditioning": "H3cApp Video from Conditioning (MiniMax H3)",
-                              "H3cAppTextEncode": "H3cApp Text Encode (MiniMax H3)"}
+                              "H3cAppTextEncode": "H3cApp Text Encode (MiniMax H3)",
+                              "H3cAppLatentFromConditioning": "H3cApp Latent from Conditioning (MiniMax H3)",
+                              "H3cAppDecodeLatent": "H3cApp Decode Latent (MiniMax H3)"}

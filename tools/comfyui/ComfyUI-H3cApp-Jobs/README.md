@@ -2,9 +2,9 @@
 
 A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) generate a MiniMax H3 video, with its sound, from text conditioning made in ComfyUI. H3cApp runs on the same Mac. It skips its own text encoder (Qwen3-VL-32B), and needs none installed.
 
-A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that conditioning from a prompt (phase 1b).
+A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that conditioning from a prompt (phase 1b). Two more split the generation at its latents, as ComfyUI's MiniMax H3 audio-video `LATENT` (phase 2): **H3cApp Latent from Conditioning** runs only H3cApp's DiT, and **H3cApp Decode Latent** runs only H3cApp's VAEs.
 
-**Status:** phases 1a and 1b of issue #19. Tested in ComfyUI 0.49.0 on a Mac Studio with the video node; the text encode node has been tested against H3cApp without ComfyUI's window.
+**Status:** phases 1a, 1b and 2 of issue #19. The video, text encode and pi-H3 paths are tested in ComfyUI 0.49.0 on a Mac Studio. The two latent nodes (0.5.0) have been tested against H3cApp without ComfyUI's window, and not yet with ComfyUI's own MiniMax H3 samplers or VAEs.
 
 ## What it needs
 
@@ -84,6 +84,40 @@ MiniMax-H3 model with its text encoder installed. It sends
 `GET /api/jobs/{id}/result`, and checks the rows against the digest H3cApp
 reports. The light text encoders are not offered: their rows are not
 MiniMax H3's own.
+
+## The nodes: H3cApp Latent from Conditioning and H3cApp Decode Latent (MiniMax H3)
+
+These two split what the video node does at the latents, so ComfyUI's own
+nodes can stand between H3cApp's DiT and its VAEs, or take the place of one.
+
+**H3cApp Latent from Conditioning** takes the same inputs as the video node,
+without `copy_video` and without the `-x2` sizes (those are enlarged after
+decoding). H3cApp stops after its DiT (`"output": "latent"`); nothing is saved
+in its project. Output: `latent`, ComfyUI's MiniMax H3 audio-video latent,
+`{"samples": NestedTensor((video [1, 24, T, H/16, W/16], audio [1, 32, 2, A]))}`
+in float32, normalized, the form **Empty MiniMax H3 AV Latent** and ComfyUI's
+samplers with MiniMax H3 use. A pi-H3 adapter with its own pixel head is
+refused: its pictures do not come from these latents.
+
+**H3cApp Decode Latent** takes such a latent and has H3cApp decode it with its
+own video and audio VAEs into an MP4 with sound, saved in the project open in
+H3cApp (`POST /api/decode`). It gives `video_path` and `job_id`, and
+`copy_video` works as on the video node. The video's record in H3cApp keeps
+the latents' digest, length and size, and no prompt or settings. Taken: batch
+1, no noise mask, 22 to 362 frames (17k + 5), even latent sizes within
+768 x 1344; anything else is refused with the reason before it is sent.
+
+The latents cross as a safetensors file (`video_latent` F32 `[24, T, H, W]`,
+`audio_latent` F32 `[32, 2, A]`, and the metadata `format_version`,
+`latent_space`, `model_family`, `frames`, `fps`, `width`, `height`), checked
+both ways against the SHA-256 H3cApp reports. On the same Mac, H3cApp Latent
+from Conditioning into H3cApp Decode Latent gives the same frames and sound as
+the video node with the same settings and seed. The MP4 files are not
+byte-identical: the hardware H.265 encoder does not repeat itself byte for
+byte, even on the same frames.
+
+`example_workflows/H3cApp_latent_split.json` (and `_api.json`) wires **H3cApp
+Text Encode** → **H3cApp Latent from Conditioning** → **H3cApp Decode Latent**.
 
 ## H3cApp on another machine (Linux ComfyUI and the like)
 

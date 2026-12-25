@@ -631,6 +631,330 @@ class EncodeTests(unittest.TestCase):
         self.assertEqual(client.conditioning_rows(conditioning), (self.bf16, 3))
 
 
+P2_LATENTS = os.path.expanduser("~/H3cApp-models/issue19-run/out/p2_latents.safetensors")
+P2_SHA = "f1b7699e3ca92a1cc6d26721e5c2e68fee08ee505da0f3798569ccd1288a9ce8"
+
+
+class Nested:
+    def __init__(self, tensors):
+        self.tensors = list(tensors)
+        self.is_nested = True
+
+
+def small_latent(fill=0.25, latent_t=7, h=2, w=4, audio_t=37):
+    """ComfyUI's AV latent as nested lists: 22 frames at 64 x 32."""
+    video = [[[[[fill + 0.01 * c] * w for _ in range(h)] for _ in range(latent_t)] for c in range(24)]]
+    audio = [[[[-fill] * audio_t for _ in range(2)] for _ in range(32)]]
+    return {"samples": Nested((video, audio))}
+
+
+class LatentFormatTests(unittest.TestCase):
+    def test_shapes(self):
+        self.assertEqual([client.frames_for_latent_t(t) for t in (7, 17, 107)], [22, 56, 362])
+        self.assertEqual([client.frames_for_latent_t(t) for t in (2, 6, 8)], [None, None, None])
+        for frames in range(22, 363, 17):
+            self.assertEqual(client.audio_latent_t(frames), round(frames * 5 / 3))
+        self.assertEqual(client.check_latent_shape(17, 24, 42, 93), (56, 672, 384))
+        self.assertEqual(client.check_latent_shape(107, 48, 84, 603), (362, 1344, 768))
+        for dims in [(112, 48, 84, 612), (17, 24, 43, 93), (17, 25, 42, 93), (17, 50, 84, 93), (17, 24, 42, 94)]:
+            with self.subTest(dims), self.assertRaises(client.H3cAppError) as e:
+                client.check_latent_shape(*dims)
+            self.assertEqual(e.exception.code, "invalid_latents")
+
+    def test_pack_and_unpack(self):
+        video, audio, dims = client.latent_arrays(small_latent())
+        self.assertEqual(dims, (7, 2, 4, 37))
+        self.assertEqual(len(video), 24 * 7 * 2 * 4 * 4)
+        self.assertEqual(struct.unpack("<f", video[:4])[0], 0.25)
+        blob = client.pack_latents(video, audio, dims)
+        header, data = read_safetensors(blob)
+        self.assertEqual(header["__metadata__"], {"format_version": "1", "latent_space": "minimax-h3-av-normalized",
+                                                  "model_family": "minimax-h3", "frames": "22", "fps": "24",
+                                                  "width": "64", "height": "32"})
+        self.assertEqual(header["video_latent"]["shape"], [24, 7, 2, 4])
+        self.assertEqual(header["audio_latent"]["shape"], [32, 2, 37])
+        self.assertEqual(struct.unpack("<Q", blob[:8])[0] % 8, 0)
+        self.assertEqual(client.unpack_latents(blob), (video, audio, dims))
+
+    def test_refusals(self):
+        def latent(**change):
+            value = small_latent()
+            value.update(change)
+            return value
+        video, audio = small_latent()["samples"].tensors
+        cases = {
+            "not a dict": [video],
+            "video only": {"samples": video},
+            "three tensors": latent(samples=Nested((video, audio, audio))),
+            "noise mask": latent(noise_mask=[1.0]),
+            "batch 2": latent(samples=Nested((video * 2, audio))),
+            "16 channels": latent(samples=Nested(([video[0][:16]], audio))),
+            "audio 1 channel": latent(samples=Nested((video, [[audio[0][0]]]))),
+            "wrong audio length": latent(samples=Nested((video, [[[row[:-1] for row in c] for c in audio[0]]]))),
+            "6 frames": small_latent(latent_t=6),
+            "not finite": small_latent(fill=float("nan")),
+        }
+        for name, value in cases.items():
+            with self.subTest(name), self.assertRaises(client.H3cAppError) as e:
+                client.latent_arrays(value)
+            self.assertEqual(e.exception.code, "invalid_latents")
+
+    def test_reads_what_h3capp_writes(self):
+        # The file H3cApp gave for "output": "latent" in the P2-2 check (cat
+        # rows, 56 frames at 672 x 384), with the digest it reported.
+        if not os.path.exists(P2_LATENTS):
+            self.skipTest("no P2-2 latents on this machine")
+        with open(P2_LATENTS, "rb") as f:
+            blob = f.read()
+        video, audio, dims = client.unpack_latents(blob)
+        self.assertEqual(dims, (17, 24, 42, 93))
+        self.assertEqual(client.latents_digest(video, audio, dims), P2_SHA)
+        self.assertEqual(client.unpack_latents(client.pack_latents(video, audio, dims)), (video, audio, dims))
+
+    def test_files_not_as_described(self):
+        video, audio, dims = client.latent_arrays(small_latent())
+        good = client.pack_latents(video, audio, dims)
+        n = struct.unpack("<Q", good[:8])[0]
+        header = json.loads(good[8:8 + n])
+
+        def repack(change):
+            h = json.loads(json.dumps(header))
+            change(h)
+            head = json.dumps(h).encode()
+            head += b" " * (-len(head) % 8)
+            return struct.pack("<Q", len(head)) + head + good[8 + n:]
+        cases = {
+            "cut short": good[:-4],
+            "other family": repack(lambda h: h["__metadata__"].update(model_family="ltx")),
+            "frames": repack(lambda h: h["__metadata__"].update(frames="39")),
+            "f16": repack(lambda h: h["video_latent"].update(dtype="F16")),
+            "extra tensor": repack(lambda h: h.update(x={"dtype": "F32", "shape": [0], "data_offsets": [0, 0]})),
+            "huge header": struct.pack("<Q", 1 << 40) + good[8:],
+        }
+        for name, blob in cases.items():
+            with self.subTest(name), self.assertRaises(client.H3cAppError) as e:
+                client.unpack_latents(blob)
+            self.assertEqual(e.exception.code, "invalid_latents")
+
+
+class FakeLatentApp(BaseHTTPRequestHandler):
+    """"output": "latent" and POST /api/decode: capabilities, the two jobs
+    (L1 latents, D1 decode) and their results."""
+    state = {}
+
+    def log_message(self, *args):
+        pass
+
+    answer = FakeH3cApp.answer
+
+    def do_GET(self):
+        s = self.state
+        if self.headers.get("Authorization") != "Bearer test-token":
+            return self.answer(401, {"code": "unauthorized"})
+        if self.path == "/api/capabilities":
+            return self.answer(200, s["capabilities"])
+        if self.path in ("/api/jobs/L1/result", "/api/jobs/D1/result"):
+            data = s["latents_file"] if self.path.startswith("/api/jobs/L1") else b"MP4"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            if self.path.startswith("/api/jobs/D1"):
+                self.send_header("Content-Disposition", 'attachment; filename="20261225-170000_seed0.mp4"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if self.path in ("/api/jobs/L1", "/api/jobs/D1"):
+            s["polls"] += 1
+            done = s["polls"] >= 2
+            job_id = self.path.rsplit("/", 1)[1]
+            job = {"job_id": job_id, "kind": "latent" if job_id == "L1" else "decode",
+                   "state": "completed" if done else "running", "progress": {"fraction": 0.5}}
+            if job_id == "L1" and done:
+                job["latents"] = {"sha256": s["reported"]}
+            if job_id == "D1":
+                job["latents"] = {"sha256": s["reported"]}
+                job["result"] = "/Movies/p/20261225-170000_seed0.mp4" if done else None
+            return self.answer(200, job)
+        self.answer(404, {})
+
+    def do_POST(self):
+        s = self.state
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/api/cancel":
+            s["cancelled"] = json.loads(body)["job_id"]
+            return self.answer(200, {"ok": True})
+        s.setdefault("posts", []).append((self.path, self.headers["Content-Type"], body))
+        if self.path == "/api/generate":
+            return self.answer(202, {"job_id": "L1", "kind": "latent", "state": "running",
+                                     "external_conditioning": {"sha256": s["rows_sha"]}})
+        if self.path == "/api/decode":
+            return self.answer(202, {"job_id": "D1", "kind": "decode", "state": "running",
+                                     "latents": {"sha256": s["accepted"]}})
+        self.answer(404, {})
+
+
+def latent_capabilities(output=True, decode=True, available=True):
+    caps = capabilities()
+    params = caps["external_conditioning"]["params"]
+    if output:
+        params["output"] = {"values": ["video", "latent"]}
+    caps["external_conditioning"]["result"] = {"file": "GET /api/jobs/{job_id}/result"}
+    if decode:
+        caps["decode"] = {"available": available, "endpoint": "POST /api/decode",
+                          "parts": {"latent": {"max_bytes": 41636616}},
+                          "format": {"metadata": {"format_version": ["1"], "latent_space": ["minimax-h3-av-normalized"],
+                                                  "model_family": ["minimax-h3"]}},
+                          "result": {"file": "GET /api/jobs/{job_id}/result (the MP4 itself)"}}
+    return caps
+
+
+class LatentClientTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeLatentApp)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.video, self.audio, self.dims = client.latent_arrays(small_latent())
+        sha = client.latents_digest(self.video, self.audio, self.dims)
+        bf16, rows = client.conditioning_rows(cond(3))
+        FakeLatentApp.state = {"capabilities": latent_capabilities(), "polls": 0, "reported": sha, "accepted": sha,
+                               "latents_file": client.pack_latents(self.video, self.audio, self.dims),
+                               "rows_sha": client.rows_digest(bf16, rows)}
+
+    def call(self, fn, *args, **kw):
+        kw = dict(dict(base_url=self.url, token="test-token", log=lambda *_: None), **kw)
+        with unittest.mock.patch.object(client.time, "sleep", lambda _: None):
+            return fn(*args, **kw)
+
+    def code(self, fn, *args, **kw):
+        with self.assertRaises(client.H3cAppError) as caught:
+            self.call(fn, *args, **kw)
+        return caught.exception.code
+
+    def latent_run(self, **kw):
+        return self.call(client.run, cond(3), seconds=1, size_profile="landscape-medium", steps=8, seed=1,
+                         output="latent", **kw)
+
+    def test_a_generation_stops_at_the_latents(self):
+        (video, audio, dims), job = self.latent_run()
+        self.assertEqual((video, audio, dims, job["job_id"]), (self.video, self.audio, self.dims, "L1"))
+        path, content_type, body = FakeLatentApp.state["posts"][0]
+        self.assertEqual(path, "/api/generate")
+        params = json.loads(body.split(b"application/json\r\n\r\n")[1].split(b"\r\n")[0])
+        self.assertEqual(params["output"], "latent")
+
+    def test_latents_other_than_reported_are_refused(self):
+        FakeLatentApp.state["reported"] = "0" * 64
+        self.assertEqual(self.code(self.latent_run), "digest_mismatch")
+
+    def test_an_older_h3capp_cannot_stop_at_the_latents(self):
+        FakeLatentApp.state["capabilities"] = latent_capabilities(output=False)
+        self.assertEqual(self.code(self.latent_run), "unsupported_version")
+        self.assertNotIn("posts", FakeLatentApp.state)
+
+    def test_a_bad_output_value(self):
+        self.assertEqual(self.code(client.run, cond(3), output="png"), "invalid_params")
+
+    def test_decode_sends_the_latents_once(self):
+        path, job = self.call(client.decode, small_latent())
+        self.assertEqual((path, job["job_id"]), ("/Movies/p/20261225-170000_seed0.mp4", "D1"))
+        posts = FakeLatentApp.state["posts"]
+        self.assertEqual(len(posts), 1)
+        url, content_type, body = posts[0]
+        self.assertEqual(url, "/api/decode")
+        self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+        self.assertIn(b'name="latent"; filename="latent.safetensors"', body)
+        sent = body.split(b"application/octet-stream\r\n\r\n")[1].rsplit(b"\r\n--", 1)[0]
+        self.assertEqual(sent, FakeLatentApp.state["latents_file"])
+        self.assertEqual(json.loads(body.split(b"application/json\r\n\r\n")[1].split(b"\r\n")[0]), {})
+
+    def test_decode_downloads_with_copy_video(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, job = self.call(client.decode, small_latent(), copy_video="yes", output_dir=folder)
+            self.assertEqual(path, os.path.join(folder, "20261225-170000_seed0.mp4"))
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(), b"MP4")
+
+    def test_decode_refusals_before_sending(self):
+        cases = {
+            "no decode": (latent_capabilities(decode=False), "unsupported_version"),
+            "other model": (latent_capabilities(available=False), "unsupported_model"),
+        }
+        for name, (caps, code) in cases.items():
+            with self.subTest(name):
+                FakeLatentApp.state["capabilities"] = caps
+                FakeLatentApp.state.pop("posts", None)
+                self.assertEqual(self.code(client.decode, small_latent()), code)
+                self.assertNotIn("posts", FakeLatentApp.state)
+        self.assertEqual(self.code(client.decode, {"samples": [[0.0]]}), "invalid_latents")
+
+    def test_decode_read_other_latents_cancels(self):
+        FakeLatentApp.state["accepted"] = "1" * 64
+        self.assertEqual(self.code(client.decode, small_latent()), "digest_mismatch")
+        self.assertEqual(FakeLatentApp.state["cancelled"], "D1")
+
+
+class LatentNodeTests(unittest.TestCase):
+    def nodes(self):
+        spec = importlib.util.spec_from_file_location("h3capp_jobs", os.path.join(PACKAGE, "__init__.py"),
+                                                      submodule_search_locations=[PACKAGE])
+        package = importlib.util.module_from_spec(spec)
+        with unittest.mock.patch.dict(sys.modules, {"h3capp_jobs": package}):
+            spec.loader.exec_module(package)
+            return package, sys.modules["h3capp_jobs.nodes"]
+
+    def test_the_nodes_are_registered(self):
+        package, nodes = self.nodes()
+        for name in ("H3cAppLatentFromConditioning", "H3cAppDecodeLatent"):
+            self.assertIn(name, package.NODE_CLASS_MAPPINGS)
+            self.assertIn(name, package.NODE_DISPLAY_NAME_MAPPINGS)
+        latent = nodes.H3cAppLatentFromConditioning
+        self.assertEqual(latent.RETURN_TYPES, ("LATENT", "STRING"))
+        inputs = latent.INPUT_TYPES()
+        self.assertFalse(any(p.endswith("-x2") for p in inputs["required"]["size_profile"][0]))
+        self.assertNotIn("copy_video", inputs["optional"])
+        self.assertIn("pi_h3_adapter", inputs["optional"])
+        decode = nodes.H3cAppDecodeLatent
+        self.assertEqual(decode.INPUT_TYPES()["required"]["latent"][0], "LATENT")
+        self.assertTrue(decode.OUTPUT_NODE)
+
+    def test_the_example_workflows_name_real_inputs(self):
+        package, _ = self.nodes()
+        folder = os.path.join(PACKAGE, "example_workflows")
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith("_api.json"):
+                continue
+            with self.subTest(name), open(os.path.join(folder, name), encoding="utf-8") as f:
+                graph = json.load(f)
+            for node in graph.values():
+                cls = package.NODE_CLASS_MAPPINGS.get(node["class_type"])
+                if cls is None:
+                    continue  # ComfyUI's own nodes
+                types = cls.INPUT_TYPES()
+                known = set(types["required"]) | set(types.get("optional", {}))
+                self.assertLessEqual(set(node["inputs"]), known, name)
+                self.assertLessEqual(set(types["required"]), set(node["inputs"]), name)
+
+    def test_latents_go_back_and_forth_as_comfyuis(self):
+        try:
+            import torch  # noqa: F401
+        except ImportError:
+            self.skipTest("no torch on this machine")
+        _, nodes = self.nodes()
+        video, audio, dims = client.latent_arrays(small_latent())
+        latent = nodes.latent_from_arrays(video, audio, dims)
+        v, a = latent["samples"].tensors
+        self.assertEqual((list(v.shape), list(a.shape)), ([1, 24, 7, 2, 4], [1, 32, 2, 37]))
+        self.assertEqual(client.latent_arrays(latent), (video, audio, dims))
+
+
 class WebTests(unittest.TestCase):
     """js/h3capp_video_preview.js: ComfyUI serves it (WEB_DIRECTORY), and a
     run that returns no video takes the previous run's player away and
@@ -670,6 +994,12 @@ Node.prototype.onExecuted = function (o) { this.seen = (this.seen ?? 0) + 1; ret
 Node.prototype.computeSize = function () { return [180, 160]; };
 Node.prototype.setSize = function (s) { this.size = [s[0], s[1]]; this.resized = (this.resized ?? 0) + 1; };
 registered.beforeRegisterNodeDef(Node, { name: "H3cAppVideoFromConditioning" });
+function Decode() {}
+Decode.prototype.onExecuted = function () { return "decode"; };
+registered.beforeRegisterNodeDef(Decode, { name: "H3cAppDecodeLatent" });
+const d = new Decode();
+d.widgets = [{ name: "video-preview", type: "video" }];
+results.push(d.onExecuted({ text: ["/Movies/f.mp4"] }) === "decode" && d.widgets.length === 0);
 function Other() {}
 registered.beforeRegisterNodeDef(Other, { name: "SaveImage" });
 results.push(Other.prototype.onExecuted === undefined);
@@ -715,7 +1045,7 @@ console.log(JSON.stringify(results));
                 f.write(script)
             out = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [True] * 13)
+        self.assertEqual(json.loads(out.stdout), [True] * 14)
 
 
 if __name__ == "__main__":
