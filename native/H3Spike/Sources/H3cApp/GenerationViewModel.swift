@@ -1500,6 +1500,9 @@ final class GenerationViewModel: ObservableObject {
         /// "output": "latent": the generation stops at its latents (no
         /// video), which become the job's result.
         var latentOutput = false
+        /// The latents it regenerates from (P2-4), written for the engine;
+        /// removed when the generation ends.
+        var initialLatentFile: URL? = nil
     }
 
     private struct BatchState {
@@ -1851,6 +1854,7 @@ final class GenerationViewModel: ObservableObject {
                 }
             }
             if !succeeded || request.latentOutput { try? FileManager.default.removeItem(at: latentURL) }
+            if let initial = request.initialLatentFile { try? FileManager.default.removeItem(at: initial) }
             if succeeded { self.batchState?.actual.append(Date().timeIntervalSince(startedAt)) }
             self.isGenerating = false
             self.isCancelling = false

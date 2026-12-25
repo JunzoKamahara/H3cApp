@@ -349,6 +349,10 @@ public struct H3GenerationParams: Sendable {
     // count - 1), and its audio latent is carried through clean. Cannot be
     // combined with continueLatentPath.
     public var initialLatentPath: String?
+    // h3_params.denoise (Issue #19 P2-4): ComfyUI's KSampler denoise from
+    // initialLatentPath - 0 or 1 from noise (the latent's audio still
+    // kept), below 1 the last steps + 1 sigmas of floor(steps / denoise).
+    public var denoise: Float = 0
     public var videoSigmas: [Float] = []
     /// Deliver .latentPreview on every this-many-th model evaluation
     /// (reused steps are not counted; never the last step); 0 is off. Each
@@ -441,6 +445,33 @@ public struct H3Latents: Sendable, Equatable {
             return .failure(H3LatentsError(message: String(cString: message)))
         }
         return .success(H3Latents(parsed))
+    }
+
+    /// The latents as a file save_latent_path writes, for initialLatentPath
+    /// (read back and compared before it is kept).
+    public func writeLatentFile(to path: String) -> Result<Void, H3LatentsError> {
+        var message = [CChar](repeating: 0, count: 512)
+        let ok = withEngineLatents { latents in h3_av_latents_write_file(&latents, path, &message, message.count) }
+        return ok == 1 ? .success(()) : .failure(H3LatentsError(message: String(cString: message)))
+    }
+
+    /// The values as the engine's struct, for the length of `body`.
+    private func withEngineLatents(_ body: (inout h3_av_latents) -> Int32) -> Int32 {
+        video.withUnsafeBytes { videoRaw in
+            audio.withUnsafeBytes { audioRaw in
+                var latents = h3_av_latents()
+                latents.video = UnsafeMutablePointer(mutating: videoRaw.bindMemory(to: Float.self).baseAddress)
+                latents.audio = UnsafeMutablePointer(mutating: audioRaw.bindMemory(to: Float.self).baseAddress)
+                latents.latent_t = Int32(latentT)
+                latents.latent_h = Int32(latentH)
+                latents.latent_w = Int32(latentW)
+                latents.audio_t = Int32(audioT)
+                latents.frames = Int32(frames)
+                latents.width = Int32(width)
+                latents.height = Int32(height)
+                return body(&latents)
+            }
+        }
     }
 
     /// The safetensors file h3_av_latents_parse reads (read back before
@@ -1194,10 +1225,12 @@ public final class H3Engine: @unchecked Sendable {
                           params.textEncoderLoRA.map { " with the LoRA \($0) (\(params.textEncoderLoRAStrength))" } ?? "")
                 }
                 if params.initialLatentPath != nil || !params.videoSigmas.isEmpty {
-                    NSLog("h3: regeneration - initial latent %@, sigmas %@",
+                    NSLog("h3: regeneration - initial latent %@, sigmas %@, denoise %g",
                           params.initialLatentPath ?? "(none)",
-                          params.videoSigmas.map { String(format: "%.6g", $0) }.joined(separator: ","))
+                          params.videoSigmas.map { String(format: "%.6g", $0) }.joined(separator: ","),
+                          Double(params.denoise))
                 }
+                cParams.denoise = params.denoise
                 cParams.on_progress = h3ProgressTrampoline
                 cParams.on_frame = h3FrameTrampoline
                 if params.latentPreviewEvery > 0 {

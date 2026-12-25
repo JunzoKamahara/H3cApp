@@ -25,7 +25,8 @@ final class ExternalGenerateJobTests: XCTestCase {
         XCTAssertEqual(defaults, ExternalVideoSpec(seconds: 5, sizeProfile: .square, steps: 20, seed: nil))
         let given = try spec(["kind": "video", "count": 1, "seconds": 3, "size_profile": "landscape-medium",
                               "steps": 8, "seed": "18446744073709551615", "client_request_id": "a"]).get()
-        XCTAssertEqual(given, ExternalVideoSpec(seconds: 3, sizeProfile: SizeProfile(rawValue: "landscape-medium")!, steps: 8, seed: UInt64.max, stepsGiven: true))
+        XCTAssertEqual(given, ExternalVideoSpec(seconds: 3, sizeProfile: SizeProfile(rawValue: "landscape-medium")!, steps: 8, seed: UInt64.max, stepsGiven: true,
+                                               secondsGiven: true, sizeGiven: true))
         XCTAssertEqual(try spec(["seed": 1919]).get().seed, 1919)
     }
 

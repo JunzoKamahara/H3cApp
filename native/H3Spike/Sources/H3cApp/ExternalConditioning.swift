@@ -81,6 +81,8 @@ enum ExternalConditioningError: Error, Equatable {
 struct ExternalGenerateSubmission: Sendable {
     let params: Data
     let rows: ExternalTextRows
+    /// The "latent" part (P2-4): the latents to regenerate from, checked.
+    var latents: H3Latents? = nil
 }
 
 /// The limits of the receiving.
@@ -89,8 +91,10 @@ struct ExternalConditioningLimits: Sendable {
     var maxParamsBytes = 1 << 20
     /// The safetensors part.
     var maxConditioningBytes = ExternalTextRows.maxFileBytes
-    /// The whole body: both parts and the framing around them.
-    var maxBodyBytes = ExternalTextRows.maxFileBytes + (1 << 20) + (64 << 10)
+    /// The optional latents to regenerate from (P2-4).
+    var maxLatentBytes = LatentDecodeLimits.largestLatentFile
+    /// The whole body: the parts and the framing around them.
+    var maxBodyBytes = ExternalTextRows.maxFileBytes + LatentDecodeLimits.largestLatentFile + (1 << 20) + (64 << 10)
     /// Bodies received or checked at once (each held in memory).
     var maxConcurrent = 2
     /// How long the body may stall, and take in all.
@@ -105,7 +109,9 @@ struct ExternalConditioningLimits: Sendable {
     var partSpecs: [MultipartPartSpec] {
         [MultipartPartSpec(name: "params", required: true, maxBytes: maxParamsBytes, contentTypes: Self.paramsTypes),
          MultipartPartSpec(name: "positive_conditioning", required: true, maxBytes: maxConditioningBytes,
-                           contentTypes: Self.conditioningTypes)]
+                           contentTypes: Self.conditioningTypes),
+         MultipartPartSpec(name: "latent", required: false, maxBytes: maxLatentBytes,
+                           contentTypes: LatentDecodeLimits.latentTypes)]
     }
 }
 
@@ -185,10 +191,20 @@ struct ExternalGenerateEndpoint: Sendable {
         guard let object = try? JSONSerialization.jsonObject(with: params.data), object is [String: Any] else {
             return .failure(HTTPRefusal(ExternalConditioningError.invalidParams("not a JSON object").response))
         }
+        let rows: ExternalTextRows
         switch ExternalTextRows.parse(conditioning.data) {
-        case .success(let rows): return .success(ExternalGenerateSubmission(params: params.data, rows: rows))
+        case .success(let parsed): rows = parsed
         case .failure(let error): return .failure(HTTPRefusal(error.response))
         }
+        var latents: H3Latents?
+        if let latent = parts["latent"] {
+            switch H3Latents.parse(latent.data) {
+            case .success(let parsed): latents = parsed
+            case .failure(let error):
+                return .failure(HTTPRefusal(.error(400, "latent: \(error.message)", code: "invalid_latents")))
+            }
+        }
+        return .success(ExternalGenerateSubmission(params: params.data, rows: rows, latents: latents))
     }
 }
 

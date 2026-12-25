@@ -400,6 +400,26 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - 復号のジョブは、潜在そのものの大きさと長さでMP4（H.265、AACステレオ）に復号し、今開いているプロジェクトに `<日時>_decoded.mp4` として保存します。その記録は `decodedLatents`（識別値・フレーム数・大きさ）を持ち、シードを含め自分の設定はありません（`seed` は空。`GET /api/project` の `videos[]` には `seed` が付きません）（「設定を戻す」「続きを生成」はそう伝えます）。`GET /api/jobs/{job_id}` は実行中は `progress.fraction`（復号の区切りの進み）、`completed` になると `outputs[].path` を持ち、`GET /api/jobs/{job_id}/result` がMP4を返します。`POST /api/cancel {"job_id"}` で止まります（`cancelled`）。同じ潜在で同じ `client_request_id` なら同じジョブ（`"duplicate": true`）、違えば `409` です。
 - 分けても一度でも同じ動画になります：`"output": "latent"` の潜在は、同じ生成を `"output": "video"` でしたときの潜在とバイト単位で同じで、復号すると同じフレームと音になります。ただしH.265のエンコードはバイト単位では繰り返せません（ハードウェアのエンコーダは、同じフレームでも毎回わずかに違うファイルを作ります）。比べるときはMP4のファイルではなく、復号したフレームを比べてください。
 
+### 潜在から作り直す
+
+外部の文章条件からの生成は、ノイズの代わりに潜在から始められます。ComfyUIのKSamplerの `denoise` と同じものです。`POST /api/generate` に `latent` パート（上のファイル）を足し、`params` に `"denoise"` を入れます。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"steps": 8, "seed": 7, "denoise": 0.6};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "video", "external_conditioning": {…, "initial_latents": {"sha256": "…"}, "denoise": 0.6}, …}
+```
+
+- `denoise` は0より大きく1以下の数（既定は1）。`steps` は実際に回すステップ数です。エンジンはモデルの通常のσの並びを floor(steps / denoise) ステップで作り、その最後の steps + 1 個を使います。たとえば `{"steps": 8, "denoise": 0.6}` なら、13ステップの最後の8ステップを回します（映像はσ 0.95から始まります）。映像の潜在は (1 − σ0) · 潜在 + σ0 · ノイズ から始まり、`denoise` 1（σ0が1）では映像はノイズから作ります。
+- 音は作り直しません。潜在の音声を、どのステップでもそのまま使います（`denoise` 1でも同じ）。
+- 大きさと長さは潜在のものです。`seconds` と `size_profile` は `400` `unsupported_param`。`loras` のpi-H3アダプタ（独自のσの並びを持つ）も同じです。`latent` パートなしの `denoise` は `400` `invalid_params`。ステップの再利用はせず、どのステップも省かずに計算します。
+- 出力は動画、`"output": "latent"` なら新しい潜在です。
+- 潜在はエンジンが読む一時ファイルに書き、生成が終わったら消します。プロジェクトには何も入れません。ジョブと動画の記録には、潜在の識別値・フレーム数・大きさ（`initial_latents`）と `denoise` が残ります。重複判定は潜在の識別値と `denoise` を見ます（1と指定なしは同じ扱い）。
+- `latent` パートは任意で、ほかのパートと同じく受け取ります（メモリ上、ディスクには書かない）。本文の上限は、文章条件と最大の潜在を合わせた大きさになりました（`external_conditioning.max_body_bytes`）。
+
 ### エンジンが生成の間に保持しているもの
 
 `GET /api/cache` は、次の生成を早く始めるためにエンジンが保持しているものを返します。GPUの使用量ではありません。モデルの重みや生成中の作業メモリは含みません。

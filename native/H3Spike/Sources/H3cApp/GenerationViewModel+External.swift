@@ -21,6 +21,10 @@ struct ExternalConditioningRecord: Codable, Equatable, Sendable {
     var sourceProfile: String
     var targetSpace: String
     var formatVersion: String
+    /// Regenerated from latents (P2-4): what they were (never the values)
+    /// and how much of their video was redrawn.
+    var initialLatents: LatentsRecord? = nil
+    var denoise: Double? = nil
 
     init(_ rows: ExternalTextRows) {
         sha256 = rows.sha256
@@ -40,8 +44,22 @@ struct ExternalConditioningRecord: Codable, Equatable, Sendable {
     }
 
     var json: [String: Any] {
-        ["sha256": sha256, "rows": rows, "source_profile": sourceProfile,
-         "target_space": targetSpace, "format_version": formatVersion]
+        var json: [String: Any] = ["sha256": sha256, "rows": rows, "source_profile": sourceProfile,
+                                   "target_space": targetSpace, "format_version": formatVersion]
+        if let initialLatents {
+            json["initial_latents"] = initialLatents.json
+            json["denoise"] = denoise ?? 1
+        }
+        return json
+    }
+
+    /// The record of `rows`, regenerated from `initial` at `denoise` if given.
+    init(_ rows: ExternalTextRows, initial: H3Latents?, denoise: Double?) {
+        self.init(rows)
+        if let initial {
+            initialLatents = LatentsRecord(initial)
+            self.denoise = denoise ?? 1
+        }
     }
 
     /// Shown when the settings of such a video are put back in the form.
@@ -78,6 +96,13 @@ struct ExternalVideoSpec: Equatable {
     /// "output": "latent" (Phase 2): stop at the latents, which are the
     /// job's result; no video.
     var latentOutput = false
+    /// "seconds" and "size_profile" were given (with a "latent" part the
+    /// latents set both, so neither is taken).
+    var secondsGiven = false
+    var sizeGiven = false
+    /// "denoise" (P2-4), with a "latent" part: how much of its video is
+    /// redrawn, as ComfyUI's KSampler denoise. nil: 1.
+    var denoise: Double?
 
     /// The preset sizes as "<shape>-<tier>[-x2]" (each also has an older
     /// name where it had one, such as "square" for square-medium).
@@ -87,7 +112,7 @@ struct ExternalVideoSpec: Equatable {
 
     /// Every key the params may have.
     static let keys: Set<String> = ["kind", "client_request_id", "count", "seconds", "size_profile", "steps", "seed", "loras",
-                                    "output"]
+                                    "output", "denoise"]
 
     /// Keys of a JSON generation that are not taken here, and why.
     static let refusedKeys: [String: String] = {
@@ -147,12 +172,14 @@ struct ExternalVideoSpec: Equatable {
                 return refuse("\"seconds\" must be an integer from \(secondsRange.lowerBound) to \(secondsRange.upperBound)")
             }
             spec.seconds = seconds
+            spec.secondsGiven = true
         }
         if let value = json["size_profile"] {
             guard let raw = value as? String, let profile = SizeProfile(rawValue: raw) else {
                 return refuse("\"size_profile\" must be one of: " + SizeProfile.allCases.map(\.rawValue).joined(separator: ", "))
             }
             spec.sizeProfile = profile
+            spec.sizeGiven = true
         }
         if let value = json["steps"] {
             guard let steps = externalInteger(value), stepsRange.contains(steps) else {
@@ -193,6 +220,13 @@ struct ExternalVideoSpec: Equatable {
             return refuse("\"output\": \"latent\" takes no -x2 size: the enlargement is made after decoding, and the latents "
                           + "are at the generated size; ask for the size without -x2", "unsupported_param")
         }
+        if let value = json["denoise"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue.isFinite, number.doubleValue > 0, number.doubleValue <= 1 else {
+                return refuse("\"denoise\" must be a number greater than 0 and at most 1")
+            }
+            spec.denoise = number.doubleValue
+        }
         if let value = json["seed"] {
             guard let seed = externalUInt64(value) else {
                 return refuse("\"seed\" must be an integer from 0 to \(UInt64.max), as a number or a decimal string")
@@ -205,7 +239,8 @@ struct ExternalVideoSpec: Equatable {
     /// The request as a job's duplicate check sees it: the settings with
     /// their defaults filled in, and the conditioning's digest (over its
     /// source, row count, values and tags), each with its length.
-    func requestHash(conditioning: ExternalTextRows, adapter: ExternalAdapter? = nil) -> String {
+    func requestHash(conditioning: ExternalTextRows, adapter: ExternalAdapter? = nil,
+                     initial: H3Latents? = nil) -> String {
         var fields = ["h3-external-generate", "v1", "seconds=\(seconds)", "size_profile=\(sizeProfile.rawValue)",
                       "steps=\(adapter?.steps ?? steps)", "seed=\(seed.map(String.init) ?? "random")",
                       "format_version=\(ExternalTextRows.formatVersion)", "target_space=\(ExternalTextRows.targetSpace)",
@@ -217,6 +252,12 @@ struct ExternalVideoSpec: Equatable {
         if let adapter {
             fields += ["lora=\(adapter.name)", "lora_path=\(adapter.path)", "lora_strength=\(adapter.strength)",
                        "renoise=\(adapter.renoise)", "audio_shift=\(adapter.audioShift)"]
+        }
+        // From latents (P2-4): what they are and how much is redrawn; the
+        // size and length are theirs.
+        if let initial {
+            fields += ["initial_latent=\(initial.sha256)", "initial_frames=\(initial.frames)",
+                       "initial_size=\(initial.width)x\(initial.height)", "denoise=\(Float(denoise ?? 1))"]
         }
         var data = Data()
         for field in fields {
@@ -283,12 +324,25 @@ extension GenerationViewModel {
         case .success(let found): adapter = found
         case .failure(let refusal): return refusal.response
         }
+        let initial = submission.latents
+        if initial != nil {
+            if spec.secondsGiven || spec.sizeGiven {
+                return .error(400, "params: with a \"latent\" part the size and length are the latents' own; send no "
+                              + "\"seconds\" or \"size_profile\"", code: "unsupported_param")
+            }
+            if let adapter {
+                return .error(400, "params: \"loras\": \(adapter.name) (pi-H3) brings its own time grid; regenerating from "
+                              + "latents takes no adapter", code: "unsupported_param")
+            }
+        } else if spec.denoise != nil {
+            return .error(400, "params: \"denoise\" needs a \"latent\" part to regenerate from", code: "invalid_params")
+        }
         if spec.latentOutput, let adapter, adapter.pixelHead {
             return .error(400, "params: \"output\": \"latent\" cannot be taken with \(adapter.name): its pixel head makes the "
                           + "picture from the last step itself, not from the latents, so decoding them would give another video",
                           code: "unsupported_param")
         }
-        let hash = spec.requestHash(conditioning: submission.rows, adapter: adapter)
+        let hash = spec.requestHash(conditioning: submission.rows, adapter: adapter, initial: initial)
         let clientID = json["client_request_id"] as? String
         if let clientID, let earlier = apiJobs.job(clientRequestID: clientID) {
             guard earlier.requestHash == hash else {
@@ -302,12 +356,12 @@ extension GenerationViewModel {
         }
         if let refusal = externalStateRefusal() { return refusal }
         let request: GenerationRequest
-        switch makeExternalRequest(spec, rows: submission.rows, adapter: adapter) {
+        switch makeExternalRequest(spec, rows: submission.rows, adapter: adapter, initial: initial) {
         case .success(let made): request = made
         case .failure(let refusal): return refusal.response
         }
 
-        let record = ExternalConditioningRecord(submission.rows)
+        let record = ExternalConditioningRecord(submission.rows, initial: initial, denoise: spec.denoise)
         let job = APIJob(id: UUID().uuidString, clientRequestID: clientID, requestHash: hash,
                          kind: spec.latentOutput ? APIJob.latentKind : "video",
                          projectPath: request.projectURL?.path, state: "accepted", message: nil, createdAt: Date(),
@@ -319,6 +373,7 @@ extension GenerationViewModel {
         apiJobFinish?.cancel()
         apiJobWatch = nil
         guard apiJobs.addSaved(job) else {
+            request.initialLatentFile.map { try? FileManager.default.removeItem(at: $0) }
             return .error(500, "the job could not be recorded (api-jobs.json); nothing was started", code: "job_not_recorded")
         }
         apiJobs.activeID = job.id
@@ -326,6 +381,7 @@ extension GenerationViewModel {
         prepared.jobID = job.id
         startPreparedRequest(prepared, seed: spec.seed)
         guard isGenerating else {
+            request.initialLatentFile.map { try? FileManager.default.removeItem(at: $0) }
             apiJobs.update(job.id) { job in
                 job.state = "failed"
                 job.message = "the generation did not start"
@@ -413,13 +469,17 @@ extension GenerationViewModel {
     /// standard attention, the int8 cache where it can be used), no LoRA
     /// or the pi-H3 adapter (every step whole: no denoiser reuse), the
     /// project open now as where the video goes.
-    func makeExternalRequest(_ spec: ExternalVideoSpec, rows: ExternalTextRows,
-                             adapter: ExternalAdapter? = nil) -> Result<GenerationRequest, HTTPRefusal> {
+    func makeExternalRequest(_ spec: ExternalVideoSpec, rows: ExternalTextRows, adapter: ExternalAdapter? = nil,
+                             initial: H3Latents? = nil) -> Result<GenerationRequest, HTTPRefusal> {
         let computeMode = defaultComputeMode
         let maxPixels = SizeProfile.customLimit(physicalMemory: ProcessInfo.processInfo.physicalMemory,
                                                 tensorOps: supportsInt8Cache, computeMode: computeMode)
-        guard spec.sizeProfile.isWithinCustomLimit(maxPixels: maxPixels) else {
-            return .failure(HTTPRefusal(.error(400, "params: \"size_profile\" is larger than this Mac allows (\(maxPixels) pixels)",
+        // From latents (P2-4): their own size and length.
+        let sizeProfile = initial.map { SizeProfile.custom(width: Int32($0.width), height: Int32($0.height), upscaled: false) }
+            ?? spec.sizeProfile
+        guard sizeProfile.isWithinCustomLimit(maxPixels: maxPixels) else {
+            let what = initial == nil ? "\"size_profile\"" : "the latents' size"
+            return .failure(HTTPRefusal(.error(400, "params: \(what) is larger than this Mac allows (\(maxPixels) pixels)",
                                                code: "too_large")))
         }
         let cachePath = attentionCachePath(usesReferences: false)
@@ -427,9 +487,11 @@ extension GenerationViewModel {
             return .failure(HTTPRefusal(.error(409, "the int8 cache of the active model is missing; build it in H3cApp first",
                                                code: "attention_cache_missing")))
         }
-        let frames = Int(h3AlignedFrameCount(seconds: Double(spec.seconds)))
-        let dimensions = spec.sizeProfile.dimensions
-        let reuse = adapter == nil ? defaultReuse.clamped(to: reuseRange) : 1
+        let frames = initial?.frames ?? Int(h3AlignedFrameCount(seconds: Double(spec.seconds)))
+        let seconds = initial.map { max(1, Int((Double($0.frames) / 24).rounded())) } ?? spec.seconds
+        let dimensions = sizeProfile.dimensions
+        // Every step whole from latents, as the Open-H3 regeneration runs.
+        let reuse = adapter == nil && initial == nil ? defaultReuse.clamped(to: reuseRange) : 1
         let steps = adapter?.steps ?? spec.steps
 
         var params = H3GenerationParams()
@@ -472,12 +534,26 @@ extension GenerationViewModel {
         if plan.verdict == .tooLarge {
             return .failure(HTTPRefusal(.error(400, "this Mac's memory is not enough for this size and length", code: "too_large")))
         }
+        // The latents to start from, as the engine reads them; removed once
+        // the generation has ended (or if it never starts).
+        var initialLatentFile: URL?
+        if let initial {
+            let url = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("H3cApp_initial_\(UUID().uuidString).h3lt")
+            if case .failure(let error) = initial.writeLatentFile(to: url.path) {
+                return .failure(HTTPRefusal(.error(500, "the latents could not be prepared: \(error.message)",
+                                                   code: "latent_not_prepared")))
+            }
+            params.initialLatentPath = url.path
+            params.denoise = Float(spec.denoise ?? 1)
+            initialLatentFile = url
+        }
 
         let projectURL = project?.url
         let draft = ProjectDraft(
             prompt: "", creationMethod: CreationMethod.text.rawValue,
             imageInputMode: ImageInputMode.firstLastFrame.rawValue, firstFrame: nil, lastFrame: nil, references: [],
-            sizeProfile: spec.sizeProfile.rawValue, seconds: spec.seconds, steps: steps, denoiseReuse: reuse,
+            sizeProfile: sizeProfile.rawValue, seconds: seconds, steps: steps, denoiseReuse: reuse,
             computeMode: computeMode.rawValue, speedMode: SpeedMode.quality.rawValue, fastAttention: false,
             ditLayers: defaultDitLayers, seedFixed: spec.seed != nil, seed: spec.seed.map(String.init) ?? "",
             loras: adapter.map { [.init(path: $0.path, strength: $0.strength)] } ?? [])
@@ -487,8 +563,8 @@ extension GenerationViewModel {
             prompt: "",
             creationMethod: .text,
             imageInputMode: nil,
-            sizeProfile: spec.sizeProfile,
-            requestedSeconds: spec.seconds,
+            sizeProfile: sizeProfile,
+            requestedSeconds: seconds,
             requestedFrames: frames,
             steps: steps,
             denoiseReuse: reuse,
@@ -501,12 +577,13 @@ extension GenerationViewModel {
             sampling: SamplingSettings(renoise: adapter?.renoise ?? false, audioShift: adapter?.audioShift ?? 0),
             referenceNames: [],
             deviceLine: deviceLine,
-            shape: progressShape(sizeProfile: spec.sizeProfile, frames: frames, steps: steps,
+            shape: progressShape(sizeProfile: sizeProfile, frames: frames, steps: steps,
                                  reuse: reuse, plan: plan),
             projectURL: projectURL,
             draft: draft,
-            externalConditioning: ExternalConditioningRecord(rows),
-            latentOutput: spec.latentOutput))
+            externalConditioning: ExternalConditioningRecord(rows, initial: initial, denoise: spec.denoise),
+            latentOutput: spec.latentOutput,
+            initialLatentFile: initialLatentFile))
     }
 
     /// The job's video, once it is saved (in the project, or the preview's
@@ -569,6 +646,9 @@ extension GenerationViewModel {
                 "positive_conditioning": ["required": true,
                                           "content_types": ExternalConditioningLimits.conditioningTypes.sorted(),
                                           "max_bytes": limits.maxConditioningBytes, "is": "safetensors"] as [String: Any],
+                // P2-4: latents to regenerate from, as POST /api/decode takes them.
+                "latent": ["required": false, "content_types": LatentDecodeLimits.latentTypes.sorted(),
+                           "max_bytes": limits.maxLatentBytes, "is": "safetensors (the latent format below)"] as [String: Any],
             ],
             "format": [
                 "container": "safetensors",
@@ -618,6 +698,15 @@ extension GenerationViewModel {
                                + "in the layout POST /api/decode takes; no video is made or kept",
                            "latent_refuses": ["-x2 sizes", "pi-H3 adapters with a pixel head"],
                            "latent_format": latentFormatCapabilities] as [String: Any],
+                // P2-4: with a "latent" part, ComfyUI's KSampler denoise.
+                "denoise": ["min_exclusive": 0, "max": 1, "default": 1, "needs": "a \"latent\" part",
+                            "is": "how much of the latents' video is redrawn: steps are the steps run, the last steps + 1 "
+                                + "sigmas of the model's schedule for floor(steps / denoise) steps; at 1 the video starts "
+                                + "from noise",
+                            "audio": "the latents' own audio is kept as it is (not redrawn)",
+                            "size_and_length": "the latents' own: send no seconds or size_profile",
+                            "refuses": ["seconds", "size_profile", "loras (pi-H3 adapters)"],
+                            "steps": "every step whole (no step reuse)"] as [String: Any],
             ] as [String: Any],
             "refused_params": ExternalVideoSpec.refusedKeys.keys.sorted(),
             // The settings the params do not name: as a JSON generation
@@ -631,7 +720,9 @@ extension GenerationViewModel {
                        "cancel": "POST /api/cancel {\"job_id\"}"] as [String: Any],
             // What is kept: never the rows themselves.
             "records": ["stores_conditioning": false, "keeps": ["sha256", "rows", "source_profile", "target_space",
-                                                                "format_version"]] as [String: Any],
+                                                                "format_version"],
+                        "stores_latents": false,
+                        "keeps_of_latents": ["initial_latents (sha256, frames, width, height)", "denoise"]] as [String: Any],
         ]
     }
 }

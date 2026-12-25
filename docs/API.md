@@ -514,6 +514,44 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   different file each time, also for the same frames), so compare decoded
   frames, not MP4 files.
 
+### Regenerating from latents
+
+A generation with external conditioning can start from latents instead of
+noise, as ComfyUI's KSampler does with `denoise`: add a `latent` part (the
+file above) to `POST /api/generate`, and `"denoise"` to the params.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"steps": 8, "seed": 7, "denoise": 0.6};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "video", "external_conditioning": {…, "initial_latents": {"sha256": "…"}, "denoise": 0.6}, …}
+```
+
+- `denoise` is a number greater than 0 and at most 1 (default 1). `steps`
+  are the steps run: the engine makes the model's own schedule for
+  floor(steps / denoise) steps and runs its last steps + 1 sigmas, so
+  `{"steps": 8, "denoise": 0.6}` runs the last 8 of 13 (the video starts at
+  σ 0.95). The video latent goes in as (1 − σ0) · latent + σ0 · noise; at
+  `denoise` 1 (σ0 1) the video starts from noise.
+- The sound is not redrawn: the latents' own audio is kept as it is, at
+  every step, also at `denoise` 1.
+- The size and length are the latents' own: `seconds` and `size_profile`
+  get `400` `unsupported_param`, as does a pi-H3 adapter in `loras` (it
+  brings its own time grid). `denoise` without a `latent` part gets `400`
+  `invalid_params`. Every step is evaluated whole (no step reuse).
+- The output is a video, or the new latents with `"output": "latent"`.
+- The latents are written to a temporary file for the engine and removed
+  when the generation ends; nothing of them goes into the project. The job
+  and the video's record keep their digest, frame count
+  and size (`initial_latents`) and `denoise`. The duplicate check sees the
+  latents' digest and `denoise` (1 and none are the same).
+- The `latent` part is optional and received with the others (in memory,
+  never written to disk); the body may now be as large as the conditioning
+  and the largest latents together
+  (`external_conditioning.max_body_bytes`).
+
 ### What the engine keeps between generations
 
 `GET /api/cache` reports what the engine keeps to start the next generation
