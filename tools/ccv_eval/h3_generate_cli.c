@@ -160,6 +160,9 @@ int main(int argc, char **argv) {
      * H3SPIKE_CONTINUE_FRAMES, default 22, and optionally
      * H3SPIKE_CONTINUE_AUDIO_FRAMES of sound). */
     params.save_latent_path = getenv("H3SPIKE_SAVE_LATENT");
+    /* Issue #19 Phase 2: H3SPIKE_LATENT_ONLY=1 stops once the latents are in
+     * H3SPIKE_SAVE_LATENT (no VAE, no output file). */
+    params.latent_only = env_int("H3SPIKE_LATENT_ONLY", 0);
     params.continue_latent_path = getenv("H3SPIKE_CONTINUE_LATENT");
     params.continue_frames = env_int("H3SPIKE_CONTINUE_FRAMES", 22);
     params.continue_audio_frames = env_int("H3SPIKE_CONTINUE_AUDIO_FRAMES", 0);
@@ -320,9 +323,48 @@ int main(int argc, char **argv) {
         printf("External text rows: %zu rows, %s, sha256 %s\n",
                external_rows.rows, external_rows.source, external_rows.digest);
     }
-    h3_result *result = codecopsd
+    /* Issue #19 Phase 2: H3SPIKE_DECODE_LATENT=<file> decodes the latents
+     * of a file save_latent_path wrote (h3_decode_latents) instead of
+     * generating: H3SPIKE_FRAMES defaults to its frame count, the size
+     * settings must give its latent grid. */
+    float *decode_video = NULL, *decode_audio = NULL;
+    const char *decode_path = getenv("H3SPIKE_DECODE_LATENT");
+    if (decode_path && *decode_path) {
+        int32_t header[9];
+        FILE *file = fopen(decode_path, "rb");
+        int ok = file && fread(header, sizeof(header), 1, file) == 1 &&
+                 header[0] == 0x544c3348 && header[1] == 1 &&
+                 header[2] == 24 && header[6] == 32 && header[3] > 0 &&
+                 header[4] > 0 && header[5] > 0 && header[7] > 0;
+        size_t video_count = ok ? (size_t)24 * header[3] * header[4] *
+                                      header[5] : 0;
+        size_t audio_count = ok ? (size_t)64 * header[7] : 0;
+        if (ok) {
+            decode_video = malloc(video_count * sizeof(float));
+            decode_audio = malloc(audio_count * sizeof(float));
+            ok = decode_video && decode_audio &&
+                 fread(decode_video, sizeof(float), video_count, file) ==
+                     video_count &&
+                 fread(decode_audio, sizeof(float), audio_count, file) ==
+                     audio_count;
+        }
+        if (file) fclose(file);
+        if (!ok) {
+            fprintf(stderr, "H3SPIKE_DECODE_LATENT %s: not a readable H3 "
+                    "latent file\n", decode_path);
+            return 1;
+        }
+        if (!getenv("H3SPIKE_FRAMES")) params.frames = header[8];
+        printf("Decoding latents: %d frames, latent %dx%dx%d, audio %d\n",
+               header[8], header[3], header[4], header[5], header[7]);
+    }
+    h3_result *result = decode_video
+        ? h3_decode_latents(ctx, &params, decode_video, decode_audio)
+        : codecopsd
         ? h3_generate_ex(ctx, prompt, &params, &codec, &codec_stats)
         : h3_generate(ctx, prompt, &params);
+    free(decode_video);
+    free(decode_audio);
     if (result && codecopsd) {
         printf("CodecOPSD: DiT %zu -> %zu rows, text %zu -> %zu rows\n",
                codec_stats.dit_sequence_before, codec_stats.dit_sequence_after,

@@ -225,6 +225,14 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
                          "cannot be combined with denoiser reuse");
         return 0;
     }
+    if (params->latent_only != 0 && params->latent_only != 1) {
+        h3_set_error(ctx, "latent_only must be zero or one");
+        return 0;
+    }
+    if (params->latent_only && !params->save_latent_path) {
+        h3_set_error(ctx, "latent_only needs save_latent_path");
+        return 0;
+    }
     if (params->save_latent_path && !*params->save_latent_path) {
         h3_set_error(ctx, "save_latent_path is empty");
         return 0;

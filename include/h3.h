@@ -371,6 +371,12 @@ typedef struct {
     const uint8_t *external_text_tags;
     size_t external_text_rows;
     const char *external_text_source;
+    /* Issue #19 Phase 2: stop once the latents are written to
+     * save_latent_path (required): no audio or video VAE, no output file,
+     * no frames. The result gives the size, frame count and seed. With a
+     * pi-H3 pixel-head adapter the file holds the velocity head's latent
+     * (as H3_PI_H3_VAE=1 decodes), not what the pixel head would draw. */
+    int latent_only;
 } h3_params;
 
 enum {
@@ -698,6 +704,20 @@ int h3_text_rows_encode(h3_ctx *ctx, const char *prompt, h3_text_rows *rows,
 /* Generate media, delivering decoded frames incrementally through on_frame. */
 h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                        const h3_params *params);
+
+/* Issue #19 Phase 2: the outputs of a generation from final latents made
+ * elsewhere (latent_only, or another MiniMax H3 sampler such as ComfyUI's),
+ * with the FL2VA audio and video VAEs: video F32 [24, T, H, W] and the
+ * normalized audio F32 [32, 2, A], what save_latent_path writes, T, A and
+ * H x W following from params->frames and the render size as in
+ * h3_generate. Of params only the size (width, height, render_width,
+ * render_height), frames, seed, output_path, video_hevc, video_quality,
+ * on_frame, on_progress, callback_opaque and cancel_requested are read.
+ * The latents are copied; the video VAE is kept like a generation's
+ * (H3_CACHE_DECODER). */
+h3_result *h3_decode_latents(h3_ctx *ctx, const h3_params *params,
+                             const float *video_latent,
+                             const float *audio_latent);
 void h3_result_free(h3_result *result);
 
 /* Reads only an adapter file's header and reports which layout it uses and

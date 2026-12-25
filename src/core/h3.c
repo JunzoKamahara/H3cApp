@@ -877,6 +877,280 @@ static void h3_trace_vision(long ref, const h3_vision_output *output) {
 }
 #endif
 
+/* The outputs of a generation from its final latents: the audio VAE (or
+ * forced audio), the video VAE or pi-H3's pixel head, and the MP4 and frame
+ * callbacks. Shared by h3_generate and h3_decode_latents. The buffers in
+ * state are the caller's: video and audio are freed (and set to NULL) as
+ * they are used, forced_pcm is taken by the waveform, and the decoder,
+ * waveform, frames and rgb8 come back for the caller to free. Returns the
+ * result, or NULL with ctx's error set (or progress cancelled). */
+typedef struct {
+    float *video, *audio, *forced_pcm;
+    int forced_samples;
+    h3_temporal_shape temporal;
+    int latent_h, latent_w;
+    uint16_t *pixel_rows;
+    float *pixel_modulation;
+    const char *pixel_adapter;
+    int pixel_t, pixel_h, pixel_w;
+    h3_video_vae_decoder *preview_decoder;
+    int decoder_is_cached;
+    const char *decoder_key, *vae_path, *audio_vae_path;
+    uint64_t ccv_calls, ccv_direct_calls;
+    h3_audio_waveform waveform;
+    h3_video_frames frames;
+    uint8_t *rgb8;
+} h3_decode_state;
+
+static h3_result *h3_decode_outputs(h3_ctx *ctx, const h3_params *params,
+                                    h3_generation_progress *progress,
+                                    h3_decode_state *state) {
+    char detail[512];
+    float *video = state->video, *audio = state->audio;
+    float *forced_pcm = state->forced_pcm;
+    int forced_samples = state->forced_samples;
+    h3_temporal_shape temporal = state->temporal;
+    int latent_h = state->latent_h, latent_w = state->latent_w;
+    uint16_t *pixel_rows = state->pixel_rows;
+    float *pixel_modulation = state->pixel_modulation;
+    const char *pixel_adapter = state->pixel_adapter;
+    int pixel_t = state->pixel_t, pixel_h = state->pixel_h;
+    int pixel_w = state->pixel_w;
+    h3_video_vae_decoder *preview_decoder = state->preview_decoder;
+    int decoder_is_cached = state->decoder_is_cached;
+    const char *decoder_key = state->decoder_key;
+    const char *vae_path = state->vae_path;
+    const char *audio_vae_path = state->audio_vae_path;
+    uint64_t ccv_calls = state->ccv_calls;
+    uint64_t ccv_direct_calls = state->ccv_direct_calls;
+    h3_audio_waveform waveform = state->waveform;
+    h3_video_frames frames = state->frames;
+    uint8_t *rgb8 = state->rgb8;
+    h3_result *result = NULL;
+    h3_video_vae_set_cancel(params->cancel_requested);
+    const char *decode_forced = h3_option("H3_FORCED_AUDIO_DECODE");
+    if (forced_pcm && !(decode_forced && *decode_forced &&
+                        strcmp(decode_forced, "0"))) {
+        /* The file's own audio, not its trip through the audio VAE (set
+         * H3_FORCED_AUDIO_DECODE=1 to hear the decoded latent instead). */
+        waveform.channels = 2;
+        waveform.samples = forced_samples;
+        waveform.sample_rate = 32000;
+        waveform.pcm = forced_pcm;
+        forced_pcm = NULL;
+    } else {
+        const char *audio_dump = h3_option("H3_DUMP_AUDIO_LATENT");
+        if (audio_dump && *audio_dump) {
+            /* [32, 2, audio_t] F32, as the audio VAE reads it. */
+            FILE *file = fopen(audio_dump, "wb");
+            size_t count = (size_t)32 * 2 * temporal.audio_t;
+            if (!file || fwrite(audio, sizeof(*audio), count, file) != count)
+                fprintf(stderr, "h3: could not write %s\n", audio_dump);
+            if (file) fclose(file);
+        }
+        h3_progress_emit(progress, "audio VAE", 0, 7);
+        if (!h3_audio_vae_decode(audio_vae_path, "h3_shaders.metal", audio,
+                                 temporal.audio_t,
+                                 h3_audio_vae_progress_bridge, progress,
+                                 &waveform, detail, sizeof(detail))) {
+            h3_set_error(ctx, "%s", detail);
+            goto done;
+        }
+    }
+    /* The PCM handed to the encoder (the AAC track itself is not bit-exact). */
+    h3_debug_hash("audio waveform", waveform.pcm,
+                  (size_t)waveform.channels * (size_t)waveform.samples *
+                      sizeof(*waveform.pcm));
+    free(audio);
+    audio = NULL;
+    if (progress->cancelled) goto done;
+    if (!pixel_rows && !preview_decoder &&
+        h3_cache_target(ctx, H3_CACHE_DECODER)) {
+        h3_progress_emit(progress, "video VAE load", 0, 36);
+        preview_decoder = h3_acquire_video_decoder(
+            ctx, decoder_key, vae_path, latent_h, latent_w,
+            h3_vae_progress_bridge, progress,
+            &decoder_is_cached, detail, sizeof(detail));
+        if (preview_decoder && ctx->video_decoder == preview_decoder)
+            h3_progress_emit(progress, "video VAE load", 36, 36);
+        if (!preview_decoder) {
+            h3_set_error(ctx, "%s", detail);
+            goto done;
+        }
+    }
+    if (preview_decoder || pixel_rows) {
+        /* Chunked path: decode, upscale, and mux/deliver one ~17-frame
+         * chunk at a time (see h3_stream_encode_chunk above) instead of
+         * retaining the whole video, so encoding chunk N overlaps with
+         * decoding chunk N+1 and peak host memory for the video drops from
+         * the full output to about one chunk. */
+        int native_height = pixel_h * 32, native_width = pixel_w * 32;
+        if (!pixel_rows)
+            h3_video_vae_decoder_pixel_size(preview_decoder, &native_height,
+                                            &native_width);
+        int output_width = params->width, output_height = params->height;
+        int chunks = (temporal.video_t - 2) / 5;
+        int total_frames = chunks * 17 + 5;
+        h3_av_writer *writer = NULL;
+        if (params->output_path && *params->output_path) {
+            writer = h3_av_writer_open(
+                params->output_path, output_width, output_height, H3_FPS,
+                waveform.pcm, waveform.samples, waveform.channels,
+                waveform.sample_rate, params->video_hevc,
+                params->video_quality, detail, sizeof(detail));
+            if (!writer) {
+                h3_set_error(ctx, "%s", detail);
+                goto done;
+            }
+            /* The pixel head gives its first frame only after its 8
+             * layers: "encode" starts counting then. */
+            if (!pixel_rows)
+                h3_progress_emit(progress, "encode", 0, total_frames);
+        }
+        h3_stream_encode_ctx stream = {
+            writer, params->on_frame, params->callback_opaque, progress,
+            output_width, output_height,
+            native_width != output_width || native_height != output_height,
+            total_frames, 0, {0, 0}
+        };
+        if (pixel_rows)
+            fprintf(stderr, "h3: frames from the pi-H3 pixel head (no video "
+                    "VAE decoder)\n");
+        int video_ok = pixel_rows ?
+            h3_pixel_head_decode(
+                pixel_adapter, "h3_shaders.metal", pixel_rows,
+                pixel_modulation, pixel_t, pixel_h, pixel_w,
+                h3_stream_encode_chunk, &stream,
+                h3_pixel_head_progress_bridge, progress, detail,
+                sizeof(detail)) :
+            h3_video_vae_decoder_decode_streamed(
+                preview_decoder, video, temporal.video_t,
+                h3_stream_encode_chunk, &stream, NULL, detail, sizeof(detail));
+        free(video);
+        video = NULL;
+        if (writer) {
+            char close_detail[512];
+            close_detail[0] = '\0';
+            if (!h3_av_writer_close(writer, close_detail,
+                                        sizeof(close_detail)) && video_ok) {
+                video_ok = 0;
+                snprintf(detail, sizeof(detail), "%s", close_detail);
+            }
+        }
+        if (!video_ok) {
+            h3_set_error(ctx, "%s", detail);
+            goto done;
+        }
+        h3_debug_hash_video_done(&stream.rgb_hash);
+        if (writer)
+            h3_progress_emit(progress, "encode", total_frames, total_frames);
+        if (progress->cancelled) goto done;
+        result = calloc(1, sizeof(*result));
+        if (!result) {
+            h3_set_error(ctx, "out of memory creating generation result");
+            goto done;
+        }
+        result->width = output_width;
+        result->height = output_height;
+        result->frames = total_frames;
+        result->fps = H3_FPS;
+        result->sample_rate = waveform.sample_rate;
+        result->seed = params->seed;
+        result->ccv_attention_calls = ccv_calls;
+        result->ccv_attention_direct_calls = ccv_direct_calls;
+    } else {
+        /* No resident decoder (video VAE caching disabled): fall back to
+         * the original monolithic decode-then-mux path. */
+        if (!h3_video_vae_decode(
+                vae_path, "h3_shaders.metal", video,
+                temporal.video_t, latent_h, latent_w,
+                h3_vae_progress_bridge, progress, &frames,
+                detail, sizeof(detail))) {
+            h3_set_error(ctx, "%s", detail);
+            goto done;
+        }
+        free(video);
+        video = NULL;
+        if (progress->cancelled) goto done;
+        size_t rgb_count = (size_t)frames.frames * (size_t)frames.height *
+                           (size_t)frames.width * 3;
+        rgb8 = h3_rgb_f32_to_u8(frames.rgb, rgb_count);
+        if (!rgb8) {
+            h3_set_error(ctx, "out of memory converting generated RGB frames");
+            goto done;
+        }
+        int output_width = frames.width;
+        int output_height = frames.height;
+        if (output_width != params->width || output_height != params->height) {
+            uint8_t *resized = NULL;
+            if (!h3_resize_rgb24_high_quality(
+                    rgb8, frames.frames, output_width, output_height,
+                    params->width, params->height, &resized)) {
+                h3_set_error(ctx, "cannot resize generated RGB frames");
+                goto done;
+            }
+            free(rgb8);
+            rgb8 = resized;
+            output_width = params->width;
+            output_height = params->height;
+        }
+        h3_debug_video_hash rgb_hash = {0, 0};
+        h3_debug_hash_frames(&rgb_hash, rgb8, (size_t)frames.frames,
+                             (size_t)output_width * (size_t)output_height * 3);
+        h3_debug_hash_video_done(&rgb_hash);
+        if (params->on_frame) {
+            size_t frame_bytes = (size_t)output_width * (size_t)output_height * 3;
+            for (int index = 0; index < frames.frames; index++) {
+                h3_frame frame = {output_width, output_height, output_width * 3,
+                                  rgb8 + (size_t)index * frame_bytes,
+                                  index, frames.frames, -1, 0};
+                if (params->on_frame(&frame, params->callback_opaque)) {
+                    h3_set_error(ctx, "generation cancelled while delivering frame %d",
+                                 index);
+                    goto done;
+                }
+            }
+        }
+        if (params->output_path && *params->output_path) {
+            h3_progress_emit(progress, "encode", 0, frames.frames);
+            if (!h3_av_write_rgb24_f32(
+                    params->output_path, rgb8, frames.frames, output_width,
+                    output_height, H3_FPS, waveform.pcm, waveform.samples,
+                    waveform.channels, waveform.sample_rate,
+                    params->video_hevc, params->video_quality, detail,
+                    sizeof(detail))) {
+                h3_set_error(ctx, "%s", detail);
+                goto done;
+            }
+            h3_progress_emit(progress, "encode", frames.frames, frames.frames);
+        }
+        result = calloc(1, sizeof(*result));
+        if (!result) {
+            h3_set_error(ctx, "out of memory creating generation result");
+            goto done;
+        }
+        result->width = output_width;
+        result->height = output_height;
+        result->frames = frames.frames;
+        result->fps = H3_FPS;
+        result->sample_rate = waveform.sample_rate;
+        result->seed = params->seed;
+        result->ccv_attention_calls = ccv_calls;
+        result->ccv_attention_direct_calls = ccv_direct_calls;
+    }
+
+done:
+    state->video = video;
+    state->audio = audio;
+    state->forced_pcm = forced_pcm;
+    state->preview_decoder = preview_decoder;
+    state->decoder_is_cached = decoder_is_cached;
+    state->waveform = waveform;
+    state->frames = frames;
+    state->rgb8 = rgb8;
+    return result;
+}
+
 static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
                                    const h3_params *params,
                                    const h3_codecopsd_config *codec,
@@ -2724,216 +2998,39 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     if (!dit_is_cached) h3_dit_free(dit);
     dit = NULL;
     if (progress.cancelled) goto cleanup;
-    h3_video_vae_set_cancel(params->cancel_requested);
-    const char *decode_forced = h3_option("H3_FORCED_AUDIO_DECODE");
-    if (forced_pcm && !(decode_forced && *decode_forced &&
-                        strcmp(decode_forced, "0"))) {
-        /* The file's own audio, not its trip through the audio VAE (set
-         * H3_FORCED_AUDIO_DECODE=1 to hear the decoded latent instead). */
-        waveform.channels = 2;
-        waveform.samples = forced_samples;
-        waveform.sample_rate = 32000;
-        waveform.pcm = forced_pcm;
-        forced_pcm = NULL;
-    } else {
-        const char *audio_dump = h3_option("H3_DUMP_AUDIO_LATENT");
-        if (audio_dump && *audio_dump) {
-            /* [32, 2, audio_t] F32, as the audio VAE reads it. */
-            FILE *file = fopen(audio_dump, "wb");
-            size_t count = (size_t)32 * 2 * temporal.audio_t;
-            if (!file || fwrite(audio, sizeof(*audio), count, file) != count)
-                fprintf(stderr, "h3: could not write %s\n", audio_dump);
-            if (file) fclose(file);
-        }
-        h3_progress_emit(&progress, "audio VAE", 0, 7);
-        if (!h3_audio_vae_decode(audio_vae_path, "h3_shaders.metal", audio,
-                                 temporal.audio_t,
-                                 h3_audio_vae_progress_bridge, &progress,
-                                 &waveform, detail, sizeof(detail))) {
-            h3_set_error(ctx, "%s", detail);
+    if (params->latent_only) {
+        /* Phase 2: the latents are the output (save_latent_path). */
+        result = calloc(1, sizeof(*result));
+        if (!result) {
+            h3_set_error(ctx, "out of memory creating generation result");
             goto cleanup;
         }
+        result->width = params->width;
+        result->height = params->height;
+        result->frames = temporal.frame_count;
+        result->fps = H3_FPS;
+        result->seed = params->seed;
+        result->ccv_attention_calls = ccv_calls;
+        result->ccv_attention_direct_calls = ccv_direct_calls;
+        goto cleanup;
     }
-    /* The PCM handed to the encoder (the AAC track itself is not bit-exact). */
-    h3_debug_hash("audio waveform", waveform.pcm,
-                  (size_t)waveform.channels * (size_t)waveform.samples *
-                      sizeof(*waveform.pcm));
-    free(audio);
-    audio = NULL;
-    if (progress.cancelled) goto cleanup;
-    if (!pixel_rows && !preview_decoder &&
-        h3_cache_target(ctx, H3_CACHE_DECODER)) {
-        h3_progress_emit(&progress, "video VAE load", 0, 36);
-        preview_decoder = h3_acquire_video_decoder(
-            ctx, decoder_key, vae_path, latent_h, latent_w,
-            h3_vae_progress_bridge, &progress,
-            &decoder_is_cached, detail, sizeof(detail));
-        if (preview_decoder && ctx->video_decoder == preview_decoder)
-            h3_progress_emit(&progress, "video VAE load", 36, 36);
-        if (!preview_decoder) {
-            h3_set_error(ctx, "%s", detail);
-            goto cleanup;
-        }
-    }
-    if (preview_decoder || pixel_rows) {
-        /* Chunked path: decode, upscale, and mux/deliver one ~17-frame
-         * chunk at a time (see h3_stream_encode_chunk above) instead of
-         * retaining the whole video, so encoding chunk N overlaps with
-         * decoding chunk N+1 and peak host memory for the video drops from
-         * the full output to about one chunk. */
-        int native_height = pixel_h * 32, native_width = pixel_w * 32;
-        if (!pixel_rows)
-            h3_video_vae_decoder_pixel_size(preview_decoder, &native_height,
-                                            &native_width);
-        int output_width = params->width, output_height = params->height;
-        int chunks = (temporal.video_t - 2) / 5;
-        int total_frames = chunks * 17 + 5;
-        h3_av_writer *writer = NULL;
-        if (params->output_path && *params->output_path) {
-            writer = h3_av_writer_open(
-                params->output_path, output_width, output_height, H3_FPS,
-                waveform.pcm, waveform.samples, waveform.channels,
-                waveform.sample_rate, params->video_hevc,
-                params->video_quality, detail, sizeof(detail));
-            if (!writer) {
-                h3_set_error(ctx, "%s", detail);
-                goto cleanup;
-            }
-            /* The pixel head gives its first frame only after its 8
-             * layers: "encode" starts counting then. */
-            if (!pixel_rows)
-                h3_progress_emit(&progress, "encode", 0, total_frames);
-        }
-        h3_stream_encode_ctx stream = {
-            writer, params->on_frame, params->callback_opaque, &progress,
-            output_width, output_height,
-            native_width != output_width || native_height != output_height,
-            total_frames, 0, {0, 0}
+    {
+        h3_decode_state state = {
+            video, audio, forced_pcm, forced_samples, temporal,
+            latent_h, latent_w, pixel_rows, pixel_modulation, pixel_adapter,
+            pixel_t, pixel_h, pixel_w, preview_decoder, decoder_is_cached,
+            decoder_key, vae_path, audio_vae_path, ccv_calls,
+            ccv_direct_calls, waveform, frames, rgb8
         };
-        if (pixel_rows)
-            fprintf(stderr, "h3: frames from the pi-H3 pixel head (no video "
-                    "VAE decoder)\n");
-        int video_ok = pixel_rows ?
-            h3_pixel_head_decode(
-                pixel_adapter, "h3_shaders.metal", pixel_rows,
-                pixel_modulation, pixel_t, pixel_h, pixel_w,
-                h3_stream_encode_chunk, &stream,
-                h3_pixel_head_progress_bridge, &progress, detail,
-                sizeof(detail)) :
-            h3_video_vae_decoder_decode_streamed(
-                preview_decoder, video, temporal.video_t,
-                h3_stream_encode_chunk, &stream, NULL, detail, sizeof(detail));
-        free(video);
-        video = NULL;
-        if (writer) {
-            char close_detail[512];
-            close_detail[0] = '\0';
-            if (!h3_av_writer_close(writer, close_detail,
-                                        sizeof(close_detail)) && video_ok) {
-                video_ok = 0;
-                snprintf(detail, sizeof(detail), "%s", close_detail);
-            }
-        }
-        if (!video_ok) {
-            h3_set_error(ctx, "%s", detail);
-            goto cleanup;
-        }
-        h3_debug_hash_video_done(&stream.rgb_hash);
-        if (writer)
-            h3_progress_emit(&progress, "encode", total_frames, total_frames);
-        if (progress.cancelled) goto cleanup;
-        result = calloc(1, sizeof(*result));
-        if (!result) {
-            h3_set_error(ctx, "out of memory creating generation result");
-            goto cleanup;
-        }
-        result->width = output_width;
-        result->height = output_height;
-        result->frames = total_frames;
-        result->fps = H3_FPS;
-        result->sample_rate = waveform.sample_rate;
-        result->seed = params->seed;
-        result->ccv_attention_calls = ccv_calls;
-        result->ccv_attention_direct_calls = ccv_direct_calls;
-    } else {
-        /* No resident decoder (video VAE caching disabled): fall back to
-         * the original monolithic decode-then-mux path. */
-        if (!h3_video_vae_decode(
-                vae_path, "h3_shaders.metal", video,
-                temporal.video_t, latent_h, latent_w,
-                h3_vae_progress_bridge, &progress, &frames,
-                detail, sizeof(detail))) {
-            h3_set_error(ctx, "%s", detail);
-            goto cleanup;
-        }
-        free(video);
-        video = NULL;
-        if (progress.cancelled) goto cleanup;
-        size_t rgb_count = (size_t)frames.frames * (size_t)frames.height *
-                           (size_t)frames.width * 3;
-        rgb8 = h3_rgb_f32_to_u8(frames.rgb, rgb_count);
-        if (!rgb8) {
-            h3_set_error(ctx, "out of memory converting generated RGB frames");
-            goto cleanup;
-        }
-        int output_width = frames.width;
-        int output_height = frames.height;
-        if (output_width != params->width || output_height != params->height) {
-            uint8_t *resized = NULL;
-            if (!h3_resize_rgb24_high_quality(
-                    rgb8, frames.frames, output_width, output_height,
-                    params->width, params->height, &resized)) {
-                h3_set_error(ctx, "cannot resize generated RGB frames");
-                goto cleanup;
-            }
-            free(rgb8);
-            rgb8 = resized;
-            output_width = params->width;
-            output_height = params->height;
-        }
-        h3_debug_video_hash rgb_hash = {0, 0};
-        h3_debug_hash_frames(&rgb_hash, rgb8, (size_t)frames.frames,
-                             (size_t)output_width * (size_t)output_height * 3);
-        h3_debug_hash_video_done(&rgb_hash);
-        if (params->on_frame) {
-            size_t frame_bytes = (size_t)output_width * (size_t)output_height * 3;
-            for (int index = 0; index < frames.frames; index++) {
-                h3_frame frame = {output_width, output_height, output_width * 3,
-                                  rgb8 + (size_t)index * frame_bytes,
-                                  index, frames.frames, -1, 0};
-                if (params->on_frame(&frame, params->callback_opaque)) {
-                    h3_set_error(ctx, "generation cancelled while delivering frame %d",
-                                 index);
-                    goto cleanup;
-                }
-            }
-        }
-        if (params->output_path && *params->output_path) {
-            h3_progress_emit(&progress, "encode", 0, frames.frames);
-            if (!h3_av_write_rgb24_f32(
-                    params->output_path, rgb8, frames.frames, output_width,
-                    output_height, H3_FPS, waveform.pcm, waveform.samples,
-                    waveform.channels, waveform.sample_rate,
-                    params->video_hevc, params->video_quality, detail,
-                    sizeof(detail))) {
-                h3_set_error(ctx, "%s", detail);
-                goto cleanup;
-            }
-            h3_progress_emit(&progress, "encode", frames.frames, frames.frames);
-        }
-        result = calloc(1, sizeof(*result));
-        if (!result) {
-            h3_set_error(ctx, "out of memory creating generation result");
-            goto cleanup;
-        }
-        result->width = output_width;
-        result->height = output_height;
-        result->frames = frames.frames;
-        result->fps = H3_FPS;
-        result->sample_rate = waveform.sample_rate;
-        result->seed = params->seed;
-        result->ccv_attention_calls = ccv_calls;
-        result->ccv_attention_direct_calls = ccv_direct_calls;
+        result = h3_decode_outputs(ctx, params, &progress, &state);
+        video = state.video;
+        audio = state.audio;
+        forced_pcm = state.forced_pcm;
+        preview_decoder = state.preview_decoder;
+        decoder_is_cached = state.decoder_is_cached;
+        waveform = state.waveform;
+        frames = state.frames;
+        rgb8 = state.rgb8;
     }
 
 cleanup:
@@ -3006,6 +3103,97 @@ h3_result *h3_generate_ex(h3_ctx *ctx, const char *prompt,
                           const h3_codecopsd_config *codec,
                           h3_codecopsd_stats *stats) {
     return h3_generate_impl(ctx, prompt, params, codec, stats);
+}
+
+h3_result *h3_decode_latents(h3_ctx *ctx, const h3_params *params,
+                             const float *video_latent,
+                             const float *audio_latent) {
+    if (!ctx) return NULL;
+    ctx->error[0] = '\0';
+    if (!params || !video_latent || !audio_latent) {
+        h3_set_error(ctx, "decoding needs parameters and both latents");
+        return NULL;
+    }
+    /* Only the output settings count: check them with the rest at their
+     * defaults. */
+    h3_params check = H3_PARAMS_DEFAULT;
+    check.width = params->width;
+    check.height = params->height;
+    check.render_width = params->render_width;
+    check.render_height = params->render_height;
+    check.frames = params->frames;
+    if (!h3_valid_params(ctx, &check)) return NULL;
+    if (h3_align_frame_count(params->frames) < 22) {
+        h3_set_error(ctx,
+            "decoding requires at least one trained 22-frame decoder chunk");
+        return NULL;
+    }
+    int render_width = params->render_width ? params->render_width :
+                                               params->width;
+    int render_height = params->render_height ? params->render_height :
+                                                 params->height;
+    h3_temporal_shape temporal = h3_temporal(params->frames);
+    int latent_w, latent_h;
+    h3_latent_canvas(render_width, render_height, &latent_w, &latent_h);
+    size_t video_count = (size_t)24 * temporal.video_t * latent_h * latent_w;
+    size_t audio_count = (size_t)32 * 2 * temporal.audio_t;
+    h3_generation_progress progress = {ctx, params, 0};
+    h3_result *result = NULL;
+    h3_decode_state state;
+    memset(&state, 0, sizeof(state));
+    char *vae_path = h3_path(ctx->model_dir, "FL2VA/video_vae/source");
+    char *audio_vae_path = h3_path(ctx->model_dir, "FL2VA/audio_vae");
+    h3_key decoder_cache_key = {0};
+    if (!vae_path || !audio_vae_path ||
+        !h3_key_append(&decoder_cache_key, "%s|%dx%d", vae_path, latent_h,
+                       latent_w)) {
+        h3_set_error(ctx, "out of memory resolving the decoders");
+        goto cleanup;
+    }
+    if (ctx->video_decoder && (!h3_cache_target(ctx, H3_CACHE_DECODER) ||
+        !ctx->video_decoder_key ||
+        strcmp(ctx->video_decoder_key, decoder_cache_key.text))) {
+        h3_video_vae_decoder_free(ctx->video_decoder);
+        ctx->video_decoder = NULL;
+        free(ctx->video_decoder_key);
+        ctx->video_decoder_key = NULL;
+    }
+    state.video = malloc(video_count * sizeof(float));
+    state.audio = malloc(audio_count * sizeof(float));
+    if (!state.video || !state.audio) {
+        h3_set_error(ctx, "out of memory copying the latents");
+        goto cleanup;
+    }
+    memcpy(state.video, video_latent, video_count * sizeof(float));
+    memcpy(state.audio, audio_latent, audio_count * sizeof(float));
+    h3_debug_hash("denoised video", state.video, video_count * sizeof(float));
+    h3_debug_hash("denoised audio", state.audio, audio_count * sizeof(float));
+    state.temporal = temporal;
+    state.latent_h = latent_h;
+    state.latent_w = latent_w;
+    state.decoder_key = decoder_cache_key.text;
+    state.vae_path = vae_path;
+    state.audio_vae_path = audio_vae_path;
+    fprintf(stderr, "h3: decoding given latents (%d frames, latent %dx%d)\n",
+            temporal.frame_count, latent_w, latent_h);
+    result = h3_decode_outputs(ctx, params, &progress, &state);
+    if (!result && progress.cancelled && !ctx->error[0])
+        h3_set_error(ctx, "decoding cancelled");
+
+cleanup:
+    h3_video_vae_set_cancel(NULL);
+    if (!state.decoder_is_cached)
+        h3_video_vae_decoder_free(state.preview_decoder);
+    free(state.video);
+    free(state.audio);
+    free(state.forced_pcm);
+    free(state.rgb8);
+    h3_video_frames_free(&state.frames);
+    h3_audio_waveform_free(&state.waveform);
+    free(decoder_cache_key.text);
+    free(vae_path);
+    free(audio_vae_path);
+    return result;
 }
 
 void h3_result_free(h3_result *result) {
