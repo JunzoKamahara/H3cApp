@@ -622,10 +622,28 @@ ComfyUI の MiniMax H3 の音声付き動画の `LATENT`、`{"samples": NestedTe
 | ノイズマスク付き | 送る前に `invalid_latents`。H3cApp にジョブは増えない |
 | 停止（3 秒後に中断） | ノードは中断。H3cApp の `decode` ジョブは `cancelled`、出力なし |
 
+### Mac Studio の ComfyUI の画面（ノード 0.5.0、キット 10）
+
+M4 Max、ComfyUI 0.49.0、このブランチの H3cApp（MiniMax-H3 GGUF）。torch のテンソルで動かした。猫のプロンプト、`landscape-medium`、2 秒、8 ステップ、seed 1919。終了後に元のプロジェクトを開き直し、トークンのファイルが消えたことと、LoRA の一覧が空のままであることを確かめた。
+
+| 項目 | 結果 |
+|---|---|
+| 1 `H3cApp_latent_split` | 102.7 秒。ジョブは `text_encode`・`latent`・`decode` の 3 つ。`latent` の出力はなく、MP4 は decode の 1 本だけ増えた。`latents.sha256` は latent と decode で同じ（55f789e1…）。672×384・56 フレーム、AAC 2 ch・32 kHz。記録の `decodedLatents` は [24,17,24,42]・[32,2,93]。`size_profile` に `-x2` はない |
+| 2 同じ設定の JSON 生成との比較 | 映像・音声の潜在ともバイト一致（1,645,056・23,808 バイト）。復号したフレームは 56 フレームすべて一致、音声の MD5 も一致 |
+| 3 `copy_video=yes` | 23.2 秒（上流はキャッシュ、増えたのは `decode` だけ）。ノードの下で再生でき、プロジェクトの MP4 とバイト一致。`auto` に戻すとプレーヤーが消え、ノードも縮む |
+| 4 停止（音声 VAE の段階） | `decode` ジョブは `cancelled`、出力なし。ComfyUI は `Processing interrupted` |
+| 5 ComfyUI の `EmptyMiniMaxH3LatentAV`（672×384・56） | ComfyUI の NestedTensor をそのまま受け付け、ほぼ一様な灰色の動画になった。length 5 と `SetLatentNoiseMask` は送る前に `invalid_latents`。ジョブは増えない |
+| 6 ComfyUI の `VAEDecode`（H3cApp が取り込んだ FL2VA の映像 VAE を `models/vae` に置いた） | H3cApp の MP4 に対して PSNR 平均 45.07 dB・最小 43.60 dB。正規化の扱いは合っている |
+| 6 逆向き（ComfyUI の `VAEEncode` の映像 ＋ H3cApp の音声の潜在 → H3cApp Decode Latent） | 動いた。PSNR 平均 39.02 dB・最小 36.80 dB（符号化と復号の往復の分）、音声の MD5 は一致 |
+| 6 ComfyUI の `VAEDecodeAudio`（H3cApp が取り込んだ音声 VAE） | 無音。このファイルは公開時の形（weight norm の `weight_g`/`weight_v`、`latents_mean`/`std` は `config.json`）で、ComfyUI の MiniMaxH3AudioVAE は decoder の重みを読めない |
+
+ほかに気づいたこと：
+
+- 復号だけの動画は、記録の `seed` が "0" で、ファイル名が `_seed0` になる。
+- Decode Latent が失敗した回は、前の回のプレーヤーがノードの下に残る。
+- この ComfyUI（PyAV 19.1.0）の `SaveVideo` は、32 kHz の音声を付けると `avcodec_send_frame()` のエラーで落ちる。H3cApp のノードとは無関係。
+
 ### 未確認
 
-- ComfyUI の画面と torch のテンソル（Mac Studio のキット 10、NAS に置いた）。
-- ComfyUI 自身の MiniMax H3 のノードとの相互運用。
-  - `EmptyMiniMaxH3LatentAV` の潜在を H3cApp で復号する。
-  - ComfyUI の VAE で H3cApp の潜在を復号する。
+- ComfyUI の音声 VAE で H3cApp の音声の潜在を復号する（ComfyUI の形式の音声 VAE ファイルが要る）。
 - 362 フレーム・1344×768 の最大の潜在。
