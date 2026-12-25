@@ -654,8 +654,24 @@ M4 Max、ComfyUI 0.49.0、このブランチの H3cApp（MiniMax-H3 GGUF）。to
   - `videos[]` の項目に `seed` はない。
   - 音声のストリームは以前の復号と一致した。
 
+### Mac Studio の ComfyUI の画面（ノード 0.5.1、キット 11）
+
+M4 Max、ComfyUI 0.49.0、2dcb7d5 の H3cApp（MiniMax-H3 GGUF）。終了後に元のプロジェクトを開き直し、トークンのファイルが消えたことと、LoRA の一覧が空のままであることを確かめた。
+
+| 項目 | 結果 |
+|---|---|
+| 1 `H3cApp_latent_split` | 106.9 秒。`20261225-212033_decoded.mp4`。記録の `seed` は空、`decodedLatents` はキット 10 と同じ 55f789e1…。`videos[]` の項目に `seed` はない。H3cApp の一覧は「潜在から復号」。同じ設定の JSON 生成は `_seed1919.mp4` で、一覧は「シード 1919」 |
+| 2 Decode Latent の失敗（length 5 の空の潜在） | 送る前に `invalid_latents`、ジョブは増えない。前のプレーヤーが消え、ノードの高さは 359 から 150。つなぎ直すとプレーヤーが戻る（359） |
+| 3 Decode Latent の停止（音声 VAE の段階） | `decode` ジョブは `cancelled`、出力なし。前のプレーヤーが消え、359 から 150 |
+| 4 Video from Conditioning の失敗（登録にないアダプタ名） | 送る前に `unknown_lora`、ジョブは増えない。前のプレーヤーが消え、521 から 294 |
+| 5 ほかのノードの失敗 | 実行中の失敗（つないでいない 2 つ目の Text Encode が `unreachable`）でも、実行前の検証エラー（存在しないファイルの `LoadImage`）でも、Decode Latent のプレーヤーは残る |
+
+もう 1 つ見つかった：ノードの JS はプレーヤーの部品を消すが、ComfyUI の画面が持つそのノード id の最後の出力（`app.nodeOutputs`）は残る。そのため、次のことが起きる。
+
+- 失敗のあとでワークフローのタブを切り替えて戻ると、前の動画のプレーヤーがまた出る。
+- 同じ id の別のノードを読み込むと、そのノードに前の動画が出ることがある（動画を出さない Latent from Conditioning の下に出た）。
+
 ### 未確認
 
 - ComfyUI の音声 VAE で H3cApp の音声の潜在を復号する（ComfyUI の形式の音声 VAE ファイルが要る）。
 - 362 フレーム・1344×768 の最大の潜在。
-- ノード 0.5.1 の、失敗と停止のときにプレーヤーを消す動き（ComfyUI の画面ではまだ試していない）。
