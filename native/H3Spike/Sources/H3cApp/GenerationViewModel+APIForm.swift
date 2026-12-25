@@ -279,7 +279,7 @@ extension GenerationViewModel {
                           "GET /api/status", "GET /api/project",
                           "GET /api/text-encoders", "GET /api/models", "GET /api/image-models",
                           "POST /api/uploads", "DELETE /api/uploads/{upload_id}",
-                          "GET /api/cache", "POST /api/cache/clear", "POST /api/encode/text"],
+                          "GET /api/cache", "POST /api/cache/clear", "POST /api/encode/text", "POST /api/decode"],
             // Images sent from another device (POST /api/uploads), named
             // as "ref" ("upload:<upload_id>") in the fields under "fields".
             "uploads": uploadCapabilities,
@@ -289,6 +289,9 @@ extension GenerationViewModel {
             // Issue #19 Phase 1b: H3's own text encoder alone, giving the
             // rows "external_conditioning" takes back.
             "text_encode": textEncodeCapabilities,
+            // Issue #19 Phase 2: latents (from "output": "latent", or
+            // ComfyUI's) decoded by the active model's VAEs.
+            "decode": decodeCapabilities,
             // What the engine keeps between generations (not GPU memory in
             // use), and freeing it while nothing runs.
             "cache": ["info": "GET /api/cache", "clear": "POST /api/cache/clear", "gpu_memory": false,

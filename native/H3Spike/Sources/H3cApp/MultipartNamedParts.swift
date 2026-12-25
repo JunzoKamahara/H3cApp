@@ -3,7 +3,8 @@ import Foundation
 
 // A multipart/form-data body (RFC 7578) held in memory, made of parts named
 // in advance, each at most once: POST /api/generate with its text
-// conditioning (GitHub issue #19), whose body is bounded (about 21 MiB). The
+// conditioning (GitHub issue #19), whose body is bounded (about 21 MiB), and
+// POST /api/decode with latents (at most about 42 MiB). The
 // framing rules are those of the image upload (MultipartImageParser.swift):
 // the body starts with the boundary, no Content-Transfer-Encoding, a part
 // header of at most 16 KiB, nothing after the closing boundary but one CRLF.

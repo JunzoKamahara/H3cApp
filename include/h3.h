@@ -701,6 +701,54 @@ typedef void (*h3_text_rows_progress)(int completed_layers, int total_layers,
 int h3_text_rows_encode(h3_ctx *ctx, const char *prompt, h3_text_rows *rows,
                         h3_text_rows_progress progress, void *opaque);
 
+/* Issue #19 Phase 2: final latents (what save_latent_path writes and
+ * h3_decode_latents reads) as a safetensors file: `video_latent` F32
+ * [24, T, H, W], `audio_latent` F32 [32, 2, A] - the layout of ComfyUI's
+ * MiniMax H3 latents without their batch dimension, both normalized - and
+ * exactly these `__metadata__` strings: format_version
+ * H3_AV_LATENTS_FORMAT_VERSION, latent_space H3_AV_LATENTS_SPACE,
+ * model_family H3_AV_LATENTS_FAMILY, frames (17k + 5, 22 to 362), fps
+ * "24", width and height (16 W and 16 H, the size the latents decode to).
+ * T and A must be the frame count's (h3_generate's), and W x H within the
+ * released 768 x 1344 canvas, both even. */
+#define H3_AV_LATENTS_FORMAT_VERSION "1"
+#define H3_AV_LATENTS_SPACE "minimax-h3-av-normalized"
+#define H3_AV_LATENTS_FAMILY "minimax-h3"
+/* The largest safetensors header h3_av_latents_parse reads. */
+#define H3_AV_LATENTS_MAX_HEADER (64u << 10)
+
+typedef struct {
+    float *video;       /* F32 [24, latent_t, latent_h, latent_w], owned */
+    float *audio;       /* F32 [32, 2, audio_t], owned */
+    int latent_t, latent_h, latent_w, audio_t;
+    int frames;         /* pixel frames at 24 fps */
+    int width, height;  /* 16 * latent_w, 16 * latent_h */
+    /* SHA-256 (hex) over the shape and the values (h3_av_latents_digest):
+     * the same latents give the same digest whatever the header's layout. */
+    char digest[65];
+} h3_av_latents;
+
+/* Checks `size` bytes of safetensors at `bytes` as strictly as
+ * h3_text_rows_parse (header length, keys, dtype and shape, offsets that
+ * cover the data exactly, overflow, non-finite values, metadata, and the
+ * shape against the frame count and size) and copies the latents out.
+ * Returns 1, or 0 with the reason in error and *latents empty. */
+int h3_av_latents_parse(const void *bytes, size_t size,
+                        h3_av_latents *latents, char *error,
+                        size_t error_size);
+/* A file save_latent_path wrote ("H3LT"), read and checked the same way. */
+int h3_av_latents_read_file(const char *path, h3_av_latents *latents,
+                            char *error, size_t error_size);
+void h3_av_latents_free(h3_av_latents *latents);
+/* The largest file h3_av_latents_parse takes: 362 frames at the full canvas. */
+size_t h3_av_latents_max_file_size(void);
+int h3_av_latents_digest(const h3_av_latents *latents, char digest[65]);
+/* The latents as the safetensors file h3_av_latents_parse reads, the
+ * header padded with spaces to 8 bytes, read back before it is returned.
+ * *bytes is the caller's (free()). Returns 1, or 0 with the reason. */
+int h3_av_latents_write(const h3_av_latents *latents, void **bytes,
+                        size_t *size, char *error, size_t error_size);
+
 /* Generate media, delivering decoded frames incrementally through on_frame. */
 h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                        const h3_params *params);

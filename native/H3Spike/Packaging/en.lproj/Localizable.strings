@@ -2129,3 +2129,7 @@
 "登録した名前とポートの組でも、このMacのAPIを使えます（画像のアップロードと削除を含みます）。TailscaleのMagicDNS名（短い名前と完全な名前は別々に）やリバースプロキシの名前を、ポートまで含めて1件ずつ登録してください。ポートを書かないURL（https://名前/ など）なら443か80で登録します。ワイルドカードは使えません。トークンは引き続き必要です。" = "This Mac's API can also be used by these names and ports, uploading and deleting images included. Register each Tailscale MagicDNS name (the short and the full name separately) or reverse proxy name with its port, one by one. For a URL without a port (such as https://name/), register port 443 or 80. Wildcards are not taken. The token is still needed.";
 "この動画は外部（ComfyUIなど）で計算した文章の条件からつくられました。条件そのものは保存していないため、文章の欄は今のままにして、ほかの設定を戻しました" = "This video was made from text conditioning computed elsewhere (such as ComfyUI). The conditioning itself is not kept, so the prompt was left as it is and the other settings were put back.";
 "外部の文章条件（%lld行）" = "External text conditioning (%lld rows)";
+"潜在から復号した動画: %lld×%lld・%lldフレーム（外部から受け取った潜在、sha256 %@…）。生成の設定はありません" = "Decoded from latents: %lld×%lld, %lld frames (latents received from outside, sha256 %@…). It has no generation settings";
+"潜在から復号（%lldフレーム）" = "Decoded from latents (%lld frames)";
+"この動画は外部（ComfyUIなど）から受け取った潜在を復号しただけなので、戻せる設定や続きを作るためのデータがありません" = "This video was only decoded from latents received from outside (ComfyUI or the like), so it has no settings to put back and nothing to continue from";
+"潜在をつくりました" = "The latents are ready";

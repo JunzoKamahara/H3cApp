@@ -441,6 +441,77 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - `POST /api/cancel {"job_id"}` lets the encoder finish its pass (seconds) and
   ends the job `cancelled` without a result.
 
+### Latents: stopping at them, decoding them
+
+A generation with external conditioning can stop at its latents, and latents
+can be decoded alone, so a client such as ComfyUI can work between the DiT
+and the VAEs. `GET /api/capabilities` describes the file under
+`decode.format` (and `external_conditioning.params.output`).
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "landscape-medium", "seed": 7, "output": "latent"};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "latent", "state": "running", …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/decode -H @- \
+    -F 'params={"client_request_id": "d1"};type=application/json' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 121, …}, …}
+```
+
+- The file: safetensors with `video_latent` F32 `[24, T, H, W]`,
+  `audio_latent` F32 `[32, 2, A]` and `__metadata__` with exactly
+  `format_version` `1`, `latent_space` `minimax-h3-av-normalized`,
+  `model_family` `minimax-h3`, `frames` (17k + 5, 22 to 362), `fps` `24`,
+  `width` and `height` (16·W and 16·H, W and H even, within 768×1344), all
+  as strings. T is (frames − 5) / 17 · 5 + 2 and A is frames · 5 / 3
+  rounded. The values are finite and normalized, as the DiT gives them
+  before the VAEs' own mean and standard deviation: ComfyUI's MiniMax H3
+  latents without their batch dimension. Anything else, another key, a
+  shape that does not match the frame count or size, a gap or extra bytes
+  between the tensors, gets `400` `invalid_latents`. The header is at most
+  64 KiB, the file at most `decode.parts.latent.max_bytes` (about 42 MB for
+  362 frames at 1344×768).
+- `"output": "latent"` in the params of `POST /api/generate` (multipart):
+  the job (`kind` `latent`) stops once the DiT is done. No video is made or
+  saved and nothing is written to the project. Once `completed` the job has
+  `latents` (digest, frames, size, shapes), and
+  `GET /api/jobs/{job_id}/result` gives the file
+  (`application/x-safetensors`, with `X-H3cApp-SHA256`). H3cApp keeps the
+  newest 8 (192 MB together) in memory until it quits, then `410`
+  `result_gone`. A `-x2` size (the enlargement comes after decoding) and a
+  pi-H3 adapter with a pixel head (its picture comes from the last step,
+  not from the latents) get `400` `unsupported_param`. `"output": "video"`
+  is the default.
+- `POST /api/decode` takes `multipart/form-data` with a `latent` part
+  (`application/octet-stream` or `application/x-safetensors`) and an
+  optional `params` part (JSON, only `client_request_id`; the size, length
+  and model family come from the file's metadata). It is received as the
+  conditioning is: in memory, bounded, two at once, never written to disk;
+  file names are not read. Plain MiniMax-H3 only (`409`
+  `unsupported_model`), its `FL2VA/video_vae` and `FL2VA/audio_vae` there
+  (`409` `no_vae`), while nothing else runs (`409` `busy`; a generation
+  sent while latents are decoded gets the same).
+- The decode job decodes at the latents' own size and length into an MP4
+  (H.265, AAC stereo) in the project open now. Its record has
+  `decodedLatents` (digest, frames, size) and no settings of its own: 設定を戻す
+  and 続きを生成 say so. `GET /api/jobs/{job_id}` shows `progress.fraction`
+  (the decoder's chunks), and once `completed` `outputs[].path`;
+  `GET /api/jobs/{job_id}/result` gives the MP4. `POST /api/cancel
+  {"job_id"}` stops it (`cancelled`). The same `client_request_id` with the
+  same latents gets the same job (`"duplicate": true`), with others `409`.
+- Split and whole give the same video: the latents of `"output": "latent"`
+  are those of the same generation with `"output": "video"`, byte for byte,
+  and decoding them gives the same frames and sound. Only the H.265 encoding
+  is not repeated byte for byte (the hardware encoder gives a slightly
+  different file each time, also for the same frames), so compare decoded
+  frames, not MP4 files.
+
 ### What the engine keeps between generations
 
 `GET /api/cache` reports what the engine keeps to start the next generation

@@ -68,6 +68,11 @@ extension GenerationViewModel {
             return await handleGenerateWithUploads(request)
         case ("POST", "/api/encode/text"):
             return handleTextEncodeRequest(request)
+        case ("POST", "/api/decode"):
+            // Taken as multipart/form-data before it gets here
+            // (LatentDecodeEndpoint).
+            return .error(415, "POST /api/decode takes multipart/form-data: a \"latent\" part (safetensors) and an "
+                          + "optional \"params\" part (JSON)", code: "unsupported_media_type")
         case ("POST", "/api/cancel"):
             return handleCancelRequest(request)
         case ("GET", "/api/cache"):

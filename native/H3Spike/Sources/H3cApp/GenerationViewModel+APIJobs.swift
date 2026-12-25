@@ -38,6 +38,9 @@ struct APIJob: Codable, Equatable {
     /// A prompt encoded by POST /api/encode/text: the rows it gave (never
     /// the prompt or the rows themselves). Absent otherwise.
     var encodedText: ExternalConditioningRecord? = nil
+    /// Latents a job gave ("output": "latent") or decoded (POST
+    /// /api/decode): what they were (never the values). Absent otherwise.
+    var latents: LatentsRecord? = nil
 
     var isFinished: Bool { ["completed", "failed", "cancelled", "interrupted"].contains(state) }
 
@@ -59,6 +62,7 @@ struct APIJob: Codable, Equatable {
         item["cancel_requested"] = cancelRequested
         if let externalConditioning { item["external_conditioning"] = externalConditioning.json }
         if let encodedText { item["conditioning"] = encodedText.json }
+        if let latents { item["latents"] = latents.json }
         item["result"] = resultPath.map { $0 as Any } ?? NSNull()
         return item
     }
@@ -317,6 +321,9 @@ extension GenerationViewModel {
         if let job = apiJobs.job(id), job.kind == APIJob.textEncodeKind {
             return encodedTextResponse(job)
         }
+        if let job = apiJobs.job(id), job.kind == APIJob.latentKind {
+            return latentsResponse(job)
+        }
         return Self.resultResponse(for: apiJobs.job(id), id: id)
     }
 
@@ -356,6 +363,13 @@ extension GenerationViewModel {
             }
             return item
         }
+        if job.kind == APIJob.decodeKind {
+            if !job.isFinished, decodeJobID == job.id, let progress = decodeProgress, progress.total > 0 {
+                item["progress"] = ["fraction": max(0, min(1, Double(progress.done) / Double(progress.total))),
+                                    "stage": progress.phase, "detail": "\(progress.done)/\(progress.total)"] as [String: Any]
+            }
+            return item
+        }
         guard !job.isFinished, apiJobs.activeID == job.id, isGenerating else { return item }
         item["progress"] = [
             "fraction": progressBarFraction.map { max(0, min(1, $0)) as Any } ?? NSNull(),
@@ -375,6 +389,10 @@ extension GenerationViewModel {
                 apiJobs.update(active) { $0.cancelRequested = true }
             }
             if let encoding = textEncodeJobID { apiJobs.update(encoding) { $0.cancelRequested = true } }
+            if let decoding = decodeJobID {
+                apiJobs.update(decoding) { $0.cancelRequested = true }
+                engine?.cancelCurrentGeneration()
+            }
             cancel()
             return .json(200, ["ok": true])
         }
@@ -390,6 +408,14 @@ extension GenerationViewModel {
             apiJobs.update(id) { $0.cancelRequested = true }
             return .json(200, ["ok": true, "job_id": id,
                                "note": "the text encoder finishes its pass (seconds); the job then ends as cancelled without a result"])
+        }
+        if job.kind == APIJob.decodeKind {
+            guard decodeJobID == id else {
+                return .error(409, "job \(id) is not the one running; nothing was cancelled")
+            }
+            apiJobs.update(id) { $0.cancelRequested = true }
+            engine?.cancelCurrentGeneration()
+            return .json(200, ["ok": true, "job_id": id])
         }
         guard apiJobs.activeID == id, isGenerating else {
             return .error(409, "job \(id) is not the one running; nothing was cancelled")

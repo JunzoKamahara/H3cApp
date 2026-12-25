@@ -374,6 +374,32 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - `GET /api/jobs/{job_id}/result` がファイルを返します（`application/x-safetensors`、`X-H3cApp-Rows` と `X-H3cApp-SHA256` 付き）：`embedding`、すべて1の `tags`、上の `__metadata__`（`source_profile` は `qwen3-vl-32b-l50-pre-final-norm`）。H3cAppは新しい8件（合わせて96 MBまで）をメモリに置き、終了するまで持ちます。それより古いものや再起動前のものは `410` `result_gone`、`completed` の前は `409` です。
 - `POST /api/cancel {"job_id"}` では、エンコーダはその回を最後まで走り（数秒）、ジョブは結果なしで `cancelled` になります。
 
+### 潜在で止める・潜在だけを復号する
+
+外部の文章条件からの生成は潜在で止められ、潜在だけを復号することもできます。ComfyUIのようなクライアントが、DiTとVAEの間で作業するためです。ファイルの形は `GET /api/capabilities` の `decode.format`（と `external_conditioning.params.output`）にあります。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "landscape-medium", "seed": 7, "output": "latent"};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "latent", "state": "running", …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/decode -H @- \
+    -F 'params={"client_request_id": "d1"};type=application/json' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 121, …}, …}
+```
+
+- ファイル：safetensorsで、`video_latent` F32 `[24, T, H, W]`、`audio_latent` F32 `[32, 2, A]`、`__metadata__` はちょうど `format_version` `1`、`latent_space` `minimax-h3-av-normalized`、`model_family` `minimax-h3`、`frames`（17k + 5、22〜362）、`fps` `24`、`width` と `height`（16·W と 16·H。W・Hは偶数、768×1344に収まること）で、すべて文字列。Tは (frames − 5) / 17 · 5 + 2、Aは frames · 5 / 3 を丸めたもの。値は有限で、DiTが出したまま（VAE自身の平均・標準偏差をかける前）の正規化された潜在です。ComfyUIのMiniMax H3の潜在からバッチの次元を除いたものにあたります。それ以外（ほかのキー、フレーム数や大きさに合わない形、テンソルの間のすき間や余分なバイト）は `400` `invalid_latents`。ヘッダは64 KiBまで、ファイルは `decode.parts.latent.max_bytes`（1344×768で362フレームなら約42 MB）までです。
+- `POST /api/generate`（multipart）の `params` に `"output": "latent"`：ジョブ（`kind` は `latent`）はDiTが終わったところで止まります。動画は作らず保存もせず、プロジェクトには何も書きません。`completed` になるとジョブに `latents`（識別値・フレーム数・大きさ・形）が入り、`GET /api/jobs/{job_id}/result` がファイルを返します（`application/x-safetensors`、`X-H3cApp-SHA256` 付き）。H3cAppは新しい8件（合わせて192 MBまで）をメモリに置いて終了まで持ち、その後は `410` `result_gone`。`-x2` の大きさ（拡大は復号の後）と、画素ヘッドを持つpi-H3アダプタ（絵を潜在からではなく最後のステップから作る）は `400` `unsupported_param`。既定は `"output": "video"` です。
+- `POST /api/decode` は `multipart/form-data` で、`latent` パート（`application/octet-stream` か `application/x-safetensors`）と任意の `params` パート（JSON。受けるのは `client_request_id` だけで、大きさ・長さ・モデル系統はファイルのメタデータから取ります）。受け取り方は文章条件と同じで、メモリ上に上限つきで、同時に2件まで、ディスクには書かず、ファイル名も読みません。通常のMiniMax-H3のみ（`409` `unsupported_model`）、その `FL2VA/video_vae` と `FL2VA/audio_vae` があること（`409` `no_vae`）、ほかに何も動いていないこと（`409` `busy`。復号中に送った生成も同じ）。
+- 復号のジョブは、潜在そのものの大きさと長さでMP4（H.265、AACステレオ）に復号し、今開いているプロジェクトに保存します。その記録は `decodedLatents`（識別値・フレーム数・大きさ）を持ち、自分の設定はありません（「設定を戻す」「続きを生成」はそう伝えます）。`GET /api/jobs/{job_id}` は実行中は `progress.fraction`（復号の区切りの進み）、`completed` になると `outputs[].path` を持ち、`GET /api/jobs/{job_id}/result` がMP4を返します。`POST /api/cancel {"job_id"}` で止まります（`cancelled`）。同じ潜在で同じ `client_request_id` なら同じジョブ（`"duplicate": true`）、違えば `409` です。
+- 分けても一度でも同じ動画になります：`"output": "latent"` の潜在は、同じ生成を `"output": "video"` でしたときの潜在とバイト単位で同じで、復号すると同じフレームと音になります。ただしH.265のエンコードはバイト単位では繰り返せません（ハードウェアのエンコーダは、同じフレームでも毎回わずかに違うファイルを作ります）。比べるときはMP4のファイルではなく、復号したフレームを比べてください。
+
 ### エンジンが生成の間に保持しているもの
 
 `GET /api/cache` は、次の生成を早く始めるためにエンジンが保持しているものを返します。GPUの使用量ではありません。モデルの重みや生成中の作業メモリは含みません。

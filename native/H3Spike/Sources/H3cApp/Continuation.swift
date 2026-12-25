@@ -56,6 +56,10 @@ extension GenerationViewModel {
     /// carried-over frames.
     func continueFromProjectVideo(_ video: ProjectVideo) {
         guard let record = video.record, let project else { return }
+        if record.isDecodedFromLatents {
+            projectMessage = Self.decodedLatentsNotice
+            return
+        }
         guard let latent = continuationLatent(of: video) else {
             projectMessage = String(localized: "この動画には続きを作るためのデータがありません（このバージョンより前に作った動画です）")
             return

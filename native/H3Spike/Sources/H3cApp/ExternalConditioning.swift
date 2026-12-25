@@ -1,4 +1,5 @@
 import CH3
+import H3Engine
 import Foundation
 
 // Text conditioning computed elsewhere (ComfyUI, GitHub issue #19), sent with
@@ -158,6 +159,58 @@ struct ExternalGenerateEndpoint: Sendable {
     }
 
     func handle(_ head: HTTPRequestHead, _ body: HTTPBodyReader) -> HTTPResponse? {
+        MultipartIntake(maxBodyBytes: limits.maxBodyBytes, maxConcurrent: limits.maxConcurrent,
+                        idleTimeoutSeconds: limits.idleTimeoutSeconds, bodyTimeoutSeconds: limits.bodyTimeoutSeconds,
+                        slots: slots, isAuthorized: isAuthorized, refusalReason: refusalReason)
+            .receive(head, body) { data, boundary in
+                switch Self.check(data, boundary: boundary, limits: limits) {
+                case .success(let checked): return .success { submit(checked, head) }
+                case .failure(let refusal): return .failure(refusal)
+                }
+            }
+    }
+
+    /// The body's parts, checked: the params a JSON object, the rows read by
+    /// the engine's reader.
+    static func check(_ body: Data, boundary: String,
+                      limits: ExternalConditioningLimits) -> Result<ExternalGenerateSubmission, HTTPRefusal> {
+        let parts: [String: MultipartNamedPart]
+        switch MultipartIntake.parts(body, boundary: boundary, specs: limits.partSpecs) {
+        case .success(let found): parts = found
+        case .failure(let refusal): return .failure(refusal)
+        }
+        guard let params = parts["params"], let conditioning = parts["positive_conditioning"] else {
+            return .failure(HTTPRefusal(MultipartPartError.missing("params").response))
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: params.data), object is [String: Any] else {
+            return .failure(HTTPRefusal(ExternalConditioningError.invalidParams("not a JSON object").response))
+        }
+        switch ExternalTextRows.parse(conditioning.data) {
+        case .success(let rows): return .success(ExternalGenerateSubmission(params: params.data, rows: rows))
+        case .failure(let error): return .failure(HTTPRefusal(error.response))
+        }
+    }
+}
+
+/// A multipart body received on the connection's own thread (POST
+/// /api/generate with conditioning, POST /api/decode): bounded, at most
+/// `maxConcurrent` at once, read into memory and never written to disk,
+/// checked while its slot is held, then - if the token still holds and
+/// nothing new is refused now - answered. The body is dropped on every way
+/// out.
+struct MultipartIntake: Sendable {
+    var maxBodyBytes: Int
+    var maxConcurrent: Int
+    var idleTimeoutSeconds: Int
+    var bodyTimeoutSeconds: Int
+    let slots: ExternalIntakeSlots
+    let isAuthorized: @Sendable (HTTPRequestHead) -> Bool
+    let refusalReason: @Sendable () -> String?
+
+    /// `check` reads the body (and its boundary) and gives what answers it
+    /// once the token has been checked again, or a refusal.
+    func receive(_ head: HTTPRequestHead, _ body: HTTPBodyReader,
+                 check: (Data, String) -> Result<() -> HTTPResponse, HTTPRefusal>) -> HTTPResponse? {
         if let reason = refusalReason() { return .error(503, reason, code: "unavailable") }
         let boundary: String
         do {
@@ -168,23 +221,23 @@ struct ExternalGenerateEndpoint: Sendable {
             return .error(400, "malformed Content-Type")
         }
         guard body.length > 0 else { return MultipartError.malformed("the body is empty").response }
-        guard body.length <= limits.maxBodyBytes else {
-            return .error(413, "the body may be at most \(limits.maxBodyBytes) bytes", code: "body_too_large")
+        guard body.length <= maxBodyBytes else {
+            return .error(413, "the body may be at most \(maxBodyBytes) bytes", code: "body_too_large")
         }
-        guard slots.tryAcquire(limit: limits.maxConcurrent) else {
-            return .error(429, "other conditioning is being received; try again shortly", code: "intake_busy")
+        guard slots.tryAcquire(limit: maxConcurrent) else {
+            return .error(429, "other conditioning or latents are being received; try again shortly", code: "intake_busy")
         }
         defer { slots.release() }
 
-        let submission: ExternalGenerateSubmission
+        let answer: () -> HTTPResponse
         do {
             body.sendContinueIfNeeded()
             var data = Data()
             data.reserveCapacity(body.length)
-            try body.read(idleTimeout: .seconds(limits.idleTimeoutSeconds),
-                          totalTimeout: .seconds(limits.bodyTimeoutSeconds)) { data.append($0) }
-            switch Self.check(data, boundary: boundary, limits: limits) {
-            case .success(let checked): submission = checked
+            try body.read(idleTimeout: .seconds(idleTimeoutSeconds),
+                          totalTimeout: .seconds(bodyTimeoutSeconds)) { data.append($0) }
+            switch check(data, boundary) {
+            case .success(let checked): answer = checked
             case .failure(let refusal): return refusal.response
             }
         } catch BodyReadFailure.timeout {
@@ -196,16 +249,14 @@ struct ExternalGenerateEndpoint: Sendable {
         // A token replaced or a server stopped meanwhile takes nothing.
         guard isAuthorized(head) else { return APIToken.unauthorizedResponse() }
         if let reason = refusalReason() { return .error(503, reason, code: "unavailable") }
-        return submit(submission, head)
+        return answer()
     }
 
-    /// The body's parts, checked: the params a JSON object, the rows read by
-    /// the engine's reader.
-    static func check(_ body: Data, boundary: String,
-                      limits: ExternalConditioningLimits) -> Result<ExternalGenerateSubmission, HTTPRefusal> {
-        let parts: [String: MultipartNamedPart]
+    /// The named parts of a body, as `specs` allow them.
+    static func parts(_ body: Data, boundary: String,
+                      specs: [MultipartPartSpec]) -> Result<[String: MultipartNamedPart], HTTPRefusal> {
         do {
-            parts = try MultipartForm.namedParts(in: body, boundary: boundary, specs: limits.partSpecs)
+            return .success(try MultipartForm.namedParts(in: body, boundary: boundary, specs: specs))
         } catch let error as MultipartError {
             return .failure(HTTPRefusal(error.response))
         } catch let error as MultipartPartError {
@@ -213,15 +264,94 @@ struct ExternalGenerateEndpoint: Sendable {
         } catch {
             return .failure(HTTPRefusal(.error(400, "malformed multipart body", code: "malformed_multipart")))
         }
-        guard let params = parts["params"], let conditioning = parts["positive_conditioning"] else {
-            return .failure(HTTPRefusal(MultipartPartError.missing("params").response))
+    }
+}
+
+// Final latents (GitHub issue #19 Phase 2): POST /api/decode takes a
+// generation's latents - as POST /api/generate with "output": "latent"
+// gives them, or as ComfyUI's MiniMax H3 latents are without their batch
+// dimension - and decodes them with the active model's VAEs. Received the
+// same way: in memory, bounded, checked by the engine's reader
+// (h3_av_latents_parse), never written to disk.
+
+/// A decode as received: its params (a JSON object, as sent) and its
+/// checked latents.
+struct LatentDecodeSubmission: Sendable {
+    let params: Data
+    let latents: H3Latents
+}
+
+/// The limits of receiving latents.
+struct LatentDecodeLimits: Sendable {
+    var maxParamsBytes = 64 << 10
+    /// The largest latents: 362 frames at the 768x1344 canvas.
+    var maxLatentBytes = LatentDecodeLimits.largestLatentFile
+    var maxBodyBytes = LatentDecodeLimits.largestLatentFile + (64 << 10) + (64 << 10)
+    var maxConcurrent = 2
+    var idleTimeoutSeconds = 20
+    var bodyTimeoutSeconds = 120
+    var maxHeadBytes = 16 << 10
+
+    static let latentTypes: Set<String> = ["application/octet-stream", "application/x-safetensors"]
+
+    /// 8 bytes of length, the largest header, then the video and audio
+    /// latents of the longest generation at the largest size.
+    static let largestLatentFile = Int(h3_av_latents_max_file_size())
+
+    var partSpecs: [MultipartPartSpec] {
+        [MultipartPartSpec(name: "params", required: false, maxBytes: maxParamsBytes,
+                           contentTypes: ExternalConditioningLimits.paramsTypes),
+         MultipartPartSpec(name: "latent", required: true, maxBytes: maxLatentBytes, contentTypes: Self.latentTypes)]
+    }
+}
+
+/// POST /api/decode (multipart/form-data: "params", optional, and
+/// "latent"), received as ExternalGenerateEndpoint receives conditioning.
+struct LatentDecodeEndpoint: Sendable {
+    var limits = LatentDecodeLimits()
+    let slots: ExternalIntakeSlots
+    let isAuthorized: @Sendable (HTTPRequestHead) -> Bool
+    let refusalReason: @Sendable () -> String?
+    let submit: @Sendable (LatentDecodeSubmission, HTTPRequestHead) -> HTTPResponse
+
+    var route: HTTPServer.StreamRoute {
+        HTTPServer.StreamRoute(method: "POST", path: "/api/decode", maxHeadBytes: limits.maxHeadBytes,
+                               accepts: { HTTPServer.isMultipart($0) },
+                               handle: { head, body in self.handle(head, body) })
+    }
+
+    func handle(_ head: HTTPRequestHead, _ body: HTTPBodyReader) -> HTTPResponse? {
+        MultipartIntake(maxBodyBytes: limits.maxBodyBytes, maxConcurrent: limits.maxConcurrent,
+                        idleTimeoutSeconds: limits.idleTimeoutSeconds, bodyTimeoutSeconds: limits.bodyTimeoutSeconds,
+                        slots: slots, isAuthorized: isAuthorized, refusalReason: refusalReason)
+            .receive(head, body) { data, boundary in
+                switch Self.check(data, boundary: boundary, limits: limits) {
+                case .success(let checked): return .success { submit(checked, head) }
+                case .failure(let refusal): return .failure(refusal)
+                }
+            }
+    }
+
+    /// The parts, checked: the params (if any) a JSON object, the latents
+    /// read by the engine's reader.
+    static func check(_ body: Data, boundary: String,
+                      limits: LatentDecodeLimits) -> Result<LatentDecodeSubmission, HTTPRefusal> {
+        let parts: [String: MultipartNamedPart]
+        switch MultipartIntake.parts(body, boundary: boundary, specs: limits.partSpecs) {
+        case .success(let found): parts = found
+        case .failure(let refusal): return .failure(refusal)
         }
-        guard let object = try? JSONSerialization.jsonObject(with: params.data), object is [String: Any] else {
-            return .failure(HTTPRefusal(ExternalConditioningError.invalidParams("not a JSON object").response))
+        guard let latent = parts["latent"] else {
+            return .failure(HTTPRefusal(MultipartPartError.missing("latent").response))
         }
-        switch ExternalTextRows.parse(conditioning.data) {
-        case .success(let rows): return .success(ExternalGenerateSubmission(params: params.data, rows: rows))
-        case .failure(let error): return .failure(HTTPRefusal(error.response))
+        let params = parts["params"]?.data ?? Data("{}".utf8)
+        guard let object = try? JSONSerialization.jsonObject(with: params), object is [String: Any] else {
+            return .failure(HTTPRefusal(.error(400, "params: not a JSON object", code: "invalid_params")))
+        }
+        switch H3Latents.parse(latent.data) {
+        case .success(let latents): return .success(LatentDecodeSubmission(params: params, latents: latents))
+        case .failure(let error):
+            return .failure(HTTPRefusal(.error(400, "latent: \(error.message)", code: "invalid_latents")))
         }
     }
 }

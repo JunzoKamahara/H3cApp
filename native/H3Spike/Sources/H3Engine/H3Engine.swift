@@ -372,7 +372,106 @@ public struct H3GenerationParams: Sendable {
     /// #19) in place of the prompt and every text encoder. Handed to the
     /// engine only for the length of the C call.
     public var externalText: H3ExternalText? = nil
+    /// h3_params.latent_only (GitHub issue #19 Phase 2): stop once the
+    /// latents are in saveLatentPath (required) - no VAE, no video file.
+    public var latentOnly = false
     public init() {}
+}
+
+/// Final latents (h3_av_latents, GitHub issue #19 Phase 2), checked by the
+/// engine's reader: the video F32 [24, T, H, W] and the normalized audio
+/// F32 [32, 2, A] a generation decodes (little-endian), with the frame
+/// count and the size they decode to. The layout of ComfyUI's MiniMax H3
+/// latents without their batch dimension.
+public struct H3Latents: Sendable, Equatable {
+    public var video: Data
+    public var audio: Data
+    public var latentT: Int
+    public var latentH: Int
+    public var latentW: Int
+    public var audioT: Int
+    public var frames: Int
+    public var width: Int
+    public var height: Int
+    /// h3_av_latents_digest: the same latents, the same digest.
+    public var sha256: String
+
+    public static let formatVersion = H3_AV_LATENTS_FORMAT_VERSION
+    public static let space = H3_AV_LATENTS_SPACE
+    public static let family = H3_AV_LATENTS_FAMILY
+    public static let maxHeaderBytes = Int(H3_AV_LATENTS_MAX_HEADER)
+
+    init(_ latents: h3_av_latents) {
+        let videoCount = 24 * Int(latents.latent_t) * Int(latents.latent_h) * Int(latents.latent_w)
+        let audioCount = 64 * Int(latents.audio_t)
+        video = Data(bytes: latents.video, count: videoCount * 4)
+        audio = Data(bytes: latents.audio, count: audioCount * 4)
+        latentT = Int(latents.latent_t)
+        latentH = Int(latents.latent_h)
+        latentW = Int(latents.latent_w)
+        audioT = Int(latents.audio_t)
+        frames = Int(latents.frames)
+        width = Int(latents.width)
+        height = Int(latents.height)
+        sha256 = fixedCString(latents.digest)
+    }
+
+    /// The latents in a safetensors file held in memory, or why it was
+    /// refused (h3_av_latents_parse).
+    public static func parse(_ data: Data) -> Result<H3Latents, H3LatentsError> {
+        var parsed = h3_av_latents()
+        var message = [CChar](repeating: 0, count: 512)
+        let ok = data.withUnsafeBytes { raw in
+            h3_av_latents_parse(raw.baseAddress, raw.count, &parsed, &message, message.count)
+        }
+        defer { h3_av_latents_free(&parsed) }
+        guard ok == 1, parsed.video != nil, parsed.audio != nil else {
+            return .failure(H3LatentsError(message: String(cString: message)))
+        }
+        return .success(H3Latents(parsed))
+    }
+
+    /// The latents of a file a generation wrote (saveLatentPath).
+    public static func read(latentFile path: String) -> Result<H3Latents, H3LatentsError> {
+        var parsed = h3_av_latents()
+        var message = [CChar](repeating: 0, count: 512)
+        let ok = h3_av_latents_read_file(path, &parsed, &message, message.count)
+        defer { h3_av_latents_free(&parsed) }
+        guard ok == 1, parsed.video != nil, parsed.audio != nil else {
+            return .failure(H3LatentsError(message: String(cString: message)))
+        }
+        return .success(H3Latents(parsed))
+    }
+
+    /// The safetensors file h3_av_latents_parse reads (read back before
+    /// it is returned).
+    public func safetensors() -> Result<Data, H3LatentsError> {
+        var message = [CChar](repeating: 0, count: 512)
+        var bytes: UnsafeMutableRawPointer?
+        var size = 0
+        let ok = video.withUnsafeBytes { videoRaw in
+            audio.withUnsafeBytes { audioRaw in
+                var latents = h3_av_latents()
+                latents.video = UnsafeMutablePointer(mutating: videoRaw.bindMemory(to: Float.self).baseAddress)
+                latents.audio = UnsafeMutablePointer(mutating: audioRaw.bindMemory(to: Float.self).baseAddress)
+                latents.latent_t = Int32(latentT)
+                latents.latent_h = Int32(latentH)
+                latents.latent_w = Int32(latentW)
+                latents.audio_t = Int32(audioT)
+                latents.frames = Int32(frames)
+                latents.width = Int32(width)
+                latents.height = Int32(height)
+                return h3_av_latents_write(&latents, &bytes, &size, &message, message.count)
+            }
+        }
+        guard ok == 1, let bytes else { return .failure(H3LatentsError(message: String(cString: message))) }
+        return .success(Data(bytesNoCopy: bytes, count: size, deallocator: .free))
+    }
+}
+
+/// Why latents were refused.
+public struct H3LatentsError: Error, Equatable, Sendable {
+    public let message: String
 }
 
 /// Checked text rows for h3_params.external_text_*: BF16 [rows, 5120]
@@ -1074,6 +1173,7 @@ public final class H3Engine: @unchecked Sendable {
                 cParams.audio_sigma_shift = params.audioSigmaShift
                 cParams.forced_audio_offset = params.forcedAudioOffset
                 cParams.continue_frames = params.continueFrames
+                cParams.latent_only = params.latentOnly ? 1 : 0
                 // The values actually handed to the engine (not the form's
                 // labels), for checking presets and defaults end to end.
                 NSLog("h3: generation params - %dx%d, %d frames, %d steps, dit_layers %d (order %d), denoise_reuse %d, core_reuse %d, token_reduction %d, fast_attention %d, sparse_attention %d (tau %.2f), ssd_streaming %d, sampler %d, audio_shift %.3g, forced_audio %d (offset %.3f s), continue %d (%d frames), latent preview every %d, seed %llu",
@@ -1312,6 +1412,70 @@ public final class H3Engine: @unchecked Sendable {
                 let file = Data(bytesNoCopy: bytes, count: size, deallocator: .free)
                 continuation.resume(returning: H3EncodedText(rows: rows.rows, sourceProfile: fixedCString(rows.source),
                                                              sha256: fixedCString(rows.digest), safetensors: file))
+            }
+        }
+    }
+
+    /// The video of `latents` (h3_decode_latents, GitHub issue #19 Phase
+    /// 2): FL2VA's audio and video VAEs, written to `outputPath` at the
+    /// size the latents decode to. On workQueue after any generation in
+    /// flight, counted as one; cancelCurrentGeneration stops it. The
+    /// stream gives progress and then .finished.
+    public func decodeLatents(_ latents: H3Latents, outputPath: String, videoHEVC: Bool,
+                              videoQuality: Float) -> AsyncThrowingStream<H3GenerationEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let cancelFlag = CancelFlag()
+            self.currentCancelFlag = cancelFlag
+            let bridge = GenerationBridge(continuation: continuation, cancelFlag: cancelFlag)
+            let bridgeHandle = Unmanaged.passRetained(bridge)
+            self.generationAsked()
+            Self.workQueue.async { [self] in
+                defer {
+                    self.generationEnded()
+                    bridgeHandle.release()
+                }
+                let ctx = self.ctx
+                let activity = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiated, .idleSystemSleepDisabled], reason: "Decoding latents")
+                defer { ProcessInfo.processInfo.endActivity(activity) }
+                var endStream: () -> Void = { continuation.finish() }
+                autoreleasepool {
+                    var cParams = h3_params()
+                    cParams.width = Int32(latents.width)
+                    cParams.height = Int32(latents.height)
+                    cParams.frames = Int32(latents.frames)
+                    cParams.video_hevc = videoHEVC ? 1 : 0
+                    cParams.video_quality = videoQuality
+                    cParams.cancel_requested = UnsafePointer(cancelFlag.engineFlag)
+                    cParams.on_progress = h3ProgressTrampoline
+                    cParams.on_frame = h3FrameTrampoline
+                    cParams.callback_opaque = bridgeHandle.toOpaque()
+                    NSLog("h3: decoding latents - %dx%d, %d frames, sha256 %@", latents.width, latents.height,
+                          latents.frames, latents.sha256)
+                    let result: UnsafeMutablePointer<h3_result>? = latents.video.withUnsafeBytes { videoRaw in
+                        latents.audio.withUnsafeBytes { audioRaw in
+                            outputPath.withCString { outputC in
+                                cParams.output_path = outputC
+                                return h3_decode_latents(ctx, &cParams,
+                                                         videoRaw.bindMemory(to: Float.self).baseAddress,
+                                                         audioRaw.bindMemory(to: Float.self).baseAddress)
+                            }
+                        }
+                    }
+                    if let result {
+                        let answer = H3GenerationResult(frames: Int(result.pointee.frames), fps: Int(result.pointee.fps),
+                                                        seed: result.pointee.seed, outputPath: outputPath,
+                                                        ccvAttentionCalls: 0, ccvAttentionDirectCalls: 0)
+                        h3_result_free(result)
+                        continuation.yield(.finished(answer))
+                    } else {
+                        let message = h3_last_error(ctx).map { String(cString: $0) } ?? "unknown error"
+                        let error = cancelFlag.isCancelled
+                            ? H3EngineError.cancelled : H3EngineError.generationFailed(message)
+                        endStream = { continuation.finish(throwing: error) }
+                    }
+                }
+                endStream()
             }
         }
     }

@@ -17,6 +17,9 @@ Commands (run with -h for the options of each):
   wait ID                   poll a job until it finishes
   cancel ID                 POST /api/cancel (only a job you started)
   fetch-video OUT.mp4       GET /api/result/video into a file
+  fetch-result ID OUT       GET /api/jobs/{id}/result into a file (an MP4, rows or latents)
+  generate-conditioning F   POST /api/generate with text conditioning (--latent-out: the latents only)
+  decode-latents FILE       POST /api/decode (latents to an MP4 in the project)
   upload FILE               POST /api/uploads (a PNG, JPEG or WebP; prints its "ref")
   delete-upload ID          DELETE /api/uploads/{id}
   get PATH / post PATH      any other endpoint
@@ -230,6 +233,14 @@ class Client:
         """POST /api/generate with text conditioning made elsewhere (issue
         #19): the parts "params" (JSON) and "positive_conditioning" (the
         safetensors in GET /api/capabilities, "external_conditioning")."""
+        return self._json_and_file("/api/generate", params, "positive_conditioning", file_path)
+
+    def decode_latents(self, file_path, params):
+        """POST /api/decode (issue #19 Phase 2): the parts "params" (JSON)
+        and "latent" (the safetensors in GET /api/capabilities, "decode")."""
+        return self._json_and_file("/api/decode", params, "latent", file_path)
+
+    def _json_and_file(self, path, params, part, file_path):
         with open(file_path, "rb") as f:
             content = f.read()
         text = json.dumps(params).encode("utf-8")
@@ -238,9 +249,9 @@ class Client:
             boundary = "h3capp-" + uuid.uuid4().hex
         data = (f'--{boundary}\r\nContent-Disposition: form-data; name="params"\r\n'
                 "Content-Type: application/json\r\n\r\n").encode() + text + (
-                f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="positive_conditioning"\r\n'
+                f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part}"\r\n'
                 "Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
-        return self.request("POST", "/api/generate", data=data,
+        return self.request("POST", path, data=data,
                             content_type=f"multipart/form-data; boundary={boundary}", timeout=UPLOAD_TIMEOUT)[1]
 
 
@@ -256,14 +267,41 @@ def cmd_generate_conditioning(client, args):
             params[key] = value
     if args.pi_h3:
         params["loras"] = [args.pi_h3]
+    if args.latent_out:
+        params["output"] = "latent"
     params["client_request_id"] = args.client_request_id or f"agent-{uuid.uuid4()}"
     reply = client.generate_conditioning(args.file, params)
+    if not args.wait and not args.latent_out:
+        print_json(reply)
+        return EXIT_OK
+    job_id = reply.get("job_id")
+    eprint(f"Accepted job {job_id} (client_request_id {params['client_request_id']})")
+    job = wait_for_job(client, job_id, args.interval, args.timeout, args.quiet)
+    if args.latent_out and job.get("state") == "completed":
+        fetch_result(client, job_id, args.latent_out)
+    return finish(job)
+
+
+def cmd_decode_latents(client, args):
+    if not isinstance(client.get("/api/capabilities").get("decode"), dict):
+        eprint("This H3cApp does not decode latents; update it.")
+        return EXIT_ERROR
+    params = {"client_request_id": args.client_request_id or f"agent-{uuid.uuid4()}"}
+    reply = client.decode_latents(args.file, params)
     if not args.wait:
         print_json(reply)
         return EXIT_OK
     job_id = reply.get("job_id")
     eprint(f"Accepted job {job_id} (client_request_id {params['client_request_id']})")
     return finish(wait_for_job(client, job_id, args.interval, args.timeout, args.quiet))
+
+
+def fetch_result(client, job_id, output):
+    """GET /api/jobs/{id}/result into `output`."""
+    _, data = client.request("GET", f"/api/jobs/{urllib.parse.quote(job_id, safe='')}/result", raw=True)
+    with open(output, "wb") as f:
+        f.write(data)
+    eprint(f"Wrote {len(data)} bytes to {output}")
 
 
 def fail_on_api_error(err):
@@ -521,11 +559,24 @@ def main():
     p.add_argument("--seed", type=int)
     p.add_argument("--pi-h3", metavar="NAME", help="a pi-H3 adapter registered in the app (GET /api/loras); "
                                                     "steps default to its own count")
+    p.add_argument("--latent-out", metavar="PATH", help="stop at the latents (\"output\": \"latent\"), wait, and "
+                                                        "write them here as safetensors; no video")
     p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
     p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
     p.add_argument("--interval", type=interval_seconds, default=5)
     p.add_argument("--timeout", type=seconds, default=0)
     p.add_argument("--quiet", action="store_true")
+    p = sub.add_parser("decode-latents", help="decode latents (a safetensors file, capabilities' decode) into an MP4 "
+                                              "in the project open in the app")
+    p.add_argument("file")
+    p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
+    p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
+    p.add_argument("--interval", type=interval_seconds, default=5)
+    p.add_argument("--timeout", type=seconds, default=0)
+    p.add_argument("--quiet", action="store_true")
+    p = sub.add_parser("fetch-result", help="write a job's result (its MP4, rows or latents) to a file")
+    p.add_argument("job_id")
+    p.add_argument("output")
     p = sub.add_parser("delete-upload")
     p.add_argument("upload_id")
     p = sub.add_parser("get")
@@ -588,6 +639,10 @@ def main():
             print_json(client.upload(args.file, timeout=args.timeout))
         elif args.command == "generate-conditioning":
             return cmd_generate_conditioning(client, args)
+        elif args.command == "decode-latents":
+            return cmd_decode_latents(client, args)
+        elif args.command == "fetch-result":
+            fetch_result(client, args.job_id, args.output)
         elif args.command == "delete-upload":
             upload_id = args.upload_id.removeprefix("upload:")
             client.request("DELETE", "/api/uploads/" + urllib.parse.quote(upload_id, safe=""))

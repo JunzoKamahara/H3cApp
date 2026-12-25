@@ -65,9 +65,15 @@ final class APIHost: ObservableObject {
             isAuthorized: { head in box.authorizes(head.request()) },
             refusalReason: uploads.refusalReason,
             submit: { submission, _ in Self.submitExternal(submission) })
+        // POST /api/decode (latents to an MP4, Phase 2), likewise.
+        let decode = LatentDecodeEndpoint(
+            slots: Self.externalIntakeSlots,
+            isAuthorized: { head in box.authorizes(head.request()) },
+            refusalReason: uploads.refusalReason,
+            submit: { submission, _ in Self.submitDecode(submission) })
         let server = HTTPServer(port: h3APIPort, acceptsExternal: allowsExternalAccess,
                                 gate: { head in box.authorizes(head.request()) ? nil : APIToken.unauthorizedResponse() },
-                                streamRoutes: [uploads.route, conditioned.route],
+                                streamRoutes: [uploads.route, conditioned.route, decode.route],
                                 hosts: APIHostPolicy(acceptsExternal: allowsExternalAccess,
                                                      ownNames: { Self.ownHostNames() })) { request in
             guard box.authorizes(request) else { return APIToken.unauthorizedResponse() }
@@ -101,6 +107,12 @@ final class APIHost: ObservableObject {
     /// A checked generation with external conditioning, handed to the
     /// primary model's window on the main actor (GenerationViewModel+External.swift),
     /// which accepts it as a job or refuses it.
+    nonisolated static func submitDecode(_ submission: LatentDecodeSubmission) -> HTTPResponse {
+        valueOnMainActor(timeout: 15) { AppModels.shared.primary.submitLatentDecode(submission) }
+            ?? .error(503, "H3cApp did not take the request in time; look it up by client_request_id (GET /api/jobs) before sending it again",
+                      code: "unavailable")
+    }
+
     nonisolated static func submitExternal(_ submission: ExternalGenerateSubmission) -> HTTPResponse {
         valueOnMainActor(timeout: 15) { AppModels.shared.primary.submitExternalGenerate(submission) }
             ?? .error(503, "H3cApp did not take the request in time; look it up by client_request_id (GET /api/jobs) before sending it again",

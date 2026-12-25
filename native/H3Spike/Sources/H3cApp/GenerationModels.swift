@@ -559,6 +559,8 @@ struct ResolvedResult {
     var requestedCodecOPSD = false
     /// Made from text conditioning computed elsewhere (no prompt).
     var externalConditioning: ExternalConditioningRecord? = nil
+    /// Decoded from latents sent to POST /api/decode (no settings).
+    var decodedLatents: LatentsRecord? = nil
 
     var seedDecimalString: String { String(seed) }
 
@@ -597,6 +599,10 @@ struct ResolvedResult {
             : String(localized: "シード: \(seedDecimalString)（固定）")
         if let importedFrom {
             return String(localized: "取り込んだ動画: \(importedFrom)（H3cAppで生成したものではありません。続きをつくるために、今の大きさと24fpsに変換して取り込みました）")
+        }
+        if let decodedLatents {
+            let digest = String(decodedLatents.sha256.prefix(12))
+            return String(localized: "潜在から復号した動画: \(decodedLatents.width)×\(decodedLatents.height)・\(decodedLatents.frames)フレーム（外部から受け取った潜在、sha256 \(digest)…）。生成の設定はありません")
         }
         var lines = [
             String(localized: "動画の内容: \(prompt)"),

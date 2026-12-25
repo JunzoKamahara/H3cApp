@@ -54,6 +54,9 @@ extension ProjectVideoRecord {
     /// The prompt as a project's list shows it: for a video made from
     /// external conditioning (no prompt), what it was made from.
     var shownPrompt: String {
+        if let decoded = decodedLatents, draft.prompt.isEmpty {
+            return String(localized: "潜在から復号（\(decoded.frames)フレーム）")
+        }
         guard let external = externalConditioning, draft.prompt.isEmpty else { return draft.prompt }
         return String(localized: "外部の文章条件（\(external.rows)行）")
     }
@@ -72,6 +75,9 @@ struct ExternalVideoSpec: Equatable {
     var stepsGiven = false
     /// The registered LoRA named in "loras" (one pi-H3 adapter), or nil.
     var lora: String?
+    /// "output": "latent" (Phase 2): stop at the latents, which are the
+    /// job's result; no video.
+    var latentOutput = false
 
     /// The preset sizes as "<shape>-<tier>[-x2]" (each also has an older
     /// name where it had one, such as "square" for square-medium).
@@ -80,7 +86,8 @@ struct ExternalVideoSpec: Equatable {
     }
 
     /// Every key the params may have.
-    static let keys: Set<String> = ["kind", "client_request_id", "count", "seconds", "size_profile", "steps", "seed", "loras"]
+    static let keys: Set<String> = ["kind", "client_request_id", "count", "seconds", "size_profile", "steps", "seed", "loras",
+                                    "output"]
 
     /// Keys of a JSON generation that are not taken here, and why.
     static let refusedKeys: [String: String] = {
@@ -176,6 +183,16 @@ struct ExternalVideoSpec: Equatable {
                 }
             }
         }
+        if let value = json["output"] {
+            guard let output = value as? String, ["video", "latent"].contains(output) else {
+                return refuse("\"output\" must be \"video\" or \"latent\"")
+            }
+            spec.latentOutput = output == "latent"
+        }
+        if spec.latentOutput, spec.sizeProfile.upscaled {
+            return refuse("\"output\": \"latent\" takes no -x2 size: the enlargement is made after decoding, and the latents "
+                          + "are at the generated size; ask for the size without -x2", "unsupported_param")
+        }
         if let value = json["seed"] {
             guard let seed = externalUInt64(value) else {
                 return refuse("\"seed\" must be an integer from 0 to \(UInt64.max), as a number or a decimal string")
@@ -194,8 +211,9 @@ struct ExternalVideoSpec: Equatable {
                       "format_version=\(ExternalTextRows.formatVersion)", "target_space=\(ExternalTextRows.targetSpace)",
                       "source_profile=\(conditioning.sourceProfile)", "rows=\(conditioning.rows)",
                       "sha256=\(conditioning.sha256)"]
-        // Without an adapter the fields stay as they were (earlier jobs
-        // still match their resent requests).
+        // Without an adapter or latent output the fields stay as they were
+        // (earlier jobs still match their resent requests).
+        if latentOutput { fields.append("output=latent") }
         if let adapter {
             fields += ["lora=\(adapter.name)", "lora_path=\(adapter.path)", "lora_strength=\(adapter.strength)",
                        "renoise=\(adapter.renoise)", "audio_shift=\(adapter.audioShift)"]
@@ -265,6 +283,11 @@ extension GenerationViewModel {
         case .success(let found): adapter = found
         case .failure(let refusal): return refusal.response
         }
+        if spec.latentOutput, let adapter, adapter.pixelHead {
+            return .error(400, "params: \"output\": \"latent\" cannot be taken with \(adapter.name): its pixel head makes the "
+                          + "picture from the last step itself, not from the latents, so decoding them would give another video",
+                          code: "unsupported_param")
+        }
         let hash = spec.requestHash(conditioning: submission.rows, adapter: adapter)
         let clientID = json["client_request_id"] as? String
         if let clientID, let earlier = apiJobs.job(clientRequestID: clientID) {
@@ -285,7 +308,8 @@ extension GenerationViewModel {
         }
 
         let record = ExternalConditioningRecord(submission.rows)
-        let job = APIJob(id: UUID().uuidString, clientRequestID: clientID, requestHash: hash, kind: "video",
+        let job = APIJob(id: UUID().uuidString, clientRequestID: clientID, requestHash: hash,
+                         kind: spec.latentOutput ? APIJob.latentKind : "video",
                          projectPath: request.projectURL?.path, state: "accepted", message: nil, createdAt: Date(),
                          startedAt: nil, finishedAt: nil, outputs: [], cancelRequested: false, knownFiles: [],
                          externalConditioning: record)
@@ -375,6 +399,7 @@ extension GenerationViewModel {
         if isJoiningChain { return busy("clips are being joined") }
         if isMovingProjectFiles { return busy("the project's files are being moved") }
         if textEncodeJobID != nil { return busy("a prompt is being encoded (POST /api/encode/text)") }
+        if decodeJobID != nil { return busy("latents are being decoded (POST /api/decode)") }
         if let elsewhere = GPULease.heldElsewhereMessage() { return busy(elsewhere) }
         guard modelFamily == .h3 else {
             return .error(409, "external conditioning needs a plain MiniMax-H3 model; the active one is \(modelFamily.label)",
@@ -436,6 +461,7 @@ extension GenerationViewModel {
         }
         params.externalText = H3ExternalText(values: rows.values, tags: rows.tags, rows: rows.rows,
                                              sourceProfile: rows.sourceProfile)
+        params.latentOnly = spec.latentOutput
 
         // The engine's own plan, as the generation will make it: refused
         // here when it cannot run, instead of failing as a job.
@@ -479,7 +505,8 @@ extension GenerationViewModel {
                                  reuse: reuse, plan: plan),
             projectURL: projectURL,
             draft: draft,
-            externalConditioning: ExternalConditioningRecord(rows)))
+            externalConditioning: ExternalConditioningRecord(rows),
+            latentOutput: spec.latentOutput))
     }
 
     /// The job's video, once it is saved (in the project, or the preview's
@@ -499,7 +526,7 @@ extension GenerationViewModel {
             job.finishedAt = Date()
             if job.cancelRequested || cancelled {
                 job.state = "cancelled"
-            } else if succeeded, !job.outputs.isEmpty {
+            } else if succeeded, !job.outputs.isEmpty || job.latents != nil {
                 job.state = "completed"
             } else {
                 job.state = "failed"
@@ -584,6 +611,13 @@ extension GenerationViewModel {
                           "adapters": externalPiH3AdapterNames,
                           "is": "[] or [\"<a pi-H3 adapter's name in GET /api/loras>\"]: its entry's strength and sampling, "
                               + "every step whole; steps default to the adapter's own (2 or 4)"] as [String: Any],
+                // Phase 2: stop at the latents (no -x2 size, no pi-H3
+                // adapter with a pixel head).
+                "output": ["values": ["video", "latent"], "default": "video",
+                           "latent": "the job's result is the latents as safetensors (GET /api/jobs/{job_id}/result), "
+                               + "in the layout POST /api/decode takes; no video is made or kept",
+                           "latent_refuses": ["-x2 sizes", "pi-H3 adapters with a pixel head"],
+                           "latent_format": latentFormatCapabilities] as [String: Any],
             ] as [String: Any],
             "refused_params": ExternalVideoSpec.refusedKeys.keys.sorted(),
             // The settings the params do not name: as a JSON generation

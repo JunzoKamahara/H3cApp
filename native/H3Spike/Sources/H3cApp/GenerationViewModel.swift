@@ -467,6 +467,12 @@ final class GenerationViewModel: ObservableObject {
     @Published var textEncodeJobID: String?
     var textEncodeLayers: (done: Int, total: Int)?
     var encodedTexts = EncodedTextStore()
+    /// GitHub issue #19 Phase 2 (GenerationViewModel+Latents.swift): the
+    /// POST /api/decode job running and its progress, and the latent files
+    /// of "output": "latent" jobs, kept in memory only.
+    @Published var decodeJobID: String?
+    var decodeProgress: (phase: String, done: Int, total: Int)?
+    var latentFiles = LatentFileStore()
     /// 続きを生成 on a video outside any project: continue it once
     /// プロジェクトとして保存 has moved it into the new project.
     var continueAfterSavingAsProject = false
@@ -968,8 +974,8 @@ final class GenerationViewModel: ObservableObject {
         // Hold the GPU lock (shared) while anything here uses the GPU, so
         // the helper's LLM worker does not start meanwhile (GPULease.swift).
         gpuLeaseWatch = Publishers.CombineLatest4($isGenerating, $isJoiningChain, $isUpscalingVideo,
-                                                  Publishers.CombineLatest($refModExtraction, $textEncodeJobID)
-                                                      .map { $0 != nil || $1 != nil })
+                                                  Publishers.CombineLatest3($refModExtraction, $textEncodeJobID, $decodeJobID)
+                                                      .map { $0 != nil || $1 != nil || $2 != nil })
             .map { $0 || $1 || $2 || $3 }
             .removeDuplicates()
             .sink { [weak self] busy in
@@ -1388,7 +1394,7 @@ final class GenerationViewModel: ObservableObject {
     var canGenerate: Bool {
         if generationKind == .image { return canGenerateImage }
         return engineState == .ready && !isGenerating && !isBuildingCache && !isImportingVideo
-            && !isMovingProjectFiles && validationMessage == nil
+            && !isMovingProjectFiles && decodeJobID == nil && validationMessage == nil
     }
 
     // MARK: Summary text shown above the primary button, and in "設定を見る"
@@ -1491,6 +1497,9 @@ final class GenerationViewModel: ObservableObject {
         var jobID: String? = nil
         /// Text conditioning made elsewhere: what the record says of it.
         var externalConditioning: ExternalConditioningRecord? = nil
+        /// "output": "latent": the generation stops at its latents (no
+        /// video), which become the job's result.
+        var latentOutput = false
     }
 
     private struct BatchState {
@@ -1820,7 +1829,13 @@ final class GenerationViewModel: ObservableObject {
                             self.denoisePreviewSteps = preview.steps
                         }
                     case .finished(let result):
-                        self.finish(result, request: request, seedWasRandom: seedWasRandom, startedAt: startedAt)
+                        if request.latentOutput, let jobID = request.jobID {
+                            Self.lastUsedSeed = result.seed
+                            self.phase = String(localized: "潜在をつくりました")
+                            self.externalLatentsProduced(jobID, latentFile: latentURL)
+                        } else {
+                            self.finish(result, request: request, seedWasRandom: seedWasRandom, startedAt: startedAt)
+                        }
                         succeeded = true
                     }
                 }
@@ -1835,7 +1850,7 @@ final class GenerationViewModel: ObservableObject {
                     self.errorMessage = Self.userFacingMessage(for: error)
                 }
             }
-            if !succeeded { try? FileManager.default.removeItem(at: latentURL) }
+            if !succeeded || request.latentOutput { try? FileManager.default.removeItem(at: latentURL) }
             if succeeded { self.batchState?.actual.append(Date().timeIntervalSince(startedAt)) }
             self.isGenerating = false
             self.isCancelling = false
@@ -2205,6 +2220,10 @@ final class GenerationViewModel: ObservableObject {
     /// without starting generation, restoring the original seed *policy*
     /// (random stays random) rather than pinning the exact value.
     func applyDraft(from result: ResolvedResult) {
+        if result.decodedLatents != nil {
+            projectMessage = Self.decodedLatentsNotice
+            return
+        }
         // Text conditioning made elsewhere is not kept: the prompt in the
         // form stays, and the rest of the settings come back.
         if result.externalConditioning == nil {

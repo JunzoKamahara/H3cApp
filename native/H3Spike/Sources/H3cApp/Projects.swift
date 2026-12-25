@@ -228,6 +228,10 @@ struct ProjectVideoRecord: Codable {
     /// #19): its digest, row count and source - the rows themselves are not
     /// kept. draft.prompt is then empty. Absent otherwise.
     var externalConditioning: ExternalConditioningRecord? = nil
+    /// Decoded from latents sent to POST /api/decode (GitHub issue #19
+    /// Phase 2): what they were (never the latents). Its draft holds no
+    /// settings to put back.
+    var decodedLatents: LatentsRecord? = nil
 }
 
 struct OpenProject: Equatable {
@@ -1558,6 +1562,10 @@ extension GenerationViewModel {
     /// pinned, so generating makes the same video.
     func restoreProjectVideo(_ video: ProjectVideo) {
         guard let record = video.record, let project else { return }
+        if record.isDecodedFromLatents {
+            projectMessage = Self.decodedLatentsNotice
+            return
+        }
         var draft = record.draft
         draft.seedFixed = true
         draft.seed = record.seed
@@ -1688,7 +1696,8 @@ extension ResolvedResult {
             textEncoder: draft.textEncoder,
             codecopsd: record.codecopsdRun,
             requestedCodecOPSD: draft.codecopsd ?? false,
-            externalConditioning: record.externalConditioning)
+            externalConditioning: record.externalConditioning,
+            decodedLatents: record.decodedLatents)
     }
 }
 

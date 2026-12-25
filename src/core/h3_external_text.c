@@ -700,3 +700,502 @@ int h3_external_text_check(const h3_params *params, char *error,
     }
     return 1;
 }
+
+/* ---- Final latents (Issue #19 Phase 2) ---- */
+
+typedef struct {
+    int present;
+    int seen;  /* bit per key */
+    char values[7][64];
+} h3_avl_metadata;
+
+static const char *const h3_avl_keys[7] = {
+    "format_version", "latent_space", "model_family", "frames", "fps",
+    "width", "height"};
+
+static int json_avl_metadata(h3_json *json, h3_avl_metadata *metadata) {
+    if (!json_expect(json, '{')) return 0;
+    metadata->present = 1;
+    if (json_peek(json, '}')) {
+        json->at++;
+        return 1;
+    }
+    for (;;) {
+        char key[32];
+        char value[64];
+        if (!json_string(json, key, sizeof(key)) || !json_expect(json, ':') ||
+            !json_string(json, value, sizeof(value)))
+            return 0;
+        int found = -1;
+        for (int i = 0; i < 7; i++)
+            if (!strcmp(key, h3_avl_keys[i])) found = i;
+        if (found < 0) {
+            fail(json->error, json->error_size, "__metadata__ has an unknown "
+                 "key \"%s\"", key);
+            return 0;
+        }
+        if (metadata->seen & (1 << found)) {
+            fail(json->error, json->error_size, "__metadata__ names \"%s\" "
+                 "twice", key);
+            return 0;
+        }
+        metadata->seen |= 1 << found;
+        memcpy(metadata->values[found], value, strlen(value) + 1);
+        if (json_peek(json, ',')) {
+            json->at++;
+            continue;
+        }
+        return json_expect(json, '}');
+    }
+}
+
+/* A metadata number: decimal digits, no sign or leading zero, 1 to 99999. */
+static int h3_avl_number(const char *text, int *value) {
+    size_t length = strlen(text);
+    if (!length || length > 5 || text[0] == '0') return 0;
+    int result = 0;
+    for (size_t i = 0; i < length; i++) {
+        if (text[i] < '0' || text[i] > '9') return 0;
+        result = result * 10 + (text[i] - '0');
+    }
+    *value = result;
+    return 1;
+}
+
+/* The shape against the frame count and size: h3_generate's. */
+static int h3_avl_check_shape(int frames, int width, int height,
+                              int latent_t, int latent_h, int latent_w,
+                              int audio_t, char *error, size_t error_size) {
+    if (frames < 22 || frames > 362 || h3_align_frame_count(frames) != frames) {
+        fail(error, error_size, "frames %d: the latents need 17k + 5 frames, "
+             "from 22 to 362", frames);
+        return 0;
+    }
+    if (width < 32 || height < 32 || width % H3_CANVAS_MULTIPLE ||
+        height % H3_CANVAS_MULTIPLE ||
+        (int64_t)width * height > H3_MAX_PIXELS) {
+        fail(error, error_size, "%dx%d: width and height must be multiples of "
+             "32 within the released 768*1344 canvas", width, height);
+        return 0;
+    }
+    h3_temporal_shape temporal = h3_temporal(frames);
+    int expect_w, expect_h;
+    h3_latent_canvas(width, height, &expect_w, &expect_h);
+    if (latent_t != temporal.video_t || latent_h != expect_h ||
+        latent_w != expect_w) {
+        fail(error, error_size, "`video_latent` must be [24, %d, %d, %d] for "
+             "%d frames at %dx%d", temporal.video_t, expect_h, expect_w,
+             frames, width, height);
+        return 0;
+    }
+    if (audio_t != temporal.audio_t) {
+        fail(error, error_size, "`audio_latent` must be [32, 2, %d] for %d "
+             "frames", temporal.audio_t, frames);
+        return 0;
+    }
+    return 1;
+}
+
+static int h3_avl_finite(const float *values, size_t count, const char *name,
+                         char *error, size_t error_size) {
+    const uint32_t *bits = (const uint32_t *)values;
+    for (size_t i = 0; i < count; i++)
+        if ((bits[i] & 0x7f800000u) == 0x7f800000u) {
+            fail(error, error_size, "`%s` has a non-finite value at element "
+                 "%zu", name, i);
+            return 0;
+        }
+    return 1;
+}
+
+static size_t h3_avl_video_count(const h3_av_latents *latents) {
+    return (size_t)24 * latents->latent_t * latents->latent_h *
+           latents->latent_w;
+}
+
+static size_t h3_avl_audio_count(const h3_av_latents *latents) {
+    return (size_t)64 * latents->audio_t;
+}
+
+size_t h3_av_latents_max_file_size(void) {
+    h3_temporal_shape temporal = h3_temporal(362);
+    size_t canvas = (size_t)H3_MAX_PIXELS /
+                    (H3_VAE_SPATIAL_RATIO * H3_VAE_SPATIAL_RATIO);
+    return 8 + H3_AV_LATENTS_MAX_HEADER +
+           (size_t)24 * temporal.video_t * canvas * sizeof(float) +
+           (size_t)64 * temporal.audio_t * sizeof(float);
+}
+
+void h3_av_latents_free(h3_av_latents *latents) {
+    if (!latents) return;
+    free(latents->video);
+    free(latents->audio);
+    memset(latents, 0, sizeof(*latents));
+}
+
+static void h3_avl_sha_update(CC_SHA256_CTX *sha, const void *data,
+                              size_t size) {
+    const unsigned char *bytes = data;
+    while (size) {
+        CC_LONG part = size > (1u << 30) ? (1u << 30) : (CC_LONG)size;
+        CC_SHA256_Update(sha, bytes, part);
+        bytes += part;
+        size -= part;
+    }
+}
+
+int h3_av_latents_digest(const h3_av_latents *latents, char digest[65]) {
+    if (!latents || !latents->video || !latents->audio || !digest) return 0;
+    CC_SHA256_CTX sha;
+    CC_SHA256_Init(&sha);
+    static const char domain[] = "h3-av-latents\0v1";
+    CC_SHA256_Update(&sha, domain, sizeof(domain));
+    uint64_t numbers[5] = {(uint64_t)latents->latent_t,
+                           (uint64_t)latents->latent_h,
+                           (uint64_t)latents->latent_w,
+                           (uint64_t)latents->audio_t,
+                           (uint64_t)latents->frames};
+    unsigned char fields[40];
+    for (int n = 0; n < 5; n++)
+        for (int i = 0; i < 8; i++)
+            fields[n * 8 + i] = (unsigned char)(numbers[n] >> (8 * i));
+    CC_SHA256_Update(&sha, fields, sizeof(fields));
+    h3_avl_sha_update(&sha, latents->video,
+                      h3_avl_video_count(latents) * sizeof(float));
+    h3_avl_sha_update(&sha, latents->audio,
+                      h3_avl_audio_count(latents) * sizeof(float));
+    unsigned char sum[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(sum, &sha);
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
+        snprintf(digest + 2 * i, 3, "%02x", sum[i]);
+    return 1;
+}
+
+/* The values copied in (finite) and the digest: the last step of both
+ * readers. Frees what it took on failure. */
+static int h3_avl_take(h3_av_latents *latents, const void *video,
+                       const void *audio, char *error, size_t error_size) {
+    size_t video_count = h3_avl_video_count(latents);
+    size_t audio_count = h3_avl_audio_count(latents);
+    latents->video = malloc(video_count * sizeof(float));
+    latents->audio = malloc(audio_count * sizeof(float));
+    if (!latents->video || !latents->audio) {
+        fail(error, error_size, "out of memory reading the latents");
+        goto refuse;
+    }
+    memcpy(latents->video, video, video_count * sizeof(float));
+    memcpy(latents->audio, audio, audio_count * sizeof(float));
+    if (!h3_avl_finite(latents->video, video_count, "video_latent", error,
+                       error_size) ||
+        !h3_avl_finite(latents->audio, audio_count, "audio_latent", error,
+                       error_size))
+        goto refuse;
+    if (!h3_av_latents_digest(latents, latents->digest)) {
+        fail(error, error_size, "cannot compute the latents' digest");
+        goto refuse;
+    }
+    return 1;
+refuse:
+    h3_av_latents_free(latents);
+    return 0;
+}
+
+int h3_av_latents_parse(const void *bytes, size_t size,
+                        h3_av_latents *latents, char *error,
+                        size_t error_size) {
+    if (latents) memset(latents, 0, sizeof(*latents));
+    if (!bytes || !latents) {
+        fail(error, error_size, "invalid latent arguments");
+        return 0;
+    }
+    const unsigned char *data = bytes;
+    if (size < 8) {
+        fail(error, error_size, "the file is shorter than a safetensors "
+             "header");
+        return 0;
+    }
+    uint64_t header_size = 0;
+    for (int i = 7; i >= 0; i--) header_size = header_size << 8 | data[i];
+    if (header_size < 2 || header_size > H3_AV_LATENTS_MAX_HEADER) {
+        fail(error, error_size, "the safetensors header's length (%llu) is "
+             "not between 2 and %u bytes", (unsigned long long)header_size,
+             H3_AV_LATENTS_MAX_HEADER);
+        return 0;
+    }
+    if (header_size > size - 8) {
+        fail(error, error_size, "the file ends inside its header");
+        return 0;
+    }
+    uint64_t data_size = (uint64_t)size - 8 - header_size;
+    const unsigned char *payload = data + 8 + header_size;
+
+    h3_json json = {(const char *)data + 8, (size_t)header_size, 0, error,
+                    error_size};
+    h3_xt_entry video, audio;
+    h3_avl_metadata metadata;
+    memset(&video, 0, sizeof(video));
+    memset(&audio, 0, sizeof(audio));
+    memset(&metadata, 0, sizeof(metadata));
+    if (!json_expect(&json, '{')) return 0;
+    if (json_peek(&json, '}')) {
+        fail(error, error_size, "the file holds no `video_latent`");
+        return 0;
+    }
+    for (;;) {
+        char key[32];
+        if (!json_string(&json, key, sizeof(key)) || !json_expect(&json, ':'))
+            return 0;
+        if (!strcmp(key, "video_latent")) {
+            if (video.present) goto duplicate;
+            if (!json_tensor(&json, &video)) return 0;
+        } else if (!strcmp(key, "audio_latent")) {
+            if (audio.present) goto duplicate;
+            if (!json_tensor(&json, &audio)) return 0;
+        } else if (!strcmp(key, "__metadata__")) {
+            if (metadata.present) goto duplicate;
+            if (!json_avl_metadata(&json, &metadata)) return 0;
+        } else {
+            fail(error, error_size, "the file holds \"%s\"; only "
+                 "`video_latent`, `audio_latent` and `__metadata__` are "
+                 "taken", key);
+            return 0;
+        }
+        if (json_peek(&json, ',')) {
+            json.at++;
+            continue;
+        }
+        if (!json_expect(&json, '}')) return 0;
+        break;
+    }
+    for (size_t at = json.at; at < json.size; at++)
+        if (json.text[at] != ' ') {
+            fail(error, error_size, "the header has bytes after its JSON "
+                 "object");
+            return 0;
+        }
+
+    /* The metadata: exactly this format. */
+    if (!metadata.present || metadata.seen != 0x7f) {
+        fail(error, error_size, "__metadata__ must give format_version, "
+             "latent_space, model_family, frames, fps, width and height");
+        return 0;
+    }
+    if (strcmp(metadata.values[0], H3_AV_LATENTS_FORMAT_VERSION)) {
+        fail(error, error_size, "format_version %s is not supported (only "
+             H3_AV_LATENTS_FORMAT_VERSION ")", metadata.values[0]);
+        return 0;
+    }
+    if (strcmp(metadata.values[1], H3_AV_LATENTS_SPACE)) {
+        fail(error, error_size, "latent_space must be " H3_AV_LATENTS_SPACE
+             " (the latents the DiT gives, before the VAEs)");
+        return 0;
+    }
+    if (strcmp(metadata.values[2], H3_AV_LATENTS_FAMILY)) {
+        fail(error, error_size, "model_family must be " H3_AV_LATENTS_FAMILY
+             ": these VAEs decode MiniMax H3's latents only");
+        return 0;
+    }
+    int frames, fps, width, height;
+    if (!h3_avl_number(metadata.values[3], &frames) ||
+        !h3_avl_number(metadata.values[4], &fps) ||
+        !h3_avl_number(metadata.values[5], &width) ||
+        !h3_avl_number(metadata.values[6], &height)) {
+        fail(error, error_size, "frames, fps, width and height must be "
+             "decimal numbers");
+        return 0;
+    }
+    if (fps != H3_FPS) {
+        fail(error, error_size, "fps must be %d", H3_FPS);
+        return 0;
+    }
+
+    /* The tensors. */
+    if (!video.present || !audio.present) {
+        fail(error, error_size, "the file needs both `video_latent` and "
+             "`audio_latent`");
+        return 0;
+    }
+    if (strcmp(video.dtype, "F32") || video.ndim != 4 || video.shape[0] != 24) {
+        fail(error, error_size, "`video_latent` must be F32 [24, T, H, W]");
+        return 0;
+    }
+    if (strcmp(audio.dtype, "F32") || audio.ndim != 3 || audio.shape[0] != 32 ||
+        audio.shape[1] != 2) {
+        fail(error, error_size, "`audio_latent` must be F32 [32, 2, A]");
+        return 0;
+    }
+    for (int i = 1; i < 4; i++)
+        if (video.shape[i] < 1 || video.shape[i] > 4096) goto bad_shape;
+    if (audio.shape[2] < 1 || audio.shape[2] > 4096) goto bad_shape;
+    if (!h3_avl_check_shape(frames, width, height, (int)video.shape[1],
+                            (int)video.shape[2], (int)video.shape[3],
+                            (int)audio.shape[2], error, error_size))
+        return 0;
+    latents->latent_t = (int)video.shape[1];
+    latents->latent_h = (int)video.shape[2];
+    latents->latent_w = (int)video.shape[3];
+    latents->audio_t = (int)audio.shape[2];
+    latents->frames = frames;
+    latents->width = width;
+    latents->height = height;
+    uint64_t video_bytes, audio_bytes;
+    if (!multiply(h3_avl_video_count(latents), sizeof(float), &video_bytes) ||
+        !multiply(h3_avl_audio_count(latents), sizeof(float), &audio_bytes)) {
+        memset(latents, 0, sizeof(*latents));
+        fail(error, error_size, "the latents are too large");
+        return 0;
+    }
+    /* The offsets: each tensor its exact size, in order from 0, the last
+     * ending where the data does. */
+    const h3_xt_entry *parts[2] = {&video, &audio};
+    uint64_t expected[2] = {video_bytes, audio_bytes};
+    for (int i = 0; i < 2; i++)
+        if (parts[i]->begin > parts[i]->end ||
+            parts[i]->end - parts[i]->begin != expected[i]) {
+            memset(latents, 0, sizeof(*latents));
+            fail(error, error_size, "a tensor's data_offsets do not match its "
+                 "shape");
+            return 0;
+        }
+    int first = audio.begin < video.begin;
+    if (parts[first]->begin != 0 ||
+        parts[1 - first]->begin != parts[first]->end ||
+        parts[1 - first]->end != data_size) {
+        memset(latents, 0, sizeof(*latents));
+        fail(error, error_size, "the tensors' data must follow each other "
+             "from the start of the data to its end (%llu bytes)",
+             (unsigned long long)data_size);
+        return 0;
+    }
+    return h3_avl_take(latents, payload + video.begin, payload + audio.begin,
+                       error, error_size);
+bad_shape:
+    fail(error, error_size, "a latent dimension is out of range");
+    return 0;
+duplicate:
+    fail(error, error_size, "the header names a tensor twice");
+    return 0;
+}
+
+int h3_av_latents_read_file(const char *path, h3_av_latents *latents,
+                            char *error, size_t error_size) {
+    if (latents) memset(latents, 0, sizeof(*latents));
+    if (!path || !latents) {
+        fail(error, error_size, "invalid latent arguments");
+        return 0;
+    }
+    FILE *file = fopen(path, "rb");
+    int32_t header[9];
+    if (!file || fread(header, sizeof(header), 1, file) != 1 ||
+        header[0] != 0x544c3348 || header[1] != 1 || header[2] != 24 ||
+        header[6] != 32) {
+        if (file) fclose(file);
+        fail(error, error_size, "%s is not an H3 latent file", path);
+        return 0;
+    }
+    for (int i = 3; i < 9; i++)
+        if (header[i] < 1 || header[i] > 4096) {
+            fclose(file);
+            fail(error, error_size, "%s has a dimension out of range", path);
+            return 0;
+        }
+    int width = header[5] * H3_VAE_SPATIAL_RATIO;
+    int height = header[4] * H3_VAE_SPATIAL_RATIO;
+    if (!h3_avl_check_shape(header[8], width, height, header[3], header[4],
+                            header[5], header[7], error, error_size)) {
+        fclose(file);
+        return 0;
+    }
+    latents->latent_t = header[3];
+    latents->latent_h = header[4];
+    latents->latent_w = header[5];
+    latents->audio_t = header[7];
+    latents->frames = header[8];
+    latents->width = width;
+    latents->height = height;
+    size_t video_count = h3_avl_video_count(latents);
+    size_t audio_count = h3_avl_audio_count(latents);
+    float *video = malloc(video_count * sizeof(float));
+    float *audio = malloc(audio_count * sizeof(float));
+    int read = video && audio &&
+               fread(video, sizeof(float), video_count, file) == video_count &&
+               fread(audio, sizeof(float), audio_count, file) == audio_count &&
+               fgetc(file) == EOF;
+    fclose(file);
+    int ok = 0;
+    if (!read) {
+        memset(latents, 0, sizeof(*latents));
+        fail(error, error_size, "%s is not the size its header gives", path);
+    } else {
+        ok = h3_avl_take(latents, video, audio, error, error_size);
+    }
+    free(video);
+    free(audio);
+    return ok;
+}
+
+int h3_av_latents_write(const h3_av_latents *latents, void **bytes,
+                        size_t *size, char *error, size_t error_size) {
+    if (bytes) *bytes = NULL;
+    if (size) *size = 0;
+    if (!latents || !bytes || !size || !latents->video || !latents->audio) {
+        fail(error, error_size, "invalid latent arguments");
+        return 0;
+    }
+    if (!h3_avl_check_shape(latents->frames, latents->width, latents->height,
+                            latents->latent_t, latents->latent_h,
+                            latents->latent_w, latents->audio_t, error,
+                            error_size))
+        return 0;
+    size_t video_bytes = h3_avl_video_count(latents) * sizeof(float);
+    size_t audio_bytes = h3_avl_audio_count(latents) * sizeof(float);
+    char header[1024];
+    int length = snprintf(header, sizeof(header),
+        "{\"__metadata__\":{\"format_version\":\"%s\",\"latent_space\":\"%s\","
+        "\"model_family\":\"%s\",\"frames\":\"%d\",\"fps\":\"%d\","
+        "\"width\":\"%d\",\"height\":\"%d\"},"
+        "\"video_latent\":{\"dtype\":\"F32\",\"shape\":[24,%d,%d,%d],"
+        "\"data_offsets\":[0,%zu]},"
+        "\"audio_latent\":{\"dtype\":\"F32\",\"shape\":[32,2,%d],"
+        "\"data_offsets\":[%zu,%zu]}}",
+        H3_AV_LATENTS_FORMAT_VERSION, H3_AV_LATENTS_SPACE, H3_AV_LATENTS_FAMILY,
+        latents->frames, H3_FPS, latents->width, latents->height,
+        latents->latent_t, latents->latent_h, latents->latent_w, video_bytes,
+        latents->audio_t, video_bytes, video_bytes + audio_bytes);
+    if (length <= 0 || (size_t)length + 8 > sizeof(header)) {
+        fail(error, error_size, "the safetensors header does not fit");
+        return 0;
+    }
+    size_t padded = ((size_t)length + 7) & ~(size_t)7;
+    size_t total = 8 + padded + video_bytes + audio_bytes;
+    unsigned char *out = malloc(total);
+    if (!out) {
+        fail(error, error_size, "out of memory writing the latents");
+        return 0;
+    }
+    for (int i = 0; i < 8; i++)
+        out[i] = (unsigned char)((uint64_t)padded >> (8 * i));
+    memcpy(out + 8, header, (size_t)length);
+    memset(out + 8 + length, ' ', padded - (size_t)length);
+    memcpy(out + 8 + padded, latents->video, video_bytes);
+    memcpy(out + 8 + padded + video_bytes, latents->audio, audio_bytes);
+    h3_av_latents back;
+    char reason[256];
+    char digest[65];
+    int same = h3_av_latents_parse(out, total, &back, reason, sizeof(reason));
+    if (!same) {
+        fail(error, error_size, "the latents cannot be sent: %s", reason);
+    } else if (!h3_av_latents_digest(latents, digest) ||
+               strcmp(digest, back.digest) != 0) {
+        same = 0;
+        fail(error, error_size, "the written latents read back differently");
+    }
+    h3_av_latents_free(&back);
+    if (!same) {
+        free(out);
+        return 0;
+    }
+    *bytes = out;
+    *size = total;
+    return 1;
+}

@@ -552,4 +552,42 @@ M4 Max、ComfyUI 0.49.0、ブランチ版 H3cApp 9d11a88（MiniMax-H3 GGUF）。
 
 ### 未確認
 
-- アプリ・API（P2-2）、ComfyUI のノード（P2-3）。ComfyUI の VAE で H3cApp の潜在を復号したときの一致。
+- ComfyUI のノード（P2-3）。ComfyUI の VAE で H3cApp の潜在を復号したときの一致。
+
+## Phase 2：P2-2 API（2026-12-25）
+
+潜在の受け渡しは safetensors。アプリ内部の識別子・ローカルのパス・`.h3lt` そのものは渡さない。
+
+- 形式：`video_latent` F32 [24,T,H,W]、`audio_latent` F32 [32,2,A]、`__metadata__` はちょうど `format_version` 1・`latent_space` `minimax-h3-av-normalized`・`model_family` `minimax-h3`・`frames`（17k+5、22〜362）・`fps` 24・`width`・`height`（16W・16H、768×1344 に収まる）。エンジンの読み取り（`h3_av_latents_parse`）が、ヘッダ長（64 KiB まで）、64 ビットの掛け算のあふれ、`data_offsets` の範囲と連続、形とフレーム数・大きさの対応、有限値を確かめる。識別値は形と値から（並びが違っても同じ値）。
+- 通常 H3 と pi-H3 の区別はファイルに入れない。画素ヘッドのないアダプタの潜在は通常 H3 と同じ空間で、同じ VAE で復号する。画素ヘッドのあるアダプタは潜在を出せない（下）。
+- `POST /api/generate`（multipart）の `"output": "latent"`：DiT の後で止まり、結果は潜在のファイル（`GET /api/jobs/{id}/result`、メモリに新しい 8 件・192 MB まで）。プロジェクトには何も書かない。`-x2` の大きさと画素ヘッド付きの pi-H3 アダプタは `400` `unsupported_param`。
+- `POST /api/decode`（multipart：`latent`、任意の `params` は `client_request_id` だけ）：ジョブとして復号し、MP4 をプロジェクトに保存。記録は `decodedLatents`（識別値・フレーム数・大きさ）だけで、「設定を戻す」「続きを生成」はその旨を表示する。受け取りは文章条件と同じ（メモリ上・上限つき・同時 2 件・ファイル名は読まない）。一時ファイルは作らないので、残すものもない。上限は 362 フレーム・1344×768 の大きさ（約 42 MB）。
+- 選んでいるモデルとの不整合：`model_family` などメタデータが違えば `400` `invalid_latents`。通常の MiniMax-H3 でなければ `409` `unsupported_model`、VAE がなければ `409` `no_vae`。
+- フォームと下書きは変えない。ジョブは一度に 1 つ（復号中の生成・エンコード・別の復号は `409` `busy`、画面の生成ボタンも押せない）。`POST /api/cancel`、`client_request_id` の重複判定。
+- スキル：`generate-conditioning --latent-out FILE`、`decode-latents FILE`、`fetch-result ID OUT`。
+
+### 試験
+
+- C：潜在の読み書き 109 件、外部の文章の行 205 件。
+- Swift：349 件（スキップ 24、失敗 0）。うち潜在の API 11 件。
+- スキル：35 件。
+
+### 実機（M5・24GB、このブランチのアプリ、試験プロジェクト）
+
+MiniMax-H3 GGUF。猫のプロンプトを `POST /api/encode/text` でエンコードした行、`landscape-medium`・2 秒・8 ステップ・seed 1919。終了後に元のプロジェクトを開き直し、トークンのファイルが消えていることも確かめた。
+
+| 項目 | 結果 |
+|---|---|
+| `capabilities` | `decode`（`latent` の上限 41,636,616 バイト）、`external_conditioning.params.output` が `video`・`latent` |
+| 一括（`"output": "video"`） | 672×384・56 フレームの MP4 と `.h3lt` |
+| 潜在だけ（`"output": "latent"`） | 51.7 秒。1,669,200 バイトの safetensors。映像・音声とも一括の `.h3lt` とバイト一致。プロジェクトのファイルは増えない |
+| その潜在の復号（`POST /api/decode`） | 27.1 秒。672×384・56 フレーム、AAC 2 ch。記録はプロンプトが空で `decodedLatents`。同じ `client_request_id` で同じジョブ（`"duplicate": true`） |
+| 一括と分割の一致（`H3_DEBUG_HASHES=1`） | エンコーダに渡す RGB（56 フレーム）・音声波形の識別値が、一括と 2 回の復号で同じ。音声のストリームも一致 |
+| MP4 の映像のストリーム | 一括と復号で違う（PSNR 平均 52.0 dB）。同じ潜在を 2 回復号しても違うので、H.265 のハードウェアエンコーダが毎回わずかに違うファイルを作るためで、分割によるものではない |
+| 復号中 | 外部条件の生成・別の復号は `409` `busy`。`POST /api/cancel` で `cancelled`、MP4 は残らない |
+| 拒否 | `-x2`・画素ヘッド付きアダプタ・`output` の値違いは `400`。JSON の `/api/decode` は `415`、`latent` パートなしは `400` `missing_part`、`model_family` 違いは `400` `invalid_latents` |
+
+### 未確認
+
+- ComfyUI のノード（P2-3）。ComfyUI の VAE で H3cApp の潜在を、H3cApp で ComfyUI の潜在を復号したときの一致。
+- 362 フレーム・1344×768 の最大の潜在の受け取りと復号。

@@ -178,6 +178,46 @@ class SkillCLI(unittest.TestCase):
             params = json.loads(request.data.split(b"application/json\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
             self.assertEqual(params, {"kind": "video", "loras": ["pi_h3_2step_dwd_adapter"], "client_request_id": "c2"})
 
+    def test_generate_conditioning_can_stop_at_the_latents(self):
+        caps = {"external_conditioning": {"available": True}}
+        job = {"job_id": "j3", "kind": "latent", "state": "completed", "result": None}
+        latents = io.BytesIO(b"LATENTS")
+        latents.status = 200
+        self.http.side_effect = [response(caps), response({"job_id": "j3", "state": "running"}, 202),
+                                 response(job), latents]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rows.safetensors"
+            path.write_bytes(b"SAFETENSORS")
+            out = Path(folder) / "latents.safetensors"
+            self.assertEqual(self.invoke("generate-conditioning", str(path), "--latent-out", str(out),
+                                         "--client-request-id", "c3"), 0)
+            self.assertEqual(out.read_bytes(), b"LATENTS")
+            request = self.http.call_args_list[1].args[0]
+            params = json.loads(request.data.split(b"application/json\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
+            self.assertEqual(params, {"kind": "video", "output": "latent", "client_request_id": "c3"})
+            self.assertTrue(self.http.call_args_list[3].args[0].full_url.endswith("/api/jobs/j3/result"))
+
+    def test_decode_latents_sends_the_latent_part(self):
+        caps = {"decode": {"available": True}}
+        job = {"job_id": "d1", "kind": "decode", "state": "running"}
+        self.http.side_effect = [response(caps), response(job, 202), response({"api_version": 4})]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "latents.safetensors"
+            path.write_bytes(b"LATENTS")
+            self.assertEqual(self.invoke("decode-latents", str(path), "--client-request-id", "d1"), 0)
+            self.assertEqual(json.loads(self.stdout), job)
+            request = self.http.call_args_list[1].args[0]
+            self.assertTrue(request.full_url.endswith("/api/decode"))
+            boundary = request.get_header("Content-type").split("boundary=", 1)[1].encode()
+            self.assertEqual(request.data,
+                             b"--" + boundary + b'\r\nContent-Disposition: form-data; name="params"\r\n'
+                             b'Content-Type: application/json\r\n\r\n{"client_request_id": "d1"}\r\n--' + boundary +
+                             b'\r\nContent-Disposition: form-data; name="latent"\r\n'
+                             b"Content-Type: application/octet-stream\r\n\r\nLATENTS\r\n--" + boundary + b"--\r\n")
+            # An app without the field gets nothing sent.
+            self.assertEqual(self.invoke("decode-latents", str(path)), 2)
+        self.assertEqual(len(self.http.call_args_list), 3)
+
     def test_delete_upload_takes_the_id_or_the_ref(self):
         empty = io.BytesIO(b"")
         empty.status = 204
