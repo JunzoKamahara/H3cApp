@@ -509,6 +509,22 @@ MiniMax-H3 GGUF（曲線形式）と `pi_h3_2step_dwd_adapter`（画素ヘッド
 | 拒否 | DMAD の LoRA・4 ステップ・`strength`・2 つ・登録にない名前・`audio_shift` がそれぞれ理由付きの `400` |
 | 外部条件の生成のあとの LoRA の登録 | 変わらない（すべてオフのまま） |
 
+### Mac Studio の ComfyUI の画面（ノード 0.4.0、キット 9）
+
+M4 Max、ComfyUI 0.49.0、ブランチ版 H3cApp 9d11a88（MiniMax-H3 GGUF）。pi-H3 1.5 の `pi_h3_1_5_2step_dwd_adapter_int8_convrot.safetensors`（1 ファイル、画素ヘッド付き）を LoRA の一覧に登録して使い、終了後に一覧を元（空）に戻した。H3cApp Text Encode → 動画ノード（`steps` 2、`pi_h3_adapter` にアダプタの名前）、猫のプロンプト・`landscape-medium`・2 秒。
+
+| 項目 | 結果 |
+|---|---|
+| `capabilities`・`/object_info` | `external_conditioning.loras` が `{"max": 1, "pi_h3_only": true}`、アダプタが並ぶ。ノードに `pi_h3_adapter` |
+| 1 画面から文章→動画（seed 1919） | 40.3 秒。エンコードと動画のジョブの識別値が一致（35 行）。672×384・56 フレーム、AAC 2 ch。記録は 2 ステップ・reuse 1・`quality`・アダプタ（強さ 1） |
+| 2 同じプロンプト・アダプタ・seed の JSON 生成 | 映像・音声の潜在とも完全一致。JSON 生成でオンになったアダプタは `"loras": []` の draft でオフに戻る |
+| 3 外部条件の生成のあとの LoRA の一覧（seed 7） | 34.3 秒。アダプタはオフのまま |
+| 4 `steps` 8 | 0.5 秒で画面にエラー（`400 invalid_params`、`samples in 2 steps`）。動画のジョブはできない |
+| 5 登録にない名前 | 送る前にノードが断る（`unknown_lora`、登録済みのアダプタ名を示す）。ジョブはできない |
+| 6 アダプタなし・`steps` 8 | 96.5 秒。記録は 8 ステップ・reuse 2・LoRA なし |
+
+ノードの上では、アダプタの名前が長いと `pi_h3_adapter` の欄名が隠れる（表示だけ）。
+
 ### 未確認
 
-- ComfyUI の画面での `pi_h3_adapter`。pi-H3 1.5 のアダプタと、画素ヘッドのないアダプタ。
+- 画素ヘッドのないアダプタ、4 ステップのアダプタ。
