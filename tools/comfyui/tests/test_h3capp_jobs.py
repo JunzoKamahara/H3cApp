@@ -957,8 +957,8 @@ class LatentNodeTests(unittest.TestCase):
 
 class WebTests(unittest.TestCase):
     """js/h3capp_video_preview.js: ComfyUI serves it (WEB_DIRECTORY), and a
-    run that returns no video takes the previous run's player away and
-    shrinks the node back to the height of what is left."""
+    run that returns no video, fails or is stopped takes the previous run's
+    player away and shrinks the node back to the height of what is left."""
     SCRIPT = os.path.join(PACKAGE, "js", "h3capp_video_preview.js")
 
     def test_comfyui_finds_the_script(self):
@@ -984,8 +984,12 @@ class WebTests(unittest.TestCase):
         with open(self.SCRIPT, encoding="utf-8") as f:
             script = f.read()
         head = 'import { app } from "../../scripts/app.js";'
+        api_head = 'import { api } from "../../scripts/api.js";'
         self.assertIn(head, script)
+        self.assertIn(api_head, script)
         script = script.replace(head, "const app = { registerExtension(e) { globalThis.registered = e; } };")
+        script = script.replace(api_head, "const listeners = {};\n"
+                                "const api = { addEventListener(n, f) { (listeners[n] ??= []).push(f); } };")
         script += """
 const results = [];
 function Node() {}
@@ -1037,6 +1041,39 @@ results.push(m.widgets.length === 0 && m.resized === undefined && m.size[1] === 
 const bare = { widgets: [player()] };
 Node.prototype.onExecuted.call(bare, { text: ["/Movies/e.mp4"] });
 results.push(bare.widgets.length === 0);
+// A failed or stopped run of the node: no onExecuted, the message takes the player away.
+const graphNodes = {};
+app.graph = { getNodeById(id) { return graphNodes[id] ?? null; } };
+registered.setup();
+results.push(listeners.execution_error?.length === 1 && listeners.execution_interrupted?.length === 1);
+const failed = new Decode();
+failed.comfyClass = "H3cAppDecodeLatent";
+failed.widgets = [{ name: "timeout_seconds" }, player()];
+failed.size = [320, 359];
+failed.computeSize = () => [320, 150];
+failed.setSize = function (s) { this.size = [s[0], s[1]]; };
+graphNodes[7] = failed;
+const fire = (name, detail) => listeners[name].forEach((f) => f({ detail }));
+fire("execution_error", { node_id: "7", node_type: "H3cAppDecodeLatent", exception_message: "H3cApp [invalid_latents]" });
+results.push(failed.widgets.length === 1 && failed.size[1] === 150);
+const stopped = new Node();
+stopped.type = "H3cAppVideoFromConditioning";
+stopped.widgets = [player()];
+graphNodes[8] = stopped;
+fire("execution_interrupted", { node_id: "8", node_type: "H3cAppVideoFromConditioning" });
+results.push(stopped.widgets.length === 0);
+// Another node's error, an unknown id and a subgraph id leave players alone.
+const save = { type: "SaveVideo", widgets: [player()] };
+graphNodes[9] = save;
+const kept = new Decode();
+kept.comfyClass = "H3cAppDecodeLatent";
+kept.widgets = [player()];
+graphNodes[10] = kept;
+fire("execution_error", { node_id: "9", node_type: "SaveVideo" });
+fire("execution_error", { node_id: "99" });
+fire("execution_interrupted", { node_id: "12:5" });
+fire("execution_error", undefined);
+results.push(save.widgets.length === 1 && kept.widgets.length === 1);
 console.log(JSON.stringify(results));
 """
         with tempfile.TemporaryDirectory() as folder:
@@ -1045,7 +1082,7 @@ console.log(JSON.stringify(results));
                 f.write(script)
             out = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [True] * 14)
+        self.assertEqual(json.loads(out.stdout), [True] * 18)
 
 
 if __name__ == "__main__":

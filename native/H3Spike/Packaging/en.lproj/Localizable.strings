@@ -2133,3 +2133,4 @@
 "潜在から復号（%lldフレーム）" = "Decoded from latents (%lld frames)";
 "この動画は外部（ComfyUIなど）から受け取った潜在を復号しただけなので、戻せる設定や続きを作るためのデータがありません" = "This video was only decoded from latents received from outside (ComfyUI or the like), so it has no settings to put back and nothing to continue from";
 "潜在をつくりました" = "The latents are ready";
+"潜在から復号" = "Decoded from latents";

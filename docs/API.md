@@ -498,8 +498,10 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   (`409` `no_vae`), while nothing else runs (`409` `busy`; a generation
   sent while latents are decoded gets the same).
 - The decode job decodes at the latents' own size and length into an MP4
-  (H.265, AAC stereo) in the project open now. Its record has
-  `decodedLatents` (digest, frames, size) and no settings of its own: 設定を戻す
+  (H.265, AAC stereo) in the project open now, named `<date>_decoded.mp4`.
+  Its record has `decodedLatents` (digest, frames, size) and no settings of
+  its own, no seed either (`seed` is empty, and `GET /api/project`'s
+  `videos[]` leave `seed` out): 設定を戻す
   and 続きを生成 say so. `GET /api/jobs/{job_id}` shows `progress.fraction`
   (the decoder's chunks), and once `completed` `outputs[].path`;
   `GET /api/jobs/{job_id}/result` gives the MP4. `POST /api/cancel

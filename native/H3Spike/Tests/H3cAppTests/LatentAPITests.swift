@@ -255,6 +255,37 @@ final class LatentAPITests: XCTestCase {
         XCTAssertEqual(model.projectMessage, GenerationViewModel.decodedLatentsNotice)
     }
 
+    func testADecodedVideoIsNamedDecodedAndHasNoSeed() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("h3-decoded-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let when = Date(timeIntervalSince1970: 1_000_000)
+        let name = ProjectFiles.videoBaseName(completedAt: when, label: ProjectFiles.decodedVideoLabel, in: folder)
+        XCTAssertTrue(name.hasSuffix("_decoded"), name)
+        XCTAssertFalse(name.contains("seed"))
+        try Data().write(to: folder.appendingPathComponent(name + ".mp4"))
+        XCTAssertEqual(ProjectFiles.videoBaseName(completedAt: when, label: ProjectFiles.decodedVideoLabel, in: folder),
+                       name + "-2")
+        // The seed form is unchanged.
+        XCTAssertTrue(ProjectFiles.videoBaseName(completedAt: when, seed: 1919, in: folder).hasSuffix("_seed1919"))
+
+        let draft = ProjectDraft(prompt: "", creationMethod: "text", imageInputMode: "firstLastFrame", firstFrame: nil,
+                                 lastFrame: nil, references: [], sizeProfile: "custom-64x32", seconds: 1, steps: 0,
+                                 denoiseReuse: 1, computeMode: "attentionCache", speedMode: "quality",
+                                 fastAttention: false, ditLayers: 50, seedFixed: false, seed: "", loras: [])
+        var video = ProjectVideoRecord(video: "d.mp4", completedAt: when, seed: "1919", seedWasRandom: false,
+                                       generationSeconds: 1, actualFrameCount: 22, fps: 24, effectiveDenoiseReuse: 1,
+                                       ccvAttentionCalls: 0, ccvAttentionDirectCalls: 0, deviceLine: "M5",
+                                       appVersion: "test", draft: draft)
+        XCTAssertEqual(ProjectFiles.videoLabel(video), "seed1919")
+        // Decoded, as now (seed "") and as before (seed "0"): no seed in the name.
+        video.decodedLatents = LatentsRecord(try latents())
+        for seed in ["", "0"] {
+            video.seed = seed
+            XCTAssertEqual(ProjectFiles.videoLabel(video), "decoded")
+        }
+    }
+
     func testCapabilitiesDescribeDecodeAndLatentOutput() throws {
         let model = GenerationViewModel()
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: model.capabilitiesResponse().body) as? [String: Any])

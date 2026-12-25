@@ -1,10 +1,13 @@
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 
 // ComfyUI keeps a node's video player when a later run returns no video: after
 // copy_video=yes, a run with auto or no (only the path on the Mac running H3cApp)
 // still showed the previous video under the node. When a run's output has no
 // video, the old player goes, so the node shows only what this run returned,
-// and the node shrinks back to the height of what is left.
+// and the node shrinks back to the height of what is left. A run of the node
+// that fails or is stopped returns no output at all, so onExecuted never
+// runs: the error and the stop take the old player away too.
 const NODES = ["H3cAppVideoFromConditioning", "H3cAppDecodeLatent"];
 
 export function forgetVideo(node) {
@@ -29,8 +32,25 @@ export function forgetVideo(node) {
     node.setDirtyCanvas?.(true, true);
 }
 
+// The node an execution_error or execution_interrupted message names, if it
+// is one of these (ids inside a subgraph, "12:5", are not found and left).
+export function nodeOfMessage(graph, detail) {
+    const id = detail?.node_id;
+    if (id === undefined || id === null || !graph?.getNodeById) return null;
+    const node = graph.getNodeById(id) ?? graph.getNodeById(Number(id));
+    return node && NODES.includes(node.comfyClass ?? node.type) ? node : null;
+}
+
 export const extension = {
     name: "H3cApp.Jobs.VideoPreview",
+    setup() {
+        for (const name of ["execution_error", "execution_interrupted"]) {
+            api.addEventListener(name, (event) => {
+                const node = nodeOfMessage(app.graph, event?.detail);
+                if (node) forgetVideo(node);
+            });
+        }
+    },
     beforeRegisterNodeDef(nodeType, nodeData) {
         if (!NODES.includes(nodeData?.name)) return;
         const onExecuted = nodeType.prototype.onExecuted;

@@ -271,14 +271,15 @@ extension GenerationViewModel {
             computeMode: defaultComputeMode.rawValue, speedMode: SpeedMode.quality.rawValue, fastAttention: false,
             ditLayers: defaultDitLayers, seedFixed: false, seed: "", loras: [])
         let record = ProjectVideoRecord(
-            video: url.lastPathComponent, completedAt: completedAt, seed: "0", seedWasRandom: false,
+            video: url.lastPathComponent, completedAt: completedAt, seed: "", seedWasRandom: false,
             generationSeconds: completedAt.timeIntervalSince(startedAt), actualFrameCount: result.frames, fps: result.fps,
             effectiveDenoiseReuse: 1, ccvAttentionCalls: 0, ccvAttentionDirectCalls: 0, deviceLine: deviceLine,
             appVersion: Self.appVersion, draft: draft, decodedLatents: LatentsRecord(latents))
         GenerationMetadata.tag(url, record: record)
         guard let projectURL else { return url }
         guard let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,
-                                          completedAt: completedAt, seed: 0) else { return nil }
+                                          completedAt: completedAt, label: ProjectFiles.decodedVideoLabel)
+        else { return nil }
         return stored
     }
 

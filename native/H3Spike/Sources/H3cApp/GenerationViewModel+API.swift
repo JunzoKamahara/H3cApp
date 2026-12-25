@@ -866,7 +866,8 @@ extension GenerationViewModel {
             "videos": projectVideos.map { video -> [String: Any] in
                 var item: [String: Any] = ["file": video.url.lastPathComponent, "path": video.url.path]
                 if let record = video.record {
-                    item["seed"] = record.seed
+                    // A video decoded from latents has no seed (older ones recorded "0").
+                    if !record.isDecodedFromLatents { item["seed"] = record.seed }
                     item["completed_at"] = formatter.string(from: record.completedAt)
                     item["generation_seconds"] = record.generationSeconds
                     item["continued_from"] = record.draft.continueFrom

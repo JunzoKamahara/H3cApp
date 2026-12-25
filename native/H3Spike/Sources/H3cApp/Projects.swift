@@ -740,11 +740,26 @@ enum ProjectFiles {
     }
 
     /// "20261004-153012_seed123", unique within the folder.
+    /// The name label a saved video's record gives: "decoded" for one
+    /// decoded from latents, else "seed<n>".
+    static func videoLabel(_ record: ProjectVideoRecord) -> String {
+        record.isDecodedFromLatents ? decodedVideoLabel : "seed\(UInt64(record.seed) ?? 0)"
+    }
+
+    static let decodedVideoLabel = "decoded"
+
     static func videoBaseName(completedAt: Date, seed: UInt64, in folder: URL) -> String {
+        videoBaseName(completedAt: completedAt, label: "seed\(seed)", in: folder)
+    }
+
+    /// "20261225-173046_<label>", with -2, -3... when the folder has it
+    /// already: the label is "seed<n>", or "decoded" for a video decoded
+    /// from latents, which has no seed.
+    static func videoBaseName(completedAt: Date, label: String, in folder: URL) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let base = "\(formatter.string(from: completedAt))_seed\(seed)"
+        let base = "\(formatter.string(from: completedAt))_\(label)"
         var name = base
         var counter = 2
         while FileManager.default.fileExists(atPath: folder.appendingPathComponent(name + ".mp4").path) {
@@ -1054,7 +1069,7 @@ extension GenerationViewModel {
         guard let stored = storeInProject(videoAt: pending.url, projectURL: project.url,
                                           record: pending.record,
                                           completedAt: pending.record.completedAt,
-                                          seed: UInt64(pending.record.seed) ?? 0) else { return }
+                                          label: ProjectFiles.videoLabel(pending.record)) else { return }
         temporaryResultRecord = nil
         resultURL = stored
         importRecordReferences(
@@ -1512,10 +1527,17 @@ extension GenerationViewModel {
     /// name and writes its record next to it. Returns the new location.
     func storeInProject(videoAt tempURL: URL, projectURL: URL, record: ProjectVideoRecord,
                         completedAt: Date, seed: UInt64, folder: URL? = nil) -> URL? {
+        storeInProject(videoAt: tempURL, projectURL: projectURL, record: record, completedAt: completedAt,
+                       label: "seed\(seed)", folder: folder)
+    }
+
+    /// As above, named "<date>_<label>" ("decoded" for a video decoded from latents).
+    func storeInProject(videoAt tempURL: URL, projectURL: URL, record: ProjectVideoRecord,
+                        completedAt: Date, label: String, folder: URL? = nil) -> URL? {
         // A つなげて生成's clips go in their own folder; the joined video is
         // the one in the project's list.
         let folder = folder ?? projectURL
-        let base = ProjectFiles.videoBaseName(completedAt: completedAt, seed: seed, in: folder)
+        let base = ProjectFiles.videoBaseName(completedAt: completedAt, label: label, in: folder)
         let destination = folder.appendingPathComponent(base + ".mp4")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

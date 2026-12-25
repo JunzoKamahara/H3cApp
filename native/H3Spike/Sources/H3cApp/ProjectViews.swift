@@ -990,7 +990,10 @@ struct ProjectVideosPanel: View {
             parts.append(AttentionMethod.fast.label)
         }
         if draft.codecopsd == true { parts.append(String(localized: "参照を圧縮")) }
-        parts.append(String(localized: "シード \(record.seed)"))
+        // A video decoded from latents has no seed (older ones recorded "0").
+        parts.append(record.isDecodedFromLatents
+                     ? String(localized: "潜在から復号")
+                     : String(localized: "シード \(record.seed)"))
         parts.append(record.joinedClips != nil
                      ? String(localized: "生成時間 合計\(formatElapsed(record.generationSeconds))")
                      : String(localized: "生成時間 \(formatElapsed(record.generationSeconds))"))

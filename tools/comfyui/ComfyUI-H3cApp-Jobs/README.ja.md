@@ -4,7 +4,7 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 
 もう1つのノード **H3cApp Text Encode** は、H3cApp自身のテキストエンコーダでプロンプトからその条件を作ります（Phase 1b）。さらに2つのノードが、生成を潜在のところで、ComfyUIのMiniMax H3の音声付き動画の `LATENT` として分けます（Phase 2）：**H3cApp Latent from Conditioning** はH3cAppのDiTだけを、**H3cApp Decode Latent** はH3cAppのVAEだけを動かします。
 
-**状況：** Issue #19 の Phase 1a・1b・2。動画・文章エンコード・pi-H3 はMac StudioのComfyUI 0.49.0で確認済みです。潜在の2つのノード（0.5.0）は、ComfyUIの画面を通さずにH3cAppに対して確認しています。ComfyUI自身のMiniMax H3のサンプラーやVAEとの組み合わせはまだ確かめていません。
+**状況：** Issue #19 の Phase 1a・1b・2。動画・文章エンコード・pi-H3 はMac StudioのComfyUI 0.49.0で確認済みです。潜在の2つのノードも同じ画面で確認し、ComfyUIの空の潜在（`EmptyMiniMaxH3LatentAV`）の復号と、ComfyUIの映像VAE（`VAEDecode`・`VAEEncode`）との行き来も動きました。ComfyUIの音声VAEでの復号と、ComfyUI自身のMiniMax H3のサンプラーとの組み合わせはまだ確かめていません。
 
 ## 必要なもの
 

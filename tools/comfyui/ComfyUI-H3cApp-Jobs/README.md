@@ -4,7 +4,7 @@ A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) genera
 
 A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that conditioning from a prompt (phase 1b). Two more split the generation at its latents, as ComfyUI's MiniMax H3 audio-video `LATENT` (phase 2): **H3cApp Latent from Conditioning** runs only H3cApp's DiT, and **H3cApp Decode Latent** runs only H3cApp's VAEs.
 
-**Status:** phases 1a, 1b and 2 of issue #19. The video, text encode and pi-H3 paths are tested in ComfyUI 0.49.0 on a Mac Studio. The two latent nodes (0.5.0) have been tested against H3cApp without ComfyUI's window, and not yet with ComfyUI's own MiniMax H3 samplers or VAEs.
+**Status:** phases 1a, 1b and 2 of issue #19. The video, text encode and pi-H3 paths are tested in ComfyUI 0.49.0 on a Mac Studio. So are the two latent nodes, including decoding ComfyUI's empty latent (`EmptyMiniMaxH3LatentAV`) and going back and forth with ComfyUI's video VAE (`VAEDecode`, `VAEEncode`). Decoding with ComfyUI's audio VAE and ComfyUI's own MiniMax H3 samplers are not tested yet.
 
 ## What it needs
 
