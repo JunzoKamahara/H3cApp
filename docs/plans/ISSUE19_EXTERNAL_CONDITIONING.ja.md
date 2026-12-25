@@ -458,6 +458,25 @@ Issue #19 の返事で紹介された別のカスタムノード（https://githu
 | 再起動後の結果 | `410` `result_gone`（ジョブは `completed` のまま） |
 | ノードのクライアント | 7.1 秒、API で得たファイルと同じ行。長すぎるプロンプトは理由付きで失敗 |
 
+### Mac Studio の ComfyUI の画面（ノード 0.3.0、キット 8）
+
+M4 Max、ComfyUI 0.49.0、このブランチのアプリ 81ce2e6、試験プロジェクト。`landscape-medium`・2 秒・8 steps。
+
+| 項目 | 結果 |
+|---|---|
+| ノードの単体試験（ComfyUI の Python、torch あり） | 36 件 OK（2 件はこの Mac にないファイルのためスキップ）。torch の CONDITIONING を作る試験も通った |
+| 猫のプロンプト：Text Encode → 動画（seed 1919） | 102.7 秒（エンコード 3 秒、35 行）。進捗バーが出る。エンコードと動画のジョブの識別値が一致（torch のテンソルを通っても行は変わらない）。56 フレーム、AAC 2 ch |
+| プロンプトの JSON 生成との比較 | 映像・音声の潜在とも完全一致 |
+| 日本語のプロンプト（seed 7） | 102.6 秒、37 行。`POST /api/encode/text` を直接呼んだときと同じ識別値 |
+| 長めのプロンプト | 104.6 秒、149 行。識別値が一致 |
+| Text Encode 中の中断 | エンコードのジョブは `cancelled`、動画のジョブは作られない。続く実行は 104.8 秒で成功 |
+| 3,000 トークン | 1.0 秒で失敗。画面に「the prompt is 3000 tokens; rows from 1 to 2048 can be sent back」 |
+| `server_url` を Mac Studio の LAN のアドレス、トークンなし | 0.5 秒で失敗（H3cApp は 127.0.0.1 だけで待つため `unreachable`）。何も送られず、ジョブもない |
+| これまでの例（ComfyUI 自身のテキストエンコーダ） | 106.3 秒、35 行 |
+| RefMod の強さ `1`・`1.0`（`/api/validate`） | どちらも `valid: true` |
+
+- ComfyUI は入力が同じノードを前回の結果で済ませるので、中断の試験ではプロンプトを変える必要がある（同じプロンプトでは中断が動画のジョブに当たり、それも `cancelled` になった）。
+
 ### 未確認
 
-- ComfyUI の画面での **H3cApp Text Encode**（Mac Studio のキット）。torch のテンソルとしての CONDITIONING を ComfyUI のほかのノードにつなぐこと。
+- H3cApp Text Encode の CONDITIONING を ComfyUI のほかのノード（H3cApp の動画ノード以外）につなぐこと。
