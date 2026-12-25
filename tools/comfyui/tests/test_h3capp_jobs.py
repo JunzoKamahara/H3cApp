@@ -958,7 +958,8 @@ class LatentNodeTests(unittest.TestCase):
 class WebTests(unittest.TestCase):
     """js/h3capp_video_preview.js: ComfyUI serves it (WEB_DIRECTORY), and a
     run that returns no video, fails or is stopped takes the previous run's
-    player away and shrinks the node back to the height of what is left."""
+    player away (and the video ComfyUI keeps for the node id) and shrinks the
+    node back to the height of what is left."""
     SCRIPT = os.path.join(PACKAGE, "js", "h3capp_video_preview.js")
 
     def test_comfyui_finds_the_script(self):
@@ -1044,10 +1045,13 @@ results.push(bare.widgets.length === 0);
 // A failed or stopped run of the node: no onExecuted, the message takes the player away.
 const graphNodes = {};
 app.graph = { getNodeById(id) { return graphNodes[id] ?? null; } };
+const kept7 = { text: ["/o/H3cApp/a.mp4"], images: [{ filename: "a.mp4" }], animated: [true] };
+app.nodeOutputs = { "7": kept7, "10": { images: [{ filename: "k.mp4" }], animated: [true] } };
 registered.setup();
 results.push(listeners.execution_error?.length === 1 && listeners.execution_interrupted?.length === 1);
 const failed = new Decode();
 failed.comfyClass = "H3cAppDecodeLatent";
+failed.id = 7;
 failed.widgets = [{ name: "timeout_seconds" }, player()];
 failed.size = [320, 359];
 failed.computeSize = () => [320, 150];
@@ -1056,6 +1060,9 @@ graphNodes[7] = failed;
 const fire = (name, detail) => listeners[name].forEach((f) => f({ detail }));
 fire("execution_error", { node_id: "7", node_type: "H3cAppDecodeLatent", exception_message: "H3cApp [invalid_latents]" });
 results.push(failed.widgets.length === 1 && failed.size[1] === 150);
+// ...and the video ComfyUI keeps for id 7 goes with it (a tab shown again
+// would draw it back), the text stays.
+results.push(!("images" in kept7) && !("animated" in kept7) && kept7.text[0] === "/o/H3cApp/a.mp4");
 const stopped = new Node();
 stopped.type = "H3cAppVideoFromConditioning";
 stopped.widgets = [player()];
@@ -1074,6 +1081,26 @@ fire("execution_error", { node_id: "99" });
 fire("execution_interrupted", { node_id: "12:5" });
 fire("execution_error", undefined);
 results.push(save.widgets.length === 1 && kept.widgets.length === 1);
+results.push(app.nodeOutputs["10"].images.length === 1);
+// A graph loaded: an H3cApp node without video output drops a video left
+// under its id by another graph's node; the video nodes keep theirs.
+app.nodeOutputs["2"] = { images: [{ filename: "v.mp4" }], animated: [true] };
+const latentNode = { id: 2, comfyClass: "H3cAppLatentFromConditioning", widgets: [player()] };
+registered.loadedGraphNode(latentNode);
+results.push(!("images" in app.nodeOutputs["2"]) && latentNode.widgets.length === 0);
+const videoNode = { id: 10, comfyClass: "H3cAppDecodeLatent", widgets: [player()] };
+registered.loadedGraphNode(videoNode);
+const otherNode = { id: 11, type: "SaveVideo", widgets: [player()] };
+app.nodeOutputs["11"] = { images: [{ filename: "s.mp4" }] };
+registered.loadedGraphNode(otherNode);
+results.push(videoNode.widgets.length === 1 && app.nodeOutputs["10"].images.length === 1
+             && otherNode.widgets.length === 1 && app.nodeOutputs["11"].images.length === 1);
+// No nodeOutputs at all (an old frontend), or no id: nothing breaks.
+delete app.nodeOutputs;
+registered.loadedGraphNode({ comfyClass: "H3cAppTextEncode", widgets: [] });
+const plain = new Decode(); plain.widgets = [player()];
+plain.onExecuted({ text: ["/Movies/g.mp4"] });
+results.push(plain.widgets.length === 0);
 console.log(JSON.stringify(results));
 """
         with tempfile.TemporaryDirectory() as folder:
@@ -1082,7 +1109,7 @@ console.log(JSON.stringify(results));
                 f.write(script)
             out = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [True] * 18)
+        self.assertEqual(json.loads(out.stdout), [True] * 23)
 
 
 if __name__ == "__main__":
