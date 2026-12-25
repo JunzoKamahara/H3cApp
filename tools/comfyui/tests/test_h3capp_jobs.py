@@ -785,19 +785,25 @@ class FakeLatentApp(BaseHTTPRequestHandler):
             return self.answer(200, {"ok": True})
         s.setdefault("posts", []).append((self.path, self.headers["Content-Type"], body))
         if self.path == "/api/generate":
+            record = {"sha256": s["rows_sha"]}
+            if b'name="latent"' in body:
+                record["initial_latents"] = {"sha256": s.get("initial_taken", s["accepted"])}
             return self.answer(202, {"job_id": "L1", "kind": "latent", "state": "running",
-                                     "external_conditioning": {"sha256": s["rows_sha"]}})
+                                     "external_conditioning": record})
         if self.path == "/api/decode":
             return self.answer(202, {"job_id": "D1", "kind": "decode", "state": "running",
                                      "latents": {"sha256": s["accepted"]}})
         self.answer(404, {})
 
 
-def latent_capabilities(output=True, decode=True, available=True):
+def latent_capabilities(output=True, decode=True, available=True, regenerate=True):
     caps = capabilities()
     params = caps["external_conditioning"]["params"]
     if output:
         params["output"] = {"values": ["video", "latent"]}
+    if regenerate:
+        params["denoise"] = {"min_exclusive": 0, "max": 1, "default": 1}
+        caps["external_conditioning"].setdefault("parts", {})["latent"] = {"required": False, "max_bytes": 41636616}
     caps["external_conditioning"]["result"] = {"file": "GET /api/jobs/{job_id}/result"}
     if decode:
         caps["decode"] = {"available": available, "endpoint": "POST /api/decode",
@@ -894,6 +900,50 @@ class LatentClientTests(unittest.TestCase):
                 self.assertEqual(self.code(client.decode, small_latent()), code)
                 self.assertNotIn("posts", FakeLatentApp.state)
         self.assertEqual(self.code(client.decode, {"samples": [[0.0]]}), "invalid_latents")
+
+    def parts(self, body, content_type):
+        boundary = content_type.split("boundary=")[1].encode()
+        found = {}
+        for piece in body.split(b"--" + boundary)[1:-1]:
+            head, data = piece[2:].split(b"\r\n\r\n", 1)
+            name = head.split(b'name="')[1].split(b'"')[0].decode()
+            found[name] = data[:-2]
+        return found
+
+    def test_regenerating_sends_the_latent_and_denoise(self):
+        (video, audio, dims), job = self.latent_run(latent=small_latent(), denoise=0.6)
+        self.assertEqual(job["job_id"], "L1")
+        path, content_type, body = FakeLatentApp.state["posts"][0]
+        parts = self.parts(body, content_type)
+        self.assertEqual(sorted(parts), ["latent", "params", "positive_conditioning"])
+        params = json.loads(parts["params"])
+        # The size and length are the latent's own: neither is sent.
+        self.assertEqual(params, {"kind": "video", "steps": 8, "denoise": 0.6, "seed": 1, "output": "latent"})
+        self.assertEqual(parts["latent"], FakeLatentApp.state["latents_file"])
+        # Without a latent nothing changes.
+        FakeLatentApp.state["posts"] = []
+        self.latent_run()
+        path, content_type, body = FakeLatentApp.state["posts"][0]
+        parts = self.parts(body, content_type)
+        self.assertEqual(sorted(parts), ["params", "positive_conditioning"])
+        self.assertNotIn("denoise", json.loads(parts["params"]))
+
+    def test_other_latents_taken_cancel(self):
+        FakeLatentApp.state["initial_taken"] = "2" * 64
+        self.assertEqual(self.code(self.latent_run, latent=small_latent(), denoise=0.5), "digest_mismatch")
+        self.assertEqual(FakeLatentApp.state["cancelled"], "L1")
+
+    def test_regenerating_refusals_before_sending(self):
+        FakeLatentApp.state["capabilities"] = latent_capabilities(regenerate=False)
+        self.assertEqual(self.code(self.latent_run, latent=small_latent()), "unsupported_version")
+        FakeLatentApp.state["capabilities"] = latent_capabilities()
+        for denoise in (0, -0.5, 1.5):
+            self.assertEqual(self.code(self.latent_run, latent=small_latent(), denoise=denoise), "invalid_params")
+        self.assertEqual(self.code(self.latent_run, latent=small_latent(), pi_h3_adapter="pi"), "unsupported_param")
+        silent = small_latent()
+        silent["samples"].tensors[1] = [[[[0.0] * 37 for _ in range(2)] for _ in range(32)]]
+        self.assertEqual(self.code(self.latent_run, latent=silent), "invalid_latents")
+        self.assertNotIn("posts", FakeLatentApp.state)
 
     def test_decode_read_other_latents_cancels(self):
         FakeLatentApp.state["accepted"] = "1" * 64

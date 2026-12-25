@@ -412,25 +412,30 @@ def read_token(token="", base_url=None):
                           "the token (H3cApp's General Settings > API)", "no_token") from None
 
 
-def multipart(params, safetensors, part="positive_conditioning"):
+def multipart(params, safetensors, part="positive_conditioning", more=()):
     """(body, content type) with the parts `params` and `part`
-    (positive_conditioning, or latent for POST /api/decode)."""
+    (positive_conditioning, or latent for POST /api/decode), then the
+    (name, safetensors) parts of `more` (latent, to regenerate from)."""
+    files = [(part, safetensors)] + list(more)
     boundary = "h3capp-" + uuid.uuid4().hex
-    while boundary.encode() in safetensors:
+    while any(boundary.encode() in data for _, data in files):
         boundary = "h3capp-" + uuid.uuid4().hex
     b = boundary.encode()
-    body = b"".join([
+    pieces = [
         b"--" + b + b"\r\n",
         b'Content-Disposition: form-data; name="params"\r\n',
         b"Content-Type: application/json\r\n\r\n",
         json.dumps(params, separators=(",", ":")).encode("utf-8"), b"\r\n",
-        b"--" + b + b"\r\n",
-        f'Content-Disposition: form-data; name="{part}"; filename="{part}.safetensors"\r\n'.encode("ascii"),
-        b"Content-Type: application/octet-stream\r\n\r\n",
-        safetensors, b"\r\n",
-        b"--" + b + b"--\r\n",
-    ])
-    return body, "multipart/form-data; boundary=" + boundary
+    ]
+    for name, data in files:
+        pieces += [
+            b"--" + b + b"\r\n",
+            f'Content-Disposition: form-data; name="{name}"; filename="{name}.safetensors"\r\n'.encode("ascii"),
+            b"Content-Type: application/octet-stream\r\n\r\n",
+            data, b"\r\n",
+        ]
+    pieces.append(b"--" + b + b"--\r\n")
+    return b"".join(pieces), "multipart/form-data; boundary=" + boundary
 
 
 def is_local(base_url):
@@ -554,8 +559,21 @@ class H3cAppClient:
                 raise H3cAppError(f"\"{key}\" must be one of {spec['values']}", "invalid_params")
         return caps
 
-    def generate(self, params, safetensors):
-        body, content_type = multipart(params, safetensors)
+    def check_regenerate(self, size):
+        """The capabilities' "latent" part and "denoise", refused here when
+        this H3cApp cannot regenerate from latents or would refuse these."""
+        caps = self.capabilities().get("external_conditioning") or {}
+        part = (caps.get("parts") or {}).get("latent")
+        if not isinstance(part, dict) or "denoise" not in (caps.get("params") or {}):
+            raise H3cAppError("this H3cApp cannot regenerate from latents (a \"latent\" part and \"denoise\"); "
+                              "update it", "unsupported_version")
+        limit = part.get("max_bytes")
+        if limit and size > limit:
+            raise H3cAppError(f"the latents are {size} bytes; this H3cApp takes at most {limit}", "part_too_large")
+        return caps
+
+    def generate(self, params, safetensors, latent=None):
+        body, content_type = multipart(params, safetensors, more=[("latent", latent)] if latent is not None else ())
         status, answer = self.request("POST", "/api/generate", body, content_type, timeout=max(self.timeout, 150))
         if status in (200, 202) and answer.get("job_id"):
             return answer
@@ -800,19 +818,44 @@ def _video_of(client, job, copy, can_send, output_dir, interrupted, log):
 
 def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=None, client_request_id="",
         base_url=DEFAULT_URL, token="", timeout=3600, interrupted=None, progress=None, log=print,
-        copy_video="no", output_dir=None, pi_h3_adapter="", output="video"):
+        copy_video="no", output_dir=None, pi_h3_adapter="", output="video", latent=None, denoise=1.0):
     """Checks, sends and waits: (MP4 path, job). The path is the file in the
     project open in H3cApp; with copy_video "yes" (or "auto" and H3cApp on
     another machine) the MP4 is downloaded into output_dir and that is the path.
 
     With output "latent" H3cApp stops after the DiT and nothing is saved in
     its project: ((video bytes, audio bytes, (T, H, W, A)), job), the
-    latents checked against the digest H3cApp reports for them."""
+    latents checked against the digest H3cApp reports for them.
+
+    With `latent` (ComfyUI's MiniMax H3 audio-video LATENT) H3cApp starts
+    from it instead of noise, as ComfyUI's KSampler with `denoise`: the size
+    and length are the latent's (seconds and size_profile are not sent), its
+    sound is kept, and its video is redrawn from the last steps of
+    floor(steps / denoise)."""
     if output not in ("video", "latent"):
         raise H3cAppError(f"output must be video or latent, not {output!r}", "invalid_params")
+    denoise = float(denoise)
+    if not 0.0 < denoise <= 1.0:
+        raise H3cAppError(f"denoise must be greater than 0 and at most 1, not {denoise}", "invalid_params")
     bf16, rows = conditioning_rows(conditioning)
     safetensors = pack_rows(bf16, rows)
-    params = {"kind": "video", "seconds": int(seconds), "size_profile": size_profile, "steps": int(steps)}
+    if latent is not None:
+        if (pi_h3_adapter or "").strip():
+            raise H3cAppError("a pi-H3 adapter brings its own time grid; regenerating from a latent takes none",
+                              "unsupported_param")
+        latent_video, latent_audio, latent_dims = latent_arrays(latent)
+        if not latent_audio.strip(b"\x00"):
+            # H3cApp keeps the latent's sound as it is, and zeros decode to a
+            # steady hum, not silence.
+            raise H3cAppError("the latent's sound is all zeros (as Empty MiniMax H3 AV Latent gives); H3cApp keeps "
+                              "a latent's sound as it is, and zeros decode to a hum. Leave \"latent\" unconnected "
+                              "to make the video and its sound from noise", "invalid_latents")
+        latent_file = pack_latents(latent_video, latent_audio, latent_dims)
+        latent_digest = latents_digest(latent_video, latent_audio, latent_dims)
+        params = {"kind": "video", "steps": int(steps), "denoise": denoise}
+    else:
+        latent_file = latent_digest = None
+        params = {"kind": "video", "seconds": int(seconds), "size_profile": size_profile, "steps": int(steps)}
     if seed is not None:
         params["seed"] = str(int(seed)) if int(seed) > 2 ** 53 else int(seed)
     if client_request_id:
@@ -827,6 +870,8 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     client = H3cAppClient(base_url, token)
     if output == "latent":
         client.check_latent_output()
+    if latent_file is not None:
+        client.check_regenerate(len(latent_file))
     caps = client.check_external(rows, len(safetensors), {k: v for k, v in params.items() if k != "client_request_id"})
     copy, can_send = _copy_choice(copy_video, client, caps)
     digest = rows_digest(bf16, rows)
@@ -834,13 +879,23 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     if saved:
         log(f"H3cApp: kept the rows sent in {saved} (H3CAPP_SAVE_CONDITIONING)")
     log(f"H3cApp: sending {rows} rows ({len(safetensors)} bytes, sha256 {digest[:12]}...)")
-    accepted = client.generate(params, safetensors)
+    if latent_file is not None:
+        log(f"H3cApp: regenerating from latents {list(latent_dims)} (sha256 {latent_digest[:12]}...), "
+            f"denoise {denoise}")
+    accepted = client.generate(params, safetensors, latent=latent_file)
     job_id = accepted["job_id"]
-    sent = (accepted.get("external_conditioning") or {}).get("sha256")
+    record = accepted.get("external_conditioning") or {}
+    sent = record.get("sha256")
     if sent and sent != digest:
         client.cancel(job_id)
         raise H3cAppError(f"H3cApp read other rows than were sent (sha256 {sent[:12]}... vs {digest[:12]}...)",
                           "digest_mismatch")
+    if latent_file is not None:
+        taken = (record.get("initial_latents") or {}).get("sha256")
+        if taken != latent_digest:
+            client.cancel(job_id)
+            raise H3cAppError(f"H3cApp read other latents than were sent (sha256 {str(taken)[:12]}... vs "
+                              f"{latent_digest[:12]}...)", "digest_mismatch")
     log(f"H3cApp: job {job_id} {accepted.get('state')}")
     job = client.wait(job_id, timeout=timeout, interrupted=interrupted, progress=progress)
     if output == "latent":

@@ -1,0 +1,83 @@
+{
+ "1": {
+  "class_type": "H3cAppTextEncode",
+  "inputs": {
+   "text": "A tabby cat bats a ball of red yarn across a sunlit wooden floor, the yarn rolls and the cat pounces, soft afternoon light, quiet room ambience.",
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 900
+  }
+ },
+ "2": {
+  "class_type": "H3cAppLatentFromConditioning",
+  "inputs": {
+   "conditioning": [
+    "1",
+    0
+   ],
+   "seconds": 2,
+   "size_profile": "landscape-medium",
+   "steps": 8,
+   "seed": 1919,
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 3600,
+   "pi_h3_adapter": "",
+   "denoise": 1.0
+  }
+ },
+ "3": {
+  "class_type": "H3cAppDecodeLatent",
+  "inputs": {
+   "latent": [
+    "2",
+    0
+   ],
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 1800,
+   "copy_video": "auto"
+  }
+ },
+ "4": {
+  "class_type": "PreviewAny",
+  "inputs": {
+   "source": [
+    "3",
+    0
+   ]
+  }
+ },
+ "5": {
+  "class_type": "H3cAppVideoFromConditioning",
+  "inputs": {
+   "conditioning": [
+    "1",
+    0
+   ],
+   "latent": [
+    "2",
+    0
+   ],
+   "seconds": 2,
+   "size_profile": "landscape-medium",
+   "steps": 8,
+   "seed": 7,
+   "denoise": 0.6,
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 3600,
+   "copy_video": "auto",
+   "pi_h3_adapter": ""
+  }
+ },
+ "6": {
+  "class_type": "PreviewAny",
+  "inputs": {
+   "source": [
+    "5",
+    0
+   ]
+  }
+ }
+}

@@ -119,6 +119,26 @@ byte, even on the same frames.
 `example_workflows/H3cApp_latent_split.json` (and `_api.json`) wires **H3cApp
 Text Encode** → **H3cApp Latent from Conditioning** → **H3cApp Decode Latent**.
 
+## Regenerating from a latent (MiniMax H3)
+
+**H3cApp Video from Conditioning** and **H3cApp Latent from Conditioning** take
+an optional `latent` input and a `denoise` (0.01 to 1, default 1). With a
+latent, H3cApp starts from it instead of noise, as ComfyUI's KSampler does
+with `denoise`: `steps` are the steps run, the last ones of a schedule of
+steps / denoise steps (8 steps at 0.6 run the last 8 of 13). The size and
+length are the latent's own, so `seconds` and `size_profile` are not sent.
+The latent's sound is kept as it is; only its video is redrawn, and at
+denoise 1 the video starts from noise. A latent whose sound is all zeros (as
+**Empty MiniMax H3 AV Latent** gives) is refused: zeros decode to a steady hum,
+not silence; leave `latent` unconnected to make the video and sound from noise. A pi-H3 adapter is refused (it brings
+its own time grid), and every step is evaluated whole. The latent is checked
+against the SHA-256 H3cApp reports for what it took; H3cApp keeps only that
+digest and the denoise, not the latent.
+
+`example_workflows/H3cApp_regenerate_from_latent.json` (and `_api.json`) makes a
+first take with **H3cApp Latent from Conditioning** (seed 1919), decodes it, and
+redraws its video with **H3cApp Video from Conditioning** at denoise 0.6 (seed 7).
+
 ## H3cApp on another machine (Linux ComfyUI and the like)
 
 The node needs nothing of macOS: ComfyUI on Linux (an NVIDIA GPU runs the

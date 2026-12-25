@@ -88,18 +88,24 @@ class H3cAppVideoFromConditioning:
                 "pi_h3_adapter": ("STRING", {"default": "", "tooltip": "Empty: plain MiniMax H3. Or the name of a pi-H3 "
                                   "adapter registered in H3cApp (GET /api/loras), run at its own strength; set steps to "
                                   "its own count (2 or 4)."}),
+                "latent": ("LATENT", {"tooltip": "Optional: start from this MiniMax H3 audio-video latent instead of "
+                           "noise (as a KSampler with denoise). Its size and length are used (seconds and "
+                           "size_profile are not), and its sound is kept as it is."}),
+                "denoise": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 1.0, "step": 0.01, "tooltip": "With a "
+                            "latent: how much of its video is redrawn, as ComfyUI's KSampler denoise (steps are the "
+                            "steps run, the last ones of steps / denoise). 1: the video from noise."}),
             },
         }
 
     def generate(self, conditioning, seconds, size_profile, steps, seed, server_url=client.DEFAULT_URL,
-                 api_token="", timeout_seconds=3600, copy_video="auto", pi_h3_adapter=""):
+                 api_token="", timeout_seconds=3600, copy_video="auto", pi_h3_adapter="", latent=None, denoise=1.0):
         output = _output_directory()
         try:
             path, job = client.run(conditioning, seconds=seconds, size_profile=size_profile, steps=steps,
                                    seed=seed, base_url=server_url, token=api_token, timeout=timeout_seconds,
                                    interrupted=_interrupted, progress=_progress_bar(steps), copy_video=copy_video,
                                    output_dir=os.path.join(output, "H3cApp") if output else None,
-                                   pi_h3_adapter=pi_h3_adapter)
+                                   pi_h3_adapter=pi_h3_adapter, latent=latent, denoise=denoise)
         except client.H3cAppError as e:
             code = f" [{e.code}]" if e.code else ""
             raise RuntimeError(f"H3cApp{code}: {e}") from None
@@ -169,12 +175,13 @@ class H3cAppLatentFromConditioning:
         return {"required": required, "optional": optional}
 
     def generate(self, conditioning, seconds, size_profile, steps, seed, server_url=client.DEFAULT_URL,
-                 api_token="", timeout_seconds=3600, pi_h3_adapter=""):
+                 api_token="", timeout_seconds=3600, pi_h3_adapter="", latent=None, denoise=1.0):
         try:
             (video, audio, dims), job = client.run(
                 conditioning, seconds=seconds, size_profile=size_profile, steps=steps, seed=seed,
                 base_url=server_url, token=api_token, timeout=timeout_seconds, interrupted=_interrupted,
-                progress=_progress_bar(steps), pi_h3_adapter=pi_h3_adapter, output="latent")
+                progress=_progress_bar(steps), pi_h3_adapter=pi_h3_adapter, output="latent", latent=latent,
+                denoise=denoise)
         except client.H3cAppError as e:
             code = f" [{e.code}]" if e.code else ""
             raise RuntimeError(f"H3cApp{code}: {e}") from None

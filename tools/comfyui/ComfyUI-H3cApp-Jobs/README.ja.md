@@ -80,6 +80,12 @@ H3cApp自身のテキストエンコーダ（H3cAppを動かしているMacのQw
 
 `example_workflows/H3cApp_latent_split.json`（と `_api.json`）は **H3cApp Text Encode** → **H3cApp Latent from Conditioning** → **H3cApp Decode Latent** の構成です。
 
+## 潜在から作り直す（MiniMax H3）
+
+**H3cApp Video from Conditioning** と **H3cApp Latent from Conditioning** には、任意の `latent` 入力と `denoise`（0.01〜1、既定は1）があります。潜在をつなぐと、H3cAppはノイズの代わりにその潜在から始めます。ComfyUIのKSamplerの `denoise` と同じです。`steps` は実際に回すステップ数で、steps / denoise ステップの並びの最後の部分を回します（8ステップ・0.6なら、13ステップの最後の8ステップ）。大きさと長さは潜在のものを使うので、`seconds` と `size_profile` は送りません。潜在の音はそのまま使い、作り直すのは映像だけです。denoise が1なら、映像はノイズから作ります。音がすべて0の潜在（**Empty MiniMax H3 AV Latent** が作るもの）は断ります。0は無音ではなく一定のうなりに復号されるためです。映像も音もノイズから作るときは、`latent` をつながないでください。pi-H3アダプタは断り（独自のσの並びを持つため）、どのステップも省かずに計算します。潜在は、H3cAppが受け取ったものとして示すSHA-256と照らし合わせます。H3cAppに残るのはその識別値と denoise だけで、潜在そのものは残りません。
+
+`example_workflows/H3cApp_regenerate_from_latent.json`（と `_api.json`）は、**H3cApp Latent from Conditioning** で最初の1本（シード1919）を作って復号し、その映像を **H3cApp Video from Conditioning** の denoise 0.6（シード7）で作り直す構成です。
+
 ## ほかの機械のH3cApp（LinuxのComfyUIなど）
 
 ノードはmacOSのものを使わないので、Linux上のComfyUI（32BのテキストエンコーダをNVIDIAのGPUで動かせます）から、MacのH3cAppに送れます。
