@@ -2031,7 +2031,9 @@ func parseReferenceEntries(_ value: Any?) -> Result<[H3ReferenceInput], Referenc
         }
         var reference = H3ReferenceInput(kind: referenceKind(forPath: path), path: path)
         if let raw = object["strength"], !(raw is NSNull) {
-            guard let number = raw as? NSNumber, !(raw is Bool), number.doubleValue > 0, number.doubleValue <= 1 else {
+            // Not `raw is Bool`: a JSON 1 is an NSNumber that also casts to Bool, so strength 1 was refused.
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue > 0, number.doubleValue <= 1 else {
                 return .failure(ReferenceParseError(message: "reference \(index + 1): \"strength\" must be a number above 0 and at most 1"))
             }
             reference.strength = number.floatValue
