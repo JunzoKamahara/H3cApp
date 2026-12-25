@@ -392,6 +392,29 @@ ComfyUI 0.49.0（フロントエンド 1.61.21、`--listen 0.0.0.0 --port 8188`�
 - 終了はメニューから、`api-token` は消える。
 - 終了はメニューから、`api-token` は消える。
 
+
+## CoZooo さんのノード ComfyUI-H3cApp（キット 7、2026-12-25）
+
+Issue #19 の返事で紹介された別のカスタムノード（https://github.com/CoZooo/ComfyUI-H3cApp 、コミット 3cb13ce・版 0.1.3。既存の HTTP API を呼び、プロンプトは文字列のまま送る。ノード 19 個）を Mac Studio の ComfyUI 0.49.0 とこのブランチのアプリ（b404865、`compatible=True`・API v4・0.14.5）で動かした。例はどれも 2 秒・8 steps・`landscape-medium`（08 は `square-small`、06 は例のまま `square-small`）に下げた。音声はどれも AAC 2 ch・32 kHz。
+
+| 項目 | 結果 |
+|---|---|
+| 単体試験（偽の H3cApp） | 28 件 OK |
+| Server Info・Catalog・動的なプルダウン | 合格 |
+| 01 文章から | 104.5 秒 |
+| 02 画像を先頭フレームに | 115.2 秒 |
+| 08 2 回の呼び出しと続き | 76.0 秒。2 本目の `continued_from` は取り込んだ 1 本目 |
+| 05 画像・動画の参照 | 110.6 秒 |
+| 途中の中断 | ジョブは `cancelled`、次の実行は 98.9 秒で成功 |
+| 06 生成と拡大（`standard` ×2） | 32.1 秒、256→512 |
+| 10 RefMod を作って参照 | 例のままでは失敗（下）。`latent_frames` 4・参照の強さ 0.99 で 106.5 秒 |
+| ノード 0.2.2 との同居 | `auto` で 112.9 秒 |
+| 04（Pika-H3-Flex）・07（画像モデル） | この Mac に該当するものがなく実施せず |
+
+- 例 10 の素材は 6 フレームで、`latent_frames` 16（18 フレーム）は H3cApp が断る。
+- **H3cApp の不具合**：`reference_paths` の RefMod の `strength` が JSON の `1`・`1.0` のとき 400（`"strength" must be a number above 0 and at most 1`）。`parseReferenceEntries` の `!(raw is Bool)` が、0 と 1 の NSNumber を Bool とみなすため（RefMod 導入時から、main にもある）。ほかの箇所は `CFBooleanGetTypeID` で判定している。CoZooo さんのノードは強さ 1.0 を既定で送り、`/api/validate` の `problems` だけを表示するため、画面には「H3cApp rejected the request.」とだけ出る。
+- CoZooo さんのノードは、ワークフローの `base_url` と `token_file` を制限なく使い、そのファイルの中身を Bearer トークンとしてその URL に送る（試験中は ComfyUI を 127.0.0.1 だけで動かした）。
+
 ### 未確認
 
 - Linux の ComfyUI からの接続。ComfyUI の画面からトンネル越しにほかの機械の H3cApp を使う試験（キット 3、M5 に Mac Studio から届く経路がなく実施せず）。H3cApp の「ほかの機器からの接続」をオンにした LAN 直結の試験。
