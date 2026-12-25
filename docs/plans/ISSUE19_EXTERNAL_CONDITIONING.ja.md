@@ -715,3 +715,54 @@ Mac Studio（キット 11 と同じ H3cApp、ComfyUI 0.49.0）での結果は次
 
 - ComfyUI の音声 VAE で H3cApp の音声の潜在を復号する（ComfyUI の形式の音声 VAE ファイルが要る）。
 - 362 フレーム・1344×768 の最大の潜在。
+
+## Phase 2：P2-4 潜在から作り直す（2026-12-26）
+
+ComfyUI の KSampler の `denoise` と同じ意味で、受け取った潜在から映像を作り直す。
+
+- エンジン：`h3_params.denoise`（0 は未指定、0 より大きく 1 以下）。1 未満のときは、`steps / denoise`（切り捨て）ステップの通常 H3 の σ の並びを作り、その最後の `steps + 1` 個を使う。8 ステップ・0.6 なら 13 ステップの並びの最後の 8 ステップ（σ 0.950495064 から 0）。初期の潜在が要り、`video_sigmas` とは併用できない。pi-H3 と Flex は断る。潜在の音声は、どのステップでもそのまま保つ（音声の σ 0）。外部の文章の行と初期の潜在を一緒に使えるようにした。
+- API：`POST /api/generate`（外部条件）に任意の `latent` パート（P2-2 の safetensors）と `params.denoise` を足した。
+  - 大きさと長さは潜在のもの。`seconds`・`size_profile` は `400` `unsupported_param`。pi-H3 アダプタも `400` `unsupported_param`。潜在のない `denoise` は `400` `invalid_params`。
+  - 潜在は一時ファイル（`.h3lt`）に書き、読み戻して識別値を確かめてからエンジンに渡す。生成が終わるか始まらなかったときに消す。
+  - ジョブと動画の記録には、潜在の識別値・形・フレーム数・大きさと `denoise` を残す。潜在そのものは残さない。重複判定の値にも潜在の識別値と `denoise` を入れた。
+- ノード 0.6.0：Video from Conditioning と Latent from Conditioning に、任意の `latent`（LATENT）と `denoise`（0.01〜1、既定 1）を足した。
+  - 送る前に、古い H3cApp（`parts.latent` か `params.denoise` がない）、pi-H3 アダプタ、音声がすべて 0 の潜在を断る。
+  - H3cApp が受け取った潜在の識別値が違えば、ジョブを取り消す。
+  - 例のワークフロー `H3cApp_regenerate_from_latent`（Latent from Conditioning で 1 本作って復号し、denoise 0.6 で作り直す）。
+
+### 試験
+
+- C：`make test` で失敗なし。潜在の読み書き 113 件、外部の文章の行 205 件。
+- Swift：357 件（スキップ 24、失敗 0）。うち作り直し 7 件。
+- ノード：58 件（torch がないためスキップ 2）。
+
+### CLI（M5・24GB）
+
+672×384・49 フレーム・8 ステップ・seed 1919、猫のプロンプト、int8 キャッシュ。
+
+| 項目 | 結果 |
+|---|---|
+| 初期の潜在なし（変更前と比べる） | `.h3lt` と RGB が変更前の結果とバイト一致 |
+| denoise 0.6 と、同じ σ の並びを手で渡したとき | `.h3lt`・RGB ともバイト一致 |
+| 外部の文章の行 + 初期の潜在 + denoise 0.6 | テキストエンコーダを使わずに終わる。映像は文章エンコーダを使った場合と同じ |
+| denoise 0.6 と 1 | 音声の潜在は初期の潜在とバイト一致。映像は変わる |
+
+### 実機（M5・24GB、このブランチのアプリ、試験プロジェクト）
+
+P2-2 の潜在（672×384・56 フレーム、seed 1919）と猫の行を使い、8 ステップ・seed 7 で作り直した。終了後に元のプロジェクトを開き直し、トークンのファイルが消えていることも確かめた。
+
+| 項目 | 結果 |
+|---|---|
+| `capabilities` | `parts.latent`（上限 41,636,616 バイト）と `params.denoise` |
+| 拒否 | 上の 4 種類と、`denoise` 0・`model_family` 違い（`400` `invalid_latents`）。どれもジョブは作られない |
+| denoise 0.6・潜在だけ | 82.6 秒（起動後の最初の生成）。音声の潜在は入力とバイト一致、映像は変わる。同じ `client_request_id` で同じジョブ、`denoise` を変えると `409` `client_request_id_conflict` |
+| denoise 0.6・動画 | 109.0 秒。672×384・56 フレームの MP4。その `.h3lt` は潜在だけのジョブの結果とバイト一致。記録は `custom-672x384`・2 秒・8 ステップで、`initialLatents` と `denoise` 0.6 を持つ |
+| denoise 1 | 音声の潜在は入力とバイト一致、映像は 0.6 と違う |
+| 一時ファイル | 終了後に `H3cApp_initial_*.h3lt` は残らない |
+| ノード 0.6.0（ComfyUI と同じ読み込み方） | Latent from Conditioning の経路の潜在が API の結果とバイト一致。Video from Conditioning の MP4 はプロジェクトに入り、記録に識別値と `denoise` が残る。pi-H3 アダプタは送る前に断り、ジョブは作られない |
+| 音声がすべて 0 の潜在（Empty MiniMax H3 AV Latent の形）・denoise 1 | 映像はノイズから作られるが、音は一定のうなり（平均 −25.9 dB）。0 の音声の潜在は無音に復号されない。ノードでは送る前に断るようにした |
+
+### 未確認
+
+- Mac Studio の ComfyUI の画面での作り直し。
+- ComfyUI のサンプラーで同じ σ を使ったときとの一致。
