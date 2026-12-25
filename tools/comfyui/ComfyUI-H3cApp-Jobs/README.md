@@ -73,7 +73,10 @@ The node needs nothing of macOS: ComfyUI on Linux (an NVIDIA GPU runs the
   Mac's address. That traffic is plain HTTP: a trusted network only.
 - Give the token: `api_token`, or `H3CAPP_TOKEN` in ComfyUI's environment
   (it is in H3cApp's General Settings > API, and stays the same while access
-  from other devices is on).
+  from other devices is on). The token file of an H3cApp on the ComfyUI
+  machine is read only when `server_url` is that machine (`127.0.0.1`,
+  `localhost`, `::1`), so a workflow naming another address never sends it
+  there.
 - `copy_video` (`auto` by default) downloads the MP4 when `server_url` is not
   this machine, into ComfyUI's `output/H3cApp` (never replacing a file), and
   the node then gives that path and shows the video. `yes` always downloads,

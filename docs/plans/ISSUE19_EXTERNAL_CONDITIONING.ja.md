@@ -415,6 +415,11 @@ Issue #19 の返事で紹介された別のカスタムノード（https://githu
 - **H3cApp の不具合**：`reference_paths` の RefMod の `strength` が JSON の `1`・`1.0` のとき 400（`"strength" must be a number above 0 and at most 1`）。`parseReferenceEntries` の `!(raw is Bool)` が、0 と 1 の NSNumber を Bool とみなすため（RefMod 導入時から、main にもある）。ほかの箇所は `CFBooleanGetTypeID` で判定している。CoZooo さんのノードは強さ 1.0 を既定で送り、`/api/validate` の `problems` だけを表示するため、画面には「H3cApp rejected the request.」とだけ出る。
 - CoZooo さんのノードは、ワークフローの `base_url` と `token_file` を制限なく使い、そのファイルの中身を Bearer トークンとしてその URL に送る（試験中は ComfyUI を 127.0.0.1 だけで動かした）。
 
+### 直したこと（キット 7 の後）
+
+- アプリ：RefMod の `strength` の判定を `CFBooleanGetTypeID` に（`1`・`1.0` を受け付ける）。`ReferenceStrengthTests` 3 件：1・1.0・0.999・0.5・0.01 を受け、0・-0.5・1.0001・2・true・false・`"1"` を断り、null は既定の 1。直す前の判定では 1 と 1.0 で失敗する。Swift 328（失敗 0、スキップ 24）。
+- ノード 0.2.3：このMacのトークンファイルは `server_url` がこのMac（`127.0.0.1`・`localhost`・`::1`）のときだけ読む。ほかのアドレスでは `api_token` か `H3CAPP_TOKEN` が要る。試験：ノード 29（ほかのアドレスへトークンが送られないことを偽の H3cApp で確かめる 1 件。直す前のノードでは失敗する）。
+
 ### 未確認
 
 - Linux の ComfyUI からの接続。ComfyUI の画面からトンネル越しにほかの機械の H3cApp を使う試験（キット 3、M5 に Mac Studio から届く経路がなく実施せず）。H3cApp の「ほかの機器からの接続」をオンにした LAN 直結の試験。

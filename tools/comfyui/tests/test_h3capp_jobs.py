@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import sys
+import tempfile
 import threading
 import unittest
 import unittest.mock
@@ -139,6 +140,8 @@ class FakeH3cApp(BaseHTTPRequestHandler):
 
     def do_GET(self):
         s = self.state
+        if self.headers.get("Authorization"):
+            s["authorization"] = self.headers.get("Authorization")
         if self.headers.get("Authorization") != "Bearer test-token":
             return self.answer(401, {"code": "unauthorized"})
         if self.path == "/api/capabilities":
@@ -164,6 +167,8 @@ class FakeH3cApp(BaseHTTPRequestHandler):
 
     def do_POST(self):
         s = self.state
+        if self.headers.get("Authorization"):
+            s["authorization"] = self.headers.get("Authorization")
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if self.path == "/api/cancel":
             s["cancelled"] = json.loads(body)["job_id"]
@@ -371,6 +376,36 @@ class ClientTests(unittest.TestCase):
                 self.run_node(token="")
         self.assertEqual(e.exception.code, "no_token")
         self.assertIn("api_token or H3CAPP_TOKEN", str(e.exception))
+
+    def test_the_token_file_goes_only_to_this_mac(self):
+        # H3cApp runs on this Mac (its token file is there), and a workflow
+        # names another machine with api_token empty: the file is not read
+        # and nothing is sent there with this Mac's token.
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "api-token")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("this-macs-token\n")
+            with unittest.mock.patch.object(client, "TOKEN_FILE", path), \
+                    unittest.mock.patch.dict(os.environ, {"H3CAPP_TOKEN": ""}):
+                self.assertEqual(client.read_token("", "http://127.0.0.1:8420"), "this-macs-token")
+                self.assertEqual(client.read_token("", "http://localhost:8420"), "this-macs-token")
+                for url in ("http://192.168.1.20:8420", "http://example.com:8420", "http://studio.local:8420"):
+                    with self.assertRaises(client.H3cAppError) as e:
+                        client.read_token("", url)
+                    self.assertEqual(e.exception.code, "no_token", url)
+                # A token given (or H3CAPP_TOKEN) is used for any machine.
+                self.assertEqual(client.read_token("given", "http://192.168.1.20:8420"), "given")
+                with unittest.mock.patch.dict(os.environ, {"H3CAPP_TOKEN": "from-env"}):
+                    self.assertEqual(client.read_token("", "http://192.168.1.20:8420"), "from-env")
+                # Through the node: the fake H3cApp answers on 127.0.0.1, so
+                # name it "another machine" and check it saw no token.
+                FakeH3cApp.state.pop("authorization", None)
+                with unittest.mock.patch.object(client, "is_local", lambda _url: False):
+                    with self.assertRaises(client.H3cAppError) as e:
+                        self.run_node(token="")
+                self.assertEqual(e.exception.code, "no_token")
+                self.assertIn("api_token or H3CAPP_TOKEN", str(e.exception))
+                self.assertIsNone(FakeH3cApp.state.get("authorization"))
 
     def test_no_token_file(self):
         missing = os.path.join(HERE, "no-such-token-file")

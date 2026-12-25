@@ -192,10 +192,15 @@ def rows_digest(bf16, rows, source_profile=SOURCE_PROFILE):
 # HTTP
 
 
-def read_token(token=""):
+def read_token(token="", base_url=None):
+    """The token given, H3CAPP_TOKEN, or - only when base_url is this Mac - the
+    token file of H3cApp on this Mac. A workflow that names another machine
+    never gets this Mac's token sent to it."""
     token = (token or "").strip() or os.environ.get("H3CAPP_TOKEN", "").strip()
     if token:
         return token
+    if not is_local(base_url):
+        raise H3cAppError("no API token for another machine", "no_token")
     try:
         with open(TOKEN_FILE, encoding="utf-8") as f:
             return f.read().strip()
@@ -253,7 +258,7 @@ class H3cAppClient:
     def __init__(self, base_url=DEFAULT_URL, token="", timeout=30):
         self.base_url = (base_url or DEFAULT_URL).rstrip("/")
         try:
-            self.token = read_token(token)
+            self.token = read_token(token, self.base_url)
         except H3cAppError:
             # H3cApp removes its token file when it quits: say that it is
             # not running rather than that a token is missing.
