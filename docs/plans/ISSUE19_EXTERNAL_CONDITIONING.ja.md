@@ -691,6 +691,26 @@ Mac Studio（キット 11 と同じ H3cApp、ComfyUI 0.49.0）での結果は次
 2. ノードを読み込み、`loadedGraphNode` を呼ぶ。
 3. そのタブの ChangeTracker の `restore()` が、覚えていた出力を id で戻す。
 
+### ノード 0.5.3：出力が戻ったあとの確かめ（キット 13）
+
+0.5.3 では、動画を出さない H3cApp のノード（Text Encode・Latent from Conditioning）が自分の id に残った動画を消す確かめを、出力が戻ったあとにもするようにした。
+
+- `setup` で `app.loadGraphData` を包み、読み込みが終わったところでグラフ全体を見る。
+- `loadedGraphNode` からも、今の処理が終わったあと（`setTimeout` 0）にもう一度見る。
+- `app.nodeOutputs[id]` は項目ごと置き換える。いったん消し、動画以外が残るときだけ入れ直す。
+
+試験はノード 55 件（torch がないためスキップ 2、JS は 28 項目）。
+
+Mac Studio（キット 11 と同じ H3cApp、ComfyUI 0.49.0）での結果は次のとおり。すべて合格。
+
+| 項目 | 結果 |
+|---|---|
+| 1 同じタブに、今のタブの名前で別のグラフを読み込む（キット 12 の 3） | Latent from Conditioning（id 2）・Decode Latent（id 3）とも動画は出ない。`nodeOutputs` は `text` だけ。読み込み直後・300 ms 後・6 秒後とも同じ。Video from Conditioning のグラフを同じタブに読み込み直しても、前の動画は戻らない |
+| 2 画面のファイル入力（メニューの「開く」）で開く | 新しいタブになり、動画は出ない。`nodeOutputs` は空 |
+| 3 失敗（length 5）のあとのタブの切り替え | プレーヤーは戻らない（359→150） |
+| 4 成功した回の動画 | タブを切り替えても残る（高さ 359） |
+| 5 停止・ほかのノードの失敗 | 停止で消える（復号ジョブは cancelled）。LoadImage の検証エラーでは残る。コンソールに `H3cApp` の警告・エラーはない |
+
 ### 未確認
 
 - ComfyUI の音声 VAE で H3cApp の音声の潜在を復号する（ComfyUI の形式の音声 VAE ファイルが要る）。
