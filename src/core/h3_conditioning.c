@@ -539,6 +539,11 @@ char *h3_prepared_key(const char *conditioning,
             free(key.text);
             return NULL;
         }
+    if (params->denoise > 0.0f && params->denoise < 1.0f &&
+        !h3_key_append(&key, "|denoise=%.7g", (double)params->denoise)) {
+        free(key.text);
+        return NULL;
+    }
     return key.text;
 }
 

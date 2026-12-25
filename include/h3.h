@@ -332,6 +332,13 @@ typedef struct {
      * unless forced_audio_path replaces it. Cannot be combined with
      * continue_latent_path. */
     const char *initial_latent_path;
+    /* How much of initial_latent_path's video is redrawn, as ComfyUI's
+     * KSampler denoise (Issue #19 P2-4): 0 (unset) or 1 starts from noise
+     * (sigma0 1, the latent's video unused, its audio still kept); a value
+     * in (0, 1) runs the last steps + 1 sigmas of the model's own schedule
+     * for floor(steps / denoise) steps. Needs initial_latent_path; not with
+     * video_sigmas or a pi-H3 adapter (their own grids). */
+    float denoise;
     /* Custom video sigma schedule: video_sigma_count values, finite and
      * strictly decreasing, the first in (0, 1], the last exactly 0, so
      * steps must equal video_sigma_count - 1. NULL keeps the released
@@ -739,6 +746,11 @@ int h3_av_latents_parse(const void *bytes, size_t size,
 /* A file save_latent_path wrote ("H3LT"), read and checked the same way. */
 int h3_av_latents_read_file(const char *path, h3_av_latents *latents,
                             char *error, size_t error_size);
+/* The latents as such a file (for initial_latent_path, P2-4), read back
+ * and compared before it is kept; removed on failure. Returns 1, or 0 with
+ * the reason. */
+int h3_av_latents_write_file(const h3_av_latents *latents, const char *path,
+                             char *error, size_t error_size);
 void h3_av_latents_free(h3_av_latents *latents);
 /* The largest file h3_av_latents_parse takes: 362 frames at the full canvas. */
 size_t h3_av_latents_max_file_size(void);

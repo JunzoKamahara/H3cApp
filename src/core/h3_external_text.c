@@ -676,8 +676,6 @@ int h3_external_text_check(const h3_params *params, char *error,
         problem = "a given sound";
     else if (params->continue_latent_path)
         problem = "a clip to continue";
-    else if (params->initial_latent_path)
-        problem = "an initial latent";
     if (problem) {
         fail(error, error_size, "external text rows are text only: they take "
              "no %s", problem);
@@ -1075,6 +1073,36 @@ bad_shape:
 duplicate:
     fail(error, error_size, "the header names a tensor twice");
     return 0;
+}
+
+int h3_av_latents_write_file(const h3_av_latents *latents, const char *path,
+                             char *error, size_t error_size) {
+    if (!latents || !path || !latents->video || !latents->audio) {
+        fail(error, error_size, "invalid latent arguments");
+        return 0;
+    }
+    char reason[256] = "";
+    if (!h3_latent_file_write(path, latents->video, latents->latent_t,
+                              latents->latent_h, latents->latent_w,
+                              latents->audio, latents->audio_t,
+                              latents->frames, reason, sizeof(reason))) {
+        fail(error, error_size, "%s", reason);
+        return 0;
+    }
+    h3_av_latents back;
+    char digest[65];
+    int same = h3_av_latents_read_file(path, &back, reason, sizeof(reason)) &&
+        h3_av_latents_digest(latents, digest) &&
+        back.width == latents->width && back.height == latents->height &&
+        !strcmp(back.digest, digest);
+    h3_av_latents_free(&back);
+    if (!same) {
+        remove(path);
+        fail(error, error_size, "the latent file %s did not read back the same",
+             path);
+        return 0;
+    }
+    return 1;
 }
 
 int h3_av_latents_read_file(const char *path, h3_av_latents *latents,

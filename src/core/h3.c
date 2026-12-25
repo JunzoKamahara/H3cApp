@@ -2746,6 +2746,38 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         token_reduction = 0;
         core_reuse = denoise_reuse = 1;
     }
+    if (params->denoise > 0.0f && params->denoise < 1.0f) {
+        /* ComfyUI's KSampler denoise: the model's own schedule for
+         * floor(steps / denoise) steps, its last steps + 1 video sigmas. */
+        if (pi_h3 || flex) {
+            h3_set_error(ctx, "denoise below 1 cannot be used with %s: it "
+                         "brings its own time grid",
+                         pi_h3 ? "a pi-H3 adapter" : "Pika H3 Flex");
+            goto cleanup;
+        }
+        h3_params longer = *params;
+        longer.steps = (int)((double)params->steps / (double)params->denoise);
+        h3_sigma_schedule full;
+        int full_rule;
+        if (longer.steps < params->steps || longer.steps > H3_MAX_STEPS ||
+            !h3_video_sampling_build(family, &longer,
+                                     h3_audio_sigma_shift(params), &full,
+                                     &full_rule)) {
+            h3_set_error(ctx, "cannot construct the sigma schedule for "
+                         "denoise %.6g", (double)params->denoise);
+            goto cleanup;
+        }
+        int skip = longer.steps - params->steps;
+        for (int step = 0; step <= sigmas.steps; step++)
+            sigmas.video[step] = full.video[skip + step];
+        fprintf(stderr, "h3: denoise %.6g: the last %d of %d steps, video "
+                "sigmas", (double)params->denoise, params->steps,
+                longer.steps);
+        for (int step = 0; step <= sigmas.steps; step++)
+            fprintf(stderr, "%s%.9g", step ? "," : " ",
+                    (double)sigmas.video[step]);
+        fprintf(stderr, "\n");
+    }
     if (params->video_sigmas) {
         for (int step = 0; step <= sigmas.steps; step++)
             sigmas.video[step] = params->video_sigmas[step];

@@ -286,6 +286,14 @@ int main(void) {
         check(h3_latent_file_write(path, video_values, T, LH, LW, audio_values, A, 39, error, sizeof(error)),
               "an H3LT file with a wrong frame count is written");
         check(!h3_av_latents_read_file(path, &back, error, sizeof(error)), "its frame count is refused");
+        /* P2-4: received latents written for initial_latent_path. */
+        check(h3_av_latents_write_file(&original, path, error, sizeof(error)), "the latents are written as an H3LT file");
+        check(h3_av_latents_read_file(path, &back, error, sizeof(error)) && !strcmp(back.digest, digest) &&
+              back.frames == FRAMES && back.width == WIDTH, "the written H3LT file gives the same latents");
+        h3_av_latents_free(&back);
+        check(!h3_av_latents_write_file(&original, "/nonexistent-h3-folder/x.h3lt", error, sizeof(error)),
+              "an unwritable path is refused");
+        check(!h3_av_latents_write_file(NULL, path, error, sizeof(error)), "no latents are refused");
         remove(path);
         check(!h3_av_latents_read_file(path, &back, error, sizeof(error)), "a missing file");
     }

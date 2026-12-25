@@ -269,6 +269,28 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
                           "combined with a continuation");
         return 0;
     }
+    if (params->denoise != 0.0f) {
+        if (!isfinite(params->denoise) || params->denoise <= 0.0f ||
+            params->denoise > 1.0f) {
+            h3_set_error(ctx, "denoise must be 0 (unset) or in (0, 1]");
+            return 0;
+        }
+        if (params->denoise < 1.0f) {
+            if (!params->initial_latent_path || params->video_sigmas ||
+                params->video_sigma_count) {
+                h3_set_error(ctx, "denoise below 1 needs an initial latent "
+                                  "and no custom video sigmas");
+                return 0;
+            }
+            if (params->steps < 1 ||
+                (double)params->steps / (double)params->denoise >
+                    (double)H3_MAX_STEPS) {
+                h3_set_error(ctx, "steps / denoise must be at most %d",
+                             H3_MAX_STEPS);
+                return 0;
+            }
+        }
+    }
     if (params->video_sigmas || params->video_sigma_count) {
         int count = params->video_sigma_count;
         int ok = params->video_sigmas && count >= 3 &&

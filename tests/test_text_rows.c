@@ -439,8 +439,9 @@ int main(void) {
               "a continuation is refused");
         changed = params;
         changed.initial_latent_path = "x.h3lt";
-        check(!h3_external_text_check(&changed, error, sizeof(error)),
-              "an initial latent is refused");
+        changed.denoise = 0.6f;
+        check(h3_external_text_check(&changed, error, sizeof(error)),
+              "an initial latent (regeneration, P2-4) is taken");
         changed = params;
         changed.text_projection = "key.safetensors";
         check(!h3_external_text_check(&changed, error, sizeof(error)),

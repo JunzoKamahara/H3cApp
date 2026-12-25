@@ -254,6 +254,10 @@ int main(int argc, char **argv) {
         params.video_sigma_count = count;
         params.steps = count - 1;
     }
+    /* H3SPIKE_DENOISE=0.6 with H3SPIKE_INITIAL_LATENT: ComfyUI's denoise
+     * (the last H3SPIKE_STEPS of floor(steps / denoise) steps). */
+    if (getenv("H3SPIKE_DENOISE"))
+        params.denoise = (float)atof(getenv("H3SPIKE_DENOISE"));
     if (getenv("H3SPIKE_AUDIO_SHIFT"))
         params.audio_sigma_shift = (float)atof(getenv("H3SPIKE_AUDIO_SHIFT"));
     /* H3SPIKE_REF_IMAGE_SIZE=max: pictures up to a 2048 short edge. */
