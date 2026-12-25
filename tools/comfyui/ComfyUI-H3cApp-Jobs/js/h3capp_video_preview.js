@@ -13,17 +13,26 @@ import { api } from "../../scripts/api.js";
 // player from it again when a workflow tab is shown or a graph is loaded. So
 // the player goes from there too, and H3cApp's nodes that never give a video
 // drop a video they find under their id (another graph's node with that id).
+// ComfyUI puts a tab's kept outputs back only after the nodes are loaded
+// (loadedGraphNode finds none yet), so that check runs again once the graph
+// is in: when loadGraphData has finished, and after the current task.
 const NODES = ["H3cAppVideoFromConditioning", "H3cAppDecodeLatent"];
 const NO_VIDEO_NODES = ["H3cAppTextEncode", "H3cAppLatentFromConditioning"];
 
 // The video ComfyUI keeps for this node id: gone, the rest of the output kept.
+// The whole entry is replaced: app.nodeOutputs is a view whose own sets and
+// deletes reach ComfyUI's store, a change inside an entry may not.
 export function forgetOutput(node) {
     const outputs = app.nodeOutputs;
     if (!outputs || node?.id === undefined || node.id === null) return false;
-    const output = outputs[String(node.id)];
+    const id = String(node.id);
+    const output = outputs[id];
     if (!output || (!("images" in output) && !("animated" in output))) return false;
-    delete output.images;
-    delete output.animated;
+    const rest = { ...output };
+    delete rest.images;
+    delete rest.animated;
+    delete outputs[id];
+    if (Object.keys(rest).length) outputs[id] = rest;
     return true;
 }
 
@@ -59,17 +68,57 @@ export function nodeOfMessage(graph, detail) {
     return node && NODES.includes(node.comfyClass ?? node.type) ? node : null;
 }
 
+// One of H3cApp's nodes without video output must not show a video another
+// node with its id left.
+export function forgetVideoOfNoVideoNode(node) {
+    if (!NO_VIDEO_NODES.includes(node?.comfyClass ?? node?.type)) return;
+    if (forgetOutput(node) || (node.widgets ?? []).some((w) => w.name === "video-preview" || w.type === "video")) {
+        forgetVideo(node);
+    }
+}
+
+export function forgetVideosOfNoVideoNodes(graph) {
+    for (const node of graph?._nodes ?? graph?.nodes ?? []) {
+        try {
+            forgetVideoOfNoVideoNode(node);
+        } catch (error) {
+            console.warn("H3cApp: could not drop a video left under a node id", error);
+        }
+    }
+}
+
+let checkPending = false;
+function checkGraphSoon() {
+    if (checkPending) return;
+    checkPending = true;
+    setTimeout(() => {
+        checkPending = false;
+        forgetVideosOfNoVideoNodes(app.graph);
+    }, 0);
+}
+
 export const extension = {
     name: "H3cApp.Jobs.VideoPreview",
-    // A graph loaded (or a tab shown): one of H3cApp's nodes without video
-    // output must not show a video another node with its id left.
+    // A graph loaded (or a tab shown).
     loadedGraphNode(node) {
-        if (!NO_VIDEO_NODES.includes(node?.comfyClass ?? node?.type)) return;
-        if (forgetOutput(node) || (node.widgets ?? []).some((w) => w.name === "video-preview" || w.type === "video")) {
-            forgetVideo(node);
-        }
+        forgetVideoOfNoVideoNode(node);
+        checkGraphSoon();
     },
     setup() {
+        // The outputs a tab kept are back when loadGraphData has finished.
+        const load = app.loadGraphData;
+        if (typeof load === "function" && !load.h3cappChecksVideos) {
+            const checked = async function (...args) {
+                try {
+                    return await load.apply(this, args);
+                } finally {
+                    forgetVideosOfNoVideoNodes(app.graph);
+                    checkGraphSoon();
+                }
+            };
+            checked.h3cappChecksVideos = true;
+            app.loadGraphData = checked;
+        }
         for (const name of ["execution_error", "execution_interrupted"]) {
             api.addEventListener(name, (event) => {
                 const node = nodeOfMessage(app.graph, event?.detail);

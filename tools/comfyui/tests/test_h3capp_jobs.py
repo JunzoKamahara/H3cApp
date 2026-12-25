@@ -1047,8 +1047,21 @@ const graphNodes = {};
 app.graph = { getNodeById(id) { return graphNodes[id] ?? null; } };
 const kept7 = { text: ["/o/H3cApp/a.mp4"], images: [{ filename: "a.mp4" }], animated: [true] };
 app.nodeOutputs = { "7": kept7, "10": { images: [{ filename: "k.mp4" }], animated: [true] } };
+// ComfyUI's loadGraphData: the nodes come in, then the tab's kept outputs.
+let restoreOnLoad = null;
+const loadGraphData = async function (graphJson) {
+    this.loads = (this.loads ?? 0) + 1;
+    if (graphJson === "broken") throw new Error("bad graph");
+    restoreOnLoad?.();
+    return "loaded";
+};
+app.loadGraphData = loadGraphData;
 registered.setup();
 results.push(listeners.execution_error?.length === 1 && listeners.execution_interrupted?.length === 1);
+// setup wraps loadGraphData once (a second setup does not wrap it again).
+const wrappedLoad = app.loadGraphData;
+registered.setup();
+results.push(wrappedLoad !== loadGraphData && app.loadGraphData === wrappedLoad && wrappedLoad.h3cappChecksVideos === true);
 const failed = new Decode();
 failed.comfyClass = "H3cAppDecodeLatent";
 failed.id = 7;
@@ -1062,7 +1075,9 @@ fire("execution_error", { node_id: "7", node_type: "H3cAppDecodeLatent", excepti
 results.push(failed.widgets.length === 1 && failed.size[1] === 150);
 // ...and the video ComfyUI keeps for id 7 goes with it (a tab shown again
 // would draw it back), the text stays.
-results.push(!("images" in kept7) && !("animated" in kept7) && kept7.text[0] === "/o/H3cApp/a.mp4");
+// The entry is replaced as a whole (app.nodeOutputs passes its own sets to the store).
+const left7 = app.nodeOutputs["7"];
+results.push(left7 !== kept7 && !("images" in left7) && !("animated" in left7) && left7.text[0] === "/o/H3cApp/a.mp4");
 const stopped = new Node();
 stopped.type = "H3cAppVideoFromConditioning";
 stopped.widgets = [player()];
@@ -1087,7 +1102,8 @@ results.push(app.nodeOutputs["10"].images.length === 1);
 app.nodeOutputs["2"] = { images: [{ filename: "v.mp4" }], animated: [true] };
 const latentNode = { id: 2, comfyClass: "H3cAppLatentFromConditioning", widgets: [player()] };
 registered.loadedGraphNode(latentNode);
-results.push(!("images" in app.nodeOutputs["2"]) && latentNode.widgets.length === 0);
+// An entry with only a video goes as a whole.
+results.push(!("2" in app.nodeOutputs) && latentNode.widgets.length === 0);
 const videoNode = { id: 10, comfyClass: "H3cAppDecodeLatent", widgets: [player()] };
 registered.loadedGraphNode(videoNode);
 const otherNode = { id: 11, type: "SaveVideo", widgets: [player()] };
@@ -1095,6 +1111,40 @@ app.nodeOutputs["11"] = { images: [{ filename: "s.mp4" }] };
 registered.loadedGraphNode(otherNode);
 results.push(videoNode.widgets.length === 1 && app.nodeOutputs["10"].images.length === 1
              && otherNode.widgets.length === 1 && app.nodeOutputs["11"].images.length === 1);
+// The tab's kept outputs come back after loadedGraphNode (ComfyUI's order):
+// the check after the current task drops them, the video node keeps its own.
+const latent3 = { id: 3, comfyClass: "H3cAppLatentFromConditioning", widgets: [] };
+const video4 = { id: 4, comfyClass: "H3cAppVideoFromConditioning", widgets: [] };
+app.graph._nodes = [latent3, video4];
+registered.loadedGraphNode(latent3);
+app.nodeOutputs["3"] = { text: ["latent"], images: [{ filename: "old.mp4" }], animated: [true] };
+latent3.widgets.push(player());
+app.nodeOutputs["4"] = { images: [{ filename: "own.mp4" }], animated: [true] };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+await tick();
+results.push(app.nodeOutputs["3"].text[0] === "latent" && !("images" in app.nodeOutputs["3"])
+             && latent3.widgets.length === 0 && app.nodeOutputs["4"].images.length === 1);
+// A graph loaded into the same tab: when loadGraphData has finished, the
+// node without video has none, an entry with only a video goes; the result
+// and the error of loadGraphData pass through.
+restoreOnLoad = () => { app.nodeOutputs["3"] = { images: [{ filename: "old.mp4" }], animated: [true] };
+                        latent3.widgets.push(player()); };
+const loaded = await app.loadGraphData("graph");
+results.push(loaded === "loaded" && app.loads === 1 && !("3" in app.nodeOutputs) && latent3.widgets.length === 0
+             && app.nodeOutputs["4"].images.length === 1);
+let thrown = null;
+try { await app.loadGraphData("broken"); } catch (e) { thrown = e.message; }
+results.push(thrown === "bad graph" && !("3" in app.nodeOutputs) && latent3.widgets.length === 0);
+// A view like ComfyUI's: deletes and sets on it reach the store.
+restoreOnLoad = null;
+const store = { "3": { text: ["t"], images: [{ filename: "x.mp4" }] } };
+const calls = [];
+app.nodeOutputs = new Proxy(store, {
+    set(t, k, v) { calls.push("set " + k); t[k] = v; return true; },
+    deleteProperty(t, k) { calls.push("delete " + k); delete t[k]; return true; },
+});
+await app.loadGraphData("graph-without-restore");
+results.push(calls.join(",") === "delete 3,set 3" && store["3"].text[0] === "t" && !("images" in store["3"]));
 // No nodeOutputs at all (an old frontend), or no id: nothing breaks.
 delete app.nodeOutputs;
 registered.loadedGraphNode({ comfyClass: "H3cAppTextEncode", widgets: [] });
@@ -1109,7 +1159,7 @@ console.log(JSON.stringify(results));
                 f.write(script)
             out = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [True] * 23)
+        self.assertEqual(json.loads(out.stdout), [True] * 28)
 
 
 if __name__ == "__main__":
