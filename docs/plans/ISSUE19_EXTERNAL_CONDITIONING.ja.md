@@ -591,3 +591,41 @@ MiniMax-H3 GGUF。猫のプロンプトを `POST /api/encode/text` でエンコ�
 
 - ComfyUI のノード（P2-3）。ComfyUI の VAE で H3cApp の潜在を、H3cApp で ComfyUI の潜在を復号したときの一致。
 - 362 フレーム・1344×768 の最大の潜在の受け取りと復号。
+
+## Phase 2：P2-3 ComfyUI のノード 0.5.0（2026-12-25）
+
+ComfyUI の MiniMax H3 の音声付き動画の `LATENT`、`{"samples": NestedTensor((video [1,24,T,H,W], audio [1,32,2,A]))}`（float32、正規化済み）を、H3cApp の潜在の safetensors と行き来させるノードを 2 つ足した。この形は ComfyUI の `EmptyMiniMaxH3LatentAV` と同じで、`.h3lt` と同じ並びにバッチの次元を付けたもの。
+
+- **H3cApp Latent from Conditioning**：入力は動画のノードと同じ。ただし `copy_video` はなく、`size_profile` に `-x2` は出さない。`"output": "latent"` で送り、結果のファイルを H3cApp が示す SHA-256 と照らして `LATENT` にする。
+- **H3cApp Decode Latent**：`LATENT` を `POST /api/decode` に送り、MP4 のパスと `job_id` を返す。`copy_video` と動画のプレビューは動画のノードと同じ。
+  - 送る前に断るもの：バッチ 1 でない、ノイズマスクがある、映像だけの潜在、チャンネル数の違い、フレーム数（5k+2、7〜107）、偶数でない大きさや 768×1344 を超える大きさ、音声の長さの違い、有限でない値。
+  - 受け付けた時点の `latents.sha256` が送ったものと違えば、ジョブを取り消す。
+- 例のワークフロー `H3cApp_latent_split`：H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent。
+
+### 試験
+
+- ノード：55 件（torch がないためスキップ 2）。
+  - 形の換算、書き出しと読み戻し、拒否 10 種、ファイルの不備 6 種、P2-2 で H3cApp が書いたファイルの読み取りと識別値。
+  - 偽の H3cApp に対する潜在の生成・復号・ダウンロード・識別値の不一致。
+  - ノードの登録、例のワークフローの入力名。
+  - プレビューの JS がデコードのノードにも効くこと。
+
+### 実機（M5・24GB、このブランチのアプリ、試験プロジェクト）
+
+ノードを ComfyUI と同じ読み込み方で読み、P2-2 と同じ猫の行・設定で動かした（torch がないため、`CONDITIONING` と `LATENT` の中身は入れ子のリスト）。終了後に元のプロジェクトを開き直し、トークンのファイルが消えたことも確かめた。
+
+| 項目 | 結果 |
+|---|---|
+| 潜在で止める生成（`client.run(output="latent")`） | 49.6 秒。識別値 f1b7699e… で P2-2 と同じ、値もバイト一致。プロジェクトのファイルは増えない |
+| H3cApp Decode Latent | 27.3 秒。プロジェクトに 672×384・56 フレームの HEVC と AAC 2 ch。記録は `decodedLatents`。音声のストリームは P2-2 の復号と一致 |
+| `copy_video=yes` | `output/H3cApp` にダウンロード。H3cApp のプロジェクトの MP4 とバイト一致。ノードの表示は動画 |
+| ノイズマスク付き | 送る前に `invalid_latents`。H3cApp にジョブは増えない |
+| 停止（3 秒後に中断） | ノードは中断。H3cApp の `decode` ジョブは `cancelled`、出力なし |
+
+### 未確認
+
+- ComfyUI の画面と torch のテンソル（Mac Studio のキット 10、NAS に置いた）。
+- ComfyUI 自身の MiniMax H3 のノードとの相互運用。
+  - `EmptyMiniMaxH3LatentAV` の潜在を H3cApp で復号する。
+  - ComfyUI の VAE で H3cApp の潜在を復号する。
+- 362 フレーム・1344×768 の最大の潜在。
