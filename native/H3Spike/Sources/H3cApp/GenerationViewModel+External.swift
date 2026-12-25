@@ -8,8 +8,10 @@ import H3Engine
 // apart from the form. Nothing of the window's form is read or written - no
 // prompt, references, LoRAs or advanced settings: what the params leave out
 // takes the API's defaults (as a JSON generation's omitted fields do),
-// fixed when the job is accepted. Plain MiniMax-H3, text only, one video, no
-// LoRA; anything else is refused before the job exists.
+// fixed when the job is accepted. Plain MiniMax-H3, text only, one video,
+// with no LoRA or one pi-H3 adapter (at its entry's own strength and
+// sampling, every step whole); anything else is refused before the job
+// exists.
 
 /// What a record, a job and an answer say of the conditioning a video was
 /// made from (never the rows).
@@ -65,6 +67,11 @@ struct ExternalVideoSpec: Equatable {
     var sizeProfile: SizeProfile = .square
     var steps = 20
     var seed: UInt64?
+    /// "steps" was given (with a pi-H3 adapter, the adapter's own count
+    /// is the default instead of 20).
+    var stepsGiven = false
+    /// The registered LoRA named in "loras" (one pi-H3 adapter), or nil.
+    var lora: String?
 
     /// The preset sizes as "<shape>-<tier>[-x2]" (each also has an older
     /// name where it had one, such as "square" for square-medium).
@@ -73,7 +80,7 @@ struct ExternalVideoSpec: Equatable {
     }
 
     /// Every key the params may have.
-    static let keys: Set<String> = ["kind", "client_request_id", "count", "seconds", "size_profile", "steps", "seed"]
+    static let keys: Set<String> = ["kind", "client_request_id", "count", "seconds", "size_profile", "steps", "seed", "loras"]
 
     /// Keys of a JSON generation that are not taken here, and why.
     static let refusedKeys: [String: String] = {
@@ -93,8 +100,11 @@ struct ExternalVideoSpec: Equatable {
         for key in ["continue_from", "chained", "chain_clip_seconds", "clips", "clip_references"] {
             reasons[key] = "continuing or chaining videos is not taken with external conditioning"
         }
-        for key in ["loras", "lora_name", "lora_scale", "sampler", "audio_shift"] {
-            reasons[key] = "LoRAs and their sampling are not taken with external conditioning yet"
+        for key in ["lora_name", "lora_scale"] {
+            reasons[key] = "name a pi-H3 adapter in \"loras\" instead; no other LoRA is taken with external conditioning yet"
+        }
+        for key in ["sampler", "audio_shift"] {
+            reasons[key] = "the step rule and audio shift are the pi-H3 adapter's own (its entry in GET /api/loras)"
         }
         reasons["text_encoder"] = "the conditioning replaces every text encoder"
         reasons["from_form"] = "a generation with external conditioning never reads the form"
@@ -142,6 +152,29 @@ struct ExternalVideoSpec: Equatable {
                 return refuse("\"steps\" must be an integer from \(stepsRange.lowerBound) to \(stepsRange.upperBound)")
             }
             spec.steps = steps
+            spec.stepsGiven = true
+        }
+        if let value = json["loras"] {
+            guard let list = value as? [Any] else {
+                return refuse("\"loras\" must be a list: [] or one pi-H3 adapter's name")
+            }
+            if list.count > 1 {
+                return refuse("\"loras\": one pi-H3 adapter at most; no other LoRA is taken with external conditioning yet",
+                              "unsupported_param")
+            }
+            if let item = list.first {
+                if let name = item as? String, !name.isEmpty {
+                    spec.lora = name
+                } else if let object = item as? [String: Any], let name = object["name"] as? String, !name.isEmpty {
+                    if let other = object.keys.sorted().first(where: { $0 != "name" }) {
+                        return refuse("\"loras\": \"\(other)\" is not taken; the adapter runs at its entry's own strength and "
+                                      + "sampling (GET /api/loras)", "unsupported_param")
+                    }
+                    spec.lora = name
+                } else {
+                    return refuse("each \"loras\" item must be a name or {\"name\"} (GET /api/loras)")
+                }
+            }
         }
         if let value = json["seed"] {
             guard let seed = externalUInt64(value) else {
@@ -155,12 +188,18 @@ struct ExternalVideoSpec: Equatable {
     /// The request as a job's duplicate check sees it: the settings with
     /// their defaults filled in, and the conditioning's digest (over its
     /// source, row count, values and tags), each with its length.
-    func requestHash(conditioning: ExternalTextRows) -> String {
-        let fields = ["h3-external-generate", "v1", "seconds=\(seconds)", "size_profile=\(sizeProfile.rawValue)",
-                      "steps=\(steps)", "seed=\(seed.map(String.init) ?? "random")",
+    func requestHash(conditioning: ExternalTextRows, adapter: ExternalAdapter? = nil) -> String {
+        var fields = ["h3-external-generate", "v1", "seconds=\(seconds)", "size_profile=\(sizeProfile.rawValue)",
+                      "steps=\(adapter?.steps ?? steps)", "seed=\(seed.map(String.init) ?? "random")",
                       "format_version=\(ExternalTextRows.formatVersion)", "target_space=\(ExternalTextRows.targetSpace)",
                       "source_profile=\(conditioning.sourceProfile)", "rows=\(conditioning.rows)",
                       "sha256=\(conditioning.sha256)"]
+        // Without an adapter the fields stay as they were (earlier jobs
+        // still match their resent requests).
+        if let adapter {
+            fields += ["lora=\(adapter.name)", "lora_path=\(adapter.path)", "lora_strength=\(adapter.strength)",
+                       "renoise=\(adapter.renoise)", "audio_shift=\(adapter.audioShift)"]
+        }
         var data = Data()
         for field in fields {
             let bytes = Data(field.utf8)
@@ -170,6 +209,22 @@ struct ExternalVideoSpec: Equatable {
         }
         return SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+/// The pi-H3 adapter of a generation with external conditioning, as it
+/// will run: its entry's strength and sampling, its own step count, its
+/// pixel head where it has one.
+struct ExternalAdapter: Equatable {
+    var name: String
+    var path: String
+    var strength: Float
+    var steps: Int
+    var pixelHead: Bool
+    var renoise: Bool
+    /// 0: the engine's default for the adapter.
+    var audioShift: Float
+
+    var resolved: ResolvedLoRA { ResolvedLoRA(name: name, path: path, strength: strength) }
 }
 
 private func externalInteger(_ value: Any) -> Int? {
@@ -205,7 +260,12 @@ extension GenerationViewModel {
         case .success(let parsed): spec = parsed
         case .failure(let refusal): return refusal.response
         }
-        let hash = spec.requestHash(conditioning: submission.rows)
+        let adapter: ExternalAdapter?
+        switch resolveExternalAdapter(spec) {
+        case .success(let found): adapter = found
+        case .failure(let refusal): return refusal.response
+        }
+        let hash = spec.requestHash(conditioning: submission.rows, adapter: adapter)
         let clientID = json["client_request_id"] as? String
         if let clientID, let earlier = apiJobs.job(clientRequestID: clientID) {
             guard earlier.requestHash == hash else {
@@ -219,7 +279,7 @@ extension GenerationViewModel {
         }
         if let refusal = externalStateRefusal() { return refusal }
         let request: GenerationRequest
-        switch makeExternalRequest(spec, rows: submission.rows) {
+        switch makeExternalRequest(spec, rows: submission.rows, adapter: adapter) {
         case .success(let made): request = made
         case .failure(let refusal): return refusal.response
         }
@@ -259,6 +319,47 @@ extension GenerationViewModel {
         return .json(202, reply)
     }
 
+    /// The adapter "loras" names, checked: a registered pi-H3 adapter whose
+    /// file is there and has been read, with a step count it has a
+    /// schedule for. nil without "loras". The library is not changed.
+    func resolveExternalAdapter(_ spec: ExternalVideoSpec) -> Result<ExternalAdapter?, HTTPRefusal> {
+        guard let name = spec.lora else { return .success(nil) }
+        func refuse(_ status: Int, _ message: String, _ code: String) -> Result<ExternalAdapter?, HTTPRefusal> {
+            .failure(HTTPRefusal(.error(status, "params: \(message)", code: code)))
+        }
+        guard let entry = library.loras.first(where: { $0.name == name }) else {
+            return refuse(400, "\"loras\": unknown LoRA \(name) - see GET /api/loras", "unknown_lora")
+        }
+        guard modelFamily.can(.lora) else {
+            return refuse(409, "the active model takes no LoRA", "unsupported_model")
+        }
+        guard FileManager.default.fileExists(atPath: entry.path) else {
+            return refuse(409, "the file of LoRA \(name) is missing", "lora_missing")
+        }
+        guard let read = library.loraInfo(for: entry) else {
+            return refuse(409, "LoRA \(name) is still being read; try again in a moment", "lora_not_ready")
+        }
+        guard case .success(let info) = read else {
+            return refuse(400, "LoRA \(name) cannot be read as a MiniMax-H3 LoRA", "invalid_lora")
+        }
+        guard info.piH3 != .none else {
+            return refuse(400, "\"loras\": \(name) is not a pi-H3 adapter; no other LoRA is taken with external conditioning yet",
+                          "unsupported_param")
+        }
+        let adapterSteps = entry.recommendedSteps.flatMap { PiH3Rules.steps.contains($0) ? $0 : nil }
+        let steps = spec.stepsGiven ? spec.steps : (adapterSteps ?? PiH3Rules.steps.last!)
+        if let adapterSteps, steps != adapterSteps {
+            return refuse(400, "\"steps\": \(name) (pi-H3) samples in \(adapterSteps) steps", "invalid_params")
+        }
+        if !PiH3Rules.steps.contains(steps) {
+            return refuse(400, "\"steps\": \(name) (pi-H3) samples in 2 or 4 steps", "invalid_params")
+        }
+        let sampling = library.sampling(for: entry)
+        return .success(ExternalAdapter(name: entry.name, path: entry.path, strength: entry.strength, steps: steps,
+                                        pixelHead: info.piH3 == .pixels, renoise: sampling.renoise,
+                                        audioShift: sampling.audioShift ?? 0))
+    }
+
     /// Why nothing can start now - the checks the window's 生成 has, but for
     /// the prompt, the inputs and the text encoder - or nil.
     func externalStateRefusal() -> HTTPResponse? {
@@ -284,9 +385,11 @@ extension GenerationViewModel {
 
     /// The request for `spec`, made without the form: text only, the API's
     /// defaults for speed and compute (quality, all layers, default reuse,
-    /// standard attention, the int8 cache where it can be used), no LoRA,
-    /// the project open now as where the video goes.
-    func makeExternalRequest(_ spec: ExternalVideoSpec, rows: ExternalTextRows) -> Result<GenerationRequest, HTTPRefusal> {
+    /// standard attention, the int8 cache where it can be used), no LoRA
+    /// or the pi-H3 adapter (every step whole: no denoiser reuse), the
+    /// project open now as where the video goes.
+    func makeExternalRequest(_ spec: ExternalVideoSpec, rows: ExternalTextRows,
+                             adapter: ExternalAdapter? = nil) -> Result<GenerationRequest, HTTPRefusal> {
         let computeMode = defaultComputeMode
         let maxPixels = SizeProfile.customLimit(physicalMemory: ProcessInfo.processInfo.physicalMemory,
                                                 tensorOps: supportsInt8Cache, computeMode: computeMode)
@@ -301,7 +404,8 @@ extension GenerationViewModel {
         }
         let frames = Int(h3AlignedFrameCount(seconds: Double(spec.seconds)))
         let dimensions = spec.sizeProfile.dimensions
-        let reuse = defaultReuse.clamped(to: reuseRange)
+        let reuse = adapter == nil ? defaultReuse.clamped(to: reuseRange) : 1
+        let steps = adapter?.steps ?? spec.steps
 
         var params = H3GenerationParams()
         params.width = dimensions.width
@@ -309,7 +413,7 @@ extension GenerationViewModel {
         params.renderWidth = dimensions.renderWidth
         params.renderHeight = dimensions.renderHeight
         params.frames = Int32(frames)
-        params.steps = Int32(spec.steps)
+        params.steps = Int32(steps)
         params.denoiseReuse = Int32(reuse)
         params.ssdStreaming = computeMode == .ssdStreaming
         params.attentionCachePath = computeMode == .attentionCache ? cachePath : nil
@@ -324,7 +428,12 @@ extension GenerationViewModel {
         params.videoHEVC = true
         params.videoQuality = Float(VideoQuality.saved.value)
         params.latentPreviewEvery = denoisePreviewActive
-            ? DenoisePreviewRenderer.interval(steps: spec.steps, reuse: reuse) : 0
+            ? DenoisePreviewRenderer.interval(steps: steps, reuse: reuse) : 0
+        if let adapter {
+            params.loras = [H3LoRAInput(path: adapter.path, strength: adapter.strength)]
+            params.renoise = adapter.renoise
+            params.audioSigmaShift = adapter.audioShift
+        }
         params.externalText = H3ExternalText(values: rows.values, tags: rows.tags, rows: rows.rows,
                                              sourceProfile: rows.sourceProfile)
 
@@ -342,31 +451,31 @@ extension GenerationViewModel {
         let draft = ProjectDraft(
             prompt: "", creationMethod: CreationMethod.text.rawValue,
             imageInputMode: ImageInputMode.firstLastFrame.rawValue, firstFrame: nil, lastFrame: nil, references: [],
-            sizeProfile: spec.sizeProfile.rawValue, seconds: spec.seconds, steps: spec.steps, denoiseReuse: reuse,
+            sizeProfile: spec.sizeProfile.rawValue, seconds: spec.seconds, steps: steps, denoiseReuse: reuse,
             computeMode: computeMode.rawValue, speedMode: SpeedMode.quality.rawValue, fastAttention: false,
             ditLayers: defaultDitLayers, seedFixed: spec.seed != nil, seed: spec.seed.map(String.init) ?? "",
-            loras: [])
+            loras: adapter.map { [.init(path: $0.path, strength: $0.strength)] } ?? [])
         return .success(GenerationRequest(
             params: params,
-            pixelHead: false,
+            pixelHead: adapter?.pixelHead ?? false,
             prompt: "",
             creationMethod: .text,
             imageInputMode: nil,
             sizeProfile: spec.sizeProfile,
             requestedSeconds: spec.seconds,
             requestedFrames: frames,
-            steps: spec.steps,
+            steps: steps,
             denoiseReuse: reuse,
             effectiveDenoiseReuse: reuse,
             ditLayers: defaultDitLayers,
             ditLayerOrder: .hyperflow,
             computeMode: computeMode,
             speedMode: .quality,
-            loras: [],
-            sampling: SamplingSettings(),
+            loras: adapter.map { [$0.resolved] } ?? [],
+            sampling: SamplingSettings(renoise: adapter?.renoise ?? false, audioShift: adapter?.audioShift ?? 0),
             referenceNames: [],
             deviceLine: deviceLine,
-            shape: progressShape(sizeProfile: spec.sizeProfile, frames: frames, steps: spec.steps,
+            shape: progressShape(sizeProfile: spec.sizeProfile, frames: frames, steps: steps,
                                  reuse: reuse, plan: plan),
             projectURL: projectURL,
             draft: draft,
@@ -402,6 +511,16 @@ extension GenerationViewModel {
 }
 
 extension GenerationViewModel {
+    /// The registered pi-H3 adapters whose file has been read (GET
+    /// /api/capabilities lists them for "loras").
+    var externalPiH3AdapterNames: [String] {
+        guard modelFamily.can(.lora) else { return [] }
+        return library.loras.compactMap { entry in
+            guard let info = try? library.loraInfo(for: entry)?.get(), info.piH3 != .none else { return nil }
+            return entry.name
+        }
+    }
+
     /// GET /api/capabilities' "external_conditioning": what a client such
     /// as the ComfyUI node checks before it sends conditioning. A client
     /// that finds no such field does not send any.
@@ -442,7 +561,8 @@ extension GenerationViewModel {
             "inputs": ["text"],
             "negative": false,
             "cfg": false,
-            "loras": false,
+            // One pi-H3 adapter may be named in "loras" (params below).
+            "loras": ["pi_h3_only": true, "max": 1],
             "validate": false,
             "params": [
                 "kind": ["values": ["video"], "default": "video"] as [String: Any],
@@ -460,6 +580,10 @@ extension GenerationViewModel {
                 "seed": ["min": 0, "max": String(UInt64.max), "default": "random",
                          "as": "a number up to 2^53 or a decimal string"] as [String: Any],
                 "client_request_id": ["max_length": 128, "duplicate_returns_same_job": true] as [String: Any],
+                "loras": ["default": [String](), "max_items": 1,
+                          "adapters": externalPiH3AdapterNames,
+                          "is": "[] or [\"<a pi-H3 adapter's name in GET /api/loras>\"]: its entry's strength and sampling, "
+                              + "every step whole; steps default to the adapter's own (2 or 4)"] as [String: Any],
             ] as [String: Any],
             "refused_params": ExternalVideoSpec.refusedKeys.keys.sorted(),
             // The settings the params do not name: as a JSON generation

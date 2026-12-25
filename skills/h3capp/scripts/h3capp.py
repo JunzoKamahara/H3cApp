@@ -254,6 +254,8 @@ def cmd_generate_conditioning(client, args):
                        ("seed", args.seed)):
         if value is not None:
             params[key] = value
+    if args.pi_h3:
+        params["loras"] = [args.pi_h3]
     params["client_request_id"] = args.client_request_id or f"agent-{uuid.uuid4()}"
     reply = client.generate_conditioning(args.file, params)
     if not args.wait:
@@ -517,6 +519,8 @@ def main():
     p.add_argument("--seconds", type=int)
     p.add_argument("--steps", type=int)
     p.add_argument("--seed", type=int)
+    p.add_argument("--pi-h3", metavar="NAME", help="a pi-H3 adapter registered in the app (GET /api/loras); "
+                                                    "steps default to its own count")
     p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
     p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
     p.add_argument("--interval", type=interval_seconds, default=5)

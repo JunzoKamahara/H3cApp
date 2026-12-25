@@ -195,8 +195,8 @@ conversion for 30 seconds and convert for 60. `delete-upload ID` (or the
 `ref`) deletes it. `generate-conditioning FILE.safetensors --size square-medium
 --seconds 5 --wait` generates from text conditioning made elsewhere, such as
 ComfyUI's MiniMax H3 text encoder, with no prompt (format and limits under
-`external_conditioning` in `capabilities`; plain MiniMax-H3 only, no LoRA, no
-negative conditioning). `get PATH` and `post PATH --json FILE` reach other
+`external_conditioning` in `capabilities`; plain MiniMax-H3 only, no LoRA but
+one pi-H3 adapter with `--pi-h3 NAME`, no negative conditioning). `get PATH` and `post PATH --json FILE` reach other
 endpoints in `docs/API.md`, such as `get /api/cache` (what the engine keeps
 between generations), `post /api/cache/clear` (frees it; 409 while a
 generation runs) and `post /api/encode/text` (`{"prompt": ...}`: a job that

@@ -373,9 +373,17 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   and `count` (1 only). The keys of a JSON generation that do not apply are
   refused with the reason (`400` `unsupported_param`): `prompt`, negative
   conditioning and guidance (the engine has no CFG), pictures, videos and
-  sounds to generate from, continuing and chaining, LoRAs, `text_encoder`,
+  sounds to generate from, continuing and chaining, `text_encoder`,
   `from_form` and speed settings. Others get `unknown_param`. What `params`
   does not name is as a JSON generation that leaves it out.
+- `params` may also name one pi-H3 adapter: `"loras": ["<name>"]` (a name
+  from `GET /api/loras`, or `{"name"}`). It runs at its entry's strength,
+  step rule and audio shift, every step whole (no denoiser reuse), and
+  `steps` defaults to its own count (2 or 4; another is `400`). Other LoRAs,
+  more than one, `strength`, `sampler` and `audio_shift` get `400`
+  `unsupported_param`; a name not registered `unknown_lora`. The library is
+  not changed. `capabilities` lists the adapters under
+  `params.loras.adapters`.
 - Plain MiniMax-H3 only (`409` `unsupported_model`), one generation at a time
   (`409` `busy`). The generation is planned before it is accepted (`400`
   `plan_failed`, `too_large`).

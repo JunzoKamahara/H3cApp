@@ -480,3 +480,35 @@ M4 Max、ComfyUI 0.49.0、このブランチのアプリ 81ce2e6、試験プロ�
 ### 未確認
 
 - H3cApp Text Encode の CONDITIONING を ComfyUI のほかのノード（H3cApp の動画ノード以外）につなぐこと。
+
+## 外部条件と pi-H3（2026-12-25）
+
+1a の「通常 H3・追加 LoRA なし」の次として、外部条件の生成で pi-H3 のアダプタを 1 つ使えるようにした。
+
+- `params` の `"loras": ["<名前>"]`（または `{"name"}`）。`GET /api/loras` に登録した pi-H3 のアダプタだけ。その登録の強さ・ステップの規則・音声のシフトで、すべてのステップを省略せずに計算する（ノイズ除去の再利用なし）。`steps` の既定はアダプタのステップ数。
+- 断るもの：pi-H3 でない LoRA・2 つ以上・`strength`・`sampler`・`audio_shift`（`400` `unsupported_param`）、アダプタと違うステップ数（`invalid_params`）、登録にない名前（`unknown_lora`）、読み込み中（`409` `lora_not_ready`）。LoRA の登録は変えない。
+- 重複の判定にアダプタ（名前・パス・強さ・規則・シフト）を含める。アダプタのない依頼の判定値は前と同じ。
+- `capabilities`：`external_conditioning.loras` が `{"pi_h3_only": true, "max": 1}`、`params.loras.adapters` に使えるアダプタ。
+- ComfyUI ノード 0.4.0：動画のノードに `pi_h3_adapter`。スキル：`generate-conditioning --pi-h3 NAME`。
+
+### 試験
+
+- Swift：338 件（スキップ 24、失敗 0）。`loras` の読み取り、重複の判定（アダプタなしは前と同じ値）、登録にない名前の拒否。
+- ノード：39 件。スキル：33 件。
+
+### 実機（M5・24GB、このブランチのアプリ、試験プロジェクト）
+
+MiniMax-H3 GGUF（曲線形式）と `pi_h3_2step_dwd_adapter`（画素ヘッド付き）。猫のプロンプトを `POST /api/encode/text` でエンコードした行、`landscape-medium`・2 秒・seed 1919。終了後に LoRA を元どおりすべてオフにし（`/api/draft` に `"loras": []`）、元のプロジェクトを開き直した。
+
+| 項目 | 結果 |
+|---|---|
+| `capabilities` | 登録した 2 つのアダプタ（2 step・4 step）が並ぶ |
+| 外部条件＋アダプタ（`steps` 省略） | 28 秒、2 ステップ・reuse 1・`quality` で記録 |
+| 同じプロンプトの JSON 生成（同じアダプタ、2 ステップ） | 36 秒。映像・音声の潜在とも完全一致（1,645,056・23,808 バイト） |
+| 動画 | 両方とも 672×384・56 フレーム、AAC 2 ch・32 kHz |
+| 拒否 | DMAD の LoRA・4 ステップ・`strength`・2 つ・登録にない名前・`audio_shift` がそれぞれ理由付きの `400` |
+| 外部条件の生成のあとの LoRA の登録 | 変わらない（すべてオフのまま） |
+
+### 未確認
+
+- ComfyUI の画面での `pi_h3_adapter`。pi-H3 1.5 のアダプタと、画素ヘッドのないアダプタ。

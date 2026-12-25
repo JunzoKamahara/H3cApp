@@ -9,7 +9,7 @@ A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that c
 ## What it needs
 
 - H3cApp with external conditioning: `GET /api/capabilities` has `external_conditioning`. The local API must be on.
-- The plain MiniMax-H3 video model active in H3cApp, with no extra LoRA.
+- The plain MiniMax-H3 video model active in H3cApp. No LoRA, or one pi-H3 adapter registered in H3cApp (`pi_h3_adapter`).
 - In ComfyUI: MiniMax H3's text encoder (Qwen3-VL-32B), with **CLIP Text Encode** giving the positive conditioning. Do not change the layer (no CLIP Set Last Layer). H3cApp expects the hidden state after layer 50, before the final norm. The node cannot check this from the tensor.
 
 ## Install
@@ -31,6 +31,7 @@ Unzip into `ComfyUI/custom_nodes/`, so that you get `ComfyUI/custom_nodes/ComfyU
 | `api_token` | Leave empty: the node reads H3cApp's token on this Mac. |
 | `timeout_seconds` | After this, the job is cancelled. |
 | `copy_video` | `auto`: download the MP4 into ComfyUI's `output/H3cApp` when H3cApp runs on another machine (below). |
+| `pi_h3_adapter` | Empty: plain MiniMax H3. Or the name of a pi-H3 adapter registered in H3cApp, run at its own strength; set `steps` to its own count (2 or 4). |
 
 Outputs: `video_path`, the MP4 saved in the project open in H3cApp, and `job_id`.
 ComfyUI does not show them on the node: connect `video_path` to ComfyUI's
@@ -52,7 +53,7 @@ Errors name the cause: H3cApp not running or its local API off (`unreachable`), 
 accept (401; leave `api_token` empty on the same Mac), what H3cApp refused and why, or a job that failed
 or was cancelled in H3cApp.
 
-Not taken: negative conditioning or CFG (H3cApp's engine has none), pictures, videos or sounds to generate from, LoRAs, other models, and speed settings. H3cApp uses the defaults of its API for those.
+Not taken: negative conditioning or CFG (H3cApp's engine has none), pictures, videos or sounds to generate from, LoRAs other than one pi-H3 adapter, other models, and speed settings. H3cApp uses the defaults of its API for those.
 
 For checks, setting `H3CAPP_SAVE_CONDITIONING` to a folder before starting ComfyUI keeps each file sent there, as `<sha256>.safetensors`. It is off by default.
 

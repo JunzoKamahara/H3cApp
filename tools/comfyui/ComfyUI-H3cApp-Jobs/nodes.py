@@ -84,17 +84,21 @@ class H3cAppVideoFromConditioning:
                 "copy_video": (["auto", "yes", "no"], {"default": "auto", "tooltip": "Download the MP4 into "
                                "ComfyUI's output folder (output/H3cApp) and give that path. auto: only when H3cApp "
                                "runs on another machine; no: give the path on the Mac running H3cApp."}),
+                "pi_h3_adapter": ("STRING", {"default": "", "tooltip": "Empty: plain MiniMax H3. Or the name of a pi-H3 "
+                                  "adapter registered in H3cApp (GET /api/loras), run at its own strength; set steps to "
+                                  "its own count (2 or 4)."}),
             },
         }
 
     def generate(self, conditioning, seconds, size_profile, steps, seed, server_url=client.DEFAULT_URL,
-                 api_token="", timeout_seconds=3600, copy_video="auto"):
+                 api_token="", timeout_seconds=3600, copy_video="auto", pi_h3_adapter=""):
         output = _output_directory()
         try:
             path, job = client.run(conditioning, seconds=seconds, size_profile=size_profile, steps=steps,
                                    seed=seed, base_url=server_url, token=api_token, timeout=timeout_seconds,
                                    interrupted=_interrupted, progress=_progress_bar(steps), copy_video=copy_video,
-                                   output_dir=os.path.join(output, "H3cApp") if output else None)
+                                   output_dir=os.path.join(output, "H3cApp") if output else None,
+                                   pi_h3_adapter=pi_h3_adapter)
         except client.H3cAppError as e:
             code = f" [{e.code}]" if e.code else ""
             raise RuntimeError(f"H3cApp{code}: {e}") from None

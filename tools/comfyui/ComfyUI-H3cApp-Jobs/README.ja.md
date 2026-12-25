@@ -9,7 +9,7 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 ## 必要なもの
 
 - 外部条件に対応したH3cApp：`GET /api/capabilities` に `external_conditioning` があるもの。ローカルAPIをオンにしておく。
-- H3cAppで有効な動画モデルが通常のMiniMax-H3であること。追加LoRAはなし。
+- H3cAppで有効な動画モデルが通常のMiniMax-H3であること。LoRAはなしか、H3cAppに登録したpi-H3のアダプタ1つ（`pi_h3_adapter`）。
 - ComfyUI側：MiniMax H3のテキストエンコーダ（Qwen3-VL-32B）と、正条件を出す **CLIP Text Encode**。層は変えないこと（CLIP Set Last Layer を使わない）。H3cAppが前提にしているのは、50層目を通った後・最終正規化の前の隠れ状態です。ノードはテンソルからこれを確かめられません。
 
 ## インストール
@@ -31,6 +31,7 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 | `api_token` | 空のままでよい（このMacのH3cAppのトークンを読みます）。 |
 | `timeout_seconds` | これを過ぎるとジョブを中止します。 |
 | `copy_video` | `auto`：H3cAppがほかの機械で動いているときに、MP4をComfyUIの `output/H3cApp` にダウンロードします（下記）。 |
+| `pi_h3_adapter` | 空なら通常のMiniMax H3。H3cAppに登録したpi-H3のアダプタの名前を入れると、その強さで使います。`steps` はアダプタのステップ数（2か4）にします。 |
 
 出力は `video_path`（H3cAppで開いているプロジェクトに保存されたMP4）と `job_id` です。
 ComfyUIはこれをノードの上に表示しないので、例のワークフローのように `video_path` をComfyUIの「Preview as Text」（`PreviewAny`）につないでください。
@@ -47,7 +48,7 @@ ComfyUIはこれをノードの上に表示しないので、例のワークフ�
 
 エラーは原因を示します：H3cAppが起動していない・ローカルAPIがオフ（`unreachable`）、トークンが受け付けられない（401。同じMacなら `api_token` は空にする）、H3cAppが断った内容と理由、H3cApp側でジョブが失敗・中止された。
 
-受けないもの：負条件・CFG（H3cAppのエンジンにない）、生成元にする画像・動画・音声、LoRA、他のモデル、速度の設定。これらはH3cAppのAPIの既定値になります。
+受けないもの：負条件・CFG（H3cAppのエンジンにない）、生成元にする画像・動画・音声、pi-H3のアダプタ1つ以外のLoRA、他のモデル、速度の設定。これらはH3cAppのAPIの既定値になります。
 
 確認用に、ComfyUIを起動する前に環境変数 `H3CAPP_SAVE_CONDITIONING` にフォルダを指定すると、送ったファイルを `<sha256>.safetensors` としてそこに残します（既定ではオフ）。
 

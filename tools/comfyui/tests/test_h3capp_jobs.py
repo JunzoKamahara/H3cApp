@@ -245,6 +245,31 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(kept, FakeH3cApp.state["body"].split(b"application/octet-stream\r\n\r\n")[1]
                              .rsplit(b"\r\n--", 1)[0])
 
+    def test_a_pi_h3_adapter_goes_in_loras(self):
+        FakeH3cApp.state["capabilities"] = capabilities(
+            loras={"pi_h3_only": True, "max": 1},
+            params=dict(capabilities()["external_conditioning"]["params"],
+                        loras={"adapters": ["pi_h3_2step_dwd_adapter"], "max_items": 1}))
+        self.run_node(steps=2, pi_h3_adapter=" pi_h3_2step_dwd_adapter ")
+        params = json.loads(FakeH3cApp.state["body"].split(b"application/json\r\n\r\n")[1].split(b"\r\n")[0])
+        self.assertEqual(params["loras"], ["pi_h3_2step_dwd_adapter"])
+        self.assertEqual(params["steps"], 2)
+        FakeH3cApp.state.pop("body")
+        with self.assertRaises(client.H3cAppError) as caught:
+            self.run_node(steps=2, pi_h3_adapter="dmad_minimax_h3_4step_full_critic.safetensors")
+        self.assertEqual(caught.exception.code, "unknown_lora")
+        self.assertNotIn("body", FakeH3cApp.state)
+
+    def test_an_older_h3capp_takes_no_adapter(self):
+        with self.assertRaises(client.H3cAppError) as caught:
+            self.run_node(steps=2, pi_h3_adapter="pi_h3_2step_dwd_adapter")
+        self.assertEqual(caught.exception.code, "unsupported_version")
+        self.assertNotIn("body", FakeH3cApp.state)
+
+    def test_no_adapter_sends_no_loras(self):
+        self.run_node()
+        self.assertNotIn(b'"loras"', FakeH3cApp.state["body"])
+
     def test_large_seed_goes_as_a_string(self):
         self.run_node(seed=2 ** 60)
         self.assertIn(b'"seed":"1152921504606846976"', FakeH3cApp.state["body"])

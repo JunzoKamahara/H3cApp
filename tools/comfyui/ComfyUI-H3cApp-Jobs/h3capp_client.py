@@ -364,7 +364,19 @@ class H3cAppClient:
         if limit and size > limit:
             raise H3cAppError(f"the conditioning is {size} bytes; this H3cApp takes at most {limit}",
                               "part_too_large")
+        lora = (params.get("loras") or [None])[0]
+        if lora is not None:
+            loras = caps.get("loras")
+            if not isinstance(loras, dict) or not loras.get("pi_h3_only"):
+                raise H3cAppError("this H3cApp takes no pi-H3 adapter with external conditioning; update it",
+                                  "unsupported_version")
+            adapters = caps.get("params", {}).get("loras", {}).get("adapters")
+            if isinstance(adapters, list) and lora not in adapters:
+                listed = ", ".join(adapters) if adapters else "none"
+                raise H3cAppError(f"H3cApp has no pi-H3 adapter named {lora} (registered: {listed})", "unknown_lora")
         for key, value in params.items():
+            if key == "loras":
+                continue
             spec = caps.get("params", {}).get(key)
             if spec is None:
                 raise H3cAppError(f"this H3cApp does not take \"{key}\" with external conditioning",
@@ -557,7 +569,7 @@ def save_sent(safetensors, digest):
 
 def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=None, client_request_id="",
         base_url=DEFAULT_URL, token="", timeout=3600, interrupted=None, progress=None, log=print,
-        copy_video="no", output_dir=None):
+        copy_video="no", output_dir=None, pi_h3_adapter=""):
     """Checks, sends and waits: (MP4 path, job). The path is the file in the
     project open in H3cApp; with copy_video "yes" (or "auto" and H3cApp on
     another machine) the MP4 is downloaded into output_dir and that is the path."""
@@ -568,6 +580,11 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
         params["seed"] = str(int(seed)) if int(seed) > 2 ** 53 else int(seed)
     if client_request_id:
         params["client_request_id"] = client_request_id
+    adapter = (pi_h3_adapter or "").strip()
+    if adapter:
+        # A pi-H3 adapter registered in H3cApp, at its own strength and
+        # sampling; steps must be its own count (2 or 4).
+        params["loras"] = [adapter]
     client = H3cAppClient(base_url, token)
     caps = client.check_external(rows, len(safetensors), {k: v for k, v in params.items() if k != "client_request_id"})
     copy = copy_video if copy_video in ("yes", "no") else ("no" if is_local(client.base_url) else "yes")

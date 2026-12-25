@@ -165,6 +165,19 @@ class SkillCLI(unittest.TestCase):
             self.assertEqual(self.invoke("generate-conditioning", str(path)), 2)
         self.assertEqual(len(self.http.call_args_list), 3)
 
+    def test_generate_conditioning_names_a_pi_h3_adapter(self):
+        caps = {"external_conditioning": {"available": True}}
+        job = {"job_id": "j2", "state": "running"}
+        self.http.side_effect = [response(caps), response(job, 202)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rows.safetensors"
+            path.write_bytes(b"SAFETENSORS")
+            self.assertEqual(self.invoke("generate-conditioning", str(path), "--pi-h3", "pi_h3_2step_dwd_adapter",
+                                         "--client-request-id", "c2"), 0)
+            request = self.http.call_args_list[1].args[0]
+            params = json.loads(request.data.split(b"application/json\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
+            self.assertEqual(params, {"kind": "video", "loras": ["pi_h3_2step_dwd_adapter"], "client_request_id": "c2"})
+
     def test_delete_upload_takes_the_id_or_the_ref(self):
         empty = io.BytesIO(b"")
         empty.status = 204

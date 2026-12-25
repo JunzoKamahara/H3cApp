@@ -25,7 +25,7 @@ final class ExternalGenerateJobTests: XCTestCase {
         XCTAssertEqual(defaults, ExternalVideoSpec(seconds: 5, sizeProfile: .square, steps: 20, seed: nil))
         let given = try spec(["kind": "video", "count": 1, "seconds": 3, "size_profile": "landscape-medium",
                               "steps": 8, "seed": "18446744073709551615", "client_request_id": "a"]).get()
-        XCTAssertEqual(given, ExternalVideoSpec(seconds: 3, sizeProfile: SizeProfile(rawValue: "landscape-medium")!, steps: 8, seed: UInt64.max))
+        XCTAssertEqual(given, ExternalVideoSpec(seconds: 3, sizeProfile: SizeProfile(rawValue: "landscape-medium")!, steps: 8, seed: UInt64.max, stepsGiven: true))
         XCTAssertEqual(try spec(["seed": 1919]).get().seed, 1919)
     }
 
@@ -38,7 +38,10 @@ final class ExternalGenerateJobTests: XCTestCase {
         XCTAssertEqual(code(["forced_audio_path": "/tmp/a.wav"]), "unsupported_param")
         XCTAssertEqual(code(["continue_from": "a.mp4"]), "unsupported_param")
         XCTAssertEqual(code(["chained": true]), "unsupported_param")
-        XCTAssertEqual(code(["loras": []]), "unsupported_param")
+        XCTAssertEqual(code(["loras": ["a", "b"]]), "unsupported_param")
+        XCTAssertEqual(code(["lora_name": "a"]), "unsupported_param")
+        XCTAssertEqual(code(["sampler": "euler"]), "unsupported_param")
+        XCTAssertEqual(code(["audio_shift": 12]), "unsupported_param")
         XCTAssertEqual(code(["text_encoder": "qwen3vl-4b"]), "unsupported_param")
         XCTAssertEqual(code(["from_form": true]), "unsupported_param")
         XCTAssertEqual(code(["codecopsd": true]), "unsupported_param")
@@ -78,6 +81,57 @@ final class ExternalGenerateJobTests: XCTestCase {
         let other = try rows(ExternalConditioningTests.safetensors(value: { $0 == 3 ? 0x4000 : UInt16(0x3F80 + ($0 % 64)) }))
         XCTAssertNotEqual(try spec([:]).get().requestHash(conditioning: other), implicit)
         XCTAssertEqual(implicit.count, 32)
+    }
+
+    /// "loras" names one pi-H3 adapter, as a name or {"name"}; nothing of
+    /// its strength or sampling is taken.
+    func testLorasNameOneAdapter() throws {
+        XCTAssertNil(try spec(["loras": []]).get().lora)
+        XCTAssertEqual(try spec(["loras": ["pi_h3_2step_dwd_adapter"]]).get().lora, "pi_h3_2step_dwd_adapter")
+        XCTAssertEqual(try spec(["loras": [["name": "pi"]]]).get().lora, "pi")
+        XCTAssertEqual(code(["loras": [["name": "pi", "strength": 0.8]]]), "unsupported_param")
+        XCTAssertEqual(code(["loras": [["name": "pi", "sampler": "euler"]]]), "unsupported_param")
+        XCTAssertEqual(code(["loras": "pi"]), "invalid_params")
+        XCTAssertEqual(code(["loras": [3]]), "invalid_params")
+        XCTAssertEqual(code(["loras": [""]]), "invalid_params")
+        XCTAssertFalse(try spec(["steps": 4]).get().lora != nil)
+        XCTAssertTrue(try spec(["steps": 4]).get().stepsGiven)
+        XCTAssertFalse(try spec([:]).get().stepsGiven)
+    }
+
+    /// Without an adapter the hash is what it was (resent requests of
+    /// earlier jobs still match); the adapter and its settings change it.
+    func testTheAdapterIsPartOfTheDuplicateCheck() throws {
+        let conditioning = try rows()
+        let plain = try spec([:]).get()
+        XCTAssertEqual(plain.requestHash(conditioning: conditioning), plain.requestHash(conditioning: conditioning, adapter: nil))
+        let adapter = ExternalAdapter(name: "pi", path: "/x/pi.safetensors", strength: 1, steps: 2, pixelHead: true,
+                                      renoise: false, audioShift: 0)
+        let with = plain.requestHash(conditioning: conditioning, adapter: adapter)
+        XCTAssertNotEqual(with, plain.requestHash(conditioning: conditioning))
+        var stronger = adapter
+        stronger.strength = 0.8
+        XCTAssertNotEqual(plain.requestHash(conditioning: conditioning, adapter: stronger), with)
+        var shifted = adapter
+        shifted.audioShift = 12
+        XCTAssertNotEqual(plain.requestHash(conditioning: conditioning, adapter: shifted), with)
+    }
+
+    /// An adapter that is not registered is refused by name; no "loras"
+    /// resolves to none. The library is not changed either way.
+    func testAnUnknownAdapterIsRefused() throws {
+        let model = GenerationViewModel()
+        let enabled = model.library.enabledLoRAs.map(\.id)
+        guard case .success(nil) = model.resolveExternalAdapter(try spec([:]).get()) else {
+            return XCTFail("no loras should resolve to no adapter")
+        }
+        guard case .failure(let refusal) = model.resolveExternalAdapter(try spec(["loras": ["no-such-lora-\(UUID())"]]).get()) else {
+            return XCTFail("an unknown LoRA should be refused")
+        }
+        XCTAssertEqual(refusal.response.status, 400)
+        XCTAssertEqual(((try? JSONSerialization.jsonObject(with: refusal.response.body)) as? [String: Any])?["code"] as? String,
+                       "unknown_lora")
+        XCTAssertEqual(model.library.enabledLoRAs.map(\.id), enabled)
     }
 
     // MARK: Records
