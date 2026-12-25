@@ -415,7 +415,8 @@ class ClientTests(unittest.TestCase):
 
 class WebTests(unittest.TestCase):
     """js/h3capp_video_preview.js: ComfyUI serves it (WEB_DIRECTORY), and a
-    run that returns no video takes the previous run's player away."""
+    run that returns no video takes the previous run's player away and
+    shrinks the node back to the height of what is left."""
     SCRIPT = os.path.join(PACKAGE, "js", "h3capp_video_preview.js")
 
     def test_comfyui_finds_the_script(self):
@@ -447,6 +448,9 @@ class WebTests(unittest.TestCase):
 const results = [];
 function Node() {}
 Node.prototype.onExecuted = function (o) { this.seen = (this.seen ?? 0) + 1; return "base"; };
+// LiteGraph's sizes: what is left without the player is 160 high.
+Node.prototype.computeSize = function () { return [180, 160]; };
+Node.prototype.setSize = function (s) { this.size = [s[0], s[1]]; this.resized = (this.resized ?? 0) + 1; };
 registered.beforeRegisterNodeDef(Node, { name: "H3cAppVideoFromConditioning" });
 function Other() {}
 registered.beforeRegisterNodeDef(Other, { name: "SaveImage" });
@@ -457,17 +461,34 @@ const n = new Node();
 let w = player();
 n.widgets = [{ name: "seed" }, w];
 n.videoContainer = {}; n.imgs = [{}]; n.previewMediaType = "video";
-// copy_video=yes: the run's video stays.
+n.size = [320, 479];
+// copy_video=yes: the run's video stays, and so does the height.
 results.push(n.onExecuted({ text: ["/o/H3cApp/a.mp4"], images: [{ filename: "a.mp4" }], animated: [true] }) === "base");
 results.push(n.widgets.length === 2 && n.videoContainer !== undefined && w.removed === 0);
+results.push(n.resized === undefined && n.size[1] === 479);
 // auto on the same Mac: only the path, the old player goes.
 results.push(n.onExecuted({ text: ["/Movies/b.mp4"] }) === "base");
 results.push(n.widgets.length === 1 && n.widgets[0].name === "seed" && w.removed === 1);
 results.push(n.videoContainer === undefined && n.imgs === undefined && n.previewMediaType === undefined);
 results.push(n.seen === 2);
+// ...and the node shrinks to what is left, keeping its width.
+results.push(n.resized === 1 && n.size[0] === 320 && n.size[1] === 160);
 // No output at all (a cached run's empty message) and no player: nothing breaks.
 n.onExecuted(undefined);
 results.push(n.widgets.length === 1);
+// The user makes the node taller; a run with no player to remove leaves that height.
+n.size = [320, 400];
+n.onExecuted({ text: ["/Movies/c.mp4"] });
+results.push(n.resized === 1 && n.size[1] === 400);
+// A player in a node already shorter than computeSize: no growing.
+const m = new Node();
+m.widgets = [player()]; m.size = [320, 100];
+m.onExecuted({ text: ["/Movies/d.mp4"] });
+results.push(m.widgets.length === 0 && m.resized === undefined && m.size[1] === 100);
+// A node without LiteGraph's sizes (an old frontend): the player still goes.
+const bare = { widgets: [player()] };
+Node.prototype.onExecuted.call(bare, { text: ["/Movies/e.mp4"] });
+results.push(bare.widgets.length === 0);
 console.log(JSON.stringify(results));
 """
         with tempfile.TemporaryDirectory() as folder:
@@ -476,7 +497,7 @@ console.log(JSON.stringify(results));
                 f.write(script)
             out = subprocess.run([node, path], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [True] * 8)
+        self.assertEqual(json.loads(out.stdout), [True] * 13)
 
 
 if __name__ == "__main__":

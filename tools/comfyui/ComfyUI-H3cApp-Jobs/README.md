@@ -78,7 +78,8 @@ The node needs nothing of macOS: ComfyUI on Linux (an NVIDIA GPU runs the
   this machine, into ComfyUI's `output/H3cApp` (never replacing a file), and
   the node then gives that path and shows the video. `yes` always downloads,
   `no` gives the path on the Mac. A run that gives no video takes the
-  previous run's video away from under the node (`js/`, loaded by ComfyUI).
+  previous run's video away from under the node and shrinks the node back
+  (`js/`, loaded by ComfyUI).
 
 ## License
 
