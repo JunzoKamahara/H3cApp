@@ -448,6 +448,164 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(seen, [(50, 100), (100, 100)])
 
 
+ENCODED = os.path.expanduser("~/H3cApp-models/issue19-run/out/p1b_cat_encoded.safetensors")
+
+
+class FakeEncoder(BaseHTTPRequestHandler):
+    """GET /api/capabilities, POST /api/encode/text, GET /api/jobs/T1 and its result."""
+    state = {}
+
+    def log_message(self, *args):
+        pass
+
+    answer = FakeH3cApp.answer
+
+    def do_GET(self):
+        s = self.state
+        if self.headers.get("Authorization") != "Bearer test-token":
+            return self.answer(401, {"code": "unauthorized"})
+        if self.path == "/api/capabilities":
+            return self.answer(200, s["capabilities"])
+        if self.path == "/api/jobs/T1/result":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-safetensors")
+            self.send_header("Content-Length", str(len(s["file"])))
+            self.end_headers()
+            self.wfile.write(s["file"])
+            return
+        if self.path == "/api/jobs/T1":
+            s["polls"] += 1
+            state = "completed" if s["polls"] >= 2 else "running"
+            job = {"job_id": "T1", "kind": "text_encode", "state": state}
+            if state == "completed":
+                job["conditioning"] = {"sha256": s["sha"], "rows": 3}
+            else:
+                job["progress"] = {"fraction": 0.5}
+            return self.answer(200, job)
+        self.answer(404, {})
+
+    def do_POST(self):
+        s = self.state
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/api/cancel":
+            s["cancelled"] = json.loads(body)["job_id"]
+            return self.answer(200, {"ok": True})
+        s["request"] = json.loads(body)
+        self.answer(202, {"job_id": "T1", "kind": "text_encode", "state": "running"})
+
+
+def encode_capabilities(**changes):
+    caps = {"available": True, "endpoint": "POST /api/encode/text",
+            "gives": {"metadata": {"format_version": "1", "target_space": client.TARGET_SPACE,
+                                   "source_profile": client.SOURCE_PROFILE, "modality": "text"}}}
+    caps.update(changes)
+    return {"api_version": 4, "text_encode": caps}
+
+
+class EncodeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeEncoder)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.bf16, self.rows = client.conditioning_rows(cond(3))
+        FakeEncoder.state = {"capabilities": encode_capabilities(), "polls": 0,
+                             "file": client.pack_rows(self.bf16, self.rows),
+                             "sha": client.rows_digest(self.bf16, self.rows)}
+
+    def encode(self, prompt="  a cat\n", **kw):
+        args = dict(base_url=self.url, token="test-token", log=lambda *_: None)
+        args.update(kw)
+        with unittest.mock.patch.object(client.time, "sleep", lambda _: None):
+            return client.encode(prompt, **args)
+
+    def code(self, **kw):
+        with self.assertRaises(client.H3cAppError) as caught:
+            self.encode(**kw)
+        return caught.exception.code
+
+    def test_gives_the_rows_sent(self):
+        bf16, rows, job = self.encode()
+        self.assertEqual((bf16, rows, job["state"]), (self.bf16, 3, "completed"))
+        self.assertEqual(FakeEncoder.state["request"], {"prompt": "a cat"})
+        self.encode(client_request_id="c1")
+        self.assertEqual(FakeEncoder.state["request"], {"prompt": "a cat", "client_request_id": "c1"})
+
+    def test_refused_before_sending(self):
+        self.assertEqual(self.code(prompt="  "), "invalid_params")
+        FakeEncoder.state["capabilities"] = {"api_version": 4}
+        self.assertEqual(self.code(), "unsupported_version")
+        FakeEncoder.state["capabilities"] = encode_capabilities(available=False)
+        self.assertEqual(self.code(), "unsupported_model")
+        FakeEncoder.state["capabilities"] = encode_capabilities(gives={"metadata": {"source_profile": "qwen3-vl-4b"}})
+        self.assertEqual(self.code(), "unsupported_version")
+        self.assertNotIn("request", FakeEncoder.state)
+
+    def test_other_rows_than_reported_are_refused(self):
+        FakeEncoder.state["sha"] = "0" * 64
+        self.assertEqual(self.code(), "digest_mismatch")
+
+    def test_interrupt_cancels_the_job(self):
+        class Stop(Exception):
+            pass
+
+        def interrupted():
+            if FakeEncoder.state["polls"] >= 1:
+                raise Stop()
+        with self.assertRaises(Stop):
+            self.encode(interrupted=interrupted)
+        self.assertEqual(FakeEncoder.state["cancelled"], "T1")
+
+    def test_a_file_not_as_described_is_refused(self):
+        good = client.pack_rows(self.bf16, self.rows)
+        self.assertEqual(client.unpack_rows(good)[:2], (self.bf16, 3))
+        header, data = read_safetensors(good)
+
+        def repack(header, data):
+            head = json.dumps(header).encode()
+            head += b" " * (-len(head) % 8)
+            return struct.pack("<Q", len(head)) + head + data
+        bad_tags = repack(header, data[:-1] + b"\x00")
+        other = dict(header, __metadata__=dict(header["__metadata__"], source_profile="qwen3-vl-4b"))
+        no_tags = {k: v for k, v in header.items() if k != "tags"}
+        for blob in (bad_tags, repack(other, data), repack(no_tags, data[:-3]), good[:-5], b"", good[:12]):
+            with self.assertRaises(client.H3cAppError):
+                client.unpack_rows(blob)
+
+    @unittest.skipUnless(os.path.exists(ENCODED), "no file from H3cApp's POST /api/encode/text on this Mac")
+    def test_reads_what_h3capp_writes(self):
+        # The file the app's C writer (h3_text_rows_write) gave for the cat
+        # prompt: read here, with the digest H3cApp reported for it, and
+        # packed again as the same rows (the header's key order differs).
+        blob = open(ENCODED, "rb").read()
+        bf16, rows, source = client.unpack_rows(blob)
+        self.assertEqual((rows, source), (35, client.SOURCE_PROFILE))
+        self.assertEqual(client.rows_digest(bf16, rows),
+                         "27c9523d60be46f8838b854ac51d2662db85a5859bd6cfc8af2e36bcd83f302b")
+        self.assertEqual(client.unpack_rows(client.pack_rows(bf16, rows))[:2], (bf16, rows))
+
+    def test_the_node_gives_comfyuis_conditioning(self):
+        try:
+            import torch  # noqa: F401
+        except ImportError:
+            self.skipTest("no torch on this machine")
+        spec = importlib.util.spec_from_file_location("h3capp_jobs", os.path.join(PACKAGE, "__init__.py"),
+                                                      submodule_search_locations=[PACKAGE])
+        package = importlib.util.module_from_spec(spec)
+        with unittest.mock.patch.dict(sys.modules, {"h3capp_jobs": package}):
+            spec.loader.exec_module(package)
+            nodes = sys.modules["h3capp_jobs.nodes"]
+        conditioning = nodes.conditioning_from_rows(self.bf16, self.rows)
+        self.assertEqual(client.conditioning_rows(conditioning), (self.bf16, 3))
+
+
 class WebTests(unittest.TestCase):
     """js/h3capp_video_preview.js: ComfyUI serves it (WEB_DIRECTORY), and a
     run that returns no video takes the previous run's player away and

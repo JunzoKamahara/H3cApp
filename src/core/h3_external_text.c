@@ -552,6 +552,82 @@ int h3_text_rows_digest(const uint16_t *values, const uint8_t *tags,
     return 1;
 }
 
+int h3_text_rows_write(const h3_text_rows *rows, void **bytes, size_t *size,
+                       char *error, size_t error_size) {
+    if (bytes) *bytes = NULL;
+    if (size) *size = 0;
+    if (!rows || !bytes || !size || !rows->values) {
+        fail(error, error_size, "invalid text rows arguments");
+        return 0;
+    }
+    if (!rows->rows || rows->rows > H3_EXTERNAL_TEXT_MAX_ROWS) {
+        fail(error, error_size, "%zu rows: from 1 to %u can be written",
+             rows->rows, H3_EXTERNAL_TEXT_MAX_ROWS);
+        return 0;
+    }
+    if (!h3_external_source_known(rows->source)) {
+        fail(error, error_size, "unknown source_profile \"%s\"", rows->source);
+        return 0;
+    }
+    /* Format 1 is text only: every tag 1. */
+    for (size_t i = 0; rows->tags && i < rows->rows; i++)
+        if (rows->tags[i] != 1) {
+            fail(error, error_size, "row %zu is tagged %u, not text", i,
+                 (unsigned)rows->tags[i]);
+            return 0;
+        }
+    size_t value_bytes = rows->rows * H3_EXTERNAL_TEXT_WIDTH * sizeof(uint16_t);
+    char header[1024];
+    int length = snprintf(header, sizeof(header),
+        "{\"__metadata__\":{\"format_version\":\"%s\",\"modality\":\"text\","
+        "\"source_profile\":\"%s\",\"target_space\":\"%s\"},"
+        "\"embedding\":{\"dtype\":\"BF16\",\"shape\":[%zu,%u],"
+        "\"data_offsets\":[0,%zu]},"
+        "\"tags\":{\"dtype\":\"U8\",\"shape\":[%zu],"
+        "\"data_offsets\":[%zu,%zu]}}",
+        H3_EXTERNAL_TEXT_FORMAT_VERSION, rows->source,
+        H3_EXTERNAL_TEXT_TARGET_SPACE, rows->rows, H3_EXTERNAL_TEXT_WIDTH,
+        value_bytes, rows->rows, value_bytes, value_bytes + rows->rows);
+    if (length <= 0 || (size_t)length + 8 > sizeof(header)) {
+        fail(error, error_size, "the safetensors header does not fit");
+        return 0;
+    }
+    size_t padded = ((size_t)length + 7) & ~(size_t)7;
+    size_t total = 8 + padded + value_bytes + rows->rows;
+    unsigned char *out = malloc(total);
+    if (!out) {
+        fail(error, error_size, "out of memory writing %zu rows", rows->rows);
+        return 0;
+    }
+    for (int i = 0; i < 8; i++) out[i] = (unsigned char)((uint64_t)padded >> (8 * i));
+    memcpy(out + 8, header, (size_t)length);
+    memset(out + 8 + length, ' ', padded - (size_t)length);
+    memcpy(out + 8 + padded, rows->values, value_bytes);
+    memset(out + 8 + padded + value_bytes, 1, rows->rows);
+    /* Read back as a receiver reads it: non-finite values, and anything
+     * else the parser refuses, are refused here too. */
+    h3_text_rows back;
+    char reason[256];
+    char digest[65];
+    int same = h3_text_rows_parse(out, total, &back, reason, sizeof(reason));
+    if (!same) {
+        fail(error, error_size, "the rows cannot be sent: %s", reason);
+    } else if (!h3_text_rows_digest(rows->values, rows->tags, rows->rows,
+                                    rows->source, digest) ||
+               strcmp(digest, back.digest) != 0) {
+        same = 0;
+        fail(error, error_size, "the written rows read back differently");
+    }
+    h3_text_rows_free(&back);
+    if (!same) {
+        free(out);
+        return 0;
+    }
+    *bytes = out;
+    *size = total;
+    return 1;
+}
+
 /* ---- h3_params.external_text_* ---- */
 
 int h3_external_text_given(const h3_params *params) {

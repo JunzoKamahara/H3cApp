@@ -66,6 +66,8 @@ extension GenerationViewModel {
             return capabilitiesResponse()
         case ("POST", "/api/generate"):
             return await handleGenerateWithUploads(request)
+        case ("POST", "/api/encode/text"):
+            return handleTextEncodeRequest(request)
         case ("POST", "/api/cancel"):
             return handleCancelRequest(request)
         case ("GET", "/api/cache"):

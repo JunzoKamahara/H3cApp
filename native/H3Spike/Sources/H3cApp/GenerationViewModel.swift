@@ -461,6 +461,12 @@ final class GenerationViewModel: ObservableObject {
     var gpuLeaseWatch: AnyCancellable?
     var apiJobWatch: AnyCancellable?
     var apiJobFinish: Task<Void, Never>?
+    /// POST /api/encode/text (GitHub issue #19, Phase 1b): the job whose
+    /// prompt is being encoded, the layers done so far, and the files made,
+    /// kept in memory only (GenerationViewModel+TextEncode.swift).
+    @Published var textEncodeJobID: String?
+    var textEncodeLayers: (done: Int, total: Int)?
+    var encodedTexts = EncodedTextStore()
     /// 続きを生成 on a video outside any project: continue it once
     /// プロジェクトとして保存 has moved it into the new project.
     var continueAfterSavingAsProject = false
@@ -962,7 +968,8 @@ final class GenerationViewModel: ObservableObject {
         // Hold the GPU lock (shared) while anything here uses the GPU, so
         // the helper's LLM worker does not start meanwhile (GPULease.swift).
         gpuLeaseWatch = Publishers.CombineLatest4($isGenerating, $isJoiningChain, $isUpscalingVideo,
-                                                  $refModExtraction.map { $0 != nil })
+                                                  Publishers.CombineLatest($refModExtraction, $textEncodeJobID)
+                                                      .map { $0 != nil || $1 != nil })
             .map { $0 || $1 || $2 || $3 }
             .removeDuplicates()
             .sink { [weak self] busy in

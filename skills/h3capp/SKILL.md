@@ -198,8 +198,10 @@ ComfyUI's MiniMax H3 text encoder, with no prompt (format and limits under
 `external_conditioning` in `capabilities`; plain MiniMax-H3 only, no LoRA, no
 negative conditioning). `get PATH` and `post PATH --json FILE` reach other
 endpoints in `docs/API.md`, such as `get /api/cache` (what the engine keeps
-between generations) and `post /api/cache/clear` (frees it; 409 while a
-generation runs).
+between generations), `post /api/cache/clear` (frees it; 409 while a
+generation runs) and `post /api/encode/text` (`{"prompt": ...}`: a job that
+runs H3's own text encoder alone; its rows file, the one
+`generate-conditioning` sends, is `GET /api/jobs/{job_id}/result`).
 Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job,
 2 for invalid input, failed validation or another HTTP error, 3 for a
 conflict (409) or wait limit, 4 for an unreachable API or transport timeout

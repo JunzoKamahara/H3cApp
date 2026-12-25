@@ -28,6 +28,15 @@ struct ExternalConditioningRecord: Codable, Equatable, Sendable {
         formatVersion = ExternalTextRows.formatVersion
     }
 
+    /// The rows H3's own text encoder gave (POST /api/encode/text).
+    init(_ encoded: H3EncodedText) {
+        sha256 = encoded.sha256
+        rows = encoded.rows
+        sourceProfile = encoded.sourceProfile
+        targetSpace = ExternalTextRows.targetSpace
+        formatVersion = ExternalTextRows.formatVersion
+    }
+
     var json: [String: Any] {
         ["sha256": sha256, "rows": rows, "source_profile": sourceProfile,
          "target_space": targetSpace, "format_version": formatVersion]
@@ -264,6 +273,7 @@ extension GenerationViewModel {
         if isUpscalingVideo { return busy("a video or picture is being enlarged") }
         if isJoiningChain { return busy("clips are being joined") }
         if isMovingProjectFiles { return busy("the project's files are being moved") }
+        if textEncodeJobID != nil { return busy("a prompt is being encoded (POST /api/encode/text)") }
         if let elsewhere = GPULease.heldElsewhereMessage() { return busy(elsewhere) }
         guard modelFamily == .h3 else {
             return .error(409, "external conditioning needs a plain MiniMax-H3 model; the active one is \(modelFamily.label)",

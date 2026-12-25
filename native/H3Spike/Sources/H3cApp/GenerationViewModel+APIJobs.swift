@@ -35,6 +35,9 @@ struct APIJob: Codable, Equatable {
     /// A generation from text conditioning made elsewhere: what it was
     /// given (never the rows). Absent otherwise.
     var externalConditioning: ExternalConditioningRecord? = nil
+    /// A prompt encoded by POST /api/encode/text: the rows it gave (never
+    /// the prompt or the rows themselves). Absent otherwise.
+    var encodedText: ExternalConditioningRecord? = nil
 
     var isFinished: Bool { ["completed", "failed", "cancelled", "interrupted"].contains(state) }
 
@@ -55,6 +58,7 @@ struct APIJob: Codable, Equatable {
         item["finished_at"] = finishedAt.map { format.string(from: $0) as Any } ?? NSNull()
         item["cancel_requested"] = cancelRequested
         if let externalConditioning { item["external_conditioning"] = externalConditioning.json }
+        if let encodedText { item["conditioning"] = encodedText.json }
         item["result"] = resultPath.map { $0 as Any } ?? NSNull()
         return item
     }
@@ -310,7 +314,10 @@ extension GenerationViewModel {
     /// until the job has completed; 410 once the file was moved, deleted or
     /// (a run without a project) replaced by the next result.
     func jobResultResponse(id: String) -> HTTPResponse {
-        Self.resultResponse(for: apiJobs.job(id), id: id)
+        if let job = apiJobs.job(id), job.kind == APIJob.textEncodeKind {
+            return encodedTextResponse(job)
+        }
+        return Self.resultResponse(for: apiJobs.job(id), id: id)
     }
 
     nonisolated static func resultResponse(for job: APIJob?, id: String) -> HTTPResponse {
@@ -342,6 +349,13 @@ extension GenerationViewModel {
     /// stage's detail (e.g. the step), elapsed and estimated remaining seconds.
     func jobJSON(_ job: APIJob) -> [String: Any] {
         var item = job.json()
+        if job.kind == APIJob.textEncodeKind {
+            if !job.isFinished, textEncodeJobID == job.id, let layers = textEncodeLayers, layers.total > 0 {
+                item["progress"] = ["fraction": Double(layers.done) / Double(layers.total), "stage": "text encoder",
+                                    "detail": "\(layers.done)/\(layers.total) layers"] as [String: Any]
+            }
+            return item
+        }
         guard !job.isFinished, apiJobs.activeID == job.id, isGenerating else { return item }
         item["progress"] = [
             "fraction": progressBarFraction.map { max(0, min(1, $0)) as Any } ?? NSNull(),
@@ -360,6 +374,7 @@ extension GenerationViewModel {
             if let active = apiJobs.activeID, isGenerating {
                 apiJobs.update(active) { $0.cancelRequested = true }
             }
+            if let encoding = textEncodeJobID { apiJobs.update(encoding) { $0.cancelRequested = true } }
             cancel()
             return .json(200, ["ok": true])
         }
@@ -368,6 +383,13 @@ extension GenerationViewModel {
         }
         guard !job.isFinished else {
             return .error(409, "job \(id) is \(job.state); nothing was cancelled")
+        }
+        if job.kind == APIJob.textEncodeKind {
+            // The text encoder is not stopped part-way: the job ends as
+            // cancelled, and its rows are not kept, once it has run.
+            apiJobs.update(id) { $0.cancelRequested = true }
+            return .json(200, ["ok": true, "job_id": id,
+                               "note": "the text encoder finishes its pass (seconds); the job then ends as cancelled without a result"])
         }
         guard apiJobs.activeID == id, isGenerating else {
             return .error(409, "job \(id) is not the one running; nothing was cancelled")

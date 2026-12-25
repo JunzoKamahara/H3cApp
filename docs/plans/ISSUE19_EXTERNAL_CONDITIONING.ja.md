@@ -423,3 +423,41 @@ Issue #19 の返事で紹介された別のカスタムノード（https://githu
 ### 未確認
 
 - Linux の ComfyUI からの接続。ComfyUI の画面からトンネル越しにほかの機械の H3cApp を使う試験（キット 3、M5 に Mac Studio から届く経路がなく実施せず）。H3cApp の「ほかの機器からの接続」をオンにした LAN 直結の試験。
+
+## Phase 1b　プロンプトだけのエンコード（2026-12-25）
+
+`POST /api/encode/text`（`{"prompt", "text_encoder"?, "client_request_id"?}`）は、H3 自身のテキストエンコーダ（Qwen3-VL-32B）だけを動かすジョブ。結果は `GET /api/jobs/{id}/result` の safetensors で、Phase 1a の `POST /api/generate`（multipart）がそのまま受ける形（`source_profile` は `qwen3-vl-32b-l50-pre-final-norm`）。
+
+- エンジン：`h3_text_rows_encode`（画像なしの生成と同じトークン化・同じエンコード。2,048 トークンを超えるとエンコーダを読み込む前に断る）と `h3_text_rows_write`（書いたものを読み戻し、識別値が一致しなければ断る）。生成と同じ作業キューで動き、GPU の共有ロックも持つ。
+- `text_encoder` は `standard` のみ（軽量テキストエンコーダは `400` `unsupported_param`：その行を 32B のものとは名乗らない）。動画の設定のキーは `unknown_param`。通常の MiniMax-H3 でテキストエンコーダが入っているときだけ。エンコード中の生成・エンコードは `409` `busy`。
+- ジョブは識別値・行数・出力元だけを記録し、プロンプトも行もディスクに書かない。ファイルはメモリに新しい 8 件（合計 96 MB）まで、再起動後は `410` `result_gone`。中止はエンコーダの 1 回が終わってから `cancelled`（結果は残さない）。
+- ComfyUI ノード 0.3.0：**H3cApp Text Encode (MiniMax H3)** が CONDITIONING（float32 `[1, 行数, 5120]`、`minimax_token_tags` 全 1）を返す。受け取った行は H3cApp の識別値と照合する。例のワークフロー `H3cApp_text_encode_to_video`。
+
+### 試験
+
+- C：205 件。1・35・2,048 行の書き出しと読み戻し、タグ 0・NaN・-Inf・未知の出力元・0 行・2,049 行の拒否。
+- Swift：335 件（スキップ 24、失敗 0）。うち `TextEncodeAPITests` 7 件（本文の検査、重複の判定、結果の 409・410・200、保持の上限、古い記録の読み込み、capabilities）。
+- ノード：36 件（torch のない Mac ではノードの CONDITIONING 作成の 1 件をスキップ）。
+
+### 実機（M5・24GB、このブランチのアプリ、試験プロジェクト）
+
+猫のプロンプト、`landscape-medium`・2 秒・8 steps・seed 1919。終了後に元のプロジェクトを開き直した。
+
+| 項目 | 結果 |
+|---|---|
+| 受付 | `202`、0.007 秒 |
+| エンコード | 8.7 秒、35 行、進み 23 回（層の割合） |
+| ファイル | 358,747 バイト、タグ全 1。C1 で取り出した 32B の行と値が一致 |
+| JSON の生成とエンコード結果からの生成 | 映像・音声の潜在とも完全一致（1,645,056・23,808 バイト） |
+| エンコード中の別の依頼 | エンコード・multipart の生成とも `409` `busy` |
+| 同じ `client_request_id` | 同じプロンプトは同じジョブ（`200`）、違うプロンプトは `409` |
+| 拒否 | 軽量エンコーダ `unsupported_param`、`seconds` `unknown_param`、空 `invalid_params` |
+| 中止 | `cancelled`、結果は `409`、次のエンコードは完了 |
+| 3,000 トークン | 0.3 秒で `failed`（トークン数を示す） |
+| 記録 | `api-jobs.json` にプロンプトなし |
+| 再起動後の結果 | `410` `result_gone`（ジョブは `completed` のまま） |
+| ノードのクライアント | 7.1 秒、API で得たファイルと同じ行。長すぎるプロンプトは理由付きで失敗 |
+
+### 未確認
+
+- ComfyUI の画面での **H3cApp Text Encode**（Mac Studio のキット）。torch のテンソルとしての CONDITIONING を ComfyUI のほかのノードにつなぐこと。

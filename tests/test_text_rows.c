@@ -476,6 +476,89 @@ int main(void) {
     check(!a.values && !a.rows, "free empties");
     h3_text_rows_free(&a);  /* twice is harmless */
     free(with_tags);
+    /* h3_text_rows_write (Phase 1b): what the encoder gives, as a client
+     * gets it - read back the same, refused when it could not be sent. */
+    {
+        const size_t counts[] = {1, 35, H3_EXTERNAL_TEXT_MAX_ROWS};
+        for (size_t c = 0; c < sizeof(counts) / sizeof(counts[0]); c++) {
+            size_t n = counts[c];
+            h3_text_rows written;
+            memset(&written, 0, sizeof(written));
+            written.rows = n;
+            written.values = malloc(n * WIDTH * sizeof(uint16_t));
+            for (size_t i = 0; i < n * WIDTH; i++)
+                written.values[i] = (uint16_t)(0x3f80 + (i * 7919 % 0x40) - 0x20);
+            snprintf(written.source, sizeof(written.source), "%s",
+                     H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B);
+            char expected[65];
+            check(h3_text_rows_digest(written.values, NULL, n, written.source, expected),
+                  "write: digest");
+            void *bytes = NULL;
+            size_t size = 0;
+            char why[256];
+            check(h3_text_rows_write(&written, &bytes, &size, why, sizeof(why)),
+                  "write: written");
+            size_t header_length = 0;
+            for (int i = 7; i >= 0; i--)
+                header_length = header_length << 8 | ((unsigned char *)bytes)[i];
+            check(header_length % 8 == 0 &&
+                  size == 8 + header_length + n * WIDTH * 2 + n,
+                  "write: header length + data");
+            h3_text_rows read_back;
+            check(h3_text_rows_parse(bytes, size, &read_back, why, sizeof(why)),
+                  "write: parsed back");
+            check(read_back.rows == n && strcmp(read_back.digest, expected) == 0 &&
+                  strcmp(read_back.source, written.source) == 0, "write: same digest");
+            check(memcmp(read_back.values, written.values, n * WIDTH * 2) == 0,
+                  "write: same values");
+            for (size_t i = 0; i < n; i++)
+                if (read_back.tags[i] != 1) check(0, "write: tags 1");
+            h3_text_rows_free(&read_back);
+            free(bytes);
+            /* Given tags (all 1) write the same file. */
+            written.tags = malloc(n);
+            memset(written.tags, 1, n);
+            void *again = NULL;
+            size_t again_size = 0;
+            check(h3_text_rows_write(&written, &again, &again_size, why, sizeof(why)) &&
+                  again_size == size, "write: tags given");
+            free(again);
+            if (n == 35) {
+                void *nothing = (void *)1;
+                size_t nothing_size = 1;
+                written.tags[3] = 0;
+                check(!h3_text_rows_write(&written, &nothing, &nothing_size, why, sizeof(why)) &&
+                      !nothing && !nothing_size && strstr(why, "tagged"), "write: a picture's tag refused");
+                written.tags[3] = 1;
+                written.values[100] = 0x7fc0; /* NaN */
+                check(!h3_text_rows_write(&written, &nothing, &nothing_size, why, sizeof(why)),
+                      "write: a NaN refused");
+                written.values[100] = 0xff80; /* -Inf */
+                check(!h3_text_rows_write(&written, &nothing, &nothing_size, why, sizeof(why)),
+                      "write: an infinity refused");
+                written.values[100] = 0x3f80;
+                snprintf(written.source, sizeof(written.source), "qwen3-vl-4b");
+                check(!h3_text_rows_write(&written, &nothing, &nothing_size, why, sizeof(why)) &&
+                      strstr(why, "source_profile"), "write: unknown source refused");
+                snprintf(written.source, sizeof(written.source), "%s",
+                         H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B);
+                written.rows = 0;
+                check(!h3_text_rows_write(&written, &nothing, &nothing_size, why, sizeof(why)),
+                      "write: 0 rows refused");
+                written.rows = H3_EXTERNAL_TEXT_MAX_ROWS + 1;
+                check(!h3_text_rows_write(&written, &nothing, &nothing_size, why, sizeof(why)),
+                      "write: 2049 rows refused");
+                written.rows = n;
+                check(!h3_text_rows_write(NULL, &nothing, &nothing_size, why, sizeof(why)),
+                      "write: no rows refused");
+            }
+            h3_text_rows_free(&written);
+        }
+        h3_text_rows unset;
+        memset(&unset, 0, sizeof(unset));
+        check(!h3_text_rows_encode(NULL, "a", &unset, NULL, NULL),
+              "encode: no context refused");
+    }
     printf("ok: %d checks (external text rows)\n", checks);
     return 0;
 }

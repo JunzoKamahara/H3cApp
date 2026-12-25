@@ -672,6 +672,28 @@ void h3_text_rows_free(h3_text_rows *rows);
  * on invalid arguments. */
 int h3_text_rows_digest(const uint16_t *values, const uint8_t *tags,
                         size_t rows, const char *source, char digest[65]);
+/* The rows as the safetensors file h3_text_rows_parse reads (GitHub issue
+ * #19, Phase 1b): `embedding` BF16 [rows, 5120], `tags` U8 [rows] and the
+ * four metadata strings, the header padded with spaces to 8 bytes. The
+ * file is read back with h3_text_rows_parse before it is returned, and
+ * refused unless its digest is the rows' own. *bytes is the caller's
+ * (free()). Returns 1, or 0 with the reason in error. */
+int h3_text_rows_write(const h3_text_rows *rows, void **bytes, size_t *size,
+                       char *error, size_t error_size);
+/* Called after each of the text encoder's layers. */
+typedef void (*h3_text_rows_progress)(int completed_layers, int total_layers,
+                                      void *opaque);
+/* H3's own text encoder alone on a prompt (Phase 1b): the rows a
+ * generation of that prompt without pictures reads - tokenized as h3_generate
+ * tokenizes it, through the first 50 layers of FL2VA's Qwen3-VL-32B - so
+ * that sending them back as h3_params.external_text_values generates what
+ * the prompt does. Loads nothing but the tokenizer and the text encoder,
+ * and frees both before it returns. Refuses a prompt of more than
+ * H3_EXTERNAL_TEXT_MAX_ROWS tokens before the encoder is loaded. Run it
+ * where generations run (one at a time). Returns 1 with *rows filled
+ * (source, digest; every tag 1), or 0 with the reason in h3_last_error. */
+int h3_text_rows_encode(h3_ctx *ctx, const char *prompt, h3_text_rows *rows,
+                        h3_text_rows_progress progress, void *opaque);
 
 /* Generate media, delivering decoded frames incrementally through on_frame. */
 h3_result *h3_generate(h3_ctx *ctx, const char *prompt,

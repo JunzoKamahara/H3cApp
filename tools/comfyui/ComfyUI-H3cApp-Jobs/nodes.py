@@ -1,5 +1,6 @@
-"""ComfyUI node: a MiniMax H3 video and its sound from H3cApp, with text
-conditioning made in ComfyUI (issue #19, phase 1a)."""
+"""ComfyUI nodes: a MiniMax H3 video and its sound from H3cApp, with text
+conditioning made in ComfyUI (issue #19, phase 1a), and H3cApp's own text
+encoder on a prompt, giving that conditioning (phase 1b)."""
 import os
 
 from . import h3capp_client as client
@@ -107,5 +108,55 @@ class H3cAppVideoFromConditioning:
         return {"ui": ui, "result": (path, job["job_id"])}
 
 
-NODE_CLASS_MAPPINGS = {"H3cAppVideoFromConditioning": H3cAppVideoFromConditioning}
-NODE_DISPLAY_NAME_MAPPINGS = {"H3cAppVideoFromConditioning": "H3cApp Video from Conditioning (MiniMax H3)"}
+def conditioning_from_rows(bf16, rows):
+    """ComfyUI's CONDITIONING for MiniMax H3 from BF16 rows, as its own text
+    encoder gives it: [[float32 [1, rows, 5120], {"pooled_output": None,
+    "minimax_token_tags": ones}]]."""
+    import torch
+
+    cond = torch.frombuffer(bytearray(bf16), dtype=torch.bfloat16).view(1, rows, client.WIDTH).float()
+    return [[cond, {"pooled_output": None, "minimax_token_tags": torch.ones(rows, dtype=torch.long)}]]
+
+
+class H3cAppTextEncode:
+    """Encodes a prompt with H3cApp's own text encoder (Qwen3-VL-32B, as
+    ComfyUI's MiniMax H3 text encoder) on the Mac running H3cApp, and gives
+    ComfyUI's CONDITIONING: no text encoder needs to be loaded in ComfyUI."""
+
+    CATEGORY = "H3cApp"
+    FUNCTION = "encode"
+    RETURN_TYPES = ("CONDITIONING",)
+    RETURN_NAMES = ("conditioning",)
+    DESCRIPTION = ("Encodes the prompt with the MiniMax H3 text encoder in H3cApp (Qwen3-VL-32B) and gives "
+                   "the positive conditioning, the same rows a generation of that prompt reads. Text only; "
+                   "plain MiniMax-H3 with its text encoder in H3cApp.")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "text": ("STRING", {"multiline": True, "dynamicPrompts": False,
+                                    "tooltip": "The prompt, as typed in H3cApp (up to 2,048 tokens)."}),
+            },
+            "optional": {
+                "server_url": ("STRING", {"default": client.DEFAULT_URL, "tooltip": "H3cApp's local API."}),
+                "api_token": ("STRING", {"default": "", "tooltip": "Empty: read from H3cApp on this Mac."}),
+                "timeout_seconds": ("INT", {"default": 900, "min": 30, "max": 86400, "tooltip": "Seconds to "
+                                    "wait for the rows; the H3cApp job is cancelled after that."}),
+            },
+        }
+
+    def encode(self, text, server_url=client.DEFAULT_URL, api_token="", timeout_seconds=900):
+        try:
+            bf16, rows, _ = client.encode(text, base_url=server_url, token=api_token, timeout=timeout_seconds,
+                                          interrupted=_interrupted, progress=_progress_bar(1))
+        except client.H3cAppError as e:
+            code = f" [{e.code}]" if e.code else ""
+            raise RuntimeError(f"H3cApp{code}: {e}") from None
+        return (conditioning_from_rows(bf16, rows),)
+
+
+NODE_CLASS_MAPPINGS = {"H3cAppVideoFromConditioning": H3cAppVideoFromConditioning,
+                       "H3cAppTextEncode": H3cAppTextEncode}
+NODE_DISPLAY_NAME_MAPPINGS = {"H3cAppVideoFromConditioning": "H3cApp Video from Conditioning (MiniMax H3)",
+                              "H3cAppTextEncode": "H3cApp Text Encode (MiniMax H3)"}

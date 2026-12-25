@@ -390,6 +390,34 @@ public struct H3ExternalText: Sendable, Equatable {
     }
 }
 
+/// What H3's own text encoder gave for a prompt (h3_text_rows_encode,
+/// GitHub issue #19 Phase 1b), already written as the safetensors file
+/// POST /api/generate takes as positive_conditioning.
+public struct H3EncodedText: Sendable, Equatable {
+    public var rows: Int
+    public var sourceProfile: String
+    /// h3_text_rows_digest: what a generation from the file records.
+    public var sha256: String
+    public var safetensors: Data
+    public init(rows: Int, sourceProfile: String, sha256: String, safetensors: Data) {
+        self.rows = rows
+        self.sourceProfile = sourceProfile
+        self.sha256 = sha256
+        self.safetensors = safetensors
+    }
+}
+
+/// Carries the progress closure through the C callback's opaque pointer.
+private final class TextEncodeProgress: @unchecked Sendable {
+    let report: @Sendable (Int, Int) -> Void
+    init(_ report: @escaping @Sendable (Int, Int) -> Void) { self.report = report }
+}
+
+private let textEncodeTrampoline: h3_text_rows_progress = { completed, total, opaque in
+    guard let opaque else { return }
+    Unmanaged<TextEncodeProgress>.fromOpaque(opaque).takeUnretainedValue().report(Int(completed), Int(total))
+}
+
 /// The CodecOPSD settings version this engine speaks
 /// (H3_CODECOPSD_PROFILE_VERSION), for the API's capabilities.
 public enum H3CodecOPSDProfile {
@@ -565,6 +593,7 @@ public enum H3EngineError: Error, LocalizedError {
     case unusableLoRA(String)
     case unusableRefMod(String)
     case refModExtractFailed(String)
+    case textEncodeFailed(String)
     case cancelled
 
     public var errorDescription: String? {
@@ -575,6 +604,7 @@ public enum H3EngineError: Error, LocalizedError {
         case .unusableLoRA(let message): return message
         case .unusableRefMod(let message): return message
         case .refModExtractFailed(let message): return message
+        case .textEncodeFailed(let message): return message
         case .cancelled: return "Cancelled"
         }
     }
@@ -1241,6 +1271,47 @@ public final class H3Engine: @unchecked Sendable {
                     continuation.finish(throwing: cancelFlag.isCancelled
                         ? H3EngineError.cancelled : H3EngineError.refModExtractFailed(message))
                 }
+            }
+        }
+    }
+
+    /// H3's own text encoder alone on `prompt` (h3_text_rows_encode): the
+    /// rows a generation of that prompt without pictures reads, as the
+    /// safetensors file a client sends back. On workQueue after any
+    /// generation in flight; counted as a generation, so clearCache waits.
+    /// `progress` gets the layers done and their count, on workQueue.
+    public func encodeText(prompt: String,
+                           progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> H3EncodedText {
+        generationAsked()
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.workQueue.async { [self] in
+                defer { generationEnded() }
+                let activity = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiated, .idleSystemSleepDisabled], reason: "Encoding a prompt")
+                defer { ProcessInfo.processInfo.endActivity(activity) }
+                let box = Unmanaged.passRetained(TextEncodeProgress(progress))
+                defer { box.release() }
+                var rows = h3_text_rows()
+                defer { h3_text_rows_free(&rows) }
+                let encoded = prompt.withCString { h3_text_rows_encode(ctx, $0, &rows, textEncodeTrampoline, box.toOpaque()) }
+                guard encoded != 0 else {
+                    let message = h3_last_error(ctx).map { String(cString: $0) } ?? "the text encoder failed"
+                    continuation.resume(throwing: H3EngineError.textEncodeFailed(message))
+                    return
+                }
+                var bytes: UnsafeMutableRawPointer?
+                var size = 0
+                var errorBuffer = [CChar](repeating: 0, count: 256)
+                let written = errorBuffer.withUnsafeMutableBufferPointer {
+                    h3_text_rows_write(&rows, &bytes, &size, $0.baseAddress, $0.count)
+                }
+                guard written != 0, let bytes else {
+                    continuation.resume(throwing: H3EngineError.textEncodeFailed(String(cString: errorBuffer)))
+                    return
+                }
+                let file = Data(bytesNoCopy: bytes, count: size, deallocator: .free)
+                continuation.resume(returning: H3EncodedText(rows: rows.rows, sourceProfile: fixedCString(rows.source),
+                                                             sha256: fixedCString(rows.digest), safetensors: file))
             }
         }
     }

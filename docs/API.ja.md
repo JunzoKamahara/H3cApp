@@ -353,6 +353,26 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - フォーム・プロンプト・LoRAは読みも変えもしません。動画は今開いているプロジェクトに保存し、その記録はプロンプトが空で `externalConditioning`（識別値・行数・出力元）を持ちます。行そのものは保存しません。ジョブ（`GET /api/jobs/{job_id}`）は `external_conditioning` を持ち、`completed` になると `result` と `outputs[].path` が入ります。`POST /api/cancel {"job_id"}` でも画面の停止でも `cancelled` になります。
 - 同じ設定・同じ行で `client_request_id` を送り直すと同じジョブが返り（`200`、`"duplicate": true`）、内容が違えば `409` `client_request_id_conflict` です。
 
+### プロンプトだけをエンコードする
+
+`POST /api/encode/text` は、H3自身のテキストエンコーダ（モデルの `FL2VA/text_encoder` にあるQwen3-VL-32B）でプロンプトをエンコードするだけで、ほかは何もしません。結果は上の節で送るファイル、つまりそのプロンプトを画像なしで生成するときに読む行です。同じ設定・同じシードで送り返せば、プロンプトから生成したのと同じ動画になります。説明は `GET /api/capabilities` の `text_encode` にあります。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/text -H @- \
+    -H 'Content-Type: application/json' -d '{"prompt": "A cat plays with a ball of yarn."}'
+# 202 {"job_id": "…", "kind": "text_encode", "state": "running", …}
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o rows.safetensors
+```
+
+- 本文はJSON：`prompt`（必須。`POST /api/generate` と同じく前後の空白を除く）、`text_encoder`（`standard` のみ。軽量テキストエンコーダの行はまだ送り返せないため `400` `unsupported_param`）、`client_request_id`（同じ依頼なら同じジョブで `"duplicate": true`、違えば `409` `client_request_id_conflict`）。動画の設定は受けません（`400` `unknown_param`）：行はそれに左右されません。
+- 通常のMiniMax-H3で、そのテキストエンコーダが入っていること（`409` `unsupported_model`、`no_text_encoder`）。ほかに何も動いていないこと（`409` `busy`。エンコード中に送った生成も同じ）。2,048トークンまで：それより長いプロンプトは、エンコーダを読み込む前にトークン数を添えて `failed` で終わります。
+- ジョブ（`GET /api/jobs/{job_id}`）は、実行中は `progress.fraction`（エンコーダの層の進み）、`completed` になると `conditioning`（`sha256`、`rows`、`source_profile`、`target_space`、`format_version`）を持ちます。プロンプトも行もディスクには書きません。
+- `GET /api/jobs/{job_id}/result` がファイルを返します（`application/x-safetensors`、`X-H3cApp-Rows` と `X-H3cApp-SHA256` 付き）：`embedding`、すべて1の `tags`、上の `__metadata__`（`source_profile` は `qwen3-vl-32b-l50-pre-final-norm`）。H3cAppは新しい8件（合わせて96 MBまで）をメモリに置き、終了するまで持ちます。それより古いものや再起動前のものは `410` `result_gone`、`completed` の前は `409` です。
+- `POST /api/cancel {"job_id"}` では、エンコーダはその回を最後まで走り（数秒）、ジョブは結果なしで `cancelled` になります。
+
 ### エンジンが生成の間に保持しているもの
 
 `GET /api/cache` は、次の生成を早く始めるためにエンジンが保持しているものを返します。GPUの使用量ではありません。モデルの重みや生成中の作業メモリは含みません。

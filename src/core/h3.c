@@ -3045,3 +3045,100 @@ int h3_debug_ccv_warmup(const char *shader_source_path, char *error,
     h3_gpu_free(gpu);
     return ok;
 }
+
+/* ---- Phase 1b (GitHub issue #19): the text encoder alone ---- */
+
+int h3_text_rows_encode(h3_ctx *ctx, const char *prompt, h3_text_rows *rows,
+                        h3_text_rows_progress progress, void *opaque) {
+    if (rows) memset(rows, 0, sizeof(*rows));
+    if (!ctx) return 0;
+    ctx->error[0] = '\0';
+    if (!rows) {
+        h3_set_error(ctx, "invalid text rows arguments");
+        return 0;
+    }
+    if (!prompt || !*prompt) {
+        h3_set_error(ctx, "prompt must not be empty");
+        return 0;
+    }
+    if (!h3_text_encoder_present(ctx->model_dir, 0)) {
+        h3_set_error(ctx, "this model folder has no text encoder "
+                     "(FL2VA/text_encoder)");
+        return 0;
+    }
+    char detail[512];
+    int ok = 0;
+    h3_tokenizer *tokenizer = NULL;
+    uint32_t *ids = NULL;
+    size_t token_count = 0;
+    h3_text_embedding text;
+    memset(&text, 0, sizeof(text));
+    /* What h3_generate reads for a prompt without pictures. */
+    char *tokenizer_path = h3_path(ctx->model_dir,
+                                   "FL2VA/tokenizer/tokenizer.json");
+    char *text_path = h3_path(ctx->model_dir, "FL2VA/text_encoder");
+    if (!tokenizer_path || !text_path) {
+        h3_set_error(ctx, "out of memory building the text encoder's paths");
+        goto cleanup;
+    }
+    tokenizer = h3_tokenizer_load(tokenizer_path, detail, sizeof(detail));
+    if (!tokenizer ||
+        !h3_tokenizer_encode(tokenizer, prompt, 1, &ids, &token_count,
+                             detail, sizeof(detail))) {
+        h3_set_error(ctx, "%s", detail);
+        goto cleanup;
+    }
+    h3_tokenizer_free(tokenizer);
+    tokenizer = NULL;
+    if (!token_count || token_count > H3_EXTERNAL_TEXT_MAX_ROWS) {
+        h3_set_error(ctx, "the prompt is %zu tokens; rows from 1 to %u can be "
+                     "sent back", token_count, H3_EXTERNAL_TEXT_MAX_ROWS);
+        goto cleanup;
+    }
+    fprintf(stderr, "h3: text encoder alone: %zu tokens\n", token_count);
+    void *pool = h3_autorelease_push();
+    int encoded = h3_text_encode_bf16(text_path, "h3_shaders.metal", ids,
+                                      token_count, progress, opaque, &text,
+                                      detail, sizeof(detail));
+    h3_autorelease_pop(pool);
+    if (!encoded) {
+        h3_set_error(ctx, "%s", detail);
+        goto cleanup;
+    }
+    if (text.width != H3_EXTERNAL_TEXT_WIDTH || !text.tokens ||
+        text.tokens > H3_EXTERNAL_TEXT_MAX_ROWS || !text.values) {
+        h3_set_error(ctx, "the text encoder gave %zu rows of %zu values",
+                     text.tokens, text.width);
+        goto cleanup;
+    }
+    for (size_t i = 0; text.tags && i < text.tokens; i++)
+        if (text.tags[i] != 1) {
+            h3_set_error(ctx, "the text encoder tagged row %zu as a picture's", i);
+            goto cleanup;
+        }
+    rows->tags = malloc(text.tokens);
+    if (!rows->tags) {
+        h3_set_error(ctx, "out of memory keeping %zu rows", text.tokens);
+        goto cleanup;
+    }
+    memset(rows->tags, 1, text.tokens);
+    rows->values = text.values;
+    text.values = NULL;
+    rows->rows = text.tokens;
+    snprintf(rows->source, sizeof(rows->source), "%s",
+             H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B);
+    if (!h3_text_rows_digest(rows->values, rows->tags, rows->rows,
+                             rows->source, rows->digest)) {
+        h3_set_error(ctx, "cannot name the rows");
+        goto cleanup;
+    }
+    ok = 1;
+cleanup:
+    if (!ok) h3_text_rows_free(rows);
+    h3_text_embedding_free(&text);
+    h3_tokenizer_free(tokenizer);
+    h3_tokenizer_ids_free(ids);
+    free(tokenizer_path);
+    free(text_path);
+    return ok;
+}

@@ -2,7 +2,9 @@
 
 ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com/JunzoKamahara/H3cApp) にMiniMax H3の動画を音声付きで生成させるノードです。H3cAppは自分のテキストエンコーダ（Qwen3-VL-32B）を使わないので、入っていなくても動きます。
 
-**状況：** Issue #19 の Phase 1a。ComfyUIと同じ形で渡したH3cApp自身の条件では確認済みです。ComfyUIが実際に作った条件ではまだ確認していません。
+もう1つのノード **H3cApp Text Encode** は、H3cApp自身のテキストエンコーダでプロンプトからその条件を作ります（Phase 1b）。
+
+**状況：** Issue #19 の Phase 1a と 1b。動画のノードはMac StudioのComfyUI 0.49.0で確認済みです。文章エンコードのノードは、ComfyUIの画面を通さずにH3cAppに対して確認しています。
 
 ## 必要なもの
 
@@ -14,7 +16,7 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 
 `ComfyUI/custom_nodes/` に展開し（`ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/` になる）、ComfyUIを再起動します。追加のパッケージは不要です。
 
-`example_workflows/H3cApp_text_to_video.json`（ComfyUIにドラッグ）は **Load CLIP**（type `minimax`）→ **CLIP Text Encode** → このノード、の構成です。`H3cApp_text_to_video_api.json` は同じものをAPI形式にしたものです。
+`example_workflows/H3cApp_text_to_video.json`（ComfyUIにドラッグ）は **Load CLIP**（type `minimax`）→ **CLIP Text Encode** → このノード、の構成です。`H3cApp_text_to_video_api.json` は同じものをAPI形式にしたものです。`H3cApp_text_encode_to_video.json`（と `_api.json`）は代わりにH3cApp自身のテキストエンコーダを使います：**H3cApp Text Encode** → このノードで、ComfyUIにテキストエンコーダを読み込みません。
 
 ## ノード：H3cApp Video from Conditioning (MiniMax H3)
 
@@ -50,6 +52,20 @@ ComfyUIはこれをノードの上に表示しないので、例のワークフ�
 確認用に、ComfyUIを起動する前に環境変数 `H3CAPP_SAVE_CONDITIONING` にフォルダを指定すると、送ったファイルを `<sha256>.safetensors` としてそこに残します（既定ではオフ）。
 
 H3cAppが動画と一緒に記録するのは、行の識別値・行数・出力元だけで、行そのものは保存しません。H3cAppの画面とフォームは変わりません。
+
+## ノード：H3cApp Text Encode (MiniMax H3)
+
+H3cApp自身のテキストエンコーダ（H3cAppを動かしているMacのQwen3-VL-32B）でプロンプトをエンコードし、ComfyUIの `CONDITIONING` を返します。ComfyUIにテキストエンコーダを読み込む必要はありません。行はそのプロンプトで生成するときに読むものと同じなので、このノードを **H3cApp Video from Conditioning** につなぎ、同じ設定・同じseedにすれば、H3cAppにプロンプトを入れたときと同じ動画になります。MiniMax H3の文章条件を受けるほかのノードにもつなげます。
+
+| 入力 | 意味 |
+|---|---|
+| `text` | プロンプト。2,048トークンまで。前後の空白はH3cAppと同じく除きます。 |
+| `server_url`、`api_token` | 上と同じ。 |
+| `timeout_seconds` | これを過ぎるとジョブを中止します。 |
+
+出力：`conditioning`。float32 `[1, 行数, 5120]` と `{"pooled_output": None, "minimax_token_tags": 全1}` で、ComfyUIのMiniMax H3テキストエンコーダと同じ形です。torchを使います（ComfyUIにあります）。
+
+`GET /api/capabilities` に `text_encode` があるH3cAppと、テキストエンコーダが入った通常のMiniMax-H3モデルが必要です。`POST /api/encode/text` を送ってジョブを追い、`GET /api/jobs/{id}/result` からファイルを受け取り、H3cAppが返す識別値と行が合うか確かめます。軽量テキストエンコーダは選べません（その行はMiniMax H3自身のものではないため）。
 
 ## ほかの機械のH3cApp（LinuxのComfyUIなど）
 

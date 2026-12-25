@@ -390,6 +390,49 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   job (`200`, `"duplicate": true`), with others `409`
   `client_request_id_conflict`.
 
+### Encoding a prompt alone
+
+`POST /api/encode/text` runs H3's own text encoder (Qwen3-VL-32B in the
+model's `FL2VA/text_encoder`) on a prompt, and nothing else. The result is
+the file the section above sends: the rows a generation of that prompt
+without pictures reads. Sent back with the same settings and seed, it
+generates the same video as the prompt. `GET /api/capabilities` describes it
+under `text_encode`.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/text -H @- \
+    -H 'Content-Type: application/json' -d '{"prompt": "A cat plays with a ball of yarn."}'
+# 202 {"job_id": "…", "kind": "text_encode", "state": "running", …}
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o rows.safetensors
+```
+
+- The body is JSON: `prompt` (required, trimmed as `POST /api/generate`
+  trims it), `text_encoder` (`standard` only: the light text encoders' rows
+  are not taken back yet, `400` `unsupported_param`) and
+  `client_request_id` (same request: the same job, `"duplicate": true`;
+  another: `409` `client_request_id_conflict`). Video settings are not taken
+  (`400` `unknown_param`): the rows do not depend on them.
+- Plain MiniMax-H3 with its text encoder installed (`409`
+  `unsupported_model`, `no_text_encoder`), while nothing else runs (`409`
+  `busy`, also for a generation sent while a prompt is encoded). Up to 2,048
+  tokens: a longer prompt ends `failed`, with the count, before the encoder
+  is loaded.
+- The job (`GET /api/jobs/{job_id}`) shows `progress.fraction` (the
+  encoder's layers) while running and, once `completed`, `conditioning`
+  (`sha256`, `rows`, `source_profile`, `target_space`, `format_version`).
+  Neither the prompt nor the rows are written to disk.
+- `GET /api/jobs/{job_id}/result` gives the file (`application/x-safetensors`,
+  with `X-H3cApp-Rows` and `X-H3cApp-SHA256`): `embedding`, `tags` all 1 and
+  the `__metadata__` above, `source_profile`
+  `qwen3-vl-32b-l50-pre-final-norm`. H3cApp keeps the newest 8 files in
+  memory (96 MB together) until it quits; older ones and those from before a
+  restart get `410` `result_gone`. Before `completed`: `409`.
+- `POST /api/cancel {"job_id"}` lets the encoder finish its pass (seconds) and
+  ends the job `cancelled` without a result.
+
 ### What the engine keeps between generations
 
 `GET /api/cache` reports what the engine keeps to start the next generation

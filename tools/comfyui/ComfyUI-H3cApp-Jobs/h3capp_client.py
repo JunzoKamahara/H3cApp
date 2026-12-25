@@ -1,4 +1,4 @@
-"""H3cApp's local API, as the ComfyUI node uses it (issue #19, phase 1a).
+"""H3cApp's local API, as the ComfyUI nodes use it (issue #19, phases 1a and 1b).
 
 Standard library only. ComfyUI's CONDITIONING for MiniMax H3 is checked and
 written as the safetensors H3cApp takes (GET /api/capabilities,
@@ -188,6 +188,44 @@ def rows_digest(bf16, rows, source_profile=SOURCE_PROFILE):
     return digest.hexdigest()
 
 
+def unpack_rows(blob, max_rows=2048):
+    """(BF16 bytes, row count, source_profile) of a rows file as H3cApp
+    writes it (POST /api/encode/text): checked, never trimmed to fit."""
+    def refuse(why):
+        return H3cAppError(f"H3cApp sent a rows file that is not as described: {why}", "invalid_conditioning")
+    if len(blob) < 8:
+        raise refuse("too short")
+    n = struct.unpack("<Q", blob[:8])[0]
+    if n > len(blob) - 8 or n > 1 << 20:
+        raise refuse("its header is cut short")
+    try:
+        header = json.loads(blob[8:8 + n])
+    except ValueError:
+        raise refuse("its header is not JSON") from None
+    meta = header.get("__metadata__") or {}
+    if (meta.get("format_version"), meta.get("target_space"), meta.get("modality")) != (FORMAT_VERSION, TARGET_SPACE, "text"):
+        raise refuse(f"another format ({meta})")
+    source = meta.get("source_profile")
+    if source != SOURCE_PROFILE:
+        raise refuse(f"source_profile {source!r}")
+    if set(header) != {"__metadata__", "embedding", "tags"}:
+        raise refuse(f"tensors {sorted(k for k in header if k != '__metadata__')}")
+    data = blob[8 + n:]
+    emb, tags = header["embedding"], header["tags"]
+    if emb.get("dtype") != "BF16" or len(emb.get("shape", [])) != 2 or emb["shape"][1] != WIDTH:
+        raise refuse(f"embedding {emb.get('dtype')} {emb.get('shape')}")
+    rows = emb["shape"][0]
+    if not 1 <= rows <= max_rows:
+        raise refuse(f"{rows} rows")
+    a, b = emb.get("data_offsets", [0, 0])
+    c, d = tags.get("data_offsets", [0, 0])
+    if (a, b) != (0, rows * WIDTH * 2) or (c, d) != (b, b + rows) or len(data) != d:
+        raise refuse("the tensors' bytes do not match their shapes")
+    if tags.get("dtype") != "U8" or tags.get("shape") != [rows] or data[c:d] != b"\x01" * rows:
+        raise refuse("tags that are not all 1 (text only)")
+    return data[a:b], rows, source
+
+
 # ---------------------------------------------------------------------------
 # HTTP
 
@@ -349,6 +387,52 @@ class H3cAppClient:
                     "ssh -L 8420:127.0.0.1:8420 <user>@<mac>, server_url http://127.0.0.1:8420")
         raise H3cAppError(f"H3cApp refused the generation ({status} {answer.get('code', '')}): "
                           f"{answer.get('error', answer)}{hint}", answer.get("code"), status)
+
+    def encode_text(self, prompt, client_request_id=""):
+        """POST /api/encode/text: the accepted job."""
+        caps = self.capabilities().get("text_encode")
+        if not isinstance(caps, dict):
+            raise H3cAppError("this H3cApp cannot encode a prompt alone (POST /api/encode/text); update it",
+                              "unsupported_version")
+        if SOURCE_PROFILE != (caps.get("gives") or {}).get("metadata", {}).get("source_profile"):
+            raise H3cAppError("this H3cApp gives other rows than this node takes; update the node or H3cApp",
+                              "unsupported_version")
+        if not caps.get("available"):
+            raise H3cAppError("H3cApp's active video model cannot encode a prompt (plain MiniMax-H3 with its "
+                              "text encoder only); choose it in H3cApp", "unsupported_model")
+        body = {"prompt": prompt}
+        if client_request_id:
+            body["client_request_id"] = client_request_id
+        status, answer = self.request("POST", "/api/encode/text", body)
+        if status in (200, 202) and answer.get("job_id"):
+            return answer
+        raise H3cAppError(f"H3cApp refused to encode the prompt ({status} {answer.get('code', '')}): "
+                          f"{answer.get('error', answer)}", answer.get("code"), status)
+
+    def result_bytes(self, job_id, limit=64 << 20):
+        """GET /api/jobs/{id}/result held in memory (a rows file, at most `limit` bytes)."""
+        req = urllib.request.Request(f"{self.base_url}/api/jobs/{job_id}/result",
+                                     headers={"Authorization": "Bearer " + self.token})
+        try:
+            with urllib.request.urlopen(req, timeout=max(self.timeout, 60)) as response:
+                data = response.read(limit + 1)
+                length = response.headers.get("Content-Length")
+        except urllib.error.HTTPError as e:
+            with e:
+                try:
+                    answer = json.loads(e.read() or b"{}")
+                except ValueError:
+                    answer = {}
+            raise H3cAppError(f"H3cApp did not send the result of job {job_id} ({e.code} {answer.get('code', '')}): "
+                              f"{answer.get('error', '')}".rstrip(": "), answer.get("code") or "download_failed",
+                              e.code) from None
+        except (urllib.error.URLError, OSError):
+            raise _unreachable(self.base_url) from None
+        if len(data) > limit:
+            raise H3cAppError(f"the result of job {job_id} is over {limit} bytes", "download_failed")
+        if length is not None and len(data) != int(length):
+            raise H3cAppError(f"the result of job {job_id} arrived cut short", "download_failed")
+        return data
 
     def job(self, job_id):
         status, answer = self.request("GET", "/api/jobs/" + job_id)
@@ -516,3 +600,26 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
         job = dict(job, downloaded_to=path)
         log(f"H3cApp: downloaded the video to {path}")
     return path, job
+
+
+def encode(prompt, base_url=DEFAULT_URL, token="", timeout=900, client_request_id="", interrupted=None,
+           progress=None, log=print):
+    """H3cApp's own text encoder on `prompt` (POST /api/encode/text):
+    (BF16 bytes [rows, 5120], row count, job). The rows are checked against
+    the digest H3cApp reports for them."""
+    prompt = (prompt or "").strip()
+    if not prompt:
+        raise H3cAppError("the prompt is empty", "invalid_params")
+    client = H3cAppClient(base_url, token)
+    accepted = client.encode_text(prompt, client_request_id)
+    job_id = accepted["job_id"]
+    log(f"H3cApp: encoding the prompt, job {job_id} {accepted.get('state')}")
+    job = client.wait(job_id, timeout=timeout, interrupted=interrupted, progress=progress)
+    bf16, rows, source = unpack_rows(client.result_bytes(job_id))
+    reported = (job.get("conditioning") or {}).get("sha256")
+    digest = rows_digest(bf16, rows, source)
+    if reported and reported != digest:
+        raise H3cAppError(f"the rows H3cApp sent are not the ones it reports (sha256 {digest[:12]}... vs "
+                          f"{reported[:12]}...)", "digest_mismatch")
+    log(f"H3cApp: {rows} rows (sha256 {digest[:12]}...)")
+    return bf16, rows, job

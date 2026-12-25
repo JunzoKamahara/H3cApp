@@ -2,7 +2,9 @@
 
 A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) generate a MiniMax H3 video, with its sound, from text conditioning made in ComfyUI. H3cApp runs on the same Mac. It skips its own text encoder (Qwen3-VL-32B), and needs none installed.
 
-**Status:** phase 1a of issue #19. It has been tested with H3cApp's own conditioning sent the way ComfyUI hands it over. It has not yet been tested with conditioning made by ComfyUI itself.
+A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that conditioning from a prompt (phase 1b).
+
+**Status:** phases 1a and 1b of issue #19. Tested in ComfyUI 0.49.0 on a Mac Studio with the video node; the text encode node has been tested against H3cApp without ComfyUI's window.
 
 ## What it needs
 
@@ -14,7 +16,7 @@ A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) genera
 
 Unzip into `ComfyUI/custom_nodes/`, so that you get `ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/`, then restart ComfyUI. It needs no other packages.
 
-`example_workflows/H3cApp_text_to_video.json` (drag into ComfyUI) wires **Load CLIP** (type `minimax`) → **CLIP Text Encode** → this node. `H3cApp_text_to_video_api.json` is the same graph in API format.
+`example_workflows/H3cApp_text_to_video.json` (drag into ComfyUI) wires **Load CLIP** (type `minimax`) → **CLIP Text Encode** → this node. `H3cApp_text_to_video_api.json` is the same graph in API format. `H3cApp_text_encode_to_video.json` (and `_api.json`) uses H3cApp's own text encoder instead: **H3cApp Text Encode** → this node, with no text encoder loaded in ComfyUI.
 
 ## The node: H3cApp Video from Conditioning (MiniMax H3)
 
@@ -55,6 +57,32 @@ Not taken: negative conditioning or CFG (H3cApp's engine has none), pictures, vi
 For checks, setting `H3CAPP_SAVE_CONDITIONING` to a folder before starting ComfyUI keeps each file sent there, as `<sha256>.safetensors`. It is off by default.
 
 H3cApp keeps the rows' digest, row count and source with the video, never the rows themselves. Its window and form are not changed.
+
+## The node: H3cApp Text Encode (MiniMax H3)
+
+Encodes a prompt with H3cApp's own text encoder (Qwen3-VL-32B, on the Mac
+running H3cApp) and gives ComfyUI's `CONDITIONING`. No text encoder needs to
+be loaded in ComfyUI. The rows are the ones a generation of that prompt reads,
+so this node into **H3cApp Video from Conditioning** with the same settings
+and seed gives the same video as the prompt typed in H3cApp. The conditioning
+can also go to other nodes that take MiniMax H3's text conditioning.
+
+| Input | Meaning |
+|---|---|
+| `text` | The prompt, up to 2,048 tokens. Spaces at either end are dropped, as H3cApp does. |
+| `server_url`, `api_token` | As above. |
+| `timeout_seconds` | After this, the job is cancelled. |
+
+Output: `conditioning`, float32 `[1, rows, 5120]` with
+`{"pooled_output": None, "minimax_token_tags": ones}`, the form ComfyUI's
+MiniMax H3 text encoder gives. It needs torch, which ComfyUI has.
+
+It needs H3cApp with `text_encode` in `GET /api/capabilities`, and the plain
+MiniMax-H3 model with its text encoder installed. It sends
+`POST /api/encode/text`, follows the job, takes the file from
+`GET /api/jobs/{id}/result`, and checks the rows against the digest H3cApp
+reports. The light text encoders are not offered: their rows are not
+MiniMax H3's own.
 
 ## H3cApp on another machine (Linux ComfyUI and the like)
 
