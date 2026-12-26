@@ -137,7 +137,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <p>同じものがリポジトリの <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows"><code>tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows</code></a> にあります。名前が <code>_api.json</code> で終わるファイルは、ComfyUIのAPI（<code>POST /prompt</code>）に送る形式にしたものです。</p>
       <p>ノードを入れたComfyUIでは、「<span class="ui">テンプレート</span>」で「H3cApp」と検索しても開けます。</p>
       <figure class="shot">
-        <img src="assets/images/comfyui-templates.jpg" width="1211" height="908" loading="lazy" alt="ComfyUIの「テンプレート」の画面。検索欄に「H3cApp」と入れると、H3cApp_latent_split、H3cApp_text_to_video などのワークフローが並ぶ。">
+        <a href="assets/images/comfyui-templates.jpg"><img src="assets/images/comfyui-templates.jpg" width="1211" height="908" loading="lazy" alt="ComfyUIの「テンプレート」の画面。検索欄に「H3cApp」と入れると、H3cApp_latent_split、H3cApp_text_to_video などのワークフローが並ぶ。"></a>
         <figcaption>「テンプレート」で「H3cApp」と検索したところ。ノードに入っているワークフローが並びます。</figcaption>
       </figure>
     </section>
@@ -146,8 +146,8 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="first-title">最初の動画をつくる</h2>
       <p><code>H3cApp_text_encode_to_video.json</code> を開きます。プロンプトをH3cApp自身のテキストエンコーダでエンコードし、その条件から動画をつくるワークフローです。ComfyUIにモデルを読み込む必要はありません。</p>
       <figure class="shot">
-        <img src="assets/images/comfyui-text-encode.jpg" width="1211" height="638" loading="lazy" alt="ComfyUIで H3cApp_text_encode_to_video を開いたところ。左から H3cApp Text Encode（プロンプト、server_url、api_token、timeout_seconds）、H3cApp Video from Conditioning（seconds、size_profile、steps、seed など）、Preview as Text がつながっている。">
-        <figcaption>H3cApp Text Encode → H3cApp Video from Conditioning → プレビュー。</figcaption>
+        <a href="assets/images/comfyui-text-encode.jpg"><img src="assets/images/comfyui-text-encode.jpg" width="1211" height="638" loading="lazy" alt="ComfyUIで H3cApp_text_encode_to_video を開いたところ。左から H3cApp Text Encode（プロンプト、server_url、api_token、timeout_seconds）、H3cApp Video from Conditioning（seconds、size_profile、steps、seed など）、Preview as Text がつながっている。"></a>
+        <figcaption>H3cApp Text Encode → H3cApp Video from Conditioning → Preview as Text。</figcaption>
       </figure>
       <ol class="steps">
         <li><strong>プロンプトを書きます。</strong>H3cApp Text Encode の欄に、英語でプロンプトを書きます（2,048トークンまで）。書き方は、H3cAppで書くときと同じです。</li>
@@ -156,7 +156,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
         <li><strong>動画を見ます。</strong>動画はH3cAppのプロジェクトに保存され、プレビューのノードにそのパスが出ます。<code>copy_video</code> を <code>yes</code> にすると、ComfyUIの <code>output/H3cApp</code> にも写して、ノードの下で再生します（そのとき出るパスは、写したほうのものです）。</li>
       </ol>
       <figure class="shot">
-        <img src="assets/images/comfyui-text-encode-done.jpg" width="1211" height="542" loading="lazy" alt="実行が終わったところ。H3cApp Video from Conditioning の下で動画が再生され、プレビューのノードに、ComfyUIの output/H3cApp に写した動画のパスが出ている。">
+        <a href="assets/images/comfyui-text-encode-done.jpg"><img src="assets/images/comfyui-text-encode-done.jpg" width="1211" height="542" loading="lazy" alt="実行が終わったところ。H3cApp Video from Conditioning の下で動画が再生され、プレビューのノードに、ComfyUIの output/H3cApp に写した動画のパスが出ている。"></a>
         <figcaption>実行が終わったところ（<code>copy_video</code> を <code>yes</code> にしたとき）。</figcaption>
       </figure>
       <p>同じプロンプト・同じ設定・同じシードなら、H3cAppにプロンプトを入れて生成したときと同じ動画になります。H3cAppに残る動画の記録には、条件の識別値と行数だけが入り、プロンプトや条件そのものは保存されません。</p>
@@ -183,7 +183,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="clip-title">ComfyUIのテキストエンコーダを使う</h2>
       <p><code>H3cApp_text_to_video.json</code> は、ComfyUIの「Load CLIP」（タイプ <code>minimax</code>）で読み込んだMiniMax H3のテキストエンコーダと「CLIP Text Encode」で条件をつくり、それをH3cAppに渡します。H3cAppは自分のテキストエンコーダを使わないので、Mac側にテキストエンコーダが入っていなくても動きます。テキストエンコーダをNVIDIAのGPUのある機械で動かし、動画だけMacでつくる、といった分け方ができます。</p>
       <figure class="shot">
-        <img src="assets/images/comfyui-clip.jpg" width="1211" height="292" loading="lazy" alt="H3cApp_text_to_video を開いたところ。CLIPを読み込む（minimax）→ CLIPテキストエンコード（プロンプト）→ H3cApp Video from Conditioning → Preview as Text。">
+        <a href="assets/images/comfyui-clip.jpg"><img src="assets/images/comfyui-clip.jpg" width="1211" height="292" loading="lazy" alt="H3cApp_text_to_video を開いたところ。CLIPを読み込む（minimax）→ CLIPテキストエンコード（プロンプト）→ H3cApp Video from Conditioning → Preview as Text。"></a>
         <figcaption>ComfyUIのLoad CLIP → CLIP Text Encode → H3cApp Video from Conditioning。</figcaption>
       </figure>
       <ul>
@@ -198,7 +198,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="latent-title">潜在で分ける・作り直す</h2>
       <p><code>H3cApp_latent_split.json</code> は、生成を潜在のところで2つに分けます。<strong>H3cApp Latent from Conditioning</strong> はDiTだけを動かして潜在で止め、<strong>H3cApp Decode Latent</strong> はその潜在をVAEだけで動画にします。あいだにComfyUIのノードを挟んだり、どちらかをComfyUIのものに置き換えたりできます。</p>
       <figure class="shot">
-        <img src="assets/images/comfyui-latent-split.jpg" width="1211" height="321" loading="lazy" alt="H3cApp_latent_split を実行したところ。H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent → Preview as Text がつながり、Decode Latent の下で動画が再生されている。">
+        <a href="assets/images/comfyui-latent-split.jpg"><img src="assets/images/comfyui-latent-split.jpg" width="1211" height="321" loading="lazy" alt="H3cApp_latent_split を実行したところ。H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent → Preview as Text がつながり、Decode Latent の下で動画が再生されている。"></a>
         <figcaption>H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent。</figcaption>
       </figure>
       <ul>
@@ -209,7 +209,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h3 id="regenerate">潜在から作り直す</h3>
       <p>H3cApp Video from Conditioning と H3cApp Latent from Conditioning には、任意の <code>latent</code> と <code>denoise</code>（0.01〜1、既定は1）があります。潜在をつなぐと、ComfyUIのKSamplerの <code>denoise</code> と同じように、その潜在から作り直します。<code>H3cApp_regenerate_from_latent.json</code> は、1本目（シード1919）の潜在を、denoise 0.6・シード7で作り直す例です。</p>
       <figure class="shot">
-        <img src="assets/images/comfyui-regenerate.jpg" width="1211" height="576" loading="lazy" alt="H3cApp_regenerate_from_latent を実行したところ。H3cApp Latent from Conditioning の潜在が、H3cApp Decode Latent と、denoise 0.60 の H3cApp Video from Conditioning の両方につながっている。">
+        <a href="assets/images/comfyui-regenerate.jpg"><img src="assets/images/comfyui-regenerate.jpg" width="1211" height="576" loading="lazy" alt="H3cApp_regenerate_from_latent を実行したところ。H3cApp Latent from Conditioning の潜在が、H3cApp Decode Latent と、denoise 0.60 の H3cApp Video from Conditioning の両方につながっている。"></a>
         <figcaption>1本目の潜在を復号しつつ、denoise 0.6 で作り直す。</figcaption>
       </figure>
       <ul>
@@ -224,7 +224,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="encode-title">絵や動画から潜在をつくる</h2>
       <p><strong>H3cApp Encode Video</strong> は、ComfyUIの <code>IMAGE</code>（1枚の絵、または24 fpsのフレームの並び）と、任意の <code>AUDIO</code> を、H3cAppの映像と音声のVAEで潜在にします。ComfyUIの「VAE Encode」にあたるノードです。<code>H3cApp_encode_picture_and_regenerate.json</code> は、ComfyUIの <code>example.png</code> を2秒の静止画としてエンコードし、プロンプトから denoise 0.3 で動かす例です。</p>
       <figure class="shot">
-        <img src="assets/images/comfyui-encode.jpg" width="1211" height="598" loading="lazy" alt="H3cApp_encode_picture_and_regenerate を実行したところ。画像を読み込む → H3cApp Encode Video → H3cApp Decode Latent と、H3cApp Text Encode とともに denoise 0.30 の H3cApp Video from Conditioning につながり、それぞれの下で動画が再生されている。">
+        <a href="assets/images/comfyui-encode.jpg"><img src="assets/images/comfyui-encode.jpg" width="1211" height="598" loading="lazy" alt="H3cApp_encode_picture_and_regenerate を実行したところ。画像を読み込む → H3cApp Encode Video → H3cApp Decode Latent と、H3cApp Text Encode とともに denoise 0.30 の H3cApp Video from Conditioning につながり、それぞれの下で動画が再生されている。"></a>
         <figcaption>絵を潜在にして、denoise 0.3 で動かす。</figcaption>
       </figure>
       <ul>

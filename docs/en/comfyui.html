@@ -137,7 +137,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <p>The same files are in the repository at <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows"><code>tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows</code></a>. The files ending in <code>_api.json</code> are the same workflows in the format for ComfyUI's own API (<code>POST /prompt</code>).</p>
       <p>With the nodes installed, you can also open them from “<span class="ui">Templates</span>” by searching for “H3cApp”.</p>
       <figure class="shot">
-        <img src="../assets/images/comfyui-templates-en.jpg" width="942" height="760" loading="lazy" alt="ComfyUI's Templates window. With “H3cApp” in the search box, workflows such as H3cApp_latent_split and H3cApp_text_to_video are listed.">
+        <a href="../assets/images/comfyui-templates-en.jpg"><img src="../assets/images/comfyui-templates-en.jpg" width="942" height="760" loading="lazy" alt="ComfyUI's Templates window. With “H3cApp” in the search box, workflows such as H3cApp_latent_split and H3cApp_text_to_video are listed."></a>
         <figcaption>Searching “Templates” for “H3cApp” lists the workflows that come with the nodes.</figcaption>
       </figure>
     </section>
@@ -146,7 +146,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="first-title">Your first video</h2>
       <p>Open <code>H3cApp_text_encode_to_video.json</code>. It encodes the prompt with H3cApp's own text encoder and makes a video from that conditioning. ComfyUI loads no model.</p>
       <figure class="shot">
-        <img src="../assets/images/comfyui-text-encode-en.jpg" width="942" height="501" loading="lazy" alt="H3cApp_text_encode_to_video open in ComfyUI. From the left, H3cApp Text Encode (prompt, server_url, api_token, timeout_seconds), H3cApp Video from Conditioning (seconds, size_profile, steps, seed and more) and Preview as Text, linked together.">
+        <a href="../assets/images/comfyui-text-encode-en.jpg"><img src="../assets/images/comfyui-text-encode-en.jpg" width="942" height="501" loading="lazy" alt="H3cApp_text_encode_to_video open in ComfyUI. From the left, H3cApp Text Encode (prompt, server_url, api_token, timeout_seconds), H3cApp Video from Conditioning (seconds, size_profile, steps, seed and more) and Preview as Text, linked together."></a>
         <figcaption>H3cApp Text Encode → H3cApp Video from Conditioning → Preview as Text.</figcaption>
       </figure>
       <ol class="steps">
@@ -156,7 +156,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
         <li><strong>Watch the video.</strong> The video is saved in H3cApp's project and the preview node shows its path. With <code>copy_video</code> set to <code>yes</code>, it is also copied to ComfyUI's <code>output/H3cApp</code> and plays under the node (the path shown is then the copy's).</li>
       </ol>
       <figure class="shot">
-        <img src="../assets/images/comfyui-text-encode-done-en.jpg" width="1211" height="542" loading="lazy" alt="The finished run. The video plays under H3cApp Video from Conditioning and the preview node shows the copied file's path.">
+        <a href="../assets/images/comfyui-text-encode-done-en.jpg"><img src="../assets/images/comfyui-text-encode-done-en.jpg" width="1211" height="542" loading="lazy" alt="The finished run. The video plays under H3cApp Video from Conditioning and the preview node shows the copied file's path."></a>
         <figcaption>The finished run (with <code>copy_video</code> set to <code>yes</code>).</figcaption>
       </figure>
       <p>With the same prompt, settings and seed, the video is the same as one generated from the prompt in H3cApp. The video's record in H3cApp holds only the conditioning's digest and row count; neither the prompt nor the conditioning itself is stored.</p>
@@ -183,7 +183,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="clip-title">Using ComfyUI's text encoder</h2>
       <p><code>H3cApp_text_to_video.json</code> makes the conditioning with MiniMax H3's text encoder loaded by ComfyUI's “Load CLIP” (type <code>minimax</code>) and “CLIP Text Encode”, and passes it to H3cApp. H3cApp does not use its own text encoder, so it works even without one on the Mac. This lets you run the text encoder on a machine with an NVIDIA GPU and make only the video on the Mac.</p>
       <figure class="shot">
-        <img src="../assets/images/comfyui-clip-en.jpg" width="1211" height="292" loading="lazy" alt="H3cApp_text_to_video open. Load CLIP (minimax) → CLIP Text Encode (Prompt) → H3cApp Video from Conditioning → Preview as Text.">
+        <a href="../assets/images/comfyui-clip-en.jpg"><img src="../assets/images/comfyui-clip-en.jpg" width="1211" height="292" loading="lazy" alt="H3cApp_text_to_video open. Load CLIP (minimax) → CLIP Text Encode (Prompt) → H3cApp Video from Conditioning → Preview as Text."></a>
         <figcaption>ComfyUI's Load CLIP → CLIP Text Encode → H3cApp Video from Conditioning.</figcaption>
       </figure>
       <ul>
@@ -198,7 +198,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="latent-title">Splitting at the latent, regenerating</h2>
       <p><code>H3cApp_latent_split.json</code> splits the generation in two at the latent. <strong>H3cApp Latent from Conditioning</strong> runs only the DiT and stops at the latent; <strong>H3cApp Decode Latent</strong> turns that latent into a video with only the VAEs. ComfyUI nodes can go in between, or either step can be replaced by ComfyUI's own.</p>
       <figure class="shot">
-        <img src="../assets/images/comfyui-latent-split-en.jpg" width="1211" height="321" loading="lazy" alt="H3cApp_latent_split after a run. H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent → Preview as Text, with the video playing under Decode Latent.">
+        <a href="../assets/images/comfyui-latent-split-en.jpg"><img src="../assets/images/comfyui-latent-split-en.jpg" width="1211" height="321" loading="lazy" alt="H3cApp_latent_split after a run. H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent → Preview as Text, with the video playing under Decode Latent."></a>
         <figcaption>H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent.</figcaption>
       </figure>
       <ul>
@@ -209,7 +209,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h3 id="regenerate">Regenerating from a latent</h3>
       <p>H3cApp Video from Conditioning and H3cApp Latent from Conditioning have an optional <code>latent</code> and <code>denoise</code> (0.01–1, 1 by default). With a latent linked, they regenerate from it, like the <code>denoise</code> of ComfyUI's KSampler. <code>H3cApp_regenerate_from_latent.json</code> regenerates the first take's latent (seed 1919) at denoise 0.6 with seed 7.</p>
       <figure class="shot">
-        <img src="../assets/images/comfyui-regenerate-en.jpg" width="1211" height="576" loading="lazy" alt="H3cApp_regenerate_from_latent after a run. The latent of H3cApp Latent from Conditioning goes both to H3cApp Decode Latent and to H3cApp Video from Conditioning at denoise 0.60.">
+        <a href="../assets/images/comfyui-regenerate-en.jpg"><img src="../assets/images/comfyui-regenerate-en.jpg" width="1211" height="576" loading="lazy" alt="H3cApp_regenerate_from_latent after a run. The latent of H3cApp Latent from Conditioning goes both to H3cApp Decode Latent and to H3cApp Video from Conditioning at denoise 0.60."></a>
         <figcaption>Decoding the first take while regenerating it at denoise 0.6.</figcaption>
       </figure>
       <ul>
@@ -224,7 +224,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
       <h2 id="encode-title">Latents from pictures and videos</h2>
       <p><strong>H3cApp Encode Video</strong> encodes a ComfyUI <code>IMAGE</code> (one picture, or frames at 24 fps) and an optional <code>AUDIO</code> into a latent with H3cApp's video and audio VAEs, like ComfyUI's “VAE Encode”. <code>H3cApp_encode_picture_and_regenerate.json</code> encodes ComfyUI's <code>example.png</code> as a 2-second still and brings it to life from a prompt at denoise 0.3.</p>
       <figure class="shot">
-        <img src="../assets/images/comfyui-encode-en.jpg" width="942" height="505" loading="lazy" alt="H3cApp_encode_picture_and_regenerate after a run. Load Image → H3cApp Encode Video, going to H3cApp Decode Latent and, with H3cApp Text Encode, to H3cApp Video from Conditioning at denoise 0.30; videos play under both.">
+        <a href="../assets/images/comfyui-encode-en.jpg"><img src="../assets/images/comfyui-encode-en.jpg" width="942" height="505" loading="lazy" alt="H3cApp_encode_picture_and_regenerate after a run. Load Image → H3cApp Encode Video, going to H3cApp Decode Latent and, with H3cApp Text Encode, to H3cApp Video from Conditioning at denoise 0.30; videos play under both."></a>
         <figcaption>A picture made into a latent and brought to life at denoise 0.3.</figcaption>
       </figure>
       <ul>
