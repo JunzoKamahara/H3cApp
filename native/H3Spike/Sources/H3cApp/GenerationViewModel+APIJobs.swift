@@ -32,8 +32,23 @@ struct APIJob: Codable, Equatable {
     var cancelRequested: Bool
     /// The project's files when the job was accepted (to find its own).
     var knownFiles: [String]
+    /// A generation from text conditioning made elsewhere: what it was
+    /// given (never the rows). Absent otherwise.
+    var externalConditioning: ExternalConditioningRecord? = nil
+    /// A prompt encoded by POST /api/encode/text: the rows it gave (never
+    /// the prompt or the rows themselves). Absent otherwise.
+    var encodedText: ExternalConditioningRecord? = nil
+    /// Latents a job gave ("output": "latent") or decoded (POST
+    /// /api/decode): what they were (never the values). Absent otherwise.
+    var latents: LatentsRecord? = nil
+    /// Pictures encoded into latents (POST /api/encode/video): what they
+    /// were (never the pictures). Absent otherwise.
+    var encodedFrom: MediaSourceRecord? = nil
 
     var isFinished: Bool { ["completed", "failed", "cancelled", "interrupted"].contains(state) }
+
+    /// The video or image to show for it: a chain's joined video, else the last one.
+    var resultPath: String? { (outputs.first(where: \.joinedClips) ?? outputs.last)?.path }
 
     func json() -> [String: Any] {
         let format = ISO8601DateFormatter()
@@ -48,8 +63,11 @@ struct APIJob: Codable, Equatable {
         item["started_at"] = startedAt.map { format.string(from: $0) as Any } ?? NSNull()
         item["finished_at"] = finishedAt.map { format.string(from: $0) as Any } ?? NSNull()
         item["cancel_requested"] = cancelRequested
-        // The video or image to show for it: a chain's joined video, else the last one.
-        item["result"] = (outputs.first(where: \.joinedClips) ?? outputs.last).map { $0.path as Any } ?? NSNull()
+        if let externalConditioning { item["external_conditioning"] = externalConditioning.json }
+        if let encodedText { item["conditioning"] = encodedText.json }
+        if let latents { item["latents"] = latents.json }
+        if let encodedFrom { item["source"] = encodedFrom.json }
+        item["result"] = resultPath.map { $0 as Any } ?? NSNull()
         return item
     }
 }
@@ -80,14 +98,27 @@ final class APIJobStore {
         }
     }
 
-    func save() {
+    /// Writes the record; false when it could not be written.
+    @discardableResult
+    func save() -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         if jobs.count > Self.limit { jobs.removeFirst(jobs.count - Self.limit) }
-        guard let data = try? encoder.encode(jobs) else { return }
+        guard let data = try? encoder.encode(jobs) else { return false }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: fileURL, options: .atomic)
+        return (try? data.write(to: fileURL, options: .atomic)) != nil
+    }
+
+    /// Adds a job only if the record with it can be written: false (and the
+    /// job left out) otherwise, so nothing runs that the record lacks.
+    func addSaved(_ job: APIJob) -> Bool {
+        jobs.append(job)
+        guard save() else {
+            jobs.removeAll { $0.id == job.id }
+            return false
+        }
+        return true
     }
 
     func job(_ id: String) -> APIJob? { jobs.first { $0.id == id } }
@@ -225,7 +256,7 @@ extension GenerationViewModel {
         }
     }
 
-    private func finishJob(_ id: String) {
+    func finishJob(_ id: String) {
         guard let job = apiJobs.job(id), !job.isFinished else { return }
         let known = Set(job.knownFiles)
         let sameProject = job.projectPath == project?.url.path
@@ -272,15 +303,93 @@ extension GenerationViewModel {
                 guard let job = apiJobs.job(clientRequestID: clientID) else {
                     return .error(404, "no job has client_request_id \(clientID)")
                 }
-                return .json(200, job.json())
+                return .json(200, jobJSON(job))
             }
             let limit = request.query["limit"].flatMap(Int.init).map { max(1, min($0, APIJobStore.limit)) } ?? 50
-            return .json(200, ["jobs": apiJobs.jobs.suffix(limit).reversed().map { $0.json() },
+            return .json(200, ["jobs": apiJobs.jobs.suffix(limit).reversed().map { jobJSON($0) },
                                "active_job": apiJobs.activeID.map { $0 as Any } ?? NSNull()])
         }
-        let id = String(request.path.dropFirst("/api/jobs/".count))
-        guard let job = apiJobs.job(id) else { return .error(404, "no job \(id)") }
-        return .json(200, job.json())
+        let rest = String(request.path.dropFirst("/api/jobs/".count))
+        if rest.hasSuffix("/result") {
+            return jobResultResponse(id: String(rest.dropLast("/result".count)))
+        }
+        guard let job = apiJobs.job(rest) else { return .error(404, "no job \(rest)") }
+        return .json(200, jobJSON(job))
+    }
+
+    /// GET /api/jobs/<id>/result: the job's result file itself (its MP4, or
+    /// a picture's PNG), so a client on another machine can have it. 409
+    /// until the job has completed; 410 once the file was moved, deleted or
+    /// (a run without a project) replaced by the next result.
+    func jobResultResponse(id: String) -> HTTPResponse {
+        if let job = apiJobs.job(id), job.kind == APIJob.textEncodeKind {
+            return encodedTextResponse(job)
+        }
+        if let job = apiJobs.job(id), job.kind == APIJob.latentKind || job.kind == APIJob.encodeVideoKind {
+            return latentsResponse(job)
+        }
+        return Self.resultResponse(for: apiJobs.job(id), id: id)
+    }
+
+    nonisolated static func resultResponse(for job: APIJob?, id: String) -> HTTPResponse {
+        guard let job else { return .error(404, "no job \(id)", code: "no_job") }
+        guard job.state == "completed" else {
+            return .json(409, ["error": "job \(id) is \(job.state); its result is there once it has completed",
+                               "code": "job_not_completed", "state": job.state])
+        }
+        guard let path = job.resultPath, !path.isEmpty else {
+            return .error(404, "job \(id) has no result file", code: "no_result")
+        }
+        guard let file = ResponseFile(path: path) else {
+            return .error(410, "the result of job \(id) is no longer at \(path) (moved, deleted or replaced)",
+                          code: "result_gone")
+        }
+        let name = (path as NSString).lastPathComponent
+        let types = ["mp4": "video/mp4", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"]
+        let type = types[(name as NSString).pathExtension.lowercased()] ?? "application/octet-stream"
+        let safeName = String(name.unicodeScalars.map { $0.isASCII && $0 != "\"" && $0 != "\\" && $0.value >= 0x20 ? Character($0) : "_" })
+        var response = HTTPResponse(status: 200, headers: ["Content-Type": type,
+                                                          "Content-Disposition": "attachment; filename=\"\(safeName)\"",
+                                                          "X-H3cApp-Job": id])
+        response.file = file
+        return response
+    }
+
+    /// A job as the API shows it: while it is the one running, with
+    /// "progress" - the window's progress bar (0 to 1), stage and the
+    /// stage's detail (e.g. the step), elapsed and estimated remaining seconds.
+    func jobJSON(_ job: APIJob) -> [String: Any] {
+        var item = job.json()
+        if job.kind == APIJob.textEncodeKind {
+            if !job.isFinished, textEncodeJobID == job.id, let layers = textEncodeLayers, layers.total > 0 {
+                item["progress"] = ["fraction": Double(layers.done) / Double(layers.total), "stage": "text encoder",
+                                    "detail": "\(layers.done)/\(layers.total) layers"] as [String: Any]
+            }
+            return item
+        }
+        if job.kind == APIJob.encodeVideoKind {
+            if !job.isFinished, encodeVideoJobID == job.id, let progress = encodeVideoProgress, progress.total > 0 {
+                item["progress"] = ["fraction": max(0, min(1, Double(progress.done) / Double(progress.total))),
+                                    "stage": progress.done < progress.total - 1 ? "video VAE" : "audio VAE",
+                                    "detail": "\(progress.done)/\(progress.total)"] as [String: Any]
+            }
+            return item
+        }
+        if job.kind == APIJob.decodeKind {
+            if !job.isFinished, decodeJobID == job.id, let progress = decodeProgress, progress.total > 0 {
+                item["progress"] = ["fraction": max(0, min(1, Double(progress.done) / Double(progress.total))),
+                                    "stage": progress.phase, "detail": "\(progress.done)/\(progress.total)"] as [String: Any]
+            }
+            return item
+        }
+        guard !job.isFinished, apiJobs.activeID == job.id, isGenerating else { return item }
+        item["progress"] = [
+            "fraction": progressBarFraction.map { max(0, min(1, $0)) as Any } ?? NSNull(),
+            "stage": stageTitle, "detail": stageDetail,
+            "elapsed_seconds": elapsedSeconds,
+            "remaining_seconds": estimatedRemainingSeconds.map { $0 as Any } ?? NSNull(),
+        ] as [String: Any]
+        return item
     }
 
     /// POST /api/cancel: {"job_id"} cancels that job only, and only while it
@@ -291,6 +400,15 @@ extension GenerationViewModel {
             if let active = apiJobs.activeID, isGenerating {
                 apiJobs.update(active) { $0.cancelRequested = true }
             }
+            if let encoding = textEncodeJobID { apiJobs.update(encoding) { $0.cancelRequested = true } }
+            if let decoding = decodeJobID {
+                apiJobs.update(decoding) { $0.cancelRequested = true }
+                engine?.cancelCurrentGeneration()
+            }
+            if let encoding = encodeVideoJobID {
+                apiJobs.update(encoding) { $0.cancelRequested = true }
+                cancelMediaEncode?()
+            }
             cancel()
             return .json(200, ["ok": true])
         }
@@ -299,6 +417,30 @@ extension GenerationViewModel {
         }
         guard !job.isFinished else {
             return .error(409, "job \(id) is \(job.state); nothing was cancelled")
+        }
+        if job.kind == APIJob.textEncodeKind {
+            // The text encoder is not stopped part-way: the job ends as
+            // cancelled, and its rows are not kept, once it has run.
+            apiJobs.update(id) { $0.cancelRequested = true }
+            return .json(200, ["ok": true, "job_id": id,
+                               "note": "the text encoder finishes its pass (seconds); the job then ends as cancelled without a result"])
+        }
+        if job.kind == APIJob.encodeVideoKind {
+            guard encodeVideoJobID == id else {
+                return .error(409, "job \(id) is not the one running; nothing was cancelled")
+            }
+            apiJobs.update(id) { $0.cancelRequested = true }
+            cancelMediaEncode?()
+            return .json(200, ["ok": true, "job_id": id,
+                               "note": "the encoder stops at its next step; the job then ends as cancelled without a result"])
+        }
+        if job.kind == APIJob.decodeKind {
+            guard decodeJobID == id else {
+                return .error(409, "job \(id) is not the one running; nothing was cancelled")
+            }
+            apiJobs.update(id) { $0.cancelRequested = true }
+            engine?.cancelCurrentGeneration()
+            return .json(200, ["ok": true, "job_id": id])
         }
         guard apiJobs.activeID == id, isGenerating else {
             return .error(409, "job \(id) is not the one running; nothing was cancelled")

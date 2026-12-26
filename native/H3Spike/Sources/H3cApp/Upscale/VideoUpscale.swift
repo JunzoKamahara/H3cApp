@@ -815,6 +815,7 @@ extension GenerationViewModel {
         upscaleCancel.reset()
         isUpscalingVideo = true
         defer { isUpscalingVideo = false }
+        H3Engine.releaseAllKeptModels() // 常駐: the upscaler needs the memory
         let cancel = upscaleCancel
         try await VideoUpscale.upscale(source, to: destination, factor: factor, upscaler: upscaler,
                                        progress: { [weak self] share in self?.upscaleProgress = share },

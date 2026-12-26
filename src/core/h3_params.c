@@ -225,6 +225,14 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
                          "cannot be combined with denoiser reuse");
         return 0;
     }
+    if (params->latent_only != 0 && params->latent_only != 1) {
+        h3_set_error(ctx, "latent_only must be zero or one");
+        return 0;
+    }
+    if (params->latent_only && !params->save_latent_path) {
+        h3_set_error(ctx, "latent_only needs save_latent_path");
+        return 0;
+    }
     if (params->save_latent_path && !*params->save_latent_path) {
         h3_set_error(ctx, "save_latent_path is empty");
         return 0;
@@ -260,6 +268,28 @@ int h3_valid_params(h3_ctx *ctx, const h3_params *params) {
         h3_set_error(ctx, "an initial latent needs a file and cannot be "
                           "combined with a continuation");
         return 0;
+    }
+    if (params->denoise != 0.0f) {
+        if (!isfinite(params->denoise) || params->denoise <= 0.0f ||
+            params->denoise > 1.0f) {
+            h3_set_error(ctx, "denoise must be 0 (unset) or in (0, 1]");
+            return 0;
+        }
+        if (params->denoise < 1.0f) {
+            if (!params->initial_latent_path || params->video_sigmas ||
+                params->video_sigma_count) {
+                h3_set_error(ctx, "denoise below 1 needs an initial latent "
+                                  "and no custom video sigmas");
+                return 0;
+            }
+            if (params->steps < 1 ||
+                (double)params->steps / (double)params->denoise >
+                    (double)H3_MAX_STEPS) {
+                h3_set_error(ctx, "steps / denoise must be at most %d",
+                             H3_MAX_STEPS);
+                return 0;
+            }
+        }
     }
     if (params->video_sigmas || params->video_sigma_count) {
         int count = params->video_sigma_count;

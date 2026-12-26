@@ -168,6 +168,7 @@ extension GenerationViewModel {
         upscaleCancel.reset()
         upscalingIsImage = true
         isUpscalingVideo = true
+        H3Engine.releaseAllKeptModels() // 常駐: the upscaler needs the memory
         let cancel = upscaleCancel
         let started = Date()
         Task {

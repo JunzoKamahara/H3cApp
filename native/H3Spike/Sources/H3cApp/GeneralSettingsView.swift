@@ -38,6 +38,11 @@ struct GeneralSettingsView: View {
                 .tabItem { Label("アップデート", systemImage: "arrow.down.circle") }
                 .tag(Tab.updates)
         }
+        // Tabs along the top of the content, as on macOS 15: the automatic
+        // style puts them in the toolbar on newer macOS, where this narrow
+        // window hid all six behind its overflow menu (»).
+        .tabViewStyle(.grouped)
+        .padding(.top, 8)
         .frame(width: 640)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -78,6 +83,23 @@ private struct GenerationSettingsTab: View {
                 Text("時刻ごとの条件（AdaLN）を小さな近似ファイルから計算し、1本あたり約10秒速くします。どの計算方式でも使えます。初回だけ、モデルごとに約7秒かけて約0.6GBのファイルを作ります。近似の誤差は元の計算の丸め誤差と同じ程度ですが、同じシードでも以前の版とは少し違う動画になります。")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            Section("モデルの保持") {
+                Toggle("動画モデルを読み込んだままにする", isOn: $preferences.keepsModelsLoaded)
+                    .toggleStyle(.switch)
+                    .disabled(!ModelResidency.isAvailable())
+                Text("準備したモデルと動画デコーダを、生成のあと次の1本まで残します。同じプロンプトで続けて作るとき（複数本の2本目以降、シードだけを変えた作り直し）に1本あたり数秒速くなります。その代わり、生成していないあいだもメモリを使います（SSDストリーミングで約13GB、常駐モードで約47GB）。プロンプトを変えると作り直します。画像の生成や拡大を始めると解放します。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !ModelResidency.isAvailable() {
+                    Text("このMacのメモリ（\(Int(ModelResidency.physicalGiB.rounded()))GB）では選べません。64GB以上のMacで選べます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if ModelResidency.physicalGiB < ModelResidency.residentComputeMinimumGiB {
+                    Text("このMacでは、計算方式が「常駐」のときは動画デコーダだけを残します（モデルも残すのは96GB以上）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Section {
                 DenoisePreviewSettingRow(preferences: preferences, downloader: preferences.denoisePreviewDownloader)

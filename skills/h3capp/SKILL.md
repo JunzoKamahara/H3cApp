@@ -192,8 +192,26 @@ job is running but cannot verify who started it.
 prints `upload_id`, `ref`, size and `expires_at`; it waits up to 180 seconds
 for the app's answer (`--timeout SECONDS`), as the app may queue the
 conversion for 30 seconds and convert for 60. `delete-upload ID` (or the
-`ref`) deletes it. `get PATH` and `post PATH --json FILE` reach other
-endpoints in `docs/API.md`.
+`ref`) deletes it. `generate-conditioning FILE.safetensors --size square-medium
+--seconds 5 --wait` generates from text conditioning made elsewhere, such as
+ComfyUI's MiniMax H3 text encoder, with no prompt (format and limits under
+`external_conditioning` in `capabilities`; plain MiniMax-H3 only, no LoRA but
+one pi-H3 adapter with `--pi-h3 NAME`, no negative conditioning); with
+`--latent-out FILE.safetensors` it stops at the latents, waits and writes them
+there (no video). `decode-latents FILE.safetensors --wait` decodes such
+latents, or ComfyUI's MiniMax H3 latents in the same layout (`decode` in
+`capabilities`), into an MP4 in the project. `encode-media FILE --out
+FILE.safetensors` encodes a video with its sound (MP4, QuickTime) or an image
+as a still (PNG, JPEG) into such latents with the app's own VAEs
+(`--size`, `--seconds`, `--start`; `encode_video` in `capabilities`; about
+15 s for each 17 frames at 672×384 on an M5); nothing goes into the project,
+and the latents can be decoded or regenerated from. `fetch-result ID OUT` writes a
+job's result (its MP4, rows or latents) to a file. `get PATH` and `post PATH --json FILE` reach other
+endpoints in `docs/API.md`, such as `get /api/cache` (what the engine keeps
+between generations), `post /api/cache/clear` (frees it; 409 while a
+generation runs) and `post /api/encode/text` (`{"prompt": ...}`: a job that
+runs H3's own text encoder alone; its rows file, the one
+`generate-conditioning` sends, is `GET /api/jobs/{job_id}/result`).
 Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job,
 2 for invalid input, failed validation or another HTTP error, 3 for a
 conflict (409) or wait limit, 4 for an unreachable API or transport timeout

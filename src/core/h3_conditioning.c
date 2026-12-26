@@ -387,6 +387,20 @@ char *h3_conditioning_key(const char *prompt, const h3_params *params,
                                  int render_width, int render_height,
                                  int ref2va) {
     h3_key key = {0};
+    /* External text rows (Issue #19): named by their content alone - no
+     * prompt, path or file time - and text only, so nothing else shapes
+     * the conditioning. */
+    if (h3_external_text_given(params)) {
+        char digest[65];
+        if (!h3_text_rows_digest(params->external_text_values,
+                                 params->external_text_tags,
+                                 params->external_text_rows,
+                                 params->external_text_source, digest) ||
+            !h3_key_append(&key, "mode=%d|external-text=%zu:%s", ref2va,
+                           params->external_text_rows, digest))
+            goto failed;
+        return key.text;
+    }
     if (!h3_key_append(&key, "mode=%d|prompt=%zu:%s", ref2va,
                        strlen(prompt), prompt)) goto failed;
     /* Text rows from a projection are other rows than the text encoder's. */
@@ -496,6 +510,17 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
+    /* What the environment gives the DiT when it is prepared: the int8
+     * attention cache file and whether its MLP is streamed (the compute
+     * mode's switch between the cache and resident), and the AdaLN curve
+     * file. A retained DiT is reused only with the same files. */
+    const char *stream_mlp = h3_option("H3_INT8_STREAM_MLP");
+    if (!h3_key_file(&key, "attention-cache", h3_option("H3_ATTENTION_CACHE")) ||
+        !h3_key_append(&key, "|stream-mlp=%s", stream_mlp ? stream_mlp : "") ||
+        !h3_key_file(&key, "adaln-curve", h3_option("H3_ADALN_CURVE"))) {
+        free(key.text);
+        return NULL;
+    }
     /* The same adapter and step count can run two different schedules.
      * Keep the ordinary six-step control separate from the Flex AdaLN. */
     int flex_grid = params->sampler == H3_SAMPLER_PIKA_FLEX;
@@ -503,16 +528,12 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
-    /* For Flex retain the file size and mtime as well as the path.
-     * Keep the original representation for all other requests. */
+    /* Each adapter's file by path, size and mtime as well as its strength:
+     * a LoRA file replaced under the same name is not reused. */
     for (size_t index = 0; index < params->lora_count; index++) {
         const h3_lora *adapter = &params->loras[index];
-        int added = flex_grid
-            ? h3_key_file(&key, "flex-adapter", adapter->path) &&
-              h3_key_append(&key, "@%.6g", (double)adapter->strength)
-            : h3_key_append(&key, "|lora=%s@%.6g", adapter->path,
-                            (double)adapter->strength);
-        if (!added) {
+        if (!h3_key_file(&key, flex_grid ? "flex-adapter" : "lora", adapter->path) ||
+            !h3_key_append(&key, "@%.6g", (double)adapter->strength)) {
             free(key.text);
             return NULL;
         }
@@ -525,6 +546,11 @@ char *h3_prepared_key(const char *conditioning,
             free(key.text);
             return NULL;
         }
+    if (params->denoise > 0.0f && params->denoise < 1.0f &&
+        !h3_key_append(&key, "|denoise=%.7g", (double)params->denoise)) {
+        free(key.text);
+        return NULL;
+    }
     return key.text;
 }
 

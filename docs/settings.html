@@ -66,6 +66,7 @@
           <li><a href="#presets">既定に戻す・プリセット</a></li>
           <li><a href="#general">全体設定の一覧と開き方</a></li>
           <li><a href="#adaln">条件の計算を近似で速くする</a></li>
+          <li><a href="#keep-loaded">動画モデルを読み込んだままにする</a></li>
           <li><a href="#preview">生成中の途中の様子</a></li>
           <li><a href="#saved-quality">保存画質</a></li>
           <li><a href="#api">API</a></li>
@@ -296,6 +297,7 @@
           <thead><tr><th scope="col">タブ</th><th scope="col">項目</th><th scope="col">既定</th><th scope="col">主な影響</th></tr></thead>
           <tbody>
             <tr><th scope="row">生成</th><td><a href="#adaln">条件の計算を近似で速くする</a></td><td>オン</td><td>1本あたり約10秒速くなる</td></tr>
+            <tr><th scope="row">生成</th><td><a href="#keep-loaded">動画モデルを読み込んだままにする</a></td><td>オフ</td><td>同じプロンプトの次の1本が数秒速くなる代わりに、生成していないあいだもメモリを使う（メモリ64 GB以上のMacだけ）</td></tr>
             <tr><th scope="row">生成</th><td><a href="#preview">画像の生成中に途中の様子を表示する</a></td><td>オン</td><td>画像のできあがりつつある様子を表示（生成時間はほぼ変わらない）</td></tr>
             <tr><th scope="row">生成</th><td><a href="#preview">動画の生成中に途中の様子を表示する</a></td><td>オフ</td><td>途中の1コマを表示（生成時間はほぼ変わらない）</td></tr>
             <tr><th scope="row">保存画質</th><td><a href="#saved-quality">保存する動画の画質</a></td><td>高画質</td><td>画質とファイルの大きさ</td></tr>
@@ -318,6 +320,17 @@
         <li><strong>速さ</strong>：1本あたり約10秒速くなります。どの<a href="#compute">計算方式</a>でも使えます。</li>
         <li><strong>初回の準備</strong>：モデルごとの最初の生成で、約7秒かけて約0.6GBのファイルを作ります。そのあいだは「計算の準備（初回のみ）」と表示されます。</li>
         <li><strong>仕上がり</strong>：近似の誤差は、元の計算の丸め誤差と同じくらいです。ただし、同じシードでもオフのときとは少し違う動画になります。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="keep-loaded" aria-labelledby="keep-loaded-title">
+      <h2 id="keep-loaded-title">動画モデルを読み込んだままにする（全体設定 &gt; 生成 &gt; モデルの保持）</h2>
+      <p>生成のあと、準備したモデル（DiT）と動画デコーダを、次の1本まで残します。既定はオフです。計算方式の「<a href="#compute">常駐</a>」とは別の設定です。</p>
+      <ul>
+        <li><strong>速くなるとき</strong>：同じプロンプトで続けて作るとき（複数本の生成の2本目以降、シードだけを変えた作り直し）に、モデルの準備を飛ばせます。測った範囲では1本あたり1.5〜4.6秒でした（M4 Maxの128 GBで672×384・2秒、M5の24 GBで1秒）。1本の生成時間（約1〜2分）からみると小さな差です。</li>
+        <li><strong>作り直すとき</strong>：プロンプト・大きさ・長さ・ステップ数・計算方式・LoRA・int8キャッシュのファイルが変わると、モデルを準備し直します。</li>
+        <li><strong>メモリ</strong>：生成していないあいだも、SSDストリーミングで約13 GB、計算方式「常駐」で約47 GB、int8キャッシュで約5 GBを使い続けます。そのため、<strong>メモリが64 GB未満のMacでは選べません</strong>。計算方式が「常駐」のときは、メモリが96 GB未満なら動画デコーダだけを残します。</li>
+        <li><strong>解放</strong>：画像の生成や拡大を始めると、先に解放します。この設定をオフにしたときや、APIの <code>POST /api/cache/clear</code> でも解放します。</li>
       </ul>
     </section>
 

@@ -66,8 +66,24 @@ extension GenerationViewModel {
             return capabilitiesResponse()
         case ("POST", "/api/generate"):
             return await handleGenerateWithUploads(request)
+        case ("POST", "/api/encode/text"):
+            return handleTextEncodeRequest(request)
+        case ("POST", "/api/decode"):
+            // Taken as multipart/form-data before it gets here
+            // (LatentDecodeEndpoint).
+            return .error(415, "POST /api/decode takes multipart/form-data: a \"latent\" part (safetensors) and an "
+                          + "optional \"params\" part (JSON)", code: "unsupported_media_type")
+        case ("POST", "/api/encode/video"):
+            // Taken as multipart/form-data before it gets here (MediaEncodeEndpoint).
+            return .error(415, "POST /api/encode/video takes multipart/form-data: a \"media\" part (a video or an image) "
+                          + "or a \"frames\" part (safetensors), and an optional \"params\" part (JSON)",
+                          code: "unsupported_media_type")
         case ("POST", "/api/cancel"):
             return handleCancelRequest(request)
+        case ("GET", "/api/cache"):
+            return await handleCacheRequest()
+        case ("POST", "/api/cache/clear"):
+            return await handleCacheClearRequest()
         case ("POST", "/api/window/show"):
             // {"panel": "advanced_settings" | "model_manager" | "none",
             //  "section"?: 詳細設定's tab - "basic", "speed", "lora" - or
@@ -849,7 +865,8 @@ extension GenerationViewModel {
             "videos": projectVideos.map { video -> [String: Any] in
                 var item: [String: Any] = ["file": video.url.lastPathComponent, "path": video.url.path]
                 if let record = video.record {
-                    item["seed"] = record.seed
+                    // A video decoded from latents has no seed (older ones recorded "0").
+                    if !record.isDecodedFromLatents { item["seed"] = record.seed }
                     item["completed_at"] = formatter.string(from: record.completedAt)
                     item["generation_seconds"] = record.generationSeconds
                     item["continued_from"] = record.draft.continueFrom
@@ -2047,7 +2064,9 @@ func parseReferenceEntries(_ value: Any?) -> Result<[H3ReferenceInput], Referenc
         }
         var reference = H3ReferenceInput(kind: referenceKind(forPath: path), path: path)
         if let raw = object["strength"], !(raw is NSNull) {
-            guard let number = raw as? NSNumber, !(raw is Bool), number.doubleValue > 0, number.doubleValue <= 1 else {
+            // Not `raw is Bool`: a JSON 1 or 1.0 is an NSNumber that bridges to Bool too.
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue > 0, number.doubleValue <= 1 else {
                 return .failure(ReferenceParseError(message: "reference \(index + 1): \"strength\" must be a number above 0 and at most 1"))
             }
             reference.strength = number.floatValue

@@ -280,13 +280,35 @@ extension GenerationViewModel {
             "app_version": Self.appVersion,
             "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev",
             "endpoints": ["GET /api/capabilities", "POST /api/validate", "POST /api/draft",
-                          "POST /api/generate", "POST /api/cancel", "GET /api/jobs", "GET /api/jobs/{id}",
+                          "POST /api/generate", "POST /api/cancel", "GET /api/jobs", "GET /api/jobs/{id}", "GET /api/jobs/{id}/result",
                           "GET /api/status", "GET /api/project",
                           "GET /api/text-encoders", "GET /api/models", "GET /api/image-models",
-                          "POST /api/uploads", "DELETE /api/uploads/{upload_id}"],
+                          "POST /api/uploads", "DELETE /api/uploads/{upload_id}",
+                          "GET /api/cache", "POST /api/cache/clear", "POST /api/encode/text", "POST /api/decode",
+                          "POST /api/encode/video"],
             // Images sent from another device (POST /api/uploads), named
             // as "ref" ("upload:<upload_id>") in the fields under "fields".
             "uploads": uploadCapabilities,
+            // Issue #19: text conditioning made elsewhere (ComfyUI), sent
+            // to POST /api/generate as multipart/form-data.
+            "external_conditioning": externalConditioningCapabilities,
+            // Issue #19 Phase 1b: H3's own text encoder alone, giving the
+            // rows "external_conditioning" takes back.
+            "text_encode": textEncodeCapabilities,
+            // Issue #19 Phase 2: latents (from "output": "latent", or
+            // ComfyUI's) decoded by the active model's VAEs.
+            "decode": decodeCapabilities,
+            "encode_video": encodeVideoCapabilities,
+            // What the engine keeps between generations (not GPU memory in
+            // use), and freeing it while nothing runs.
+            "cache": ["info": "GET /api/cache", "clear": "POST /api/cache/clear", "gpu_memory": false,
+                      "clear_while_generating": false,
+                      "items": ["conditioning", "refined_text", "adaln", "prepared_dit", "video_decoder"],
+                      "keeps": ["models", "loras", "uploads", "int8 cache file"],
+                      // 全体設定 > 生成 > 常駐: whether the prepared DiT and the
+                      // video decoder stay loaded between generations.
+                      "keep_models_loaded": Self.residencyJSON(enabled: AppPreferences.shared.keepsModelsLoaded,
+                                                               computeMode: defaultComputeMode)] as [String: Any],
             "validate": ["kinds": ["video"], "changes_nothing": true],
             "draft": ["kinds": ["video"], "starts_generation": false, "revision_field": "expected_form_revision"],
             "jobs": ["client_request_id": true, "duplicate_returns_same_job": true,

@@ -332,6 +332,13 @@ typedef struct {
      * unless forced_audio_path replaces it. Cannot be combined with
      * continue_latent_path. */
     const char *initial_latent_path;
+    /* How much of initial_latent_path's video is redrawn, as ComfyUI's
+     * KSampler denoise (Issue #19 P2-4): 0 (unset) or 1 starts from noise
+     * (sigma0 1, the latent's video unused, its audio still kept); a value
+     * in (0, 1) runs the last steps + 1 sigmas of the model's own schedule
+     * for floor(steps / denoise) steps. Needs initial_latent_path; not with
+     * video_sigmas or a pi-H3 adapter (their own grids). */
+    float denoise;
     /* Custom video sigma schedule: video_sigma_count values, finite and
      * strictly decreasing, the first in (0, 1], the last exactly 0, so
      * steps must equal video_sigma_count - 1. NULL keeps the released
@@ -355,6 +362,28 @@ typedef struct {
     const char *text_encoder_directory;
     const char *text_encoder_lora;
     float text_encoder_lora_strength;
+    /* Text rows computed by another program (Issue #19: ComfyUI's MiniMax
+     * H3 text encoder) in place of the prompt and of every text encoder:
+     * BF16 [external_text_rows, 5120], what H3's own text encoder gives
+     * (external_text_source names how they were made, one of
+     * H3_EXTERNAL_TEXT_SOURCES), and external_text_tags [rows], 1 for a
+     * language row (NULL: every row is language). Usually from
+     * h3_text_rows_parse. Read during h3_plan_generation and h3_generate
+     * only; the engine copies what it keeps (the conditioning cache, keyed
+     * by the rows' content). The prompt may then be empty and is not read;
+     * no tokenizer runs and no text encoder weights are read. Text only:
+     * no pictures, references, given audio, continuation, initial latent,
+     * light text encoder or CodecOPSD. */
+    const uint16_t *external_text_values;
+    const uint8_t *external_text_tags;
+    size_t external_text_rows;
+    const char *external_text_source;
+    /* Issue #19 Phase 2: stop once the latents are written to
+     * save_latent_path (required): no audio or video VAE, no output file,
+     * no frames. The result gives the size, frame count and seed. With a
+     * pi-H3 pixel-head adapter the file holds the velocity head's latent
+     * (as H3_PI_H3_VAE=1 decodes), not what the pixel head would draw. */
+    int latent_only;
 } h3_params;
 
 enum {
@@ -616,9 +645,177 @@ typedef struct {
 int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                        const h3_params *params, h3_plan *plan);
 
+/* External text rows (h3_params.external_text_values), as sent to H3cApp's
+ * API: a safetensors file with `embedding` BF16 [rows, 5120], an optional
+ * `tags` U8 [rows] (format 1: every tag 1, text only) and exactly these
+ * `__metadata__` strings: format_version H3_EXTERNAL_TEXT_FORMAT_VERSION,
+ * target_space H3_EXTERNAL_TEXT_TARGET_SPACE, source_profile one of
+ * H3_EXTERNAL_TEXT_SOURCES and modality "text". */
+#define H3_EXTERNAL_TEXT_FORMAT_VERSION "1"
+#define H3_EXTERNAL_TEXT_TARGET_SPACE "minimax-h3-text-5120-pre-refiner"
+/* H3's own text encoder: Qwen3-VL-32B, layer 50, before its final norm. */
+#define H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B "qwen3-vl-32b-l50-pre-final-norm"
+#define H3_EXTERNAL_TEXT_SOURCES { H3_EXTERNAL_TEXT_SOURCE_QWEN3_VL_32B }
+#define H3_EXTERNAL_TEXT_WIDTH 5120
+#define H3_EXTERNAL_TEXT_MAX_ROWS 2048
+/* The largest safetensors header h3_text_rows_parse reads. */
+#define H3_EXTERNAL_TEXT_MAX_HEADER (256u << 10)
+
+typedef struct {
+    uint16_t *values;   /* BF16 [rows, H3_EXTERNAL_TEXT_WIDTH], owned */
+    uint8_t *tags;      /* [rows], owned; all 1 when the file had none */
+    size_t rows;
+    char source[64];    /* source_profile */
+    /* SHA-256 (hex) of the normalized rows: h3_text_rows_digest. Two files
+     * with the same rows, tags (given or left out) and source agree,
+     * whatever their header's order or spacing. */
+    char digest[65];
+} h3_text_rows;
+
+/* Checks `size` bytes of safetensors at `bytes` strictly (the header's
+ * length, duplicate or unknown keys, dtype and shape, offsets that cover
+ * the data exactly, overflow, non-finite values, tags, metadata) and copies
+ * the rows out. Returns 1, or 0 with the reason in error and *rows empty. */
+int h3_text_rows_parse(const void *bytes, size_t size, h3_text_rows *rows,
+                       char *error, size_t error_size);
+void h3_text_rows_free(h3_text_rows *rows);
+/* The digest of h3_text_rows (64 hex digits and a NUL into digest), over
+ * the source, the row count and width, the BF16 values and the tags (NULL:
+ * every tag 1). The conditioning cache keys external rows by it. Returns 0
+ * on invalid arguments. */
+int h3_text_rows_digest(const uint16_t *values, const uint8_t *tags,
+                        size_t rows, const char *source, char digest[65]);
+/* The rows as the safetensors file h3_text_rows_parse reads (GitHub issue
+ * #19, Phase 1b): `embedding` BF16 [rows, 5120], `tags` U8 [rows] and the
+ * four metadata strings, the header padded with spaces to 8 bytes. The
+ * file is read back with h3_text_rows_parse before it is returned, and
+ * refused unless its digest is the rows' own. *bytes is the caller's
+ * (free()). Returns 1, or 0 with the reason in error. */
+int h3_text_rows_write(const h3_text_rows *rows, void **bytes, size_t *size,
+                       char *error, size_t error_size);
+/* Called after each of the text encoder's layers. */
+typedef void (*h3_text_rows_progress)(int completed_layers, int total_layers,
+                                      void *opaque);
+/* H3's own text encoder alone on a prompt (Phase 1b): the rows a
+ * generation of that prompt without pictures reads - tokenized as h3_generate
+ * tokenizes it, through the first 50 layers of FL2VA's Qwen3-VL-32B - so
+ * that sending them back as h3_params.external_text_values generates what
+ * the prompt does. Loads nothing but the tokenizer and the text encoder,
+ * and frees both before it returns. Refuses a prompt of more than
+ * H3_EXTERNAL_TEXT_MAX_ROWS tokens before the encoder is loaded. Run it
+ * where generations run (one at a time). Returns 1 with *rows filled
+ * (source, digest; every tag 1), or 0 with the reason in h3_last_error. */
+int h3_text_rows_encode(h3_ctx *ctx, const char *prompt, h3_text_rows *rows,
+                        h3_text_rows_progress progress, void *opaque);
+
+/* Issue #19 Phase 2: final latents (what save_latent_path writes and
+ * h3_decode_latents reads) as a safetensors file: `video_latent` F32
+ * [24, T, H, W], `audio_latent` F32 [32, 2, A] - the layout of ComfyUI's
+ * MiniMax H3 latents without their batch dimension, both normalized - and
+ * exactly these `__metadata__` strings: format_version
+ * H3_AV_LATENTS_FORMAT_VERSION, latent_space H3_AV_LATENTS_SPACE,
+ * model_family H3_AV_LATENTS_FAMILY, frames (17k + 5, 22 to 362), fps
+ * "24", width and height (16 W and 16 H, the size the latents decode to).
+ * T and A must be the frame count's (h3_generate's), and W x H within the
+ * released 768 x 1344 canvas, both even. */
+#define H3_AV_LATENTS_FORMAT_VERSION "1"
+#define H3_AV_LATENTS_SPACE "minimax-h3-av-normalized"
+#define H3_AV_LATENTS_FAMILY "minimax-h3"
+/* The largest safetensors header h3_av_latents_parse reads. */
+#define H3_AV_LATENTS_MAX_HEADER (64u << 10)
+
+typedef struct {
+    float *video;       /* F32 [24, latent_t, latent_h, latent_w], owned */
+    float *audio;       /* F32 [32, 2, audio_t], owned */
+    int latent_t, latent_h, latent_w, audio_t;
+    int frames;         /* pixel frames at 24 fps */
+    int width, height;  /* 16 * latent_w, 16 * latent_h */
+    /* SHA-256 (hex) over the shape and the values (h3_av_latents_digest):
+     * the same latents give the same digest whatever the header's layout. */
+    char digest[65];
+} h3_av_latents;
+
+/* Checks `size` bytes of safetensors at `bytes` as strictly as
+ * h3_text_rows_parse (header length, keys, dtype and shape, offsets that
+ * cover the data exactly, overflow, non-finite values, metadata, and the
+ * shape against the frame count and size) and copies the latents out.
+ * Returns 1, or 0 with the reason in error and *latents empty. */
+int h3_av_latents_parse(const void *bytes, size_t size,
+                        h3_av_latents *latents, char *error,
+                        size_t error_size);
+/* A file save_latent_path wrote ("H3LT"), read and checked the same way. */
+int h3_av_latents_read_file(const char *path, h3_av_latents *latents,
+                            char *error, size_t error_size);
+/* The latents as such a file (for initial_latent_path, P2-4), read back
+ * and compared before it is kept; removed on failure. Returns 1, or 0 with
+ * the reason. */
+int h3_av_latents_write_file(const h3_av_latents *latents, const char *path,
+                             char *error, size_t error_size);
+void h3_av_latents_free(h3_av_latents *latents);
+/* Latents from pictures and sound (POST /api/encode/video, P2-5), encoded
+ * with the model's VAEs as ComfyUI's MiniMax H3 VAEs encode them: the video
+ * in 17-frame clips, each from a fresh causal history and the last filled
+ * up with copies of its final frame, so 17k + 5 frames give 5k + 2 steps;
+ * the sound, stereo at 32 kHz, as one stretch of 800 samples a step.
+ * `frames`: interleaved RGB24 [frame_count, height, width, 3] at the
+ * latents' size (multiples of 32 within the 768*1344 canvas); frame_count
+ * 17k + 5, 22 to 362. `pcm`: channel-major F32 [2, samples] at 32 kHz, cut
+ * or padded with silence to the frames' length; NULL: silence, encoded as
+ * such (all-zero audio latents are not silence: they decode to a hum).
+ * The video encoder's form follows the reference videos'
+ * (H3_REFERENCE_VIDEO_EXACT=1: Conv3d, else its 2D-convolution form).
+ * `progress` (may be NULL) gets the steps done and their total, and stops
+ * the encoding when it returns nonzero. Returns 1, or 0 with the reason
+ * and *latents empty. */
+typedef int (*h3_encode_progress)(int done, int total, void *opaque);
+int h3_av_latents_encode(const char *model_dir, const uint8_t *frames,
+                         int frame_count, int width, int height,
+                         const float *pcm, int samples,
+                         h3_encode_progress progress, void *opaque,
+                         h3_av_latents *latents, char *error,
+                         size_t error_size);
+/* The same from a file: a video's frame_count frames at 24 fps from
+ * start_seconds on, scaled to fill width x height and centred, with the
+ * sound under them (silence where it has none or it ends); or, with
+ * is_image, a still of the image (scaled and centred the same way) for
+ * frame_count frames, with silence. */
+/* What h3_av_latents_from_media would read: the first picture's upright
+ * size (an image's, or a video's display size) and, for a video, its frame
+ * count at 24 fps (0 for an image). Returns 1, or 0 with the reason. */
+int h3_media_probe(const char *path, int *width, int *height,
+                   int *video_frames, char *error, size_t error_size);
+int h3_av_latents_from_media(const char *model_dir, const char *path,
+                             int is_image, int width, int height,
+                             int frame_count, double start_seconds,
+                             h3_encode_progress progress, void *opaque,
+                             h3_av_latents *latents, char *error,
+                             size_t error_size);
+/* The largest file h3_av_latents_parse takes: 362 frames at the full canvas. */
+size_t h3_av_latents_max_file_size(void);
+int h3_av_latents_digest(const h3_av_latents *latents, char digest[65]);
+/* The latents as the safetensors file h3_av_latents_parse reads, the
+ * header padded with spaces to 8 bytes, read back before it is returned.
+ * *bytes is the caller's (free()). Returns 1, or 0 with the reason. */
+int h3_av_latents_write(const h3_av_latents *latents, void **bytes,
+                        size_t *size, char *error, size_t error_size);
+
 /* Generate media, delivering decoded frames incrementally through on_frame. */
 h3_result *h3_generate(h3_ctx *ctx, const char *prompt,
                        const h3_params *params);
+
+/* Issue #19 Phase 2: the outputs of a generation from final latents made
+ * elsewhere (latent_only, or another MiniMax H3 sampler such as ComfyUI's),
+ * with the FL2VA audio and video VAEs: video F32 [24, T, H, W] and the
+ * normalized audio F32 [32, 2, A], what save_latent_path writes, T, A and
+ * H x W following from params->frames and the render size as in
+ * h3_generate. Of params only the size (width, height, render_width,
+ * render_height), frames, seed, output_path, video_hevc, video_quality,
+ * on_frame, on_progress, callback_opaque and cancel_requested are read.
+ * The latents are copied; the video VAE is kept like a generation's
+ * (H3_CACHE_DECODER). */
+h3_result *h3_decode_latents(h3_ctx *ctx, const h3_params *params,
+                             const float *video_latent,
+                             const float *audio_latent);
 void h3_result_free(h3_result *result);
 
 /* Reads only an adapter file's header and reports which layout it uses and

@@ -1,4 +1,5 @@
 import Foundation
+import H3Engine
 
 /// Use macOS's per-app preference so menus, SwiftUI and String(localized:)
 /// all pick the same localization at launch.
@@ -30,9 +31,51 @@ enum AppLanguage: String, CaseIterable {
 /// 全体設定 > 生成: the generation preferences every window shares. One copy
 /// here rather than one per window's model, so a change made in 全体設定 (or
 /// through the API) reaches every open window at once.
+/// 常駐: keeping the video model loaded between generations (the prepared
+/// DiT and the video decoder, H3GenerationParams.keptModels). It saves a
+/// few seconds on each next video with the same prompt - the second and
+/// later videos of a batch, or a seed-only rerun - and holds the model in
+/// memory between them: measured 12.6 GiB (SSD streaming) and 46.6 GiB
+/// (resident compute mode) on a 128 GB Mac Studio, 4.7 GiB on a 24 GB M5
+/// (docs/plans/ISSUE19_EXTERNAL_CONDITIONING.ja.md, Phase 3). So it can be
+/// chosen only on a Mac with 64 GB or more, and in the resident compute
+/// mode the DiT itself is kept only from 96 GB (below that, the decoder).
+enum ModelResidency {
+    static let minimumMemoryGiB = 63.5
+    static let residentComputeMinimumGiB = 95.5
+
+    static var physicalGiB: Double { Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824 }
+
+    /// Whether the setting can be turned on on a Mac with this much memory.
+    static func isAvailable(physicalGiB: Double = physicalGiB) -> Bool {
+        physicalGiB >= minimumMemoryGiB
+    }
+
+    /// What a generation in `computeMode` keeps for the next one.
+    static func kept(enabled: Bool, computeMode: ComputeMode,
+                     physicalGiB: Double = physicalGiB) -> H3KeptModels {
+        guard enabled, isAvailable(physicalGiB: physicalGiB) else { return .none }
+        if computeMode == .resident && physicalGiB < residentComputeMinimumGiB { return .decoder }
+        return .ditAndDecoder
+    }
+}
+
 @MainActor
 final class AppPreferences: ObservableObject {
     static let shared = AppPreferences()
+
+    /// 常駐 (ModelResidency): off unless turned on, and only takes effect on
+    /// a Mac with the memory for it. Turning it off frees what is kept.
+    @Published var keepsModelsLoaded: Bool =
+        UserDefaults.standard.object(forKey: "h3c-app.keepsModelsLoaded") as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(keepsModelsLoaded, forKey: "h3c-app.keepsModelsLoaded")
+            if !keepsModelsLoaded { H3Engine.releaseAllKeptModels() }
+        }
+    }
+
+    /// The 常駐 setting as it applies on this Mac.
+    var keepsModelsLoadedHere: Bool { keepsModelsLoaded && ModelResidency.isAvailable() }
 
     /// Curve-form AdaLN (H3GenerationParams.adalnCurveDirectory): ~10 s
     /// faster setup per video in every compute mode, values as close to

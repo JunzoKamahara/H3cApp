@@ -58,9 +58,28 @@ final class APIHost: ObservableObject {
                 let closing = valueOnMainActor(timeout: 5) { AppWork.shared.isClosingForUpdate } ?? true
                 return closing ? "H3cApp is getting ready to update and restart; try again once it has restarted" : nil
             })
+        // POST /api/generate as multipart/form-data, with text conditioning
+        // made elsewhere (ExternalConditioning.swift), likewise.
+        let conditioned = ExternalGenerateEndpoint(
+            slots: Self.externalIntakeSlots,
+            isAuthorized: { head in box.authorizes(head.request()) },
+            refusalReason: uploads.refusalReason,
+            submit: { submission, _ in Self.submitExternal(submission) })
+        // POST /api/decode (latents to an MP4, Phase 2), likewise.
+        let decode = LatentDecodeEndpoint(
+            slots: Self.externalIntakeSlots,
+            isAuthorized: { head in box.authorizes(head.request()) },
+            refusalReason: uploads.refusalReason,
+            submit: { submission, _ in Self.submitDecode(submission) })
+        // POST /api/encode/video (pictures to latents, P2-5), likewise.
+        let encodeVideo = MediaEncodeEndpoint(
+            slots: Self.externalIntakeSlots,
+            isAuthorized: { head in box.authorizes(head.request()) },
+            refusalReason: uploads.refusalReason,
+            submit: { submission, _ in Self.submitMediaEncode(submission) })
         let server = HTTPServer(port: h3APIPort, acceptsExternal: allowsExternalAccess,
                                 gate: { head in box.authorizes(head.request()) ? nil : APIToken.unauthorizedResponse() },
-                                streamRoutes: [uploads.route],
+                                streamRoutes: [uploads.route, conditioned.route, decode.route, encodeVideo.route],
                                 hosts: APIHostPolicy(acceptsExternal: allowsExternalAccess,
                                                      ownNames: { Self.ownHostNames() })) { request in
             guard box.authorizes(request) else { return APIToken.unauthorizedResponse() }
@@ -85,6 +104,31 @@ final class APIHost: ObservableObject {
         self.token = token
         isListening = true
         startUploadSweeps()
+    }
+
+    /// Bodies with text conditioning being received, across restarts of
+    /// the server.
+    nonisolated static let externalIntakeSlots = ExternalIntakeSlots()
+
+    /// A checked generation with external conditioning, handed to the
+    /// primary model's window on the main actor (GenerationViewModel+External.swift),
+    /// which accepts it as a job or refuses it.
+    nonisolated static func submitDecode(_ submission: LatentDecodeSubmission) -> HTTPResponse {
+        valueOnMainActor(timeout: 15) { AppModels.shared.primary.submitLatentDecode(submission) }
+            ?? .error(503, "H3cApp did not take the request in time; look it up by client_request_id (GET /api/jobs) before sending it again",
+                      code: "unavailable")
+    }
+
+    nonisolated static func submitMediaEncode(_ submission: MediaEncodeSubmission) -> HTTPResponse {
+        valueOnMainActor(timeout: 30) { AppModels.shared.primary.submitMediaEncode(submission) }
+            ?? .error(503, "H3cApp did not take the request in time; look it up by client_request_id (GET /api/jobs) before sending it again",
+                      code: "unavailable")
+    }
+
+    nonisolated static func submitExternal(_ submission: ExternalGenerateSubmission) -> HTTPResponse {
+        valueOnMainActor(timeout: 15) { AppModels.shared.primary.submitExternalGenerate(submission) }
+            ?? .error(503, "H3cApp did not take the request in time; look it up by client_request_id (GET /api/jobs) before sending it again",
+                      code: "unavailable")
     }
 
     /// Uploads whose day is up go: now, then every ten minutes while the

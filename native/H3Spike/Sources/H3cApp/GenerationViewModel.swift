@@ -465,6 +465,23 @@ final class GenerationViewModel: ObservableObject {
     var gpuLeaseWatch: AnyCancellable?
     var apiJobWatch: AnyCancellable?
     var apiJobFinish: Task<Void, Never>?
+    /// POST /api/encode/text (GitHub issue #19, Phase 1b): the job whose
+    /// prompt is being encoded, the layers done so far, and the files made,
+    /// kept in memory only (GenerationViewModel+TextEncode.swift).
+    @Published var textEncodeJobID: String?
+    var textEncodeLayers: (done: Int, total: Int)?
+    var encodedTexts = EncodedTextStore()
+    /// GitHub issue #19 Phase 2 (GenerationViewModel+Latents.swift): the
+    /// POST /api/decode job running and its progress, and the latent files
+    /// of "output": "latent" jobs, kept in memory only.
+    @Published var decodeJobID: String?
+    var decodeProgress: (phase: String, done: Int, total: Int)?
+    /// POST /api/encode/video (P2-5, MediaEncode.swift): the job running,
+    /// its steps, and how to stop it.
+    @Published var encodeVideoJobID: String?
+    var encodeVideoProgress: (done: Int, total: Int)?
+    var cancelMediaEncode: (() -> Void)?
+    var latentFiles = LatentFileStore()
     /// 続きを生成 on a video outside any project: continue it once
     /// プロジェクトとして保存 has moved it into the new project.
     var continueAfterSavingAsProject = false
@@ -952,6 +969,8 @@ final class GenerationViewModel: ObservableObject {
     /// Where POST /api/uploads keeps the images (the tests give their own).
     var uploadStore: APIUploadStore = .shared
     private var batchState: BatchState?
+    /// Whether a batch (or a single video run as one) is under way.
+    var isRunningBatch: Bool { batchState != nil }
 
     private(set) var engine: H3Engine?
     private var generationTask: Task<Void, Never>?
@@ -969,7 +988,9 @@ final class GenerationViewModel: ObservableObject {
         // Hold the GPU lock (shared) while anything here uses the GPU, so
         // the helper's LLM worker does not start meanwhile (GPULease.swift).
         gpuLeaseWatch = Publishers.CombineLatest4($isGenerating, $isJoiningChain, $isUpscalingVideo,
-                                                  $refModExtraction.map { $0 != nil })
+                                                  Publishers.CombineLatest4($refModExtraction, $textEncodeJobID, $decodeJobID,
+                                                                            $encodeVideoJobID)
+                                                      .map { $0 != nil || $1 != nil || $2 != nil || $3 != nil })
             .map { $0 || $1 || $2 || $3 }
             .removeDuplicates()
             .sink { [weak self] busy in
@@ -985,7 +1006,12 @@ final class GenerationViewModel: ObservableObject {
         // Sweep anything a previous run left behind (crash, force quit) -
         // generated previews are meant to be throwaway unless the user
         // explicitly exports, which copies them out.
-        Self.sweepStaleTempFiles()
+        // Once per launch: a window opened later must not take the files of
+        // a run going on in another window.
+        if !Self.sweptStaleTempFiles {
+            Self.sweptStaleTempFiles = true
+            Self.sweepStaleTempFiles()
+        }
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -1054,11 +1080,17 @@ final class GenerationViewModel: ObservableObject {
     }
     private static var guideChange: (target: ObjectIdentifier, until: Date)?
 
-    private static func sweepStaleTempFiles() {
-        let directory = NSTemporaryDirectory()
+    /// The videos a run without a project left in the temp folder, and the
+    /// latents written next to them (also by a run that was stopped or
+    /// quit before its video was written). Once at launch, before anything runs.
+    private static var sweptStaleTempFiles = false
+
+    nonisolated static func sweepStaleTempFiles(in directory: String = NSTemporaryDirectory()) {
+        let directory = directory.hasSuffix("/") ? directory : directory + "/"
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return }
         // (h3c-app_ is the name before v0.6.)
-        for name in names where (name.hasPrefix("H3cApp_") || name.hasPrefix("h3c-app_")) && name.hasSuffix(".mp4") {
+        for name in names where (name.hasPrefix("H3cApp_") || name.hasPrefix("h3c-app_"))
+            && (name.hasSuffix(".mp4") || name.hasSuffix(".h3lt")) {
             try? FileManager.default.removeItem(atPath: directory + name)
         }
     }
@@ -1378,7 +1410,7 @@ final class GenerationViewModel: ObservableObject {
     var canGenerate: Bool {
         if generationKind == .image { return canGenerateImage }
         return engineState == .ready && !isGenerating && !isBuildingCache && !isImportingVideo
-            && !isMovingProjectFiles && validationMessage == nil
+            && !isMovingProjectFiles && decodeJobID == nil && encodeVideoJobID == nil && validationMessage == nil
     }
 
     // MARK: Summary text shown above the primary button, and in "設定を見る"
@@ -1475,6 +1507,18 @@ final class GenerationViewModel: ObservableObject {
         var soundLateness: Double = 0
         /// Continuing an enlarged copy: how to enlarge the new clip after.
         var enlargeAfter: ContinuationSource.Enlargement? = nil
+        /// An API job that follows this generation itself (external
+        /// conditioning, GitHub issue #19): its output is recorded from the
+        /// saved video, not found among the project's files.
+        var jobID: String? = nil
+        /// Text conditioning made elsewhere: what the record says of it.
+        var externalConditioning: ExternalConditioningRecord? = nil
+        /// "output": "latent": the generation stops at its latents (no
+        /// video), which become the job's result.
+        var latentOutput = false
+        /// The latents it regenerates from (P2-4), written for the engine;
+        /// removed when the generation ends.
+        var initialLatentFile: URL? = nil
     }
 
     private struct BatchState {
@@ -1526,6 +1570,17 @@ final class GenerationViewModel: ObservableObject {
             return
         }
         startGenerating(count: count)
+    }
+
+    /// Runs one prepared request, made without the form (an API job with
+    /// external conditioning): the same run as a one-video batch.
+    func startPreparedRequest(_ request: GenerationRequest, seed: UInt64?) {
+        guard engine != nil, !isGenerating else { return }
+        Self.jobStarts += 1
+        chainRun = nil
+        batchState = BatchState(total: 1, firstSeed: seed, request: request, planned: nil)
+        samplingOverride = nil
+        runBatchItem(index: 1)
     }
 
     private func startGenerating(count: Int?) {
@@ -1608,6 +1663,7 @@ final class GenerationViewModel: ObservableObject {
         let computeMode = effectiveComputeMode
         params.ssdStreaming = computeMode == .ssdStreaming
         params.attentionCachePath = computeMode == .attentionCache ? currentAttentionCachePath : nil
+        params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         // HyperFlow's AdaLN is its own two-time projection (no curve file).
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { attentionCacheDirectory(for: $0) } : nil
@@ -1777,6 +1833,7 @@ final class GenerationViewModel: ObservableObject {
 
         generationTask = Task {
             var succeeded = false
+            var cancelled = false
             do {
                 for try await event in engine.generate(prompt: request.prompt, outputPath: outputPath, params: params) {
                     switch event {
@@ -1796,25 +1853,37 @@ final class GenerationViewModel: ObservableObject {
                             self.denoisePreviewSteps = preview.steps
                         }
                     case .finished(let result):
-                        self.finish(result, request: request, seedWasRandom: seedWasRandom, startedAt: startedAt)
+                        if request.latentOutput, let jobID = request.jobID {
+                            Self.lastUsedSeed = result.seed
+                            self.phase = String(localized: "潜在をつくりました")
+                            self.externalLatentsProduced(jobID, latentFile: latentURL)
+                        } else {
+                            self.finish(result, request: request, seedWasRandom: seedWasRandom, startedAt: startedAt)
+                        }
                         succeeded = true
                     }
                 }
             } catch is CancellationError {
                 self.phase = String(localized: "生成を中止しました")
+                cancelled = true
             } catch {
                 if case H3EngineError.cancelled = error {
                     self.phase = String(localized: "生成を中止しました")
+                    cancelled = true
                 } else {
                     self.errorMessage = Self.userFacingMessage(for: error)
                 }
             }
-            if !succeeded { try? FileManager.default.removeItem(at: latentURL) }
+            if !succeeded || request.latentOutput { try? FileManager.default.removeItem(at: latentURL) }
+            if let initial = request.initialLatentFile { try? FileManager.default.removeItem(at: initial) }
             if succeeded { self.batchState?.actual.append(Date().timeIntervalSince(startedAt)) }
             self.isGenerating = false
             self.isCancelling = false
             self.denoisePreviewImage = nil
             self.stopElapsedTimer()
+            if let jobID = request.jobID {
+                self.externalJobEnded(jobID, succeeded: succeeded, cancelled: cancelled)
+            }
             // Next video of the batch, unless this one failed or the batch
             // was cancelled.
             if succeeded, index < batch.total, self.batchState != nil, self.engineState == .ready {
@@ -1876,7 +1945,8 @@ final class GenerationViewModel: ObservableObject {
             soundLateness: request.soundLateness,
             latentSoundLateness: request.soundLateness,
             sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)),
-            codecopsdRun: result.codecopsd?.recordingCorrection)
+            codecopsdRun: result.codecopsd?.recordingCorrection,
+            externalConditioning: request.externalConditioning)
         GenerationMetadata.tag(url, record: record)
         if let projectURL = request.projectURL {
             if let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,
@@ -1939,8 +2009,10 @@ final class GenerationViewModel: ObservableObject {
             codecopsd: result.codecopsd?.recordingCorrection,
             requestedCodecOPSD: request.params.codecopsd && !request.params.pikaFlex,
             requestedPikaCodecOPSD: request.params.codecopsd && request.params.pikaFlex,
-            requestedCorrection: request.params.codecopsdAdapterPath != nil)
+            requestedCorrection: request.params.codecopsdAdapterPath != nil,
+            externalConditioning: request.externalConditioning)
         loadActualDuration(for: url)
+        if let jobID = request.jobID { externalJobProduced(jobID, video: url) }
     }
 
     // 指定秒数と実際のメディア長は一致するとは限らない（design spec 7章:
@@ -1969,6 +2041,11 @@ final class GenerationViewModel: ObservableObject {
 
     func cancel() {
         guard isGenerating else { return }
+        // The API job it stops, whoever stops it (this window or the API),
+        // is recorded as cancelled.
+        if let active = apiJobs.activeID, apiJobs.job(active)?.isFinished == false {
+            apiJobs.update(active) { $0.cancelRequested = true }
+        }
         // Stops the rest of a batch too.
         batchState = nil
         isCancelling = true
@@ -2170,7 +2247,17 @@ final class GenerationViewModel: ObservableObject {
     /// without starting generation, restoring the original seed *policy*
     /// (random stays random) rather than pinning the exact value.
     func applyDraft(from result: ResolvedResult) {
-        prompt = result.prompt
+        if result.decodedLatents != nil {
+            projectMessage = Self.decodedLatentsNotice
+            return
+        }
+        // Text conditioning made elsewhere is not kept: the prompt in the
+        // form stays, and the rest of the settings come back.
+        if result.externalConditioning == nil {
+            prompt = result.prompt
+        } else {
+            projectMessage = ExternalConditioningRecord.restoreNotice
+        }
         creationMethod = result.creationMethod
         if let imageInputMode = result.imageInputMode { self.imageInputMode = imageInputMode }
         sizeProfile = result.sizeProfile

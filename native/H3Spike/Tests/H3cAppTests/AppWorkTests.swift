@@ -199,6 +199,16 @@ final class AppWorkTests: XCTestCase {
         XCTAssertEqual(QuitGuard.reply(work: work) { _ in .quit }, .terminateNow)
     }
 
+    func testSIGTERMQuitsWithoutAsking() {
+        let work = makeWork()
+        running = [generating]
+        var asked = 0
+        XCTAssertEqual(QuitGuard.reply(work: work) { _ in asked += 1; return .stay }, .terminateCancel)
+        work.quitOnSignal()
+        XCTAssertEqual(QuitGuard.reply(work: work) { _ in asked += 1; return .stay }, .terminateNow)
+        XCTAssertEqual(asked, 1)
+    }
+
     func testTheUpdatesOwnQuitIsNotAsked() {
         let work = makeWork()
         XCTAssertEqual(work.closeForUpdate(save: { [] }), .ready)

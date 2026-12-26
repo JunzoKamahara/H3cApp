@@ -54,7 +54,7 @@ URLから`Host`を設定するので、`http://127.0.0.1:8420`・`http://[::1]:8
 トークンで自分だけが使えるようにしています。トークンはアプリが起動する
 たびに新しく作られ、自分のアカウントだけが読めるファイル（モード`0600`）
 `~/Library/Application Support/H3cApp/api-token`に書き込まれます。アプリを
-普通に終了するとこのファイルは削除されるので、トークンを控えておかず、
+終了すると（メニューからでも、`kill`などのSIGTERMでも。クラッシュや強制終了のときは除く）このファイルは削除されるので、トークンを控えておかず、
 スクリプトを始めるたびにこのファイルを読んでください。
 **H3cApp > 全体設定…**（⌥⌘,）には、アドレスとトークンがコピー用のボタン
 （curlの例も）とともに表示され、**作り直す…**でトークンをすぐに作り直せます。トークンをコマンド
@@ -70,7 +70,8 @@ URLから`Host`を設定するので、`http://127.0.0.1:8420`・`http://[::1]:8
 | `GET` | `/api/status` | エンジン/ジョブの状態、進捗割合、フェーズ/ステージ文言、エラーメッセージ、結果が用意できているか。複数本の生成やつなげて生成の間は、`batch`に`index`・`total`・`chained`と、全体の`elapsed_seconds`・`estimated_remaining_seconds`（今の1本の見積りに、残りの本数分の見積りをこれまでの実際の速さで補正して足したもの）が入る。最上位の`estimated_remaining_seconds`は今の1本の値。`generation_kind`はパネルがつくるもの（`video`か`image`）、`generating_image`は実行中の生成が画像かどうか、`form`はフォームが持っている入力で、動画側の`prompt`・`creation_method`・`image_input_mode`・`first_frame`・`last_frame`・`references`（パス）と、`image`の下に画像側の`prompt`・`size`・`width`・`height`・`count`・`references`（画像の編集で使う参照のパス。プロンプトで呼ぶ順。プロンプトだけからつくるときは空）、`plan`（その編集に必要な量の見積もり。フォームが計算し終えるまでと、参照が無いときは`null`。`verdict`は`ok`・`tight`・`too_large`、ほかに`text_tokens`・`vision_tokens`・`text_token_limit`・`dit_tokens`・`dit_reference_tokens`・`peak_bytes`・`memory_bytes`・`peak_stage`）が入る。 `form_revision`はフォームの版（`POST /api/draft`の`expected_form_revision`に使う）。`job_id`はいま動いているAPIのジョブ（無ければ`null`）。 |
 | `POST` | `/api/cancel` | 実行中のジョブがあれば中止。本文に`{"job_id": "…"}`を付けると、**そのジョブが実行中のときだけ**中止する（無いIDは`404`、終わったジョブや、ほかの生成が動いているときは`409`で何も止めない）。 |
 | `GET` | `/api/jobs` | `POST /api/generate`が受け付けたジョブの記録（新しい順、`limit`で件数、既定50）と`active_job`。`?client_request_id=…`でそのIDのジョブ1件（無ければ`404`）。記録は最後の200件を`~/Library/Application Support/H3cApp/api-jobs.json`に保ち、アプリを起動し直しても残る。 |
-| `GET` | `/api/jobs/{id}` | 1件のジョブ: `job_id`、`client_request_id`、`kind`、`state`（`accepted`・`running`・`completed`・`failed`・`cancelled`・`interrupted`）、`message`、`project_path`、時刻（`created_at`・`started_at`・`finished_at`）、`cancel_requested`、`outputs`（そのジョブでプロジェクトに増えたファイル: `file`・`path`・`joined_clips`）、`result`（見せる1本: つなげて生成ならつないだ動画、ほかは最後の1本）。走っていたジョブはアプリが終わると`interrupted`になる（同じ`client_request_id`は、そのジョブを返し続ける。生成し直すなら新しいIDで）。 |
+| `GET` | `/api/jobs/{id}` | 1件のジョブ: `job_id`、`client_request_id`、`kind`、`state`（`accepted`・`running`・`completed`・`failed`・`cancelled`・`interrupted`）、`message`、`project_path`、時刻（`created_at`・`started_at`・`finished_at`）、`cancel_requested`、`outputs`（そのジョブでプロジェクトに増えたファイル: `file`・`path`・`joined_clips`）、`result`（見せる1本: つなげて生成ならつないだ動画、ほかは最後の1本）。実行中は `progress`：`fraction`（0〜1、画面の進捗バー）、`stage`、`detail`（ステップなど）、`elapsed_seconds`、`remaining_seconds`（見積もりが出るまでnull）。走っていたジョブはアプリが終わると`interrupted`になる（同じ`client_request_id`は、そのジョブを返し続ける。生成し直すなら新しいIDで）。 |
+| `GET` | `/api/jobs/{id}/result` | ジョブの結果のファイルそのもの（上の `result`：MP4、画像ならPNG）。ほかの機械のクライアント向け。ジョブが完了するまでは `409` `job_not_completed`、結果がなければ `404` `no_result`、ファイルが移動・削除された、またはプロジェクトを開いていない実行で次の結果に置き換わったあとは `410` `result_gone`。`Content-Length` と `Content-Disposition`（ファイル名）付きで送る。 |
 | `POST` | `/api/validate` | `POST /api/generate`と同じ動画の本文（`count`も）を、生成せずに検査する。本文の読み取りは`generate`と同じコードで行い、フォーム自身の検査（プロンプト、入力、テキストエンコーダ、続き、カスタムクリップ、LoRAのファイル、pi-H3のステップ数など）を通したあと、**フォームとLoRAの設定を元に戻す**。何も変えず、何も始めない。いつも`200`で、`valid`（`true`/`false`）、`problems`（理由の配列）、`warnings`（生成はできるが知らせておくこと: `{"code", "message"}`の配列。なければ空。`valid`には影響しない。今は`pika_low_resolution`（Pika-H3-FlexのLoRAで、公式の480pのサイズより小さい）だけ）、読み取りで断られたときは`status`（400など）と`error`（`warnings`はなし）、`normalized`（読み取ったあとのフォーム。プロジェクトが保存するドラフトと同じ形）、`memory`（見積もりが済んでいれば`verdict`・`peak_bytes`・`memory_bytes`、まだなら`"unchecked"`。`codecopsd`では`counts: "upper_bound"`、`needs_mask`（圧縮前の見積もりでは大きすぎ、参照を読んでから判断する）、`reference_share`、`limited_speedup`も）、`form_revision`を返す。画像（`"kind": "image"`）と`from_form`はまだ受けない。 |
 | `POST` | `/api/draft` | 同じ動画の本文を、生成を始めずにフォームへ入れる（ウィンドウで確かめてから生成ボタンを押すため）。`expected_form_revision`（`GET /api/status`の`form_revision`）を付けると、フォームがその後に変わっていたら`409`で何も変えない。本文が読み取りで断られたときも、フォームとLoRAの設定は元のまま（`400`）。生成中は`409`。受け付けると`{"ok": true, "problems", "form", "form_revision"}`（`problems`はフォームの検査の注意で、入れることは妨げない）。 |
 | `GET` | `/api/capabilities` | このアプリとモデルに頼めること: `api_version`（4）、`jobs`（`client_request_id`・同じ要求の重複・ジョブを指定した中止・状態の一覧）、アプリの版とビルド、主なエンドポイント、`validate`・`draft`の対象、動画の秒数・カスタムクリップの秒数・ステップ数・本数の範囲、このMacのカスタムサイズの上限（`custom_size`: `max_pixels`・`side`）、使用中の動画モデル（名前、`family`、ステップ、**標準のテキストエンコーダ（Qwen3-VL-32B）を実際に持つか**）、画像モデル（P-H3-Imageか、軽量のテキストエンコーダを使えるか）、テキストエンコーダごとの`ready`・`available`（標準は使用中のモデルが持つか）・`can`（文章から、最初・最後の画像、画像の参照、RefMod、参照の動画・音声、続き、つなげて生成、カスタムクリップ、音声の指定のそれぞれ）、`codecopsd`（`available`・`profile_version`・`mask_algorithm`・`adapter`・必要なもの・使えない組み合わせ・画像の編集で使えるかの`image_edits`）。 `pika_flex`は、使用中のモデルでPika-H3-Flexを使えるか、FL2VA用のファイルが登録済みか、ステップ数、使える入力、併用できないもの。`models`（`fl2va`・`ref2va`）に、それぞれのファイルが登録済みかと、使える入力。`uploads`は、画像をアップロードできるか（`enabled`。このMacでアップロードを止めているときと、画像デコーダーのないビルドでは`false`）、フォームの欄の名前、`ref_prefix`（`upload:`）、受け付ける形式、上限と時間制限、保管のしかた（`stored_content_type`の`image/png`、`max_stored_bytes`、`normalization_profile`の`png-rgba8-v1`、`max_concurrent_decodes`）、`fields`に`upload:`を書ける欄（下の「画像のアップロード」）。これは準備の状態で、その要求で生成できるかは`POST /api/validate`で確かめる。 |
@@ -197,6 +198,7 @@ Macのネットワークのアドレス（`http://192.168.1.5:8420`や
 「リモートログイン」をオン）を使えば、APIは`127.0.0.1`のままで使えます。
 リクエストの中のパスは、H3cAppが動いているMacの上のパスです。画像は
 `POST /api/uploads`（下記）で送り、`upload:<upload_id>`と書いて使います。
+ジョブが作ったファイルは`GET /api/jobs/{id}/result`で受け取れます。
 1つの接続がリクエスト行とヘッダーを送り終えるまでの時間は10秒まで、本文の
 途中で止まってよいのは30秒まで、本文全体で120秒まで、アップロード以外の
 本文は1MiBまで（超えると`413`）で、同時に扱う接続は32本までです。
@@ -328,6 +330,146 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - `client_request_id`付きのリクエストは送られたまま（`upload:`のまま）比べる
   ので、アップロードが消えた後の再送でも同じジョブ（`200`、
   `"duplicate": true`）が返ります。
+
+### 外部で作った文章条件（ComfyUI）
+
+ComfyUIのMiniMax H3テキストエンコーダのように、文章を自分でエンコードするクライアントは、その行を `POST /api/generate` に `multipart/form-data` で送れます（プロンプトなし）。H3cAppは自分のテキストエンコーダを使わず、入っていなくても動きます。何を受けるかは `GET /api/capabilities` の `external_conditioning` にあり、この項目がない版にはクライアントは送りません。`tools/comfyui/ComfyUI-H3cApp-Jobs` のComfyUIノードがこれを全部行います。
+
+```sh
+TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "square-medium", "seed": 7};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "state": "running", "external_conditioning": {"sha256": "…", "rows": 35,
+#      "source_profile": "qwen3-vl-32b-l50-pre-final-norm", …}, …}
+```
+
+- パートは2つを各1回、順序は自由：`params`（`application/json`、JSONオブジェクト、1 MiB以下）と `positive_conditioning`（`application/octet-stream` か `application/x-safetensors`）。未知・重複・欠落・空のパートは `400`、大きすぎれば `413`、型違いは `415`。`Content-Length` が必要で、本文は `max_body_bytes`（約22 MB）まで。同時に受けるのは2件（`429` `intake_busy`）で、ディスクには何も書きません。
+- safetensors：`embedding` BF16 `[行数, 5120]`（1〜2,048行、有限値）、任意の `tags` U8 `[行数]`（すべて1＝文章のみ）、`__metadata__` は `format_version` `1`、`target_space` `minimax-h3-text-5120-pre-refiner`、`source_profile` `qwen3-vl-32b-l50-pre-final-norm`（Qwen3-VL-32Bの50層目の後・最終正規化の前＝H3自身の文章の行）、`modality` `text`。それ以外は受けません（`400` `invalid_conditioning`）。
+- `params` が受けるのは `seconds`（1〜15、既定5）、`size_profile`（既定 `square`＝512×512）、`steps`（2〜40、既定20）、`seed`（既定は乱数、2^53を超えるなら10進の文字列）、`client_request_id`、`kind`（`video` のみ）、`count`（1のみ）。JSONの生成のキーで当てはまらないものは理由付きで断ります（`400` `unsupported_param`）：`prompt`、負条件・ガイダンス（エンジンにCFGがない）、生成元にする画像・動画・音声、続き・連結、`text_encoder`、`from_form`、速度の設定。それ以外は `unknown_param`。`params` で指定しないものは、JSONの生成で省略したときと同じです。
+- `params` ではpi-H3のアダプタを1つだけ指定できます：`"loras": ["<名前>"]`（`GET /api/loras` の名前、または `{"name"}`）。その登録の強さ・ステップの規則・音声のシフトで、すべてのステップを省略せずに計算します（ノイズ除去の再利用なし）。`steps` の既定はアダプタのステップ数（2か4。違えば `400`）。ほかのLoRA、2つ以上、`strength`・`sampler`・`audio_shift` は `400` `unsupported_param`、登録にない名前は `unknown_lora`。LoRAの登録は変えません。`capabilities` の `params.loras.adapters` に使えるアダプタが並びます。
+- 通常のMiniMax-H3のみ（`409` `unsupported_model`）、生成は一度に1件（`409` `busy`）。受け付ける前に生成を計画します（`400` `plan_failed`、`too_large`）。
+- フォーム・プロンプト・LoRAは読みも変えもしません。動画は今開いているプロジェクトに保存し、その記録はプロンプトが空で `externalConditioning`（識別値・行数・出力元）を持ちます。行そのものは保存しません。ジョブ（`GET /api/jobs/{job_id}`）は `external_conditioning` を持ち、`completed` になると `result` と `outputs[].path` が入ります。`POST /api/cancel {"job_id"}` でも画面の停止でも `cancelled` になります。
+- 同じ設定・同じ行で `client_request_id` を送り直すと同じジョブが返り（`200`、`"duplicate": true`）、内容が違えば `409` `client_request_id_conflict` です。
+
+### プロンプトだけをエンコードする
+
+`POST /api/encode/text` は、H3自身のテキストエンコーダ（モデルの `FL2VA/text_encoder` にあるQwen3-VL-32B）でプロンプトをエンコードするだけで、ほかは何もしません。結果は上の節で送るファイル、つまりそのプロンプトを画像なしで生成するときに読む行です。同じ設定・同じシードで送り返せば、プロンプトから生成したのと同じ動画になります。説明は `GET /api/capabilities` の `text_encode` にあります。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/text -H @- \
+    -H 'Content-Type: application/json' -d '{"prompt": "A cat plays with a ball of yarn."}'
+# 202 {"job_id": "…", "kind": "text_encode", "state": "running", …}
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o rows.safetensors
+```
+
+- 本文はJSON：`prompt`（必須。`POST /api/generate` と同じく前後の空白を除く）、`text_encoder`（`standard` のみ。軽量テキストエンコーダの行はまだ送り返せないため `400` `unsupported_param`）、`client_request_id`（同じ依頼なら同じジョブで `"duplicate": true`、違えば `409` `client_request_id_conflict`）。動画の設定は受けません（`400` `unknown_param`）：行はそれに左右されません。
+- 通常のMiniMax-H3で、そのテキストエンコーダが入っていること（`409` `unsupported_model`、`no_text_encoder`）。ほかに何も動いていないこと（`409` `busy`。エンコード中に送った生成も同じ）。2,048トークンまで：それより長いプロンプトは、エンコーダを読み込む前にトークン数を添えて `failed` で終わります。
+- ジョブ（`GET /api/jobs/{job_id}`）は、実行中は `progress.fraction`（エンコーダの層の進み）、`completed` になると `conditioning`（`sha256`、`rows`、`source_profile`、`target_space`、`format_version`）を持ちます。プロンプトも行もディスクには書きません。
+- `GET /api/jobs/{job_id}/result` がファイルを返します（`application/x-safetensors`、`X-H3cApp-Rows` と `X-H3cApp-SHA256` 付き）：`embedding`、すべて1の `tags`、上の `__metadata__`（`source_profile` は `qwen3-vl-32b-l50-pre-final-norm`）。H3cAppは新しい8件（合わせて96 MBまで）をメモリに置き、終了するまで持ちます。それより古いものや再起動前のものは `410` `result_gone`、`completed` の前は `409` です。
+- `POST /api/cancel {"job_id"}` では、エンコーダはその回を最後まで走り（数秒）、ジョブは結果なしで `cancelled` になります。
+
+### 潜在で止める・潜在だけを復号する
+
+外部の文章条件からの生成は潜在で止められ、潜在だけを復号することもできます。ComfyUIのようなクライアントが、DiTとVAEの間で作業するためです。ファイルの形は `GET /api/capabilities` の `decode.format`（と `external_conditioning.params.output`）にあります。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "landscape-medium", "seed": 7, "output": "latent"};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "latent", "state": "running", …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/decode -H @- \
+    -F 'params={"client_request_id": "d1"};type=application/json' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 121, …}, …}
+```
+
+- ファイル：safetensorsで、`video_latent` F32 `[24, T, H, W]`、`audio_latent` F32 `[32, 2, A]`、`__metadata__` はちょうど `format_version` `1`、`latent_space` `minimax-h3-av-normalized`、`model_family` `minimax-h3`、`frames`（17k + 5、22〜362）、`fps` `24`、`width` と `height`（16·W と 16·H。W・Hは偶数、768×1344に収まること）で、すべて文字列。Tは (frames − 5) / 17 · 5 + 2、Aは frames · 5 / 3 を丸めたもの。値は有限で、DiTが出したまま（VAE自身の平均・標準偏差をかける前）の正規化された潜在です。ComfyUIのMiniMax H3の潜在からバッチの次元を除いたものにあたります。それ以外（ほかのキー、フレーム数や大きさに合わない形、テンソルの間のすき間や余分なバイト）は `400` `invalid_latents`。ヘッダは64 KiBまで、ファイルは `decode.parts.latent.max_bytes`（1344×768で362フレームなら約42 MB）までです。
+- `POST /api/generate`（multipart）の `params` に `"output": "latent"`：ジョブ（`kind` は `latent`）はDiTが終わったところで止まります。動画は作らず保存もせず、プロジェクトには何も書きません。`completed` になるとジョブに `latents`（識別値・フレーム数・大きさ・形）が入り、`GET /api/jobs/{job_id}/result` がファイルを返します（`application/x-safetensors`、`X-H3cApp-SHA256` 付き）。H3cAppは新しい8件（合わせて192 MBまで）をメモリに置いて終了まで持ち、その後は `410` `result_gone`。`-x2` の大きさ（拡大は復号の後）と、画素ヘッドを持つpi-H3アダプタ（絵を潜在からではなく最後のステップから作る）は `400` `unsupported_param`。既定は `"output": "video"` です。
+- `POST /api/decode` は `multipart/form-data` で、`latent` パート（`application/octet-stream` か `application/x-safetensors`）と任意の `params` パート（JSON。受けるのは `client_request_id` だけで、大きさ・長さ・モデル系統はファイルのメタデータから取ります）。受け取り方は文章条件と同じで、メモリ上に上限つきで、同時に2件まで、ディスクには書かず、ファイル名も読みません。通常のMiniMax-H3のみ（`409` `unsupported_model`）、その `FL2VA/video_vae` と `FL2VA/audio_vae` があること（`409` `no_vae`）、ほかに何も動いていないこと（`409` `busy`。復号中に送った生成も同じ）。
+- 復号のジョブは、潜在そのものの大きさと長さでMP4（H.265、AACステレオ）に復号し、今開いているプロジェクトに `<日時>_decoded.mp4` として保存します。その記録は `decodedLatents`（識別値・フレーム数・大きさ）を持ち、シードを含め自分の設定はありません（`seed` は空。`GET /api/project` の `videos[]` には `seed` が付きません）（「設定を戻す」「続きを生成」はそう伝えます）。`GET /api/jobs/{job_id}` は実行中は `progress.fraction`（復号の区切りの進み）、`completed` になると `outputs[].path` を持ち、`GET /api/jobs/{job_id}/result` がMP4を返します。`POST /api/cancel {"job_id"}` で止まります（`cancelled`）。同じ潜在で同じ `client_request_id` なら同じジョブ（`"duplicate": true`）、違えば `409` です。
+- 分けても一度でも同じ動画になります：`"output": "latent"` の潜在は、同じ生成を `"output": "video"` でしたときの潜在とバイト単位で同じで、復号すると同じフレームと音になります。ただしH.265のエンコードはバイト単位では繰り返せません（ハードウェアのエンコーダは、同じフレームでも毎回わずかに違うファイルを作ります）。比べるときはMP4のファイルではなく、復号したフレームを比べてください。
+
+### 潜在から作り直す
+
+外部の文章条件からの生成は、ノイズの代わりに潜在から始められます。ComfyUIのKSamplerの `denoise` と同じものです。`POST /api/generate` に `latent` パート（上のファイル）を足し、`params` に `"denoise"` を入れます。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"steps": 8, "seed": 7, "denoise": 0.6};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "video", "external_conditioning": {…, "initial_latents": {"sha256": "…"}, "denoise": 0.6}, …}
+```
+
+- `denoise` は0より大きく1以下の数（既定は1）。`steps` は実際に回すステップ数です。エンジンはモデルの通常のσの並びを floor(steps / denoise) ステップで作り、その最後の steps + 1 個を使います。たとえば `{"steps": 8, "denoise": 0.6}` なら、13ステップの最後の8ステップを回します（映像はσ 0.95から始まります）。映像の潜在は (1 − σ0) · 潜在 + σ0 · ノイズ から始まり、`denoise` 1（σ0が1）では映像はノイズから作ります。MiniMax H3のσの並びは始めが高く、8ステップなら `denoise` 0.2はσ 0.76、0.3は0.84、0.6は0.95、0.7は0.97から始まります。絵の中身を残すなら0.2〜0.3くらいです。0.6くらいからはほとんどノイズから描き直すので、絵の中身を書いていないプロンプトでは別の絵になります。
+- 音は作り直しません。潜在の音声を、どのステップでもそのまま使います（`denoise` 1でも同じ）。ただし音声の潜在がすべて0のとき（ComfyUIのEmpty MiniMax H3 AV Latentが作るもの）は、そのままでは一定のうなりに復号されるので、無音の潜在（無音の波形を音声VAEでエンコードしたもの）に置き換え、音は無音になります（`external_conditioning.params.denoise.all_zero_audio` が `silence`）。
+- 大きさと長さは潜在のものです。`seconds` と `size_profile` は `400` `unsupported_param`。`loras` のpi-H3アダプタ（独自のσの並びを持つ）も同じです。`latent` パートなしの `denoise` は `400` `invalid_params`。ステップの再利用はせず、どのステップも省かずに計算します。
+- 出力は動画、`"output": "latent"` なら新しい潜在です。
+- 潜在はエンジンが読む一時ファイルに書き、生成が終わったら消します。プロジェクトには何も入れません。ジョブと動画の記録には、潜在の識別値・フレーム数・大きさ（`initial_latents`）と `denoise` が残ります。重複判定は潜在の識別値と `denoise` を見ます（1と指定なしは同じ扱い）。
+- `latent` パートは任意で、ほかのパートと同じく受け取ります（メモリ上、ディスクには書かない）。本文の上限は、文章条件と最大の潜在を合わせた大きさになりました（`external_conditioning.max_body_bytes`）。
+
+### 映像・画像から潜在を作る
+
+音つきの動画や画像を、H3cApp自身のVAEで上の潜在にエンコードできます。ComfyUIのVAE Encodeにあたるもので、その潜在から作り直したり、クライアント側のノードで使ったりするためです。ファイルをそのまま送る（`media`）か、潜在の大きさにそろえたフレームを送ります（`frames`）。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/video -H @- \
+    -F 'params={"seconds": 2, "start": 1.5};type=application/json' \
+    -F 'media=@clip.mp4;type=video/mp4'
+# 202 {"job_id": "…", "kind": "encode_video", "state": "running", "frames": 56, "width": 672, "height": 384, …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+```
+
+- `POST /api/encode/video` は `multipart/form-data` で、`media` と `frames` のどちらか一つ（どちらもないと `400` `missing_part`、両方あると `400` `invalid_params`）と、任意の `params` パート（JSON）を受けます。
+- `media`：MP4かQuickTimeの動画、またはPNGかJPEGの画像で、512 MiBまで。先頭のバイトで見分けます（`application/octet-stream` か、合った種類。それ以外や、種類が中身と合わないもの、読めないものは `415` `unsupported_media`）。絵は大きさいっぱいに拡大縮小して中央に置き、はみ出した分を切り落とし、24 fpsで読みます。PNGの色の情報（`cICP`・`gAMA`・`cHRM`）は、macOSが読むときに使います。ffmpegで保存したフレーム（BT.709と記される）は、これを使わないツール（ComfyUIのLoad Imageなど）より暗く読まれるので、そうしたツールから同じ絵を `frames` で送ると潜在が違います。色の情報がなければ同じです。`params` は `size_profile`（`-x2` は不可。既定は絵の形に合う中サイズ）、`seconds`（1〜15。フレーム数は `POST /api/generate` と同じ作り方。既定は、動画なら `start` から使えるだけ（362フレームまで）、画像なら5）、`start`（動画の何秒目からか。既定は0）。求めたフレーム数に足りない動画は `400` `media_too_short`。画像は静止画になります（どのフレームも同じ絵で、音は無音）。動画は、そのフレームの下にある自身の音も一緒にエンコードします（ステレオ、32 kHz）。音のない動画は無音でエンコードします。
+- `frames`：safetensorsで、`frames` U8 `[F, H, W, 3]`（RGB。Fは17k + 5で22〜362、H・Wは32の倍数で256〜1344、768×1344に収まること、24 fpsで撮ったもの）と、任意の `audio` F32 `[2, samples]`（ステレオ、チャンネルごとに並べる、有限、16秒まで）、`__metadata__` は `{"sample_rate": "32000"}`（`"fps": "24"` も書けます）。音が短ければ無音で埋め、長ければ切ります。それ以外は `400` `invalid_frames`。`size_profile`・`seconds`・`start` は `400` `unsupported_param`（大きさと長さはフレームのもの）。
+- エンコードはComfyUIと同じです。17フレームずつの区切りを、それぞれ因果の履歴なしで始め、最後の区切りは最後のフレームの複製で埋めます。無音は無音としてエンコードし、全部0の潜在にはしません（全部0の潜在は復号するとうなりになります）。
+- ファイルはAVFoundationが読む一時ファイルに書き、ジョブが終わったら消します。フレームは受け取ったまま読みます。プロジェクトには何も書きません。一度に1件、ほかに何も動いていないときだけ（`409` `busy`。その間に送った生成も同じ）。通常のMiniMax-H3のみで、`FL2VA/video_vae` と `FL2VA/audio_vae` があること。
+- ジョブ（`kind` は `encode_video`）は `source`（送ったものの種類・識別値・大きさ、`start`、動画自身の大きさ）を持ち、`completed` になると `latents` が入ります。`GET /api/jobs/{job_id}/result` がファイルを返し、`"output": "latent"` の結果と同じく保持されます。`progress.fraction` はエンコーダの呼び出しを数え、`POST /api/cancel {"job_id"}` で呼び出しの間に止まります（`cancelled`）。同じファイル・同じ設定で同じ `client_request_id` なら同じジョブ（`"duplicate": true`）、違えば `409` です。
+- 映像のエンコーダは、M5（24 GB）で672×384の17フレームごとに約15秒かかります。15秒の動画なら数分です。
+
+### エンジンが生成の間に保持しているもの
+
+`GET /api/cache` は、次の生成を早く始めるためにエンジンが保持しているものを返します。GPUの使用量ではありません。モデルの重みや生成中の作業メモリは含みません。
+
+```json
+{"taken_at": "2026-12-23T09:12:30.512Z", "fresh": true, "generating": false,
+ "items": {"conditioning": {"entries": 1, "bytes": 3061760}, "refined_text": {"bytes": 734003},
+           "adaln": {"bytes": 0}, "prepared_dit": {"kept": false, "bytes": null},
+           "video_decoder": {"kept": false, "bytes": null}},
+ "counted_bytes": 3795763, "kept_between_generations": ["conditioning", "refined_text", "adaln during a batch"],
+ "keep_models_loaded": {"available": true, "enabled": false, "keeps": "nothing", "minimum_memory_gb": 64,
+                        "set_in": "H3cApp settings (General > Generation)"},
+ "note": "…"}
+```
+
+- 値はエンジンの直列キュー上で読み、生成中には読みません。生成中は前の生成が終わった時点の値を返します（`"fresh": false`、時点は `taken_at`）。
+- `conditioning` は直前のプロンプト（または外部の行）のエンコード結果と参照です。`refined_text` はトークン精錬の出力、`adaln` はバッチ中に保持するAdaLNの予定表です。準備済みのDiTと動画デコーダは、保持しているかどうかだけを返し、大きさは数えません。
+- `keep_models_loaded` は、アプリの「動画モデルを読み込んだままにする」の設定です（全体設定 > 生成 > モデルの保持。アプリでだけ変えられます。`GET /api/capabilities` の `cache` にも出ます）。オンのとき、生成のあと準備済みのDiTと動画デコーダ（とAdaLNの予定表）を次の1本まで残します（`"keeps": "prepared_dit and video_decoder"`、`kept_between_generations` にも出ます）。
+  - 同じプロンプトの次の1本（バッチの2本目以降、シードだけを変えた作り直し）は、その準備を飛ばせます（数秒）。プロンプト・大きさ・長さ・ステップ数・計算方式・LoRA・int8キャッシュのファイルが変わると準備し直します。
+  - 生成していないあいだもメモリを使います。128 GBのMacで12.6 GiB（SSDストリーミング）と46.6 GiB（常駐）、24 GBのM5で4.7 GiB（int8キャッシュ）でした。そのため、オンにできるのはメモリが64 GB以上のMacだけです（それより少ないと `"available": false`）。計算方式が「常駐」のときは、96 GBより少ないと動画デコーダだけを残します（`"keeps": "video_decoder"`）。
+  - 画像の生成や拡大を始めると、先に解放します。`POST /api/cache/clear` でも解放します。
+
+`POST /api/cache/clear` は、何も動いていないときにこれらをすべて解放し、解放前後の値を返します（`200`、`"cleared": true`、`freed_counted_bytes`）。
+
+- 生成・バッチ・int8キャッシュの作成中は `409` `busy` を返します。
+- キューが解放の順番に来る前に生成が依頼された場合も `409` で、何も解放しません。
+- ほかの作業がキューを10秒より長く使っているときは `202` `"state": "queued"` を返します。解放が済んだかどうかは `GET /api/cache` で分かります。
+- モデル・LoRA・アップロード・int8キャッシュのファイルには触れません。次の生成では文章をもう一度エンコードします。
 
 ## GPU の共有（H3cApp Prompt Helper のローカルの LLM）
 

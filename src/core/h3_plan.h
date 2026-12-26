@@ -61,6 +61,11 @@ typedef struct {
      * covers its own vision tower; a small Qwen3-VL's vision tower is
      * counted as its own stage (by the 32B's tower, the larger). */
     int light_text_encoder_qwen35;
+    /* External text rows (h3_params.external_text_values): no text encoder
+     * runs, and the text stage holds external_text_bytes (the rows and
+     * their copies). */
+    int external_text;
+    uint64_t external_text_bytes;
 } h3_plan_input;
 
 /* What a light text encoder holds at its peak: a small Qwen3-VL by the size

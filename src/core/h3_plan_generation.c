@@ -70,11 +70,17 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
     memset(plan, 0, sizeof(*plan));
     char *message = plan->message;
     size_t message_size = sizeof(plan->message);
-    if (!ctx || !prompt || !*prompt || !params) {
+    /* External text rows (Issue #19) stand for the prompt: it may then be
+     * empty, and no tokenizer is read. */
+    int external = h3_external_text_given(params);
+    if (!ctx || !params || (!external && (!prompt || !*prompt))) {
         snprintf(message, message_size,
                  "planning needs a context, a prompt and parameters");
         return 0;
     }
+    if (external && !h3_external_text_check(params, message, message_size))
+        return 0;
+    if (!prompt) prompt = "";
     if (!h3_check_pika_flex(params, message, message_size)) return 0;
     int render_width = params->render_width ? params->render_width :
                                                params->width;
@@ -302,13 +308,18 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
     for (int step = 0; continuation.active && step < continuation.steps; step++)
         keyframes[keyframe_count++] = continuation.keyframes[step];
 
+    size_t text_tokens = 0;
+    int counted;
+    if (external) {
+        /* The rows as given: text only, so no picture or reference rows. */
+        text_tokens = params->external_text_rows;
+        goto counted_rows;
+    }
     tokenizer = h3_tokenizer_load(tokenizer_path, detail, sizeof(detail));
     if (!tokenizer) {
         snprintf(message, message_size, "%s", detail);
         goto done;
     }
-    size_t text_tokens = 0;
-    int counted;
     /* A Qwen3.5 text encoder (H3_TEXT_PROJECTION) cuts the prompt with its
      * own tokenizer, another vocabulary than H3's, and presents the
      * pictures its own way. */
@@ -362,6 +373,7 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                  counted ? "the prompt is too long" : detail);
         goto done;
     }
+counted_rows:;
 
     h3_layout_spec spec = {(int)text_tokens, temporal.video_t, latent_h,
                            latent_w, temporal.audio_t, temporal.frame_count,
@@ -460,7 +472,7 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
             !params->use_slower_bf16_qkv &&
             !params->use_slower_bf16_attention_output,
         decoder_int8, decoded_pixel_frames, params->preview_denoise != 0,
-        pixel_head_tokens, 0, 0};
+        pixel_head_tokens, 0, 0, 0, 0};
     {
         /* A light text encoder: its own footprint, not the 32B's. */
         h3_text_projection_choice choice;
@@ -483,6 +495,13 @@ int h3_plan_generation_adjusted(const h3_ctx *ctx, const char *prompt,
                 qwen35, weights.tensor_bytes, projection_bytes);
             input.light_text_encoder_qwen35 = qwen35;
         }
+    }
+    if (external) {
+        /* No text encoder runs: the given rows, the engine's copy of them
+         * and the conditioning cache's copy are what the text stage holds. */
+        input.external_text = 1;
+        input.external_text_bytes = (uint64_t)3 * text_tokens *
+            ((uint64_t)H3_EXTERNAL_TEXT_WIDTH * sizeof(uint16_t) + 1);
     }
     if (adjust) {
         /* CodecOPSD: its factors beside the blocks, and the rows its masks

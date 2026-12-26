@@ -55,7 +55,8 @@ reads your prompts, paths and results and writes files as you, so the token
 is what keeps it yours. The app makes a new token each time it starts and
 writes it to `~/Library/Application Support/H3cApp/api-token`, a file only
 your account can read (mode `0600`), and deletes the file when it quits
-normally; read the file each time a script starts rather than keeping a copy
+(from the menu, or on SIGTERM as `kill` sends; not when it crashes or is
+force-quit); read the file each time a script starts rather than keeping a copy
 of the token. **H3cApp > 全体設定…** (General Settings, ⌥⌘,) shows the
 addresses and the token with buttons to copy them (and a curl example),
 and **作り直す…** replaces the token at once. Do not put the token on a
@@ -70,7 +71,8 @@ language should read the file and set the header in its own code.
 | `GET` | `/api/status` | Engine/job state, progress fraction, phase/stage text, error message, and whether a result is ready. While several videos or a joined generation run, `batch` gives `index`/`total`/`chained` and the whole run's `elapsed_seconds` and `estimated_remaining_seconds` (the current video's live estimate plus the later ones, scaled by the pace seen so far); the top-level `estimated_remaining_seconds` stays the current video's. `generation_kind` is what the composer makes (`video` or `image`), `generating_image` whether the running generation makes images, and `form` the inputs the form holds: the video side's `prompt`, `creation_method`, `image_input_mode`, `first_frame`, `last_frame` and `references` (paths), and under `image` the image side's `prompt`, `size`, `width`, `height`, `count`, `references` (the pictures of an edit, as paths, in the prompt's order; empty for an image from the prompt alone) and `plan` (what the edit will take, once the form has worked it out - `null` until then and without references: `verdict` `ok` / `tight` / `too_large`, `text_tokens`, `vision_tokens`, `text_token_limit`, `dit_tokens`, `dit_reference_tokens`, `peak_bytes`, `memory_bytes`, `peak_stage`). `form_revision` is the form's revision (for `expected_form_revision` of `POST /api/draft`). `job_id` is the API job running now (`null` if none). |
 | `POST` | `/api/cancel` | Cancels the running job, if any. With `{"job_id": "…"}`, cancels **that job only, and only while it runs** (an unknown ID gets `404`; a finished job, or another generation running, gets `409` and nothing is cancelled). |
 | `GET` | `/api/jobs` | The record of the jobs `POST /api/generate` accepted (newest first, `limit`, default 50) and `active_job`. `?client_request_id=…` gives that ID's job (`404` if none). The last 200 are kept in `~/Library/Application Support/H3cApp/api-jobs.json` and survive a restart. |
-| `GET` | `/api/jobs/{id}` | One job: `job_id`, `client_request_id`, `kind`, `state` (`accepted`, `running`, `completed`, `failed`, `cancelled`, `interrupted`), `message`, `project_path`, times (`created_at`, `started_at`, `finished_at`), `cancel_requested`, `outputs` (the files the job added to the project: `file`, `path`, `joined_clips`) and `result` (the one to show: a chain's joined video, else the last). A job running when the app quits becomes `interrupted` (its `client_request_id` keeps returning it; generate again with a new ID). |
+| `GET` | `/api/jobs/{id}` | One job: `job_id`, `client_request_id`, `kind`, `state` (`accepted`, `running`, `completed`, `failed`, `cancelled`, `interrupted`), `message`, `project_path`, times (`created_at`, `started_at`, `finished_at`), `cancel_requested`, `outputs` (the files the job added to the project: `file`, `path`, `joined_clips`) and `result` (the one to show: a chain's joined video, else the last). While the job runs, `progress`: `fraction` (0 to 1, the window's progress bar), `stage`, `detail` (such as the step), `elapsed_seconds`, `remaining_seconds` (null until estimated). A job running when the app quits becomes `interrupted` (its `client_request_id` keeps returning it; generate again with a new ID). |
+| `GET` | `/api/jobs/{id}/result` | The job's result file itself (`result` above: its MP4, or an image's PNG), for a client on another machine. `409` `job_not_completed` until the job has completed, `404` `no_result` when it made none, `410` `result_gone` once the file was moved, deleted or - a run without a project open - replaced by the next result. Sent with `Content-Length` and `Content-Disposition` (the file's name). |
 | `POST` | `/api/validate` | Checks a video body for `POST /api/generate` (with `count`) without generating. The body is read by the same code as `generate`, the form's own checks run (prompt, inputs, text encoder, continuation, custom clips, LoRA files, pi-H3 steps...), and then **the form and the LoRA settings are put back**: nothing changes, nothing starts. Always `200`, with `valid`, `problems`, `warnings` (what is worth knowing about a request that can still run: a list of `{"code", "message"}`, empty when there is nothing, without effect on `valid`; for now only `pika_low_resolution`, a Pika-H3-Flex LoRA below its published 480p sizes), `status` and `error` (and no `warnings`) when reading the body refused it, `normalized` (the form as read, in the shape a project saves), `memory` (`verdict`, `peak_bytes`, `memory_bytes` once estimated, else `"unchecked"`; with `codecopsd` also `counts: "upper_bound"`, `needs_mask` (too large uncompressed, decided once the references are read), `reference_share` and `limited_speedup`) and `form_revision`. Not yet for `"kind": "image"` or `from_form`. |
 | `POST` | `/api/draft` | Puts the same video body into the form without starting a generation (to check it in the window and press Generate there). With `expected_form_revision` (`form_revision` of `GET /api/status`), a form changed since then gets `409` and nothing changes. A body refused while reading leaves the form and the LoRA settings as they were (`400`). `409` while generating. Accepted: `{"ok": true, "problems", "form", "form_revision"}` (`problems` are the form's warnings; they do not stop the draft). |
 | `GET` | `/api/capabilities` | What this app and its models can be asked for: `api_version` (4), `jobs` (`client_request_id`, duplicate requests, cancel by job, the states), the app's version and build, the main endpoints, what `validate` and `draft` take, the ranges of seconds, custom-clip seconds, steps and count, the custom size limit on this Mac (`custom_size`: `max_pixels`, `side`), the active video model (name, `family`, steps, and **whether it actually has the standard text encoder, Qwen3-VL-32B**), the image model (P-H3-Image or not, light text encoders allowed or not), and per text encoder `ready`, `available` (for the standard one: the active model has it) and `can` (text, first/last frames, image references, RefMods, video/audio references, continuation, chained, custom clips, forced audio), and `codecopsd` (`available`, `profile_version`, `mask_algorithm`, `adapter`, what it needs and excludes, `image_edits`, and `correction`: the field `codecopsd_correction`, what it goes with and needs, its file's repository, size and SHA-256, `required: false` and `state` - `not_registered`, `checking`, `ready`, `missing` or `mismatch`). `pika_flex`: whether the active model takes Pika-H3-Flex, whether its FL2VA file is registered, its steps, inputs, what it excludes, `codecopsd` (`ref2va: true`, `fl2va: false`), and under `models` (`fl2va`, `ref2va`) whether each file is registered and its own inputs. `uploads`: whether images can be uploaded (`enabled`; `false` when uploads are turned off on this Mac or the build has no image decoder), the form field, `ref_prefix` (`upload:`), the content types taken, the limits and timeouts, how a picture is kept (`stored_content_type` `image/png`, `max_stored_bytes`, `normalization_profile` `png-rgba8-v1`, `max_concurrent_decodes`), and under `fields` where an `upload:` ref may go (see "Uploading images" below). This says what is set up; whether a request can run is `POST /api/validate`'s answer. |
@@ -197,7 +199,8 @@ network you trust, such as your home's; elsewhere, reach the Mac through an
 SSH tunnel instead (`ssh -L 8420:127.0.0.1:8420 <user>@<mac>.local`, with
 Remote Login on), which keeps the API on `127.0.0.1`. Paths in requests are
 paths on the Mac running H3cApp; send pictures with `POST /api/uploads`
-(below) and name them as `upload:<upload_id>`. A connection has 10 seconds
+(below) and name them as `upload:<upload_id>`, and fetch what a job made with
+`GET /api/jobs/{id}/result`. A connection has 10 seconds
 to send its request line and headers; a body may pause for at most 30
 seconds and take at most 120 in all; a request body other than an upload is
 at most 1 MiB (`413`); and 32 connections are served at once.
@@ -330,6 +333,346 @@ How long it is kept and how it is used:
 - A request with a `client_request_id` is compared as it was sent, with its
   `upload:` refs, so a retry gets its job (`200`, `"duplicate": true`) even
   after the uploads are gone.
+
+### Text conditioning made elsewhere (ComfyUI)
+
+A client that encodes the text itself, such as ComfyUI with MiniMax H3's
+text encoder, can send the rows to `POST /api/generate` as
+`multipart/form-data`, with no prompt. H3cApp then skips its own text encoder
+(it need not be installed). `GET /api/capabilities` describes what is taken
+under `external_conditioning`; a client that does not find it sends nothing.
+The ComfyUI node in `tools/comfyui/ComfyUI-H3cApp-Jobs` does all of this.
+
+```sh
+TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "square-medium", "seed": 7};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "state": "running", "external_conditioning": {"sha256": "…", "rows": 35,
+#      "source_profile": "qwen3-vl-32b-l50-pre-final-norm", …}, …}
+```
+
+- Two parts, each once, in either order: `params` (`application/json`, a JSON
+  object, at most 1 MiB) and `positive_conditioning`
+  (`application/octet-stream` or `application/x-safetensors`). An unknown,
+  repeated, missing or empty part gets `400`, a part too large `413`, another
+  type `415`. `Content-Length` is required; the body is at most
+  `max_body_bytes` (about 22 MB), two such bodies are taken at once (`429`
+  `intake_busy`), and nothing is written to disk.
+- The safetensors: `embedding` BF16 `[rows, 5120]` (1 to 2,048 rows, finite
+  values), optional `tags` U8 `[rows]` all 1 (text only), and `__metadata__`
+  with `format_version` `1`, `target_space`
+  `minimax-h3-text-5120-pre-refiner`, `source_profile`
+  `qwen3-vl-32b-l50-pre-final-norm` (Qwen3-VL-32B after layer 50, before the
+  final norm: H3's own text rows) and `modality` `text`. Nothing else is
+  taken (`400` `invalid_conditioning`).
+- `params` takes `seconds` (1 to 15, default 5), `size_profile` (default
+  `square`, 512×512), `steps` (2 to 40, default 20), `seed` (default random;
+  a decimal string beyond 2^53), `client_request_id`, `kind` (`video` only)
+  and `count` (1 only). The keys of a JSON generation that do not apply are
+  refused with the reason (`400` `unsupported_param`): `prompt`, negative
+  conditioning and guidance (the engine has no CFG), pictures, videos and
+  sounds to generate from, continuing and chaining, `text_encoder`,
+  `from_form` and speed settings. Others get `unknown_param`. What `params`
+  does not name is as a JSON generation that leaves it out.
+- `params` may also name one pi-H3 adapter: `"loras": ["<name>"]` (a name
+  from `GET /api/loras`, or `{"name"}`). It runs at its entry's strength,
+  step rule and audio shift, every step whole (no denoiser reuse), and
+  `steps` defaults to its own count (2 or 4; another is `400`). Other LoRAs,
+  more than one, `strength`, `sampler` and `audio_shift` get `400`
+  `unsupported_param`; a name not registered `unknown_lora`. The library is
+  not changed. `capabilities` lists the adapters under
+  `params.loras.adapters`.
+- Plain MiniMax-H3 only (`409` `unsupported_model`), one generation at a time
+  (`409` `busy`). The generation is planned before it is accepted (`400`
+  `plan_failed`, `too_large`).
+- It never reads or changes the form, the prompt or the LoRAs. The video is
+  saved in the project open now. Its record has an empty prompt and
+  `externalConditioning` (digest, rows, source); the rows themselves are
+  not kept. The job (`GET /api/jobs/{job_id}`) has `external_conditioning`
+  and, once `completed`, `result` and `outputs[].path`.
+  `POST /api/cancel {"job_id"}` and the window's Stop both end it
+  `cancelled`.
+- A `client_request_id` resent with the same settings and rows gets the same
+  job (`200`, `"duplicate": true`), with others `409`
+  `client_request_id_conflict`.
+
+### Encoding a prompt alone
+
+`POST /api/encode/text` runs H3's own text encoder (Qwen3-VL-32B in the
+model's `FL2VA/text_encoder`) on a prompt, and nothing else. The result is
+the file the section above sends: the rows a generation of that prompt
+without pictures reads. Sent back with the same settings and seed, it
+generates the same video as the prompt. `GET /api/capabilities` describes it
+under `text_encode`.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/text -H @- \
+    -H 'Content-Type: application/json' -d '{"prompt": "A cat plays with a ball of yarn."}'
+# 202 {"job_id": "…", "kind": "text_encode", "state": "running", …}
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o rows.safetensors
+```
+
+- The body is JSON: `prompt` (required, trimmed as `POST /api/generate`
+  trims it), `text_encoder` (`standard` only: the light text encoders' rows
+  are not taken back yet, `400` `unsupported_param`) and
+  `client_request_id` (same request: the same job, `"duplicate": true`;
+  another: `409` `client_request_id_conflict`). Video settings are not taken
+  (`400` `unknown_param`): the rows do not depend on them.
+- Plain MiniMax-H3 with its text encoder installed (`409`
+  `unsupported_model`, `no_text_encoder`), while nothing else runs (`409`
+  `busy`, also for a generation sent while a prompt is encoded). Up to 2,048
+  tokens: a longer prompt ends `failed`, with the count, before the encoder
+  is loaded.
+- The job (`GET /api/jobs/{job_id}`) shows `progress.fraction` (the
+  encoder's layers) while running and, once `completed`, `conditioning`
+  (`sha256`, `rows`, `source_profile`, `target_space`, `format_version`).
+  Neither the prompt nor the rows are written to disk.
+- `GET /api/jobs/{job_id}/result` gives the file (`application/x-safetensors`,
+  with `X-H3cApp-Rows` and `X-H3cApp-SHA256`): `embedding`, `tags` all 1 and
+  the `__metadata__` above, `source_profile`
+  `qwen3-vl-32b-l50-pre-final-norm`. H3cApp keeps the newest 8 files in
+  memory (96 MB together) until it quits; older ones and those from before a
+  restart get `410` `result_gone`. Before `completed`: `409`.
+- `POST /api/cancel {"job_id"}` lets the encoder finish its pass (seconds) and
+  ends the job `cancelled` without a result.
+
+### Latents: stopping at them, decoding them
+
+A generation with external conditioning can stop at its latents, and latents
+can be decoded alone, so a client such as ComfyUI can work between the DiT
+and the VAEs. `GET /api/capabilities` describes the file under
+`decode.format` (and `external_conditioning.params.output`).
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"seconds": 5, "size_profile": "landscape-medium", "seed": 7, "output": "latent"};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "latent", "state": "running", …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/decode -H @- \
+    -F 'params={"client_request_id": "d1"};type=application/json' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 121, …}, …}
+```
+
+- The file: safetensors with `video_latent` F32 `[24, T, H, W]`,
+  `audio_latent` F32 `[32, 2, A]` and `__metadata__` with exactly
+  `format_version` `1`, `latent_space` `minimax-h3-av-normalized`,
+  `model_family` `minimax-h3`, `frames` (17k + 5, 22 to 362), `fps` `24`,
+  `width` and `height` (16·W and 16·H, W and H even, within 768×1344), all
+  as strings. T is (frames − 5) / 17 · 5 + 2 and A is frames · 5 / 3
+  rounded. The values are finite and normalized, as the DiT gives them
+  before the VAEs' own mean and standard deviation: ComfyUI's MiniMax H3
+  latents without their batch dimension. Anything else, another key, a
+  shape that does not match the frame count or size, a gap or extra bytes
+  between the tensors, gets `400` `invalid_latents`. The header is at most
+  64 KiB, the file at most `decode.parts.latent.max_bytes` (about 42 MB for
+  362 frames at 1344×768).
+- `"output": "latent"` in the params of `POST /api/generate` (multipart):
+  the job (`kind` `latent`) stops once the DiT is done. No video is made or
+  saved and nothing is written to the project. Once `completed` the job has
+  `latents` (digest, frames, size, shapes), and
+  `GET /api/jobs/{job_id}/result` gives the file
+  (`application/x-safetensors`, with `X-H3cApp-SHA256`). H3cApp keeps the
+  newest 8 (192 MB together) in memory until it quits, then `410`
+  `result_gone`. A `-x2` size (the enlargement comes after decoding) and a
+  pi-H3 adapter with a pixel head (its picture comes from the last step,
+  not from the latents) get `400` `unsupported_param`. `"output": "video"`
+  is the default.
+- `POST /api/decode` takes `multipart/form-data` with a `latent` part
+  (`application/octet-stream` or `application/x-safetensors`) and an
+  optional `params` part (JSON, only `client_request_id`; the size, length
+  and model family come from the file's metadata). It is received as the
+  conditioning is: in memory, bounded, two at once, never written to disk;
+  file names are not read. Plain MiniMax-H3 only (`409`
+  `unsupported_model`), its `FL2VA/video_vae` and `FL2VA/audio_vae` there
+  (`409` `no_vae`), while nothing else runs (`409` `busy`; a generation
+  sent while latents are decoded gets the same).
+- The decode job decodes at the latents' own size and length into an MP4
+  (H.265, AAC stereo) in the project open now, named `<date>_decoded.mp4`.
+  Its record has `decodedLatents` (digest, frames, size) and no settings of
+  its own, no seed either (`seed` is empty, and `GET /api/project`'s
+  `videos[]` leave `seed` out): 設定を戻す
+  and 続きを生成 say so. `GET /api/jobs/{job_id}` shows `progress.fraction`
+  (the decoder's chunks), and once `completed` `outputs[].path`;
+  `GET /api/jobs/{job_id}/result` gives the MP4. `POST /api/cancel
+  {"job_id"}` stops it (`cancelled`). The same `client_request_id` with the
+  same latents gets the same job (`"duplicate": true`), with others `409`.
+- Split and whole give the same video: the latents of `"output": "latent"`
+  are those of the same generation with `"output": "video"`, byte for byte,
+  and decoding them gives the same frames and sound. Only the H.265 encoding
+  is not repeated byte for byte (the hardware encoder gives a slightly
+  different file each time, also for the same frames), so compare decoded
+  frames, not MP4 files.
+
+### Regenerating from latents
+
+A generation with external conditioning can start from latents instead of
+noise, as ComfyUI's KSampler does with `denoise`: add a `latent` part (the
+file above) to `POST /api/generate`, and `"denoise"` to the params.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/generate -H @- \
+    -F 'params={"steps": 8, "seed": 7, "denoise": 0.6};type=application/json' \
+    -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream' \
+    -F 'latent=@latents.safetensors;type=application/octet-stream'
+# 202 {"job_id": "…", "kind": "video", "external_conditioning": {…, "initial_latents": {"sha256": "…"}, "denoise": 0.6}, …}
+```
+
+- `denoise` is a number greater than 0 and at most 1 (default 1). `steps`
+  are the steps run: the engine makes the model's own schedule for
+  floor(steps / denoise) steps and runs its last steps + 1 sigmas, so
+  `{"steps": 8, "denoise": 0.6}` runs the last 8 of 13 (the video starts at
+  σ 0.95). The video latent goes in as (1 − σ0) · latent + σ0 · noise; at
+  `denoise` 1 (σ0 1) the video starts from noise. MiniMax H3's schedule
+  starts high: with 8 steps, `denoise` 0.2 starts at σ 0.76, 0.3 at 0.84,
+  0.6 at 0.95 and 0.7 at 0.97. About 0.2 to 0.3 keeps a picture's
+  content; from about 0.6 it is redrawn almost from noise, and a prompt
+  that does not describe it makes another picture.
+- The sound is not redrawn: the latents' own audio is kept as it is, at
+  every step, also at `denoise` 1. Audio latents that are all zeros (as
+  ComfyUI's Empty MiniMax H3 AV Latent gives) would decode to a steady hum,
+  so the latent of silence (the audio VAE's encoding of a silent waveform)
+  is kept instead and the sound is silent
+  (`external_conditioning.params.denoise.all_zero_audio` is `silence`).
+- The size and length are the latents' own: `seconds` and `size_profile`
+  get `400` `unsupported_param`, as does a pi-H3 adapter in `loras` (it
+  brings its own time grid). `denoise` without a `latent` part gets `400`
+  `invalid_params`. Every step is evaluated whole (no step reuse).
+- The output is a video, or the new latents with `"output": "latent"`.
+- The latents are written to a temporary file for the engine and removed
+  when the generation ends; nothing of them goes into the project. The job
+  and the video's record keep their digest, frame count
+  and size (`initial_latents`) and `denoise`. The duplicate check sees the
+  latents' digest and `denoise` (1 and none are the same).
+- The `latent` part is optional and received with the others (in memory,
+  never written to disk); the body may now be as large as the conditioning
+  and the largest latents together
+  (`external_conditioning.max_body_bytes`).
+
+### Encoding pictures into latents
+
+A video with its sound, or an image, can be encoded with H3cApp's own VAEs
+into the latents above, as ComfyUI's VAE Encode does: for regenerating from
+them, or for a client's own nodes. Send the file as it is (`media`), or
+frames already at the latents' size (`frames`).
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/video -H @- \
+    -F 'params={"seconds": 2, "start": 1.5};type=application/json' \
+    -F 'media=@clip.mp4;type=video/mp4'
+# 202 {"job_id": "…", "kind": "encode_video", "state": "running", "frames": 56, "width": 672, "height": 384, …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+```
+
+- `POST /api/encode/video` takes `multipart/form-data` with exactly one of
+  `media` and `frames` (neither: `400` `missing_part`; both: `400`
+  `invalid_params`) and an optional `params` part (JSON).
+- `media`: an MP4 or QuickTime video, or a PNG or JPEG image, at most
+  512 MiB, recognized by its first bytes (`application/octet-stream` or
+  the matching type; anything else, a type that does not match, or a file that cannot be read gets
+  `415` `unsupported_media`). The pictures are scaled to fill the size and
+  centred, the overflow cropped, at 24 fps. A PNG's colour chunks
+  (`cICP`, `gAMA`, `cHRM`) are applied as macOS reads it: a frame saved
+  by ffmpeg, marked BT.709, is read darker than by tools that leave them
+  aside (ComfyUI's Load Image), so the same picture sent as `frames` from
+  such a tool gives other latents; without those chunks they are the same.
+  `params`:
+  `size_profile` (no `-x2`; default the medium preset of the picture's
+  shape), `seconds` (1 to 15, frames as `POST /api/generate` makes them;
+  default for a video as much as it has from `start`, up to 362 frames, for
+  an image 5) and `start` (seconds into a video, default 0). A video
+  shorter than the frames asked for gets `400` `media_too_short`. An image
+  is a still: the same picture for every frame, with silence. A video's own
+  sound under its frames is encoded with them (stereo, 32 kHz); a video
+  without sound is encoded with silence.
+- `frames`: safetensors with `frames` U8 `[F, H, W, 3]` (RGB, F = 17k + 5
+  from 22 to 362, H and W multiples of 32 from 256 to 1344 within 768×1344,
+  taken at 24 fps) and optionally `audio` F32 `[2, samples]` (stereo,
+  channel-major, finite, at most 16 s) with `__metadata__`
+  `{"sample_rate": "32000"}` (`"fps": "24"` may be given too). A shorter
+  sound is filled with silence, a longer one cut. Anything else gets `400`
+  `invalid_frames`; `size_profile`, `seconds` and `start` get `400`
+  `unsupported_param` (the size and length are the frames' own).
+- Encoding is ComfyUI's: 17-frame clips, each from a fresh causal history,
+  the last filled up with copies of its final frame. Silence is encoded as
+  silence, never as all-zero latents (they decode to a hum).
+- The file is written to a temporary file for AVFoundation and removed when
+  the job ends; frames are read where they arrived. Nothing is written to
+  the project. One at a time, while nothing else runs (`409` `busy`; a
+  generation sent meanwhile gets the same). Plain MiniMax-H3 only, with
+  `FL2VA/video_vae` and `FL2VA/audio_vae`.
+- The job (`kind` `encode_video`) has `source` (kind, digest and size of
+  what was sent, `start`, the video's own size) and, once `completed`,
+  `latents`; `GET /api/jobs/{job_id}/result` gives the file, held as
+  `"output": "latent"` results are. `progress.fraction` counts the
+  encoder's calls; `POST /api/cancel {"job_id"}` stops it between them
+  (`cancelled`). The same `client_request_id` with the same file and
+  settings gets the same job (`"duplicate": true`), with others `409`.
+- The video encoder takes about 15 s for each 17 frames at 672×384 on an M5
+  (24 GB): a 15 s video is several minutes.
+
+### What the engine keeps between generations
+
+`GET /api/cache` reports what the engine keeps to start the next generation
+sooner. This is not the GPU memory in use: the model weights and a
+generation's working memory are not in it.
+
+```json
+{"taken_at": "2026-12-23T09:12:30.512Z", "fresh": true, "generating": false,
+ "items": {"conditioning": {"entries": 1, "bytes": 3061760}, "refined_text": {"bytes": 734003},
+           "adaln": {"bytes": 0}, "prepared_dit": {"kept": false, "bytes": null},
+           "video_decoder": {"kept": false, "bytes": null}},
+ "counted_bytes": 3795763, "kept_between_generations": ["conditioning", "refined_text", "adaln during a batch"],
+ "keep_models_loaded": {"available": true, "enabled": false, "keeps": "nothing", "minimum_memory_gb": 64,
+                        "set_in": "H3cApp settings (General > Generation)"},
+ "note": "…"}
+```
+
+- It is read on the engine's queue, never during a generation. While one
+  runs, the answer is the reading after the previous generation
+  (`"fresh": false`; `taken_at` says when).
+- `conditioning` is the last prompt's (or external rows') encoded text and
+  references. `refined_text` is the token refiner's output. `adaln` is the
+  AdaLN schedule, kept during a batch. A prepared DiT or video decoder is
+  reported as kept or not; its size is not counted.
+- `keep_models_loaded` is the app's setting “Keep the video model loaded” (General settings >
+  Generation, モデルの保持; it is set in the app only, also shown under
+  `GET /api/capabilities` `cache`). When it is on, a generation leaves the
+  prepared DiT and the video decoder loaded for the next one, and the AdaLN
+  schedule too: `"keeps": "prepared_dit and video_decoder"`, and
+  `kept_between_generations` lists them. A next video with the same prompt
+  (the next item of a batch, a seed-only rerun) skips preparing them, a few
+  seconds; a changed prompt, size, length, step count, compute mode, LoRA or
+  int8 cache file prepares them again. They stay in memory between
+  generations: measured 12.6 GiB (SSD streaming) and 46.6 GiB (resident) on a
+  128 GB Mac, 4.7 GiB (int8 cache) on a 24 GB M5. So it can be turned on only
+  on a Mac with 64 GB or more (`"available": false` below), and in the resident
+  compute mode below 96 GB it keeps only the video decoder
+  (`"keeps": "video_decoder"`). Generating an image or starting an upscale
+  frees them first; `POST /api/cache/clear` frees them too.
+
+`POST /api/cache/clear` frees all of it when nothing runs, and answers with the
+readings before and after (`200`, `"cleared": true`, `freed_counted_bytes`).
+While a generation, a batch or an int8 cache build is under way, it answers
+`409` `busy`. It also answers `409` when a generation was asked for before the
+engine's queue reached the clear; then nothing is freed. If other work holds
+the queue for more than 10 seconds, it answers `202` `"state": "queued"`, and
+`GET /api/cache` shows when the clear is done. Models, LoRAs, uploads and the
+int8 cache file are not touched. The next generation encodes its text again.
 
 ## Sharing the GPU (H3cApp Prompt Helper's local LLM)
 

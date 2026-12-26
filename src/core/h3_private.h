@@ -120,6 +120,13 @@ int h3_forced_audio_clean(const h3_params *params);
 char *h3_prepared_key(const char *conditioning,
                              const h3_params *params,
                              int render_width, int render_height);
+/* h3_external_text.c: h3_params.external_text_* (Issue #19). Whether any
+ * of them is set, and whether they make a request the engine takes (with
+ * the reason in error when not). */
+int h3_external_text_given(const h3_params *params);
+int h3_external_text_check(const h3_params *params, char *error,
+                           size_t error_size);
+
 /* h3_text_rows.c: the diagnostics H3_TEXT_ROWS_FILE and H3_TEXT_INPUT_DUMP. */
 int h3_text_rows_load(const char *path, h3_text_embedding *output,
                       char *error, size_t error_size);
@@ -208,6 +215,12 @@ int h3_reference_video_clips(void);
 /* In clips, the encoder's 2D-convolution form unless
  * H3_REFERENCE_VIDEO_EXACT=1 (a new path: no earlier result to keep). */
 int h3_reference_video_fast(void);
+/* The audio VAE's latent [32, 2, audio_t] of `pcm` (stereo, channel-major,
+ * 32 kHz) cut or padded with silence to audio_t * 800 samples; NULL pcm is
+ * silence. *values is malloc'd. (h3_av_encode.c, Issue #19 P2-5) */
+int h3_audio_latent_of_wave(const char *audio_vae_path, const float *pcm,
+                            int samples, int audio_t, float **values,
+                            char *error, size_t error_size);
 /* How many samples (32 kHz) of a reference sound are used, and whether a
  * longer one is cut there (*cut) or refused. `video_frames`: the frames
  * read of the video it belongs to, 0 for a sound of its own. A video's

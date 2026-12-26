@@ -582,7 +582,7 @@ struct ProjectVideosPanel: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    Text(record.draft.prompt)
+                    Text(record.shownPrompt)
                         .font(.caption)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -763,7 +763,7 @@ struct ProjectVideosPanel: View {
                     .truncationMode(.middle)
                 if let record = video.record {
                     Text(summary(record)).font(.caption).foregroundStyle(.secondary)
-                    Text(record.draft.prompt).font(.caption).lineLimit(1).truncationMode(.tail)
+                    Text(record.shownPrompt).font(.caption).lineLimit(1).truncationMode(.tail)
                 }
             }
             Spacer()
@@ -994,7 +994,10 @@ struct ProjectVideosPanel: View {
         } else if draft.codecopsd == true || draft.codecopsdPika == true {
             parts.append(String(localized: "参照を圧縮"))
         }
-        parts.append(String(localized: "シード \(record.seed)"))
+        // A video decoded from latents has no seed (older ones recorded "0").
+        parts.append(record.isDecodedFromLatents
+                     ? String(localized: "潜在から復号")
+                     : String(localized: "シード \(record.seed)"))
         parts.append(record.joinedClips != nil
                      ? String(localized: "生成時間 合計\(formatElapsed(record.generationSeconds))")
                      : String(localized: "生成時間 \(formatElapsed(record.generationSeconds))"))
