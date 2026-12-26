@@ -6,6 +6,29 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.15.0</title>
+<pubDate>Sun, 27 Dec 2026 01:41:59 +0900</pubDate>
+<sparkle:version>58</sparkle:version>
+<sparkle:shortVersionString>0.15.0</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.15.0</h2>
+<ul>
+<li>H3cApp を ComfyUI のバックエンドとして使えるようにしました。ローカル API で、ほかで計算した文章の条件から生成したり、潜在を受け渡したり（潜在で止める・潜在から復号する・動画や画像を潜在にする）できます。使うためのカスタムノードはリポジトリにあります。</li>
+<li>メモリ 64GB 以上の Mac では、全体設定 ＞ 生成 ＞「動画モデルを読み込んだままにする」で、次の生成のときにモデルを読み込み直さずに済みます。初めはオフです。</li>
+<li>API で RefMod の強さを 1 で送ると断られていたのを直しました。macOS 27 で全体設定のタブが隠れていたのも直しました。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.0">リリースノートの全文</a>・<a href="https://junzokamahara.github.io/H3cApp/settings.html#keep-loaded">設定（モデルの保持）</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.15.0</h2>
+<ul>
+<li>H3cApp can be used as a backend for ComfyUI. The local API can generate from text conditioning computed elsewhere and pass latents in and out (stop at the latents, decode latents, turn a video or a picture into latents). Custom nodes that use it are in the repository.</li>
+<li>On Macs with 64 GB or more, General Settings &gt; Generation &gt; “Keep the video model loaded” spares the next generation from loading the model again. It is off by default.</li>
+<li>A RefMod strength of 1 sent through the API was refused; fixed. The tabs of General Settings, partly hidden on macOS 27, are back along the top.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.0">Full release notes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/settings.html#keep-loaded">Settings (keeping the model loaded)</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.0/H3cApp-0.15.0.dmg" length="30866674" type="application/x-apple-diskimage" sparkle:edSignature="xS+QLSwin9keUJoxsyTT4fm+s9OJfYGX3LqL479R/AtAGafKa2Rwqn66jYPnXo1bcLOOuwy49fnNhRnzB3uIBw=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.14.6</title>
 <pubDate>Thu, 24 Dec 2026 06:04:42 +0900</pubDate>
 <sparkle:version>57</sparkle:version>
@@ -162,6 +185,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: oj58Doneyk2r29t8FSqkeOMARfOfNtBIp81xZKPMCGxTwOZlUfQ6thpTumFZwxgUGpc1Pwf9YugNVg4n0yedBw==
-length: 16123
+edSignature: 3Ed18wgoxfsR5B9qFp3rwWYq7ZuP3KAniLjnEeT6+19pkcbQgmvo1iBlIh3rh9yeBoeCMAdHReufgrBJrr9qBg==
+length: 18722
 -->
