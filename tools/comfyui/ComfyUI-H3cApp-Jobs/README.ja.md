@@ -4,7 +4,7 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 
 もう1つのノード **H3cApp Text Encode** は、H3cApp自身のテキストエンコーダでプロンプトからその条件を作ります（Phase 1b）。さらに2つのノードが、生成を潜在のところで、ComfyUIのMiniMax H3の音声付き動画の `LATENT` として分けます（Phase 2）：**H3cApp Latent from Conditioning** はH3cAppのDiTだけを、**H3cApp Decode Latent** はH3cAppのVAEだけを動かします。**H3cApp Encode Video** は、絵とその音をH3cAppのVAEでその潜在にエンコードします。
 
-**状況：** Issue #19 の Phase 1a・1b・2。動画・文章エンコード・pi-H3 はMac StudioのComfyUI 0.49.0で確認済みです。潜在の2つのノードも同じ画面で確認し、ComfyUIの空の潜在（`EmptyMiniMaxH3LatentAV`）の復号と、ComfyUIの映像VAE（`VAEDecode`・`VAEEncode`）との行き来も動きました。ComfyUIの音声VAEでの復号と、ComfyUI自身のMiniMax H3のサンプラーとの組み合わせはまだ確かめていません。H3cApp Encode VideoもComfyUIではまだ確かめていません（APIはM5で確認済み）。
+**状況：** Issue #19 の Phase 1a・1b・2。動画・文章エンコード・pi-H3 はMac StudioのComfyUI 0.49.0で確認済みです。潜在の2つのノードも同じ画面で確認し、ComfyUIの空の潜在（`EmptyMiniMaxH3LatentAV`）の復号と、ComfyUIの映像VAE（`VAEDecode`・`VAEEncode`）との行き来も動きました。H3cApp Encode Videoも、絵・拡大縮小した絵・音つきの動画で確認しました（32 kHz以外の音をtorchaudioでそろえるところはまだ確かめていません）。ComfyUIの音声VAEでの復号と、ComfyUI自身のMiniMax H3のサンプラーとの組み合わせはまだ確かめていません。
 
 ## 必要なもの
 
@@ -91,12 +91,12 @@ H3cApp自身のテキストエンコーダ（H3cAppを動かしているMacのQw
 絵と、その音を、H3cApp自身の映像・音声VAEでComfyUIのMiniMax H3の音声付き動画の `LATENT` にエンコードします。ComfyUIのVAE EncodeがMiniMax H3のVAEでするのと同じことで、その潜在から作り直したり（上）、ComfyUI自身のノードで使ったりするためです。H3cAppのプロジェクトには何も保存しません。
 
 - `images`（ComfyUIの `IMAGE`）：24 fpsで撮ったフレーム、または `still_seconds`（1〜15、既定は5）の静止画にする1枚の絵。長いフレームの並びは、最初の17k + 5フレーム（22〜362）を使います。22フレームに満たないものは断ります。ほかのフレームレートの動画は、24 fpsで読み込んでください（フレームの時間は変えません）。
-- `size_profile`：潜在の大きさで、`-x2` はありません。`auto`（既定）は絵の形に合う中サイズです。絵は大きさいっぱいに拡大縮小して中央に置き、はみ出した分を切り落とします（H3cAppがファイルを読むときと同じ）。
+- `size_profile`：潜在の大きさで、`-x2` はありません。`auto`（既定）は絵の形に合う中サイズです。絵は大きさいっぱいに拡大縮小して中央に置き、はみ出した分を切り落とします（H3cAppがファイルを読むときと同じ）。ComfyUIのLoad ImageはPNGの色の情報（`cICP`・`gAMA`・`cHRM`）を使いませんが、H3cAppはファイルを読むときに使います。そのため、これを持つPNG（ffmpegで保存したフレームはBT.709と記されます）は、このノードを通したときと、ファイルのままH3cAppのAPIに送ったときとで、エンコードの結果が違います。色の情報のないPNGなら、潜在はバイト単位で同じです。
 - `audio`（任意、ComfyUIの `AUDIO`）：フレームの下にある音。32 kHzのステレオにそろえ（32 kHz以外はtorchaudioが要ります）、フレームの長さで切ります。短い音は無音で埋めます。つながないと無音をエンコードします（全部0の潜在にはしません。全部0は復号するとうなりになります）。
 - フレームと音は、1つのsafetensorsのパートとしてH3cAppに送ります（`POST /api/encode/video`）。H3cAppが受け取ったもののSHA-256と、返した潜在のSHA-256の両方を照らし合わせます。
 - 映像のエンコーダは、M5（24 GB）で672×384の17フレームごとに約15秒かかります。
 
-`example_workflows/H3cApp_encode_picture_and_regenerate.json`（と `_api.json`）は、ComfyUIの `example.png` を2秒の静止画としてエンコードして復号し、プロンプトから **H3cApp Video from Conditioning** の denoise 0.7（シード7）で作り直す構成です。
+`example_workflows/H3cApp_encode_picture_and_regenerate.json`（と `_api.json`）は、ComfyUIの `example.png` を2秒の静止画としてエンコードして復号し、プロンプトから **H3cApp Video from Conditioning** の denoise 0.3（シード7）で作り直す構成です。MiniMax H3のσの並びは始めが高く、8ステップなら denoise 0.3 で映像はσ 0.84から、0.7ではσ 0.97から始まり、ほとんどノイズから描き直します（絵の中身を書いていないプロンプトでは別の絵になります）。絵を残すなら0.2〜0.3くらいで、上げるほど動きも変化も大きくなります。
 
 ## ほかの機械のH3cApp（LinuxのComfyUIなど）
 

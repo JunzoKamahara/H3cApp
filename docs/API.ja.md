@@ -413,7 +413,7 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 # 202 {"job_id": "…", "kind": "video", "external_conditioning": {…, "initial_latents": {"sha256": "…"}, "denoise": 0.6}, …}
 ```
 
-- `denoise` は0より大きく1以下の数（既定は1）。`steps` は実際に回すステップ数です。エンジンはモデルの通常のσの並びを floor(steps / denoise) ステップで作り、その最後の steps + 1 個を使います。たとえば `{"steps": 8, "denoise": 0.6}` なら、13ステップの最後の8ステップを回します（映像はσ 0.95から始まります）。映像の潜在は (1 − σ0) · 潜在 + σ0 · ノイズ から始まり、`denoise` 1（σ0が1）では映像はノイズから作ります。
+- `denoise` は0より大きく1以下の数（既定は1）。`steps` は実際に回すステップ数です。エンジンはモデルの通常のσの並びを floor(steps / denoise) ステップで作り、その最後の steps + 1 個を使います。たとえば `{"steps": 8, "denoise": 0.6}` なら、13ステップの最後の8ステップを回します（映像はσ 0.95から始まります）。映像の潜在は (1 − σ0) · 潜在 + σ0 · ノイズ から始まり、`denoise` 1（σ0が1）では映像はノイズから作ります。MiniMax H3のσの並びは始めが高く、8ステップなら `denoise` 0.2はσ 0.76、0.3は0.84、0.6は0.95、0.7は0.97から始まります。絵の中身を残すなら0.2〜0.3くらいです。0.6くらいからはほとんどノイズから描き直すので、絵の中身を書いていないプロンプトでは別の絵になります。
 - 音は作り直しません。潜在の音声を、どのステップでもそのまま使います（`denoise` 1でも同じ）。ただし音声の潜在がすべて0のとき（ComfyUIのEmpty MiniMax H3 AV Latentが作るもの）は、そのままでは一定のうなりに復号されるので、無音の潜在（無音の波形を音声VAEでエンコードしたもの）に置き換え、音は無音になります（`external_conditioning.params.denoise.all_zero_audio` が `silence`）。
 - 大きさと長さは潜在のものです。`seconds` と `size_profile` は `400` `unsupported_param`。`loras` のpi-H3アダプタ（独自のσの並びを持つ）も同じです。`latent` パートなしの `denoise` は `400` `invalid_params`。ステップの再利用はせず、どのステップも省かずに計算します。
 - 出力は動画、`"output": "latent"` なら新しい潜在です。
@@ -435,7 +435,7 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 ```
 
 - `POST /api/encode/video` は `multipart/form-data` で、`media` と `frames` のどちらか一つ（どちらもないと `400` `missing_part`、両方あると `400` `invalid_params`）と、任意の `params` パート（JSON）を受けます。
-- `media`：MP4かQuickTimeの動画、またはPNGかJPEGの画像で、512 MiBまで。先頭のバイトで見分けます（`application/octet-stream` か、合った種類。それ以外や、種類が中身と合わないもの、読めないものは `415` `unsupported_media`）。絵は大きさいっぱいに拡大縮小して中央に置き、はみ出した分を切り落とし、24 fpsで読みます。`params` は `size_profile`（`-x2` は不可。既定は絵の形に合う中サイズ）、`seconds`（1〜15。フレーム数は `POST /api/generate` と同じ作り方。既定は、動画なら `start` から使えるだけ（362フレームまで）、画像なら5）、`start`（動画の何秒目からか。既定は0）。求めたフレーム数に足りない動画は `400` `media_too_short`。画像は静止画になります（どのフレームも同じ絵で、音は無音）。動画は、そのフレームの下にある自身の音も一緒にエンコードします（ステレオ、32 kHz）。音のない動画は無音でエンコードします。
+- `media`：MP4かQuickTimeの動画、またはPNGかJPEGの画像で、512 MiBまで。先頭のバイトで見分けます（`application/octet-stream` か、合った種類。それ以外や、種類が中身と合わないもの、読めないものは `415` `unsupported_media`）。絵は大きさいっぱいに拡大縮小して中央に置き、はみ出した分を切り落とし、24 fpsで読みます。PNGの色の情報（`cICP`・`gAMA`・`cHRM`）は、macOSが読むときに使います。ffmpegで保存したフレーム（BT.709と記される）は、これを使わないツール（ComfyUIのLoad Imageなど）より暗く読まれるので、そうしたツールから同じ絵を `frames` で送ると潜在が違います。色の情報がなければ同じです。`params` は `size_profile`（`-x2` は不可。既定は絵の形に合う中サイズ）、`seconds`（1〜15。フレーム数は `POST /api/generate` と同じ作り方。既定は、動画なら `start` から使えるだけ（362フレームまで）、画像なら5）、`start`（動画の何秒目からか。既定は0）。求めたフレーム数に足りない動画は `400` `media_too_short`。画像は静止画になります（どのフレームも同じ絵で、音は無音）。動画は、そのフレームの下にある自身の音も一緒にエンコードします（ステレオ、32 kHz）。音のない動画は無音でエンコードします。
 - `frames`：safetensorsで、`frames` U8 `[F, H, W, 3]`（RGB。Fは17k + 5で22〜362、H・Wは32の倍数で256〜1344、768×1344に収まること、24 fpsで撮ったもの）と、任意の `audio` F32 `[2, samples]`（ステレオ、チャンネルごとに並べる、有限、16秒まで）、`__metadata__` は `{"sample_rate": "32000"}`（`"fps": "24"` も書けます）。音が短ければ無音で埋め、長ければ切ります。それ以外は `400` `invalid_frames`。`size_profile`・`seconds`・`start` は `400` `unsupported_param`（大きさと長さはフレームのもの）。
 - エンコードはComfyUIと同じです。17フレームずつの区切りを、それぞれ因果の履歴なしで始め、最後の区切りは最後のフレームの複製で埋めます。無音は無音としてエンコードし、全部0の潜在にはしません（全部0の潜在は復号するとうなりになります）。
 - ファイルはAVFoundationが読む一時ファイルに書き、ジョブが終わったら消します。フレームは受け取ったまま読みます。プロジェクトには何も書きません。一度に1件、ほかに何も動いていないときだけ（`409` `busy`。その間に送った生成も同じ）。通常のMiniMax-H3のみで、`FL2VA/video_vae` と `FL2VA/audio_vae` があること。

@@ -43,7 +43,7 @@
    "size_profile": "landscape-medium",
    "steps": 8,
    "seed": 7,
-   "denoise": 0.7,
+   "denoise": 0.3,
    "server_url": "http://127.0.0.1:8420",
    "api_token": "",
    "timeout_seconds": 3600,

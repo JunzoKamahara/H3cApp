@@ -4,7 +4,7 @@ A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) genera
 
 A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that conditioning from a prompt (phase 1b). Two more split the generation at its latents, as ComfyUI's MiniMax H3 audio-video `LATENT` (phase 2): **H3cApp Latent from Conditioning** runs only H3cApp's DiT, and **H3cApp Decode Latent** runs only H3cApp's VAEs. **H3cApp Encode Video** encodes pictures and their sound into that latent with H3cApp's VAEs.
 
-**Status:** phases 1a, 1b and 2 of issue #19. The video, text encode and pi-H3 paths are tested in ComfyUI 0.49.0 on a Mac Studio. So are the two latent nodes, including decoding ComfyUI's empty latent (`EmptyMiniMaxH3LatentAV`) and going back and forth with ComfyUI's video VAE (`VAEDecode`, `VAEEncode`). Decoding with ComfyUI's audio VAE and ComfyUI's own MiniMax H3 samplers are not tested yet. Nor is H3cApp Encode Video in ComfyUI (its API is tested on an M5).
+**Status:** phases 1a, 1b and 2 of issue #19. The video, text encode and pi-H3 paths are tested in ComfyUI 0.49.0 on a Mac Studio. So are the two latent nodes, including decoding ComfyUI's empty latent (`EmptyMiniMaxH3LatentAV`) and going back and forth with ComfyUI's video VAE (`VAEDecode`, `VAEEncode`). So is H3cApp Encode Video, with pictures, a resized picture and a video with its sound (its resampling of sound at other rates through torchaudio is not tested yet). Decoding with ComfyUI's audio VAE and ComfyUI's own MiniMax H3 samplers are not tested yet.
 
 ## What it needs
 
@@ -155,6 +155,11 @@ nodes. Nothing is saved in H3cApp's project.
 - `size_profile`: the latent's size, without `-x2`; `auto` (default) takes
   the medium size of the pictures' shape. The pictures are scaled to fill it
   and centred, the overflow cropped, as H3cApp reads a file.
+  ComfyUI's Load Image leaves a PNG's colour chunks (`cICP`, `gAMA`,
+  `cHRM`) aside, while H3cApp applies them when it reads a file, so a PNG
+  that carries them (a frame saved by ffmpeg marks BT.709) encodes
+  differently through this node and as a file sent to H3cApp's API; a PNG
+  without them gives the same latents byte for byte.
 - `audio` (optional, ComfyUI's `AUDIO`): the sound under the frames,
   resampled to 32 kHz stereo (a rate other than 32 kHz needs torchaudio) and
   cut to the frames' length; a shorter sound is filled with silence. Without
@@ -167,7 +172,12 @@ nodes. Nothing is saved in H3cApp's project.
 
 `example_workflows/H3cApp_encode_picture_and_regenerate.json` (and `_api.json`)
 encodes ComfyUI's `example.png` as a 2 s still, decodes it, and redraws it with
-**H3cApp Video from Conditioning** at denoise 0.7 (seed 7) from a prompt.
+**H3cApp Video from Conditioning** at denoise 0.3 (seed 7) from a prompt.
+MiniMax H3's schedule starts high: with 8 steps, denoise 0.3 starts the
+video at σ 0.84 and 0.7 at σ 0.97, which redraws the picture almost from
+noise (a prompt that does not describe it then makes another picture).
+About 0.2 to 0.3 keeps the picture; higher values let it move more and
+change more.
 
 ## H3cApp on another machine (Linux ComfyUI and the like)
 

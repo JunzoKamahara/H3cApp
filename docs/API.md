@@ -534,7 +534,11 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   floor(steps / denoise) steps and runs its last steps + 1 sigmas, so
   `{"steps": 8, "denoise": 0.6}` runs the last 8 of 13 (the video starts at
   σ 0.95). The video latent goes in as (1 − σ0) · latent + σ0 · noise; at
-  `denoise` 1 (σ0 1) the video starts from noise.
+  `denoise` 1 (σ0 1) the video starts from noise. MiniMax H3's schedule
+  starts high: with 8 steps, `denoise` 0.2 starts at σ 0.76, 0.3 at 0.84,
+  0.6 at 0.95 and 0.7 at 0.97. About 0.2 to 0.3 keeps a picture's
+  content; from about 0.6 it is redrawn almost from noise, and a prompt
+  that does not describe it makes another picture.
 - The sound is not redrawn: the latents' own audio is kept as it is, at
   every step, also at `denoise` 1. Audio latents that are all zeros (as
   ComfyUI's Empty MiniMax H3 AV Latent gives) would decode to a steady hum,
@@ -580,7 +584,12 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   512 MiB, recognized by its first bytes (`application/octet-stream` or
   the matching type; anything else, a type that does not match, or a file that cannot be read gets
   `415` `unsupported_media`). The pictures are scaled to fill the size and
-  centred, the overflow cropped, at 24 fps. `params`:
+  centred, the overflow cropped, at 24 fps. A PNG's colour chunks
+  (`cICP`, `gAMA`, `cHRM`) are applied as macOS reads it: a frame saved
+  by ffmpeg, marked BT.709, is read darker than by tools that leave them
+  aside (ComfyUI's Load Image), so the same picture sent as `frames` from
+  such a tool gives other latents; without those chunks they are the same.
+  `params`:
   `size_profile` (no `-x2`; default the medium preset of the picture's
   shape), `seconds` (1 to 15, frames as `POST /api/generate` makes them;
   default for a video as much as it has from `start`, up to 362 frames, for

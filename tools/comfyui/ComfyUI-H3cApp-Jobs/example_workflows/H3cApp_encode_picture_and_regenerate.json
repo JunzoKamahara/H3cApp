@@ -129,7 +129,7 @@
   {
    "id": 4,
    "type": "H3cAppVideoFromConditioning",
-   "title": "Redrawn from the still (denoise 0.7, seed 7)",
+   "title": "Redrawn from the still (denoise 0.3, seed 7)",
    "pos": [
     840,
     120
@@ -181,7 +181,7 @@
     3600,
     "auto",
     "",
-    0.7
+    0.3
    ]
   },
   {
