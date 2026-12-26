@@ -552,6 +552,65 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   and the largest latents together
   (`external_conditioning.max_body_bytes`).
 
+### Encoding pictures into latents
+
+A video with its sound, or an image, can be encoded with H3cApp's own VAEs
+into the latents above, as ComfyUI's VAE Encode does: for regenerating from
+them, or for a client's own nodes. Send the file as it is (`media`), or
+frames already at the latents' size (`frames`).
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/video -H @- \
+    -F 'params={"seconds": 2, "start": 1.5};type=application/json' \
+    -F 'media=@clip.mp4;type=video/mp4'
+# 202 {"job_id": "…", "kind": "encode_video", "state": "running", "frames": 56, "width": 672, "height": 384, …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+```
+
+- `POST /api/encode/video` takes `multipart/form-data` with exactly one of
+  `media` and `frames` (neither: `400` `missing_part`; both: `400`
+  `invalid_params`) and an optional `params` part (JSON).
+- `media`: an MP4 or QuickTime video, or a PNG or JPEG image, at most
+  512 MiB, recognized by its first bytes (`application/octet-stream` or
+  the matching type; anything else, a type that does not match, or a file that cannot be read gets
+  `415` `unsupported_media`). The pictures are scaled to fill the size and
+  centred, the overflow cropped, at 24 fps. `params`:
+  `size_profile` (no `-x2`; default the medium preset of the picture's
+  shape), `seconds` (1 to 15, frames as `POST /api/generate` makes them;
+  default for a video as much as it has from `start`, up to 362 frames, for
+  an image 5) and `start` (seconds into a video, default 0). A video
+  shorter than the frames asked for gets `400` `media_too_short`. An image
+  is a still: the same picture for every frame, with silence. A video's own
+  sound under its frames is encoded with them (stereo, 32 kHz); a video
+  without sound is encoded with silence.
+- `frames`: safetensors with `frames` U8 `[F, H, W, 3]` (RGB, F = 17k + 5
+  from 22 to 362, H and W multiples of 32 from 256 to 1344 within 768×1344,
+  taken at 24 fps) and optionally `audio` F32 `[2, samples]` (stereo,
+  channel-major, finite, at most 16 s) with `__metadata__`
+  `{"sample_rate": "32000"}` (`"fps": "24"` may be given too). A shorter
+  sound is filled with silence, a longer one cut. Anything else gets `400`
+  `invalid_frames`; `size_profile`, `seconds` and `start` get `400`
+  `unsupported_param` (the size and length are the frames' own).
+- Encoding is ComfyUI's: 17-frame clips, each from a fresh causal history,
+  the last filled up with copies of its final frame. Silence is encoded as
+  silence, never as all-zero latents (they decode to a hum).
+- The file is written to a temporary file for AVFoundation and removed when
+  the job ends; frames are read where they arrived. Nothing is written to
+  the project. One at a time, while nothing else runs (`409` `busy`; a
+  generation sent meanwhile gets the same). Plain MiniMax-H3 only, with
+  `FL2VA/video_vae` and `FL2VA/audio_vae`.
+- The job (`kind` `encode_video`) has `source` (kind, digest and size of
+  what was sent, `start`, the video's own size) and, once `completed`,
+  `latents`; `GET /api/jobs/{job_id}/result` gives the file, held as
+  `"output": "latent"` results are. `progress.fraction` counts the
+  encoder's calls; `POST /api/cancel {"job_id"}` stops it between them
+  (`cancelled`). The same `client_request_id` with the same file and
+  settings gets the same job (`"duplicate": true`), with others `409`.
+- The video encoder takes about 15 s for each 17 frames at 672×384 on an M5
+  (24 GB): a 15 s video is several minutes.
+
 ### What the engine keeps between generations
 
 `GET /api/cache` reports what the engine keeps to start the next generation

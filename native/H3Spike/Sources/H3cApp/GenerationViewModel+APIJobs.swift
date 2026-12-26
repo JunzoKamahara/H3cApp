@@ -41,6 +41,9 @@ struct APIJob: Codable, Equatable {
     /// Latents a job gave ("output": "latent") or decoded (POST
     /// /api/decode): what they were (never the values). Absent otherwise.
     var latents: LatentsRecord? = nil
+    /// Pictures encoded into latents (POST /api/encode/video): what they
+    /// were (never the pictures). Absent otherwise.
+    var encodedFrom: MediaSourceRecord? = nil
 
     var isFinished: Bool { ["completed", "failed", "cancelled", "interrupted"].contains(state) }
 
@@ -63,6 +66,7 @@ struct APIJob: Codable, Equatable {
         if let externalConditioning { item["external_conditioning"] = externalConditioning.json }
         if let encodedText { item["conditioning"] = encodedText.json }
         if let latents { item["latents"] = latents.json }
+        if let encodedFrom { item["source"] = encodedFrom.json }
         item["result"] = resultPath.map { $0 as Any } ?? NSNull()
         return item
     }
@@ -321,7 +325,7 @@ extension GenerationViewModel {
         if let job = apiJobs.job(id), job.kind == APIJob.textEncodeKind {
             return encodedTextResponse(job)
         }
-        if let job = apiJobs.job(id), job.kind == APIJob.latentKind {
+        if let job = apiJobs.job(id), job.kind == APIJob.latentKind || job.kind == APIJob.encodeVideoKind {
             return latentsResponse(job)
         }
         return Self.resultResponse(for: apiJobs.job(id), id: id)
@@ -363,6 +367,14 @@ extension GenerationViewModel {
             }
             return item
         }
+        if job.kind == APIJob.encodeVideoKind {
+            if !job.isFinished, encodeVideoJobID == job.id, let progress = encodeVideoProgress, progress.total > 0 {
+                item["progress"] = ["fraction": max(0, min(1, Double(progress.done) / Double(progress.total))),
+                                    "stage": progress.done < progress.total - 1 ? "video VAE" : "audio VAE",
+                                    "detail": "\(progress.done)/\(progress.total)"] as [String: Any]
+            }
+            return item
+        }
         if job.kind == APIJob.decodeKind {
             if !job.isFinished, decodeJobID == job.id, let progress = decodeProgress, progress.total > 0 {
                 item["progress"] = ["fraction": max(0, min(1, Double(progress.done) / Double(progress.total))),
@@ -393,6 +405,10 @@ extension GenerationViewModel {
                 apiJobs.update(decoding) { $0.cancelRequested = true }
                 engine?.cancelCurrentGeneration()
             }
+            if let encoding = encodeVideoJobID {
+                apiJobs.update(encoding) { $0.cancelRequested = true }
+                cancelMediaEncode?()
+            }
             cancel()
             return .json(200, ["ok": true])
         }
@@ -408,6 +424,15 @@ extension GenerationViewModel {
             apiJobs.update(id) { $0.cancelRequested = true }
             return .json(200, ["ok": true, "job_id": id,
                                "note": "the text encoder finishes its pass (seconds); the job then ends as cancelled without a result"])
+        }
+        if job.kind == APIJob.encodeVideoKind {
+            guard encodeVideoJobID == id else {
+                return .error(409, "job \(id) is not the one running; nothing was cancelled")
+            }
+            apiJobs.update(id) { $0.cancelRequested = true }
+            cancelMediaEncode?()
+            return .json(200, ["ok": true, "job_id": id,
+                               "note": "the encoder stops at its next step; the job then ends as cancelled without a result"])
         }
         if job.kind == APIJob.decodeKind {
             guard decodeJobID == id else {

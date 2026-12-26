@@ -472,6 +472,11 @@ final class GenerationViewModel: ObservableObject {
     /// of "output": "latent" jobs, kept in memory only.
     @Published var decodeJobID: String?
     var decodeProgress: (phase: String, done: Int, total: Int)?
+    /// POST /api/encode/video (P2-5, MediaEncode.swift): the job running,
+    /// its steps, and how to stop it.
+    @Published var encodeVideoJobID: String?
+    var encodeVideoProgress: (done: Int, total: Int)?
+    var cancelMediaEncode: (() -> Void)?
     var latentFiles = LatentFileStore()
     /// 続きを生成 on a video outside any project: continue it once
     /// プロジェクトとして保存 has moved it into the new project.
@@ -974,8 +979,9 @@ final class GenerationViewModel: ObservableObject {
         // Hold the GPU lock (shared) while anything here uses the GPU, so
         // the helper's LLM worker does not start meanwhile (GPULease.swift).
         gpuLeaseWatch = Publishers.CombineLatest4($isGenerating, $isJoiningChain, $isUpscalingVideo,
-                                                  Publishers.CombineLatest3($refModExtraction, $textEncodeJobID, $decodeJobID)
-                                                      .map { $0 != nil || $1 != nil || $2 != nil })
+                                                  Publishers.CombineLatest4($refModExtraction, $textEncodeJobID, $decodeJobID,
+                                                                            $encodeVideoJobID)
+                                                      .map { $0 != nil || $1 != nil || $2 != nil || $3 != nil })
             .map { $0 || $1 || $2 || $3 }
             .removeDuplicates()
             .sink { [weak self] busy in
@@ -1394,7 +1400,7 @@ final class GenerationViewModel: ObservableObject {
     var canGenerate: Bool {
         if generationKind == .image { return canGenerateImage }
         return engineState == .ready && !isGenerating && !isBuildingCache && !isImportingVideo
-            && !isMovingProjectFiles && decodeJobID == nil && validationMessage == nil
+            && !isMovingProjectFiles && decodeJobID == nil && encodeVideoJobID == nil && validationMessage == nil
     }
 
     // MARK: Summary text shown above the primary button, and in "設定を見る"

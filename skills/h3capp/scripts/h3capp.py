@@ -20,6 +20,7 @@ Commands (run with -h for the options of each):
   fetch-result ID OUT       GET /api/jobs/{id}/result into a file (an MP4, rows or latents)
   generate-conditioning F   POST /api/generate with text conditioning (--latent-out: the latents only)
   decode-latents FILE       POST /api/decode (latents to an MP4 in the project)
+  encode-media FILE         POST /api/encode/video (a video or image to latents; --out writes them)
   upload FILE               POST /api/uploads (a PNG, JPEG or WebP; prints its "ref")
   delete-upload ID          DELETE /api/uploads/{id}
   get PATH / post PATH      any other endpoint
@@ -240,6 +241,12 @@ class Client:
         and "latent" (the safetensors in GET /api/capabilities, "decode")."""
         return self._json_and_file("/api/decode", params, "latent", file_path)
 
+    def encode_media(self, file_path, params):
+        """POST /api/encode/video (issue #19 P2-5): the parts "params" (JSON)
+        and "media" (an MP4, QuickTime, PNG or JPEG file, recognized by the
+        app from its first bytes)."""
+        return self._json_and_file("/api/encode/video", params, "media", file_path)
+
     def _json_and_file(self, path, params, part, file_path):
         with open(file_path, "rb") as f:
             content = f.read()
@@ -294,6 +301,27 @@ def cmd_decode_latents(client, args):
     job_id = reply.get("job_id")
     eprint(f"Accepted job {job_id} (client_request_id {params['client_request_id']})")
     return finish(wait_for_job(client, job_id, args.interval, args.timeout, args.quiet))
+
+
+def cmd_encode_media(client, args):
+    if not isinstance(client.get("/api/capabilities").get("encode_video"), dict):
+        eprint("This H3cApp does not encode videos or images into latents; update it.")
+        return EXIT_ERROR
+    params = {"client_request_id": args.client_request_id or f"agent-{uuid.uuid4()}"}
+    for key, value in (("size_profile", args.size), ("seconds", args.seconds), ("start", args.start)):
+        if value is not None:
+            params[key] = value
+    reply = client.encode_media(args.file, params)
+    if not args.wait and not args.out:
+        print_json(reply)
+        return EXIT_OK
+    job_id = reply.get("job_id")
+    eprint(f"Accepted job {job_id}: {reply.get('frames')} frames at {reply.get('width')}x{reply.get('height')} "
+           f"(client_request_id {params['client_request_id']})")
+    job = wait_for_job(client, job_id, args.interval, args.timeout, args.quiet)
+    if args.out and job.get("state") == "completed":
+        fetch_result(client, job_id, args.out)
+    return finish(job)
 
 
 def fetch_result(client, job_id, output):
@@ -574,6 +602,19 @@ def main():
     p.add_argument("--interval", type=interval_seconds, default=5)
     p.add_argument("--timeout", type=seconds, default=0)
     p.add_argument("--quiet", action="store_true")
+    p = sub.add_parser("encode-media", help="encode a video (with its sound) or an image (a still) into latents "
+                                            "with the app's VAEs (capabilities' encode_video)")
+    p.add_argument("file")
+    p.add_argument("--size", help="size profile without -x2 (default: the medium size of the picture's shape)")
+    p.add_argument("--seconds", type=int, help="1 to 15 (default: a video's whole length from --start, up to "
+                                               "362 frames; an image 5)")
+    p.add_argument("--start", type=float, help="seconds into a video (default 0)")
+    p.add_argument("--out", metavar="PATH", help="wait and write the latents here as safetensors")
+    p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
+    p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
+    p.add_argument("--interval", type=interval_seconds, default=5)
+    p.add_argument("--timeout", type=seconds, default=0)
+    p.add_argument("--quiet", action="store_true")
     p = sub.add_parser("fetch-result", help="write a job's result (its MP4, rows or latents) to a file")
     p.add_argument("job_id")
     p.add_argument("output")
@@ -641,6 +682,8 @@ def main():
             return cmd_generate_conditioning(client, args)
         elif args.command == "decode-latents":
             return cmd_decode_latents(client, args)
+        elif args.command == "encode-media":
+            return cmd_encode_media(client, args)
         elif args.command == "fetch-result":
             fetch_result(client, args.job_id, args.output)
         elif args.command == "delete-upload":

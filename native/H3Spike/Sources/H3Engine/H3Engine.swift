@@ -501,6 +501,24 @@ public struct H3Latents: Sendable, Equatable {
 }
 
 /// Why latents were refused.
+/// What a video or image file holds, as h3_media_probe reads it (POST
+/// /api/encode/video, P2-5): its upright size and, for a video, its frame
+/// count at 24 fps (0 for an image).
+public struct H3MediaInfo: Sendable, Equatable {
+    public var width: Int
+    public var height: Int
+    public var videoFrames: Int
+
+    public static func probe(path: String) -> Result<H3MediaInfo, H3LatentsError> {
+        var width: Int32 = 0, height: Int32 = 0, frames: Int32 = 0
+        var message = [CChar](repeating: 0, count: 512)
+        guard h3_media_probe(path, &width, &height, &frames, &message, message.count) == 1 else {
+            return .failure(H3LatentsError(message: String(cString: message)))
+        }
+        return .success(H3MediaInfo(width: Int(width), height: Int(height), videoFrames: Int(frames)))
+    }
+}
+
 public struct H3LatentsError: Error, Equatable, Sendable {
     public let message: String
 }
@@ -546,6 +564,24 @@ private final class TextEncodeProgress: @unchecked Sendable {
 private let textEncodeTrampoline: h3_text_rows_progress = { completed, total, opaque in
     guard let opaque else { return }
     Unmanaged<TextEncodeProgress>.fromOpaque(opaque).takeUnretainedValue().report(Int(completed), Int(total))
+}
+
+/// Carries POST /api/encode/video's progress and cancel through the C
+/// callback's opaque pointer.
+private final class EncodeProgress: @unchecked Sendable {
+    let report: @Sendable (Int, Int) -> Void
+    let isCancelled: @Sendable () -> Bool
+    init(_ report: @escaping @Sendable (Int, Int) -> Void, _ isCancelled: @escaping @Sendable () -> Bool) {
+        self.report = report
+        self.isCancelled = isCancelled
+    }
+}
+
+private let encodeTrampoline: h3_encode_progress = { done, total, opaque in
+    guard let opaque else { return 0 }
+    let box = Unmanaged<EncodeProgress>.fromOpaque(opaque).takeUnretainedValue()
+    box.report(Int(done), Int(total))
+    return box.isCancelled() ? 1 : 0
 }
 
 /// The CodecOPSD settings version this engine speaks
@@ -1445,6 +1481,68 @@ public final class H3Engine: @unchecked Sendable {
                 let file = Data(bytesNoCopy: bytes, count: size, deallocator: .free)
                 continuation.resume(returning: H3EncodedText(rows: rows.rows, sourceProfile: fixedCString(rows.source),
                                                              sha256: fixedCString(rows.digest), safetensors: file))
+            }
+        }
+    }
+
+    /// What POST /api/encode/video encodes (GitHub issue #19 P2-5).
+    public enum EncodeSource: Sendable {
+        /// A video or image file: a video's frames from `start` seconds on,
+        /// with the sound under them, or a still of the image, with silence.
+        case media(path: String, isImage: Bool, start: Double)
+        /// Interleaved RGB24 [frames, height, width, 3] already at the
+        /// latents' size, and optional stereo 32 kHz sound, channel-major
+        /// F32 [2, samples] (nil: silence).
+        case frames(rgb: Data, pcm: Data?, samples: Int)
+    }
+
+    /// Latents from `source` with FL2VA's video and audio VAEs, as
+    /// ComfyUI's MiniMax H3 VAEs encode (h3_av_latents_encode /
+    /// h3_av_latents_from_media). On workQueue after any generation in
+    /// flight, counted as one. `progress` gets the steps done and their
+    /// total; once `isCancelled` says so, the encoding stops at the next
+    /// step and throws .cancelled.
+    public func encodeLatents(_ source: EncodeSource, width: Int, height: Int, frames: Int,
+                              isCancelled: @escaping @Sendable () -> Bool = { false },
+                              progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> H3Latents {
+        generationAsked()
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.workQueue.async { [self] in
+                defer { generationEnded() }
+                let activity = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiated, .idleSystemSleepDisabled], reason: "Encoding latents")
+                defer { ProcessInfo.processInfo.endActivity(activity) }
+                let box = Unmanaged.passRetained(EncodeProgress(progress, isCancelled))
+                defer { box.release() }
+                var latents = h3_av_latents()
+                defer { h3_av_latents_free(&latents) }
+                var message = [CChar](repeating: 0, count: 512)
+                let ok: Int32 = message.withUnsafeMutableBufferPointer { errorBuf in
+                    switch source {
+                    case .media(let path, let isImage, let start):
+                        return h3_av_latents_from_media(modelDirectory, path, isImage ? 1 : 0, Int32(width),
+                                                        Int32(height), Int32(frames), start, encodeTrampoline,
+                                                        box.toOpaque(), &latents, errorBuf.baseAddress, errorBuf.count)
+                    case .frames(let rgb, let pcm, let samples):
+                        return rgb.withUnsafeBytes { pixels in
+                            func run(_ sound: UnsafePointer<Float>?) -> Int32 {
+                                h3_av_latents_encode(modelDirectory, pixels.bindMemory(to: UInt8.self).baseAddress,
+                                                     Int32(frames), Int32(width), Int32(height), sound,
+                                                     Int32(sound == nil ? 0 : samples), encodeTrampoline,
+                                                     box.toOpaque(), &latents, errorBuf.baseAddress, errorBuf.count)
+                            }
+                            guard let pcm else { return run(nil) }
+                            return pcm.withUnsafeBytes { run($0.bindMemory(to: Float.self).baseAddress) }
+                        }
+                    }
+                }
+                guard ok == 1, latents.video != nil, latents.audio != nil else {
+                    let text = String(cString: message)
+                    continuation.resume(throwing: isCancelled() ? H3EngineError.cancelled
+                                                                : H3EngineError.generationFailed(text))
+                    return
+                }
+                continuation.resume(returning: H3Latents(latents))
             }
         }
     }

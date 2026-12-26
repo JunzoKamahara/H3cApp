@@ -420,6 +420,28 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - 潜在はエンジンが読む一時ファイルに書き、生成が終わったら消します。プロジェクトには何も入れません。ジョブと動画の記録には、潜在の識別値・フレーム数・大きさ（`initial_latents`）と `denoise` が残ります。重複判定は潜在の識別値と `denoise` を見ます（1と指定なしは同じ扱い）。
 - `latent` パートは任意で、ほかのパートと同じく受け取ります（メモリ上、ディスクには書かない）。本文の上限は、文章条件と最大の潜在を合わせた大きさになりました（`external_conditioning.max_body_bytes`）。
 
+### 映像・画像から潜在を作る
+
+音つきの動画や画像を、H3cApp自身のVAEで上の潜在にエンコードできます。ComfyUIのVAE Encodeにあたるもので、その潜在から作り直したり、クライアント側のノードで使ったりするためです。ファイルをそのまま送る（`media`）か、潜在の大きさにそろえたフレームを送ります（`frames`）。
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl -X POST http://127.0.0.1:8420/api/encode/video -H @- \
+    -F 'params={"seconds": 2, "start": 1.5};type=application/json' \
+    -F 'media=@clip.mp4;type=video/mp4'
+# 202 {"job_id": "…", "kind": "encode_video", "state": "running", "frames": 56, "width": 672, "height": 384, …}
+printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
+  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+```
+
+- `POST /api/encode/video` は `multipart/form-data` で、`media` と `frames` のどちらか一つ（どちらもないと `400` `missing_part`、両方あると `400` `invalid_params`）と、任意の `params` パート（JSON）を受けます。
+- `media`：MP4かQuickTimeの動画、またはPNGかJPEGの画像で、512 MiBまで。先頭のバイトで見分けます（`application/octet-stream` か、合った種類。それ以外や、種類が中身と合わないもの、読めないものは `415` `unsupported_media`）。絵は大きさいっぱいに拡大縮小して中央に置き、はみ出した分を切り落とし、24 fpsで読みます。`params` は `size_profile`（`-x2` は不可。既定は絵の形に合う中サイズ）、`seconds`（1〜15。フレーム数は `POST /api/generate` と同じ作り方。既定は、動画なら `start` から使えるだけ（362フレームまで）、画像なら5）、`start`（動画の何秒目からか。既定は0）。求めたフレーム数に足りない動画は `400` `media_too_short`。画像は静止画になります（どのフレームも同じ絵で、音は無音）。動画は、そのフレームの下にある自身の音も一緒にエンコードします（ステレオ、32 kHz）。音のない動画は無音でエンコードします。
+- `frames`：safetensorsで、`frames` U8 `[F, H, W, 3]`（RGB。Fは17k + 5で22〜362、H・Wは32の倍数で256〜1344、768×1344に収まること、24 fpsで撮ったもの）と、任意の `audio` F32 `[2, samples]`（ステレオ、チャンネルごとに並べる、有限、16秒まで）、`__metadata__` は `{"sample_rate": "32000"}`（`"fps": "24"` も書けます）。音が短ければ無音で埋め、長ければ切ります。それ以外は `400` `invalid_frames`。`size_profile`・`seconds`・`start` は `400` `unsupported_param`（大きさと長さはフレームのもの）。
+- エンコードはComfyUIと同じです。17フレームずつの区切りを、それぞれ因果の履歴なしで始め、最後の区切りは最後のフレームの複製で埋めます。無音は無音としてエンコードし、全部0の潜在にはしません（全部0の潜在は復号するとうなりになります）。
+- ファイルはAVFoundationが読む一時ファイルに書き、ジョブが終わったら消します。フレームは受け取ったまま読みます。プロジェクトには何も書きません。一度に1件、ほかに何も動いていないときだけ（`409` `busy`。その間に送った生成も同じ）。通常のMiniMax-H3のみで、`FL2VA/video_vae` と `FL2VA/audio_vae` があること。
+- ジョブ（`kind` は `encode_video`）は `source`（送ったものの種類・識別値・大きさ、`start`、動画自身の大きさ）を持ち、`completed` になると `latents` が入ります。`GET /api/jobs/{job_id}/result` がファイルを返し、`"output": "latent"` の結果と同じく保持されます。`progress.fraction` はエンコーダの呼び出しを数え、`POST /api/cancel {"job_id"}` で呼び出しの間に止まります（`cancelled`）。同じファイル・同じ設定で同じ `client_request_id` なら同じジョブ（`"duplicate": true`）、違えば `409` です。
+- 映像のエンコーダは、M5（24 GB）で672×384の17フレームごとに約15秒かかります。15秒の動画なら数分です。
+
 ### エンジンが生成の間に保持しているもの
 
 `GET /api/cache` は、次の生成を早く始めるためにエンジンが保持しているものを返します。GPUの使用量ではありません。モデルの重みや生成中の作業メモリは含みません。

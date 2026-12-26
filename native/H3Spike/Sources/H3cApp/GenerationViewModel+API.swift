@@ -73,6 +73,11 @@ extension GenerationViewModel {
             // (LatentDecodeEndpoint).
             return .error(415, "POST /api/decode takes multipart/form-data: a \"latent\" part (safetensors) and an "
                           + "optional \"params\" part (JSON)", code: "unsupported_media_type")
+        case ("POST", "/api/encode/video"):
+            // Taken as multipart/form-data before it gets here (MediaEncodeEndpoint).
+            return .error(415, "POST /api/encode/video takes multipart/form-data: a \"media\" part (a video or an image) "
+                          + "or a \"frames\" part (safetensors), and an optional \"params\" part (JSON)",
+                          code: "unsupported_media_type")
         case ("POST", "/api/cancel"):
             return handleCancelRequest(request)
         case ("GET", "/api/cache"):

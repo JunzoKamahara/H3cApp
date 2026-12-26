@@ -200,7 +200,12 @@ one pi-H3 adapter with `--pi-h3 NAME`, no negative conditioning); with
 `--latent-out FILE.safetensors` it stops at the latents, waits and writes them
 there (no video). `decode-latents FILE.safetensors --wait` decodes such
 latents, or ComfyUI's MiniMax H3 latents in the same layout (`decode` in
-`capabilities`), into an MP4 in the project. `fetch-result ID OUT` writes a
+`capabilities`), into an MP4 in the project. `encode-media FILE --out
+FILE.safetensors` encodes a video with its sound (MP4, QuickTime) or an image
+as a still (PNG, JPEG) into such latents with the app's own VAEs
+(`--size`, `--seconds`, `--start`; `encode_video` in `capabilities`; about
+15 s for each 17 frames at 672×384 on an M5); nothing goes into the project,
+and the latents can be decoded or regenerated from. `fetch-result ID OUT` writes a
 job's result (its MP4, rows or latents) to a file. `get PATH` and `post PATH --json FILE` reach other
 endpoints in `docs/API.md`, such as `get /api/cache` (what the engine keeps
 between generations), `post /api/cache/clear` (frees it; 409 while a

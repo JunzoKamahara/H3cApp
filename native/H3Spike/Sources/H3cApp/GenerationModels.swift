@@ -259,6 +259,15 @@ struct SizeProfile: Hashable, Identifiable {
         self.upscaled = upscaled
     }
 
+    /// The preset names the API documents ("landscape-medium"), without
+    /// the older names some of them are also stored under.
+    static var presetNames: [String] {
+        allCases.filter { !$0.upscaled }.compactMap { profile in
+            guard case .preset(let shape, let tier) = profile.base else { return nil }
+            return "\(shape.rawValue)-\(tier.rawValue)"
+        }
+    }
+
     init?(rawValue: String) {
         if let legacy = Self.legacyNames[rawValue] {
             self = legacy

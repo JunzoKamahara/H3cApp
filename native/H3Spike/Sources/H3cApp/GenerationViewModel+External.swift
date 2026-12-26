@@ -176,7 +176,8 @@ struct ExternalVideoSpec: Equatable {
         }
         if let value = json["size_profile"] {
             guard let raw = value as? String, let profile = SizeProfile(rawValue: raw) else {
-                return refuse("\"size_profile\" must be one of: " + SizeProfile.allCases.map(\.rawValue).joined(separator: ", "))
+                return refuse("\"size_profile\" must be one of: " + SizeProfile.presetNames.joined(separator: ", ")
+                              + ", their -x2 or custom-WxH")
             }
             spec.sizeProfile = profile
             spec.sizeGiven = true
@@ -456,6 +457,7 @@ extension GenerationViewModel {
         if isMovingProjectFiles { return busy("the project's files are being moved") }
         if textEncodeJobID != nil { return busy("a prompt is being encoded (POST /api/encode/text)") }
         if decodeJobID != nil { return busy("latents are being decoded (POST /api/decode)") }
+        if encodeVideoJobID != nil { return busy("pictures are being encoded into latents (POST /api/encode/video)") }
         if let elsewhere = GPULease.heldElsewhereMessage() { return busy(elsewhere) }
         guard modelFamily == .h3 else {
             return .error(409, "external conditioning needs a plain MiniMax-H3 model; the active one is \(modelFamily.label)",
