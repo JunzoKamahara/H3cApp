@@ -424,6 +424,27 @@ Issue #19 の返事で紹介された別のカスタムノード（https://githu
 
 - Linux の ComfyUI からの接続。ComfyUI の画面からトンネル越しにほかの機械の H3cApp を使う試験（キット 3、M5 に Mac Studio から届く経路がなく実施せず）。H3cApp の「ほかの機器からの接続」をオンにした LAN 直結の試験。
 
+## CoZooo さんのノード ComfyUI-H3cApp を今のアプリで（2026-12-26、M5）
+
+comfy.icu に載った同じノード集（https://github.com/CoZooo/ComfyUI-H3cApp 、最新はキット 7 と同じ 3cb13ce）を、このブランチの今のアプリ（daab2e8）で確かめた。M5 には ComfyUI がないため、ノード集のうち標準ライブラリだけで書かれた部分（`client.py`・`uploads.py`・`types.py`：H3cApp Connection の設定、互換性の判定、画像のアップロード、ジョブの追跡）をそのまま使い、「H3cApp Generate Video」ノードが組み立てるのと同じ本文（既定値、1 秒・8 steps・`landscape-medium`）を送った。
+
+| 項目 | 結果 |
+|---|---|
+| 互換性（`auto`・`upload`・`path`） | どれも `compatible: True`（API v4）、`uploads_enabled: True` |
+| `image_transfer` の選び方 | 127.0.0.1 では `auto` と `path` はパスのまま、`upload` だけアップロード（ノードの説明どおり） |
+| `upload` で先頭の画像 | `upload:<id>` で送られ、検査（`/api/validate`）は問題なし、生成は 71.5 秒で完了（672×384、音声 32 kHz） |
+| 先頭の画像 | 動画の 1 フレーム目と送った画像の PSNR 25.9 dB |
+| 後片付け | 実行のあとアップロードは消えていた（`DELETE` が 404） |
+| RefMod の強さ 1.0・1・0.5（キット 7 で 1.0 が失敗） | どれも検査に通った |
+
+- ノード集の単体試験は ComfyUI 本体を前提にしており、M5 では動かしていない（キット 7 の Mac Studio で 28 件 OK）。
+- RefMod の強さ 1 を受け付ける修正はこのブランチだけにある。公開中の 0.14.5（main）では、このノードの既定の強さ 1.0 は今も断られる。
+- 道具：`~/H3cApp-models/issue19-run/cozooo_m5.py`・`cozooo_refmod_m5.py`。結果：`out/cozooo_m5`。
+
+### 未確認
+
+- ComfyUI の画面からの実行（今の版のアプリで）。ほかの機械の ComfyUI から LAN 越しに、`auto` でアップロードする経路。
+
 ## Phase 1b　プロンプトだけのエンコード（2026-12-25）
 
 `POST /api/encode/text`（`{"prompt", "text_encoder"?, "client_request_id"?}`）は、H3 自身のテキストエンコーダ（Qwen3-VL-32B）だけを動かすジョブ。結果は `GET /api/jobs/{id}/result` の safetensors で、Phase 1a の `POST /api/generate`（multipart）がそのまま受ける形（`source_profile` は `qwen3-vl-32b-l50-pre-final-norm`）。
