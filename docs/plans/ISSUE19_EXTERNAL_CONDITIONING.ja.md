@@ -827,9 +827,36 @@ P2A.mp4（P2-2 の生成、672×384・56 フレーム、音あり）とその 0 
 | 一時ファイル | 終了後に `H3cApp_encode_*` は残らない。プロジェクトに増えたのは復号の動画だけ |
 | スキル `encode-media`（448×256・1 秒の静止画） | 39 フレームの潜在をファイルに書き出した。開いているプロジェクトは変わらない |
 
+### Mac Studio の ComfyUI の画面（ノード 0.7.0、キット 14）
+
+アプリは 4a710f1。M4 Max、MiniMax-H3 GGUF、ComfyUI の Python は torch 2.16.0・PyAV 19.1.0 で、torchaudio は入っていない。結果は `~/H3cApp-models/issue19-run/macstudio-kit14`。
+
+| 項目 | 結果 |
+|---|---|
+| A1 例 `H3cApp_regenerate_from_latent` | 合格（244.5 秒）。作り直したジョブに `initial_latents`（最初の 1 本の潜在と同じ識別値）と `denoise` 0.6。構図は残り、細部が変わる。音の大きさは 2 本とも −42.3 dB |
+| A2 Empty MiniMax H3 AV Latent（音声すべて 0）・denoise 1 | 合格。断られず、「the latent's sound is all zeros; the video's sound will be silent」。音は平均 −91.0 dB |
+| B3 静止画（672×384 の PNG、大きさの変換なし） | 静止画で無音。ノードと API の潜在は映像で相対差 0.274（音声は一致） |
+| B4 1920×1080 の PNG・auto | 合格。[24,17,24,42]、中央で切れる。API との相対差 0.370（色のチャンクを除くと 0.228）、復号した絵どうしは 44 dB |
+| B5 Load Video → Get Video Components → Encode Video（音つき） | 合格。fps 24.0、56 フレーム、復号した音 −38.1 dB（元 −38.2 dB）。API との相対差は映像 0.198、音声 1.7e-6 |
+| B6 48 kHz の音 | torchaudio がないため「resampling it to 32 kHz needs torchaudio」。ジョブは作られない |
+| B7 例 `H3cApp_encode_picture_and_regenerate`（`example.png`、denoise 0.7） | 動作するが、作り直した動画は元の女の子の絵ではなく家と道の景色（静止画との差 13.4 dB） |
+| B8 エンコードした動画から作り直す（denoise 0.6） | 合格。動きは元のまま描き直され、音は −38.1 dB で元のまま |
+| B9 エンコードの途中で停止 | 合格。停止の約 4 秒後にジョブが `cancelled` |
+| B10 21 フレーム | 合格。送る前に「latents need at least 22」 |
+
+- B3 の違いの原因：キットの PNG（ffmpeg で動画から取り出したもの）に cICP（BT.709 の原色と伝達特性）が入っている。
+  - H3cApp の画像の読み込みはこれを使って色を変換し、絵が暗くなる（平均の R 75 → 64）。ComfyUI の LoadImage（PIL）は使わない。
+  - cICP・gAMA・cHRM を除いた PNG では、API の潜在がノードとバイト一致した。gAMA・cHRM だけを除いても 0.274 のまま。
+  - Encode Video の計算は API と同じで、違いは画像ファイルの色の扱いから来る。
+- B7 の原因：H3 の σ の並びはシフト 12 で、denoise に対する最初の σ が高い。8 ステップで、denoise 0.2 → σ 0.756、0.3 → 0.842、0.4 → 0.897、0.6 → 0.950、0.7 → 0.970。0.7 ではほぼノイズから描き直すので、絵を表さない一般的なプロンプトでは中身が入れ替わる。
+  - M5 で同じプロンプト、猫の静止画（672×384・56 フレーム）、8 ステップ・seed 7 で試した。
+    - 0.2・0.3：猫と毛糸は残る。静止画との差は 29.8 dB・27.2 dB。
+    - 0.4：毛糸がコップに変わる（25.0 dB）。
+    - 動きは 0.2〜0.4 では小さい（最初と最後のフレームの差 41.0〜30.5 dB）。
+
 ### 未確認
 
-- Mac Studio の ComfyUI の画面での Encode Video（torch での拡大縮小、torchaudio での変換、例のワークフロー）。
+- torchaudio のある ComfyUI での 48 kHz の音の変換。
 - 大きなサイズ（960×544 以上）と 15 秒の動画を最後までエンコードしたときの時間とメモリ。
 - 回転の情報を持つ動画（スマートフォンの縦撮り）。
 
