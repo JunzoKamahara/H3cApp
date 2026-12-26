@@ -873,17 +873,15 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
             raise H3cAppError("a pi-H3 adapter brings its own time grid; regenerating from a latent takes none",
                               "unsupported_param")
         latent_video, latent_audio, latent_dims = latent_arrays(latent)
-        if not latent_audio.strip(b"\x00"):
-            # H3cApp keeps the latent's sound as it is, and zeros decode to a
-            # steady hum, not silence.
-            raise H3cAppError("the latent's sound is all zeros (as Empty MiniMax H3 AV Latent gives); H3cApp keeps "
-                              "a latent's sound as it is, and zeros decode to a hum. Leave \"latent\" unconnected "
-                              "to make the video and its sound from noise", "invalid_latents")
+        # All zeros (as Empty MiniMax H3 AV Latent gives): H3cApp makes the
+        # sound silent; an older one would keep the zeros, which decode to a hum.
+        silent_latent = not latent_audio.strip(b"\x00")
         latent_file = pack_latents(latent_video, latent_audio, latent_dims)
         latent_digest = latents_digest(latent_video, latent_audio, latent_dims)
         params = {"kind": "video", "steps": int(steps), "denoise": denoise}
     else:
         latent_file = latent_digest = None
+        silent_latent = False
         params = {"kind": "video", "seconds": int(seconds), "size_profile": size_profile, "steps": int(steps)}
     if seed is not None:
         params["seed"] = str(int(seed)) if int(seed) > 2 ** 53 else int(seed)
@@ -900,7 +898,13 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     if output == "latent":
         client.check_latent_output()
     if latent_file is not None:
-        client.check_regenerate(len(latent_file))
+        regenerate = client.check_regenerate(len(latent_file))
+        if silent_latent and ((regenerate.get("params") or {}).get("denoise") or {}).get("all_zero_audio") != "silence":
+            raise H3cAppError("the latent's sound is all zeros (as Empty MiniMax H3 AV Latent gives); this H3cApp "
+                              "keeps it as it is, and zeros decode to a hum. Update H3cApp (it makes such a sound "
+                              "silent), or leave \"latent\" unconnected", "unsupported_version")
+        if silent_latent:
+            log("H3cApp: the latent's sound is all zeros; the video's sound will be silent")
     caps = client.check_external(rows, len(safetensors), {k: v for k, v in params.items() if k != "client_request_id"})
     copy, can_send = _copy_choice(copy_video, client, caps)
     digest = rows_digest(bf16, rows)

@@ -90,7 +90,8 @@ class H3cAppVideoFromConditioning:
                                   "its own count (2 or 4)."}),
                 "latent": ("LATENT", {"tooltip": "Optional: start from this MiniMax H3 audio-video latent instead of "
                            "noise (as a KSampler with denoise). Its size and length are used (seconds and "
-                           "size_profile are not), and its sound is kept as it is."}),
+                           "size_profile are not), and its sound is kept as it is (all zeros, as Empty MiniMax H3 AV Latent "
+                           "gives: the video's sound is silent)."}),
                 "denoise": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 1.0, "step": 0.01, "tooltip": "With a "
                             "latent: how much of its video is redrawn, as ComfyUI's KSampler denoise (steps are the "
                             "steps run, the last ones of steps / denoise). 1: the video from noise."}),

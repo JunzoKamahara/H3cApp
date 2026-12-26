@@ -706,6 +706,8 @@ extension GenerationViewModel {
                                 + "sigmas of the model's schedule for floor(steps / denoise) steps; at 1 the video starts "
                                 + "from noise",
                             "audio": "the latents' own audio is kept as it is (not redrawn)",
+                            // All-zero audio (ComfyUI's empty latent) would decode to a hum.
+                            "all_zero_audio": "silence",
                             "size_and_length": "the latents' own: send no seconds or size_profile",
                             "refuses": ["seconds", "size_profile", "loras (pi-H3 adapters)"],
                             "steps": "every step whole (no step reuse)"] as [String: Any],

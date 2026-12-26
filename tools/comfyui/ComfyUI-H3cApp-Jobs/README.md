@@ -129,8 +129,10 @@ steps / denoise steps (8 steps at 0.6 run the last 8 of 13). The size and
 length are the latent's own, so `seconds` and `size_profile` are not sent.
 The latent's sound is kept as it is; only its video is redrawn, and at
 denoise 1 the video starts from noise. A latent whose sound is all zeros (as
-**Empty MiniMax H3 AV Latent** gives) is refused: zeros decode to a steady hum,
-not silence; leave `latent` unconnected to make the video and sound from noise. A pi-H3 adapter is refused (it brings
+**Empty MiniMax H3 AV Latent** gives) makes a silent video: zeros would decode
+to a steady hum, so H3cApp keeps the latent of silence instead (an H3cApp
+without this is refused before sending); leave `latent` unconnected to make the
+video and sound from noise. A pi-H3 adapter is refused (it brings
 its own time grid), and every step is evaluated whole. The latent is checked
 against the SHA-256 H3cApp reports for what it took; H3cApp keeps only that
 digest and the denoise, not the latent.

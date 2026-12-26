@@ -803,7 +803,7 @@ class FakeLatentApp(BaseHTTPRequestHandler):
         self.answer(404, {})
 
 
-def latent_capabilities(output=True, decode=True, available=True, regenerate=True, encode=True):
+def latent_capabilities(output=True, decode=True, available=True, regenerate=True, encode=True, silence=True):
     caps = capabilities()
     if encode:
         caps["encode_video"] = {"available": available, "endpoint": "POST /api/encode/video",
@@ -816,6 +816,8 @@ def latent_capabilities(output=True, decode=True, available=True, regenerate=Tru
         params["output"] = {"values": ["video", "latent"]}
     if regenerate:
         params["denoise"] = {"min_exclusive": 0, "max": 1, "default": 1}
+        if silence:
+            params["denoise"]["all_zero_audio"] = "silence"
         caps["external_conditioning"].setdefault("parts", {})["latent"] = {"required": False, "max_bytes": 41636616}
     caps["external_conditioning"]["result"] = {"file": "GET /api/jobs/{job_id}/result"}
     if decode:
@@ -953,10 +955,28 @@ class LatentClientTests(unittest.TestCase):
         for denoise in (0, -0.5, 1.5):
             self.assertEqual(self.code(self.latent_run, latent=small_latent(), denoise=denoise), "invalid_params")
         self.assertEqual(self.code(self.latent_run, latent=small_latent(), pi_h3_adapter="pi"), "unsupported_param")
+        # All-zero sound: an H3cApp that keeps it as it is (a hum) is refused.
+        FakeLatentApp.state["capabilities"] = latent_capabilities(silence=False)
+        self.assertEqual(self.code(self.latent_run, latent=self.silent_latent()), "unsupported_version")
+        self.assertNotIn("posts", FakeLatentApp.state)
+
+    @staticmethod
+    def silent_latent():
         silent = small_latent()
         silent["samples"].tensors[1] = [[[[0.0] * 37 for _ in range(2)] for _ in range(32)]]
-        self.assertEqual(self.code(self.latent_run, latent=silent), "invalid_latents")
-        self.assertNotIn("posts", FakeLatentApp.state)
+        return silent
+
+    def test_an_all_zero_sound_is_sent_to_an_h3capp_that_makes_it_silent(self):
+        silent = self.silent_latent()
+        video, audio, dims = client.latent_arrays(silent)
+        FakeLatentApp.state["initial_taken"] = client.latents_digest(video, audio, dims)
+        logged = []
+        (out_video, out_audio, out_dims), job = self.latent_run(latent=silent, denoise=0.6, log=logged.append)
+        self.assertEqual(job["job_id"], "L1")
+        body = FakeLatentApp.state["posts"][0][2]
+        self.assertIn(b'name="latent"', body)
+        self.assertIn(client.pack_latents(video, audio, dims), body)
+        self.assertTrue(any("sound will be silent" in line for line in logged), logged)
 
     def test_decode_read_other_latents_cancels(self):
         FakeLatentApp.state["accepted"] = "1" * 64

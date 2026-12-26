@@ -51,6 +51,44 @@ static int h3_encode_check(int frame_count, int width, int height,
     return 1;
 }
 
+int h3_audio_latent_of_wave(const char *audio_vae_path, const float *pcm,
+                            int samples, int audio_t, float **values,
+                            char *error, size_t error_size) {
+    *values = NULL;
+    if (!audio_vae_path || audio_t < 1 || (pcm && samples < 0))
+        return fail(error, error_size, "invalid sound encoding arguments");
+    /* The sound as one stretch of exactly audio_t steps: cut, or padded
+     * with silence. */
+    const int wave_samples = audio_t * 800;
+    float *wave = calloc((size_t)2 * wave_samples, sizeof(*wave));
+    if (!wave) return fail(error, error_size, "out of memory for the sound");
+    if (pcm) {
+        int take = samples < wave_samples ? samples : wave_samples;
+        for (int channel = 0; channel < 2; channel++)
+            memcpy(wave + (size_t)channel * wave_samples,
+                   pcm + (size_t)channel * samples, (size_t)take * sizeof(*wave));
+    }
+    h3_audio_latent sound;
+    memset(&sound, 0, sizeof(sound));
+    void *pool = h3_autorelease_push();
+    int heard = h3_audio_vae_encode(audio_vae_path, "h3_shaders.metal", wave,
+                                    wave_samples, NULL, NULL, &sound, error,
+                                    error_size);
+    h3_autorelease_pop(pool);
+    free(wave);
+    if (heard && (sound.channels != 32 || sound.stereo != 2 || sound.length != audio_t)) {
+        fail(error, error_size, "the audio VAE gave [%d, %d, %d], not [32, 2, %d]",
+             sound.channels, sound.stereo, sound.length, audio_t);
+        heard = 0;
+    }
+    if (heard) {
+        *values = sound.values;
+        sound.values = NULL;
+    }
+    h3_audio_latent_free(&sound);
+    return heard;
+}
+
 int h3_av_latents_encode(const char *model_dir, const uint8_t *frames,
                          int frame_count, int width, int height,
                          const float *pcm, int samples,
@@ -78,9 +116,7 @@ int h3_av_latents_encode(const char *model_dir, const uint8_t *frames,
 
     char *vae_path = h3_path(model_dir, "FL2VA/video_vae/source");
     char *audio_vae_path = h3_path(model_dir, "FL2VA/audio_vae");
-    float *pixels = NULL, *video = NULL, *audio = NULL, *wave = NULL;
-    h3_audio_latent sound;
-    memset(&sound, 0, sizeof(sound));
+    float *pixels = NULL, *video = NULL, *audio = NULL;
     int ok = 0;
     if (!vae_path || !audio_vae_path) {
         fail(error, error_size, "out of memory resolving model paths");
@@ -148,33 +184,9 @@ int h3_av_latents_encode(const char *model_dir, const uint8_t *frames,
         fail(error, error_size, "encoding cancelled");
         goto done;
     }
-    /* The sound as one stretch of exactly audio_t steps: cut, or padded
-     * with silence. */
-    const int wave_samples = audio_t * 800;
-    wave = calloc((size_t)2 * wave_samples, sizeof(*wave));
-    if (!wave) {
-        fail(error, error_size, "out of memory for the sound");
+    if (!h3_audio_latent_of_wave(audio_vae_path, pcm, samples, audio_t, &audio,
+                                 error, error_size))
         goto done;
-    }
-    if (pcm) {
-        int take = samples < wave_samples ? samples : wave_samples;
-        for (int channel = 0; channel < 2; channel++)
-            memcpy(wave + (size_t)channel * wave_samples,
-                   pcm + (size_t)channel * samples, (size_t)take * sizeof(*wave));
-    }
-    void *pool = h3_autorelease_push();
-    int heard = h3_audio_vae_encode(audio_vae_path, "h3_shaders.metal", wave,
-                                    wave_samples, NULL, NULL, &sound, error,
-                                    error_size);
-    h3_autorelease_pop(pool);
-    if (!heard) goto done;
-    if (sound.channels != 32 || sound.stereo != 2 || sound.length != audio_t) {
-        fail(error, error_size, "the audio VAE gave [%d, %d, %d], not [32, 2, %d]",
-             sound.channels, sound.stereo, sound.length, audio_t);
-        goto done;
-    }
-    audio = sound.values;
-    sound.values = NULL;
     latents->video = video;
     latents->audio = audio;
     video = audio = NULL;
@@ -197,8 +209,7 @@ int h3_av_latents_encode(const char *model_dir, const uint8_t *frames,
     if (progress) progress(total, total, opaque);
     ok = 1;
 done:
-    h3_audio_latent_free(&sound);
-    free(wave); free(audio); free(video); free(pixels);
+    free(audio); free(video); free(pixels);
     free(vae_path); free(audio_vae_path);
     return ok;
 }

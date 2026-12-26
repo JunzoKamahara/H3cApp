@@ -2944,6 +2944,26 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         if (forced_latent) {
             free(initial_audio);
         } else {
+            /* All-zero audio latents (ComfyUI's Empty MiniMax H3 AV Latent)
+             * decode to a steady hum, not silence: pin the latent of silence
+             * instead, so the output's sound is silent (Issue #19). */
+            size_t index = 0;
+            while (index < audio_count && initial_audio[index] == 0.0f) index++;
+            if (index == audio_count) {
+                float *silence = NULL;
+                if (!h3_audio_latent_of_wave(audio_vae_path, NULL, 0,
+                                             temporal.audio_t, &silence,
+                                             detail, sizeof(detail))) {
+                    free(initial_audio);
+                    h3_set_error(ctx, "encoding silence for the initial "
+                                      "latent's empty sound: %s", detail);
+                    goto cleanup;
+                }
+                free(initial_audio);
+                initial_audio = silence;
+                fprintf(stderr, "h3: the initial latent's sound is all zeros; "
+                                "using the latent of silence\n");
+            }
             forced_latent = initial_audio;
             memcpy(audio, forced_latent, audio_count * sizeof(*audio));
         }

@@ -536,7 +536,11 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   σ 0.95). The video latent goes in as (1 − σ0) · latent + σ0 · noise; at
   `denoise` 1 (σ0 1) the video starts from noise.
 - The sound is not redrawn: the latents' own audio is kept as it is, at
-  every step, also at `denoise` 1.
+  every step, also at `denoise` 1. Audio latents that are all zeros (as
+  ComfyUI's Empty MiniMax H3 AV Latent gives) would decode to a steady hum,
+  so the latent of silence (the audio VAE's encoding of a silent waveform)
+  is kept instead and the sound is silent
+  (`external_conditioning.params.denoise.all_zero_audio` is `silence`).
 - The size and length are the latents' own: `seconds` and `size_profile`
   get `400` `unsupported_param`, as does a pi-H3 adapter in `loras` (it
   brings its own time grid). `denoise` without a `latent` part gets `400`

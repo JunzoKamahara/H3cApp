@@ -726,7 +726,7 @@ ComfyUI の KSampler の `denoise` と同じ意味で、受け取った潜在か
   - 潜在は一時ファイル（`.h3lt`）に書き、読み戻して識別値を確かめてからエンジンに渡す。生成が終わるか始まらなかったときに消す。
   - ジョブと動画の記録には、潜在の識別値・形・フレーム数・大きさと `denoise` を残す。潜在そのものは残さない。重複判定の値にも潜在の識別値と `denoise` を入れた。
 - ノード 0.6.0：Video from Conditioning と Latent from Conditioning に、任意の `latent`（LATENT）と `denoise`（0.01〜1、既定 1）を足した。
-  - 送る前に、古い H3cApp（`parts.latent` か `params.denoise` がない）、pi-H3 アダプタ、音声がすべて 0 の潜在を断る。
+  - 送る前に、古い H3cApp（`parts.latent` か `params.denoise` がない）、pi-H3 アダプタ、音声がすべて 0 の潜在を断る（音声がすべて 0 の潜在は、のちに無音の動画を作るように変えた。末尾の節）。
   - H3cApp が受け取った潜在の識別値が違えば、ジョブを取り消す。
   - 例のワークフロー `H3cApp_regenerate_from_latent`（Latent from Conditioning で 1 本作って復号し、denoise 0.6 で作り直す）。
 
@@ -832,3 +832,33 @@ P2A.mp4（P2-2 の生成、672×384・56 フレーム、音あり）とその 0 
 - Mac Studio の ComfyUI の画面での Encode Video（torch での拡大縮小、torchaudio での変換、例のワークフロー）。
 - 大きなサイズ（960×544 以上）と 15 秒の動画を最後までエンコードしたときの時間とメモリ。
 - 回転の情報を持つ動画（スマートフォンの縦撮り）。
+
+## P2-4 の変更：音声がすべて 0 の潜在からは無音の動画（2026-12-26）
+
+ComfyUI の Empty MiniMax H3 AV Latent のように音声の潜在がすべて 0 のとき、P2-4 のノードは断っていた（0 は復号すると一定のうなりになるため）。これを、断らずに無音の動画を作るように変えた。
+
+- エンジン：初期の潜在の音声がすべて 0 なら、無音の波形を音声 VAE でエンコードした潜在（P2-5 と同じ関数 `h3_audio_latent_of_wave`）に置き換え、それをどのステップでも保つ。0 でない音声は従来どおりそのまま使う。
+- API：`external_conditioning.params.denoise.all_zero_audio` が `silence`。
+- ノード 0.7.0：すべて 0 の音声の潜在もそのまま送る。`all_zero_audio` のない古い H3cApp には、送る前に断る（`unsupported_version`）。
+
+### 試験
+
+- C：`make test` で失敗なし。Swift：364 件（失敗 0）。ノード：63 件（スキップ 2）。
+
+### CLI（M5・24GB）
+
+| 項目 | 結果 |
+|---|---|
+| P2A の潜在の音声だけを 0 にして denoise 0.6 | 出力の音声の潜在は、静止画をエンコードしたときの無音の潜在（P25I）とバイト一致。MP4 の音は平均 −91.0 dB、最大 −78.3 dB（元の音のままなら −38.2 dB） |
+| 音声が 0 でない潜在から denoise 0.6 | `.h3lt` と RGB が P2-4 の結果とバイト一致（変更なし） |
+
+### 実機（M5・24GB、このブランチのアプリ、試験プロジェクト）
+
+ノードのクライアントを ComfyUI と同じ読み込み方で使い、猫の行と P2-2 の潜在で、8 ステップ・seed 7 にした。終了後に元のプロジェクトを開き直した。
+
+| 項目 | 結果 |
+|---|---|
+| `capabilities` | `denoise.all_zero_audio` が `silence` |
+| Latent from Conditioning の経路（P2-2 の映像・音声 0・denoise 0.6） | 送る前に「音は無音になる」と記録。出力の音声の潜在は無音の潜在とバイト一致。映像は音のある潜在からの P2-4 の結果と違う（DiT は音と映像を一緒に見るため） |
+| Video from Conditioning（同じ潜在） | MP4 の音は平均 −91.0 dB、最大 −78.3 dB。`.h3lt` の音声は無音の潜在とバイト一致 |
+| すべて 0 の潜在（Empty MiniMax H3 AV Latent の形）・denoise 1 | MP4 の音は平均 −91.0 dB（変更前は −25.9 dB のうなり） |

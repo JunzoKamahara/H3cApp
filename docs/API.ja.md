@@ -414,7 +414,7 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 ```
 
 - `denoise` は0より大きく1以下の数（既定は1）。`steps` は実際に回すステップ数です。エンジンはモデルの通常のσの並びを floor(steps / denoise) ステップで作り、その最後の steps + 1 個を使います。たとえば `{"steps": 8, "denoise": 0.6}` なら、13ステップの最後の8ステップを回します（映像はσ 0.95から始まります）。映像の潜在は (1 − σ0) · 潜在 + σ0 · ノイズ から始まり、`denoise` 1（σ0が1）では映像はノイズから作ります。
-- 音は作り直しません。潜在の音声を、どのステップでもそのまま使います（`denoise` 1でも同じ）。
+- 音は作り直しません。潜在の音声を、どのステップでもそのまま使います（`denoise` 1でも同じ）。ただし音声の潜在がすべて0のとき（ComfyUIのEmpty MiniMax H3 AV Latentが作るもの）は、そのままでは一定のうなりに復号されるので、無音の潜在（無音の波形を音声VAEでエンコードしたもの）に置き換え、音は無音になります（`external_conditioning.params.denoise.all_zero_audio` が `silence`）。
 - 大きさと長さは潜在のものです。`seconds` と `size_profile` は `400` `unsupported_param`。`loras` のpi-H3アダプタ（独自のσの並びを持つ）も同じです。`latent` パートなしの `denoise` は `400` `invalid_params`。ステップの再利用はせず、どのステップも省かずに計算します。
 - 出力は動画、`"output": "latent"` なら新しい潜在です。
 - 潜在はエンジンが読む一時ファイルに書き、生成が終わったら消します。プロジェクトには何も入れません。ジョブと動画の記録には、潜在の識別値・フレーム数・大きさ（`initial_latents`）と `denoise` が残ります。重複判定は潜在の識別値と `denoise` を見ます（1と指定なしは同じ扱い）。

@@ -168,5 +168,6 @@ final class RegenerateFromLatentsTests: XCTestCase {
         let denoise = try XCTUnwrap((caps["params"] as? [String: [String: Any]])?["denoise"])
         XCTAssertEqual(denoise["default"] as? Int, 1)
         XCTAssertEqual(denoise["refuses"] as? [String], ["seconds", "size_profile", "loras (pi-H3 adapters)"])
+        XCTAssertEqual(denoise["all_zero_audio"] as? String, "silence")
     }
 }
