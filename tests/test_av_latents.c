@@ -328,6 +328,32 @@ int main(void) {
         h3_av_latents_free(&large);
     }
 
+    /* Encoding (P2-5): what is refused before any model file is read. */
+    {
+        static uint8_t frames[22 * 256 * 256 * 3];
+        h3_av_latents out;
+        const char *nowhere = "/nonexistent-h3-model";
+        check(!h3_av_latents_encode(nowhere, frames, 23, 256, 256, NULL, 0, NULL, NULL, &out,
+                                    error, sizeof(error)) && strstr(error, "17k + 5"),
+              "encoding refuses 23 frames");
+        check(!h3_av_latents_encode(nowhere, frames, 22, 250, 256, NULL, 0, NULL, NULL, &out,
+                                    error, sizeof(error)), "encoding refuses a width off the grid");
+        check(!h3_av_latents_encode(nowhere, frames, 22, 1376, 768, NULL, 0, NULL, NULL, &out,
+                                    error, sizeof(error)), "encoding refuses a size past the canvas");
+        check(!h3_av_latents_encode(nowhere, NULL, 22, 256, 256, NULL, 0, NULL, NULL, &out,
+                                    error, sizeof(error)), "encoding refuses no frames");
+        check(!h3_av_latents_encode(nowhere, frames, 22, 256, 256, (const float *)frames, -1, NULL,
+                                    NULL, &out, error, sizeof(error)), "encoding refuses a negative sound length");
+        check(out.video == NULL && out.audio == NULL, "a refusal leaves no latents");
+        check(!h3_av_latents_encode(nowhere, frames, 22, 256, 256, NULL, 0, NULL, NULL, &out,
+                                    error, sizeof(error)) && error[0], "a missing model is refused with a reason");
+        int w = 0, h = 0, n = 0;
+        check(!h3_media_probe("/nonexistent-h3-file.mp4", &w, &h, &n, error, sizeof(error)),
+              "probing a missing file is refused");
+        check(!h3_av_latents_from_media(nowhere, "/nonexistent-h3-file.mp4", 0, 256, 256, 22, 0, NULL, NULL,
+                                        &out, error, sizeof(error)), "encoding a missing file is refused");
+    }
+
     printf("ok: %d checks (final latents)\n", checks);
     return 0;
 }

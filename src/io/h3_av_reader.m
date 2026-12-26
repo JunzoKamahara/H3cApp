@@ -801,6 +801,137 @@ int h3_av_read_video_tail_f32(const char *path, int width, int height,
     }
 }
 
+int h3_av_read_video_span_rgb24(const char *path, int width, int height,
+                                double start_seconds, int frames,
+                                uint8_t **rgb, double *first_seconds,
+                                char *error, size_t error_size) {
+    if (error && error_size) error[0] = '\0';
+    if (rgb) *rgb = NULL;
+    if (first_seconds) *first_seconds = 0;
+    if (!path || !*path || !rgb || width < 1 || height < 1 || frames < 1 ||
+        frames > 24 * 60 || !isfinite(start_seconds) || start_seconds < 0 ||
+        (size_t)width > SIZE_MAX / (size_t)height / 3) {
+        h3_av_set_error(error, error_size, @"invalid video span arguments");
+        return 0;
+    }
+    size_t area = (size_t)width * (size_t)height;
+    size_t frameBytes = area * 3;
+    if ((size_t)frames > SIZE_MAX / frameBytes) {
+        h3_av_set_error(error, error_size, @"decoded video size overflows");
+        return 0;
+    }
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        /* Synchronous for the same reason as h3_av_read_video_f32. */
+        NSArray<AVAssetTrack *> *tracks = [asset tracksWithMediaType:AVMediaTypeVideo];
+        CMTime duration = asset.duration;
+#pragma clang diagnostic pop
+        if (tracks.count == 0) {
+            h3_av_set_error(error, error_size, @"the file has no video track");
+            return 0;
+        }
+        AVAssetTrack *track = tracks.firstObject;
+        double total = CMTimeGetSeconds(duration);
+        if (!isfinite(total) || (total - start_seconds) * 24.0 < frames - 0.5) {
+            h3_av_set_error(error, error_size,
+                [NSString stringWithFormat:@"the video has fewer than %d frames (24 fps) from %.3f s",
+                                           frames, start_seconds]);
+            return 0;
+        }
+        AVMutableVideoComposition *composition = [AVMutableVideoComposition videoComposition];
+        composition.renderSize = CGSizeMake(width, height);
+        composition.frameDuration = CMTimeMake(1, 24); /* resample to 24 fps */
+        AVMutableVideoCompositionInstruction *instruction =
+            [AVMutableVideoCompositionInstruction videoCompositionInstruction];
+        instruction.timeRange = CMTimeRangeMake(kCMTimeZero, duration);
+        AVMutableVideoCompositionLayerInstruction *layerInstruction =
+            [AVMutableVideoCompositionLayerInstruction
+                videoCompositionLayerInstructionWithAssetTrack:track];
+        [layerInstruction setTransform:h3_video_fit_transform(track, width, height, 1)
+                                atTime:kCMTimeZero];
+        instruction.layerInstructions = @[layerInstruction];
+        composition.instructions = @[instruction];
+
+        NSError *readerError = nil;
+        AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:asset error:&readerError];
+        if (!reader) {
+            h3_av_set_error(error, error_size,
+                readerError.localizedDescription ? readerError.localizedDescription
+                                                  : @"cannot open video for reading");
+            return 0;
+        }
+        /* From a little before start_seconds, so the first wanted frame is
+         * inside the range. */
+        double from = fmax(0.0, start_seconds - 1.0);
+        reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(from, 600),
+                                           CMTimeMakeWithSeconds(total - from, 600));
+        AVAssetReaderVideoCompositionOutput *output = [AVAssetReaderVideoCompositionOutput
+            assetReaderVideoCompositionOutputWithVideoTracks:@[track]
+                                               videoSettings:@{
+                (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_24RGB),
+            }];
+        output.videoComposition = composition;
+        if (![reader canAddOutput:output]) {
+            h3_av_set_error(error, error_size, @"cannot add video composition output");
+            return 0;
+        }
+        [reader addOutput:output];
+        if (![reader startReading]) {
+            h3_av_set_error(error, error_size,
+                reader.error.localizedDescription ? reader.error.localizedDescription
+                                                   : @"cannot start reading video");
+            return 0;
+        }
+        uint8_t *out = malloc((size_t)frames * frameBytes);
+        if (!out) {
+            [reader cancelReading];
+            h3_av_set_error(error, error_size, @"out of memory decoding video");
+            return 0;
+        }
+        int count = 0;
+        double first = 0;
+        while (count < frames) {
+            CMSampleBufferRef sampleBuffer = [output copyNextSampleBuffer];
+            if (!sampleBuffer) break;
+            CVImageBufferRef imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+            double time = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer));
+            /* Frames before start_seconds (half a frame of leeway). */
+            if (!imageBuffer || time < start_seconds - 0.5 / 24.0) {
+                CFRelease(sampleBuffer);
+                continue;
+            }
+            if (!count) first = time;
+            CVPixelBufferLockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
+            const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(imageBuffer);
+            size_t bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer);
+            uint8_t *dest = out + (size_t)count * frameBytes;
+            size_t rowBytes = (size_t)width * 3;
+            for (int y = 0; y < height; y++)
+                memcpy(dest + (size_t)y * rowBytes, base + (size_t)y * bytesPerRow, rowBytes);
+            CVPixelBufferUnlockBaseAddress(imageBuffer, kCVPixelBufferLock_ReadOnly);
+            CFRelease(sampleBuffer);
+            count++;
+        }
+        int failed = reader.status == AVAssetReaderStatusFailed;
+        NSString *failure = reader.error.localizedDescription;
+        if (count == frames) [reader cancelReading];
+        if (failed || count < frames) {
+            free(out);
+            h3_av_set_error(error, error_size,
+                failed && failure ? failure
+                    : [NSString stringWithFormat:@"the video has fewer than %d frames (24 fps) from %.3f s",
+                                                 frames, start_seconds]);
+            return 0;
+        }
+        if (first_seconds) *first_seconds = first;
+        *rgb = out;
+        return 1;
+    }
+}
+
 /* ---- audio decode -------------------------------------------------------
  *
  * AVAssetReaderTrackOutput transcodes on the fly when outputSettings ask for

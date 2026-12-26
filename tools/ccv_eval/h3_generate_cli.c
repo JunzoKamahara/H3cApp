@@ -118,6 +118,83 @@ int main(int argc, char **argv) {
     printf("== h3c-app plain-C generation CLI ==\n");
     printf("Model dir: %s\n", model_dir);
 
+    /* Issue #19 P2-5: H3SPIKE_ENCODE_MEDIA=<video or image> encodes it
+     * into latents (h3_av_latents_from_media) and writes them to the
+     * output path as a latent file, without loading the model:
+     * H3SPIKE_ENCODE_IMAGE=1 for an image, H3SPIKE_WIDTH/HEIGHT (or
+     * H3SPIKE_SIZE), H3SPIKE_FRAMES (17k + 5), H3SPIKE_ENCODE_START in
+     * seconds. */
+    const char *encode_media = getenv("H3SPIKE_ENCODE_MEDIA");
+    if (encode_media && *encode_media) {
+        int size = env_int("H3SPIKE_SIZE", 256);
+        int width = env_int("H3SPIKE_WIDTH", size);
+        int height = env_int("H3SPIKE_HEIGHT", size);
+        int frames = env_int("H3SPIKE_FRAMES", 22);
+        double start = getenv("H3SPIKE_ENCODE_START") ? atof(getenv("H3SPIKE_ENCODE_START")) : 0;
+        h3_av_latents latents;
+        char error[512] = "";
+        double began = now();
+        /* H3SPIKE_ENCODE_CONTINUATION=1: the continuation latent of the
+         * video's end instead (h3_continuation_latent_from_video, 22, 39
+         * or 56 frames), for comparing the two. */
+        if (env_int("H3SPIKE_ENCODE_CONTINUATION", 0)) {
+            int ok = h3_continuation_latent_from_video(model_dir, encode_media, width,
+                                                       height, frames, output_path,
+                                                       error, sizeof(error));
+            printf("Continuation latent of %s: %d frames at %dx%d, %.2f s%s%s\n",
+                   encode_media, frames, width, height, now() - began,
+                   ok ? "" : ": ", ok ? "" : error);
+            return ok ? 0 : 1;
+        }
+        /* H3SPIKE_ENCODE_RGB=1: the file is raw RGB24 frames at the size
+         * (h3_av_latents_encode, as the API's "frames" part), with
+         * H3SPIKE_ENCODE_PCM=<F32 [2, samples] file> or silence. */
+        int encoded;
+        if (env_int("H3SPIKE_ENCODE_RGB", 0)) {
+            size_t rgb_bytes = (size_t)frames * width * height * 3, pcm_bytes = 0;
+            uint8_t *rgb = malloc(rgb_bytes);
+            float *pcm = NULL;
+            FILE *file = fopen(encode_media, "rb");
+            int read_ok = rgb && file && fread(rgb, 1, rgb_bytes, file) == rgb_bytes;
+            if (file) fclose(file);
+            const char *pcm_path = getenv("H3SPIKE_ENCODE_PCM");
+            if (read_ok && pcm_path && *pcm_path && (file = fopen(pcm_path, "rb"))) {
+                fseek(file, 0, SEEK_END);
+                pcm_bytes = (size_t)ftell(file);
+                fseek(file, 0, SEEK_SET);
+                pcm = malloc(pcm_bytes ? pcm_bytes : 1);
+                read_ok = pcm && fread(pcm, 1, pcm_bytes, file) == pcm_bytes;
+                fclose(file);
+            }
+            encoded = read_ok && h3_av_latents_encode(model_dir, rgb, frames, width, height, pcm,
+                                                      (int)(pcm_bytes / 8), NULL, NULL, &latents,
+                                                      error, sizeof(error));
+            if (!read_ok) snprintf(error, sizeof(error), "cannot read the raw frames or sound");
+            free(rgb);
+            free(pcm);
+        } else {
+            encoded = h3_av_latents_from_media(model_dir, encode_media,
+                                               env_int("H3SPIKE_ENCODE_IMAGE", 0), width,
+                                               height, frames, start, NULL, NULL,
+                                               &latents, error, sizeof(error));
+        }
+        if (!encoded) {
+            fprintf(stderr, "encode failed: %s\n", error);
+            return 1;
+        }
+        double took = now() - began;
+        int written = h3_av_latents_write_file(&latents, output_path, error,
+                                               sizeof(error));
+        printf("Encoded %s: %d frames at %dx%d -> video [24,%d,%d,%d], audio "
+               "[32,2,%d], sha256 %s, %.2f s%s%s\n", encode_media,
+               latents.frames, latents.width, latents.height, latents.latent_t,
+               latents.latent_h, latents.latent_w, latents.audio_t,
+               latents.digest, took, written ? "" : "; not written: ",
+               written ? "" : error);
+        h3_av_latents_free(&latents);
+        return written ? 0 : 1;
+    }
+
     h3_ctx *ctx = h3_load_dir(model_dir);
     if (!ctx) { fprintf(stderr, "h3_load_dir returned NULL\n"); return 1; }
 

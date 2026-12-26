@@ -752,6 +752,44 @@ int h3_av_latents_read_file(const char *path, h3_av_latents *latents,
 int h3_av_latents_write_file(const h3_av_latents *latents, const char *path,
                              char *error, size_t error_size);
 void h3_av_latents_free(h3_av_latents *latents);
+/* Latents from pictures and sound (POST /api/encode/video, P2-5), encoded
+ * with the model's VAEs as ComfyUI's MiniMax H3 VAEs encode them: the video
+ * in 17-frame clips, each from a fresh causal history and the last filled
+ * up with copies of its final frame, so 17k + 5 frames give 5k + 2 steps;
+ * the sound, stereo at 32 kHz, as one stretch of 800 samples a step.
+ * `frames`: interleaved RGB24 [frame_count, height, width, 3] at the
+ * latents' size (multiples of 32 within the 768*1344 canvas); frame_count
+ * 17k + 5, 22 to 362. `pcm`: channel-major F32 [2, samples] at 32 kHz, cut
+ * or padded with silence to the frames' length; NULL: silence, encoded as
+ * such (all-zero audio latents are not silence: they decode to a hum).
+ * The video encoder's form follows the reference videos'
+ * (H3_REFERENCE_VIDEO_EXACT=1: Conv3d, else its 2D-convolution form).
+ * `progress` (may be NULL) gets the steps done and their total, and stops
+ * the encoding when it returns nonzero. Returns 1, or 0 with the reason
+ * and *latents empty. */
+typedef int (*h3_encode_progress)(int done, int total, void *opaque);
+int h3_av_latents_encode(const char *model_dir, const uint8_t *frames,
+                         int frame_count, int width, int height,
+                         const float *pcm, int samples,
+                         h3_encode_progress progress, void *opaque,
+                         h3_av_latents *latents, char *error,
+                         size_t error_size);
+/* The same from a file: a video's frame_count frames at 24 fps from
+ * start_seconds on, scaled to fill width x height and centred, with the
+ * sound under them (silence where it has none or it ends); or, with
+ * is_image, a still of the image (scaled and centred the same way) for
+ * frame_count frames, with silence. */
+/* What h3_av_latents_from_media would read: the first picture's upright
+ * size (an image's, or a video's display size) and, for a video, its frame
+ * count at 24 fps (0 for an image). Returns 1, or 0 with the reason. */
+int h3_media_probe(const char *path, int *width, int *height,
+                   int *video_frames, char *error, size_t error_size);
+int h3_av_latents_from_media(const char *model_dir, const char *path,
+                             int is_image, int width, int height,
+                             int frame_count, double start_seconds,
+                             h3_encode_progress progress, void *opaque,
+                             h3_av_latents *latents, char *error,
+                             size_t error_size);
 /* The largest file h3_av_latents_parse takes: 362 frames at the full canvas. */
 size_t h3_av_latents_max_file_size(void);
 int h3_av_latents_digest(const h3_av_latents *latents, char digest[65]);

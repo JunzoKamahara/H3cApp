@@ -53,6 +53,16 @@ int h3_av_read_video_tail_f32(const char *path, int width, int height,
                               int frames, float **pixels, double *start_seconds,
                               char *error, size_t error_size);
 
+/* `frames` frames of a video at 24 fps from start_seconds on, scaled to
+ * fill width x height and centred (the overflow cropped) as the tail
+ * reader does, as interleaved RGB24 [frames,H,W,3]; *first_seconds is
+ * where the first of them is. A video that has fewer frames from there is
+ * an error. Used to encode a video into latents (POST /api/encode/video). */
+int h3_av_read_video_span_rgb24(const char *path, int width, int height,
+                                double start_seconds, int frames,
+                                uint8_t **rgb, double *first_seconds,
+                                char *error, size_t error_size);
+
 /* Decode the first audio stream as channel-major stereo F32 at 32 kHz.
  * max_samples bounds allocation. truncate_at_limit is used for a video's
  * soundtrack; standalone clips report an error instead of silently trimming. */
