@@ -452,11 +452,17 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
            "adaln": {"bytes": 0}, "prepared_dit": {"kept": false, "bytes": null},
            "video_decoder": {"kept": false, "bytes": null}},
  "counted_bytes": 3795763, "kept_between_generations": ["conditioning", "refined_text", "adaln during a batch"],
+ "keep_models_loaded": {"available": true, "enabled": false, "keeps": "nothing", "minimum_memory_gb": 64,
+                        "set_in": "H3cApp settings (General > Generation)"},
  "note": "…"}
 ```
 
 - 値はエンジンの直列キュー上で読み、生成中には読みません。生成中は前の生成が終わった時点の値を返します（`"fresh": false`、時点は `taken_at`）。
 - `conditioning` は直前のプロンプト（または外部の行）のエンコード結果と参照です。`refined_text` はトークン精錬の出力、`adaln` はバッチ中に保持するAdaLNの予定表です。準備済みのDiTと動画デコーダは、保持しているかどうかだけを返し、大きさは数えません。
+- `keep_models_loaded` は、アプリの「動画モデルを読み込んだままにする」の設定です（全体設定 > 生成 > モデルの保持。アプリでだけ変えられます。`GET /api/capabilities` の `cache` にも出ます）。オンのとき、生成のあと準備済みのDiTと動画デコーダ（とAdaLNの予定表）を次の1本まで残します（`"keeps": "prepared_dit and video_decoder"`、`kept_between_generations` にも出ます）。
+  - 同じプロンプトの次の1本（バッチの2本目以降、シードだけを変えた作り直し）は、その準備を飛ばせます（数秒）。プロンプト・大きさ・長さ・ステップ数・計算方式・LoRA・int8キャッシュのファイルが変わると準備し直します。
+  - 生成していないあいだもメモリを使います。128 GBのMacで12.6 GiB（SSDストリーミング）と46.6 GiB（常駐）、24 GBのM5で4.7 GiB（int8キャッシュ）でした。そのため、オンにできるのはメモリが64 GB以上のMacだけです（それより少ないと `"available": false`）。計算方式が「常駐」のときは、96 GBより少ないと動画デコーダだけを残します（`"keeps": "video_decoder"`）。
+  - 画像の生成や拡大を始めると、先に解放します。`POST /api/cache/clear` でも解放します。
 
 `POST /api/cache/clear` は、何も動いていないときにこれらをすべて解放し、解放前後の値を返します（`200`、`"cleared": true`、`freed_counted_bytes`）。
 

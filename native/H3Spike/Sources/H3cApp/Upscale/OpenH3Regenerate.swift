@@ -169,6 +169,7 @@ extension GenerationViewModel {
         upscaleCancel.reset()
         isUpscalingVideo = true
         defer { isUpscalingVideo = false }
+        H3Engine.releaseAllKeptModels() // 常駐: the upscaler needs the memory
         let cancel = upscaleCancel
 
         // 1. The latent onto the larger grid (a few seconds to half a minute);

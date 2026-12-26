@@ -251,6 +251,12 @@ public struct H3LoRAInfo: Sendable, Equatable {
     }
 }
 
+/// The models a generation leaves loaded for the next one (常駐): nothing,
+/// the video decoder, or the prepared DiT and the video decoder.
+public enum H3KeptModels: String, Sendable {
+    case none, decoder, ditAndDecoder
+}
+
 public struct H3GenerationParams: Sendable {
     public var width: Int32 = 512
     public var height: Int32 = 512
@@ -301,6 +307,10 @@ public struct H3GenerationParams: Sendable {
     // (and H3_INT8_STREAM_MLP) don't apply - generate() clears those
     // instead of passing along a combination the engine would ignore.
     public var ssdStreaming = false
+    // What the engine keeps for the next generation beyond the conditioning
+    // (H3Engine.cacheTargets): the app's 常駐 setting, on a Mac with the
+    // memory for it.
+    public var keptModels = H3KeptModels.none
     // h3_params.video_hevc: the MP4's video in HEVC at a constant quality
     // instead of H.264 at an average bitrate.
     public var videoHEVC = false
@@ -946,7 +956,10 @@ public final class H3Engine: @unchecked Sendable {
         }
         self.ctx = ctx
         self.modelDirectory = modelDirectory
-        h3_cache_set_targets(ctx, Self.cacheTargets(batch: false))
+        h3_cache_set_targets(ctx, Self.cacheTargets(batch: false, kept: .none))
+        Self.enginesLock.lock()
+        Self.engines.add(self)
+        Self.enginesLock.unlock()
     }
 
     /// What the engine keeps between generations. Always the prompt/
@@ -954,36 +967,59 @@ public final class H3Engine: @unchecked Sendable {
     /// seed-only rerun or the next batch item skips the text encoder, Qwen
     /// vision, the reference VAE encoder and the refiner. During a batch
     /// also the AdaLN schedule (~150-400 MB, ~8 s per item). The prepared
-    /// DiT and VAE decoder would save a little more but hold ~5.8 GiB
-    /// between runs and raise the peak by ~2.9 GiB (docs/plans/SPEEDUP_ROADMAP.md
-    /// item 7), too much for a 24 GB Mac.
-    private static func cacheTargets(batch: Bool) -> UInt32 {
+    /// DiT and VAE decoder only when the generation asks to keep them
+    /// (H3GenerationParams.keptModels, the app's 常駐 setting on a Mac with
+    /// the memory for it): they save a few seconds on the next video with
+    /// the same prompt and hold 4.7 GiB (M5, int8 cache) to 47 GiB (resident
+    /// compute mode) between runs (docs/plans/ISSUE19_EXTERNAL_CONDITIONING.ja.md,
+    /// Phase 3), too much for a 24 GB Mac. Keeping either keeps the AdaLN
+    /// schedule too, which any prompt reuses.
+    private static func cacheTargets(batch: Bool, kept: H3KeptModels) -> UInt32 {
         var targets = UInt32(H3_CACHE_CONDITIONING) | UInt32(H3_CACHE_REFINED_TEXT)
-        if batch { targets |= UInt32(H3_CACHE_ADALN) }
-        return targets | experimentalCacheTargets
+        if batch || kept != .none { targets |= UInt32(H3_CACHE_ADALN) }
+        if kept != .none { targets |= UInt32(H3_CACHE_DECODER) }
+        if kept == .ditAndDecoder { targets |= UInt32(H3_CACHE_DIT) }
+        return targets
     }
 
-    /// Issue #19 phase 3 measurements only: H3CAPP_EXPERIMENT_CACHE=dit,decoder
-    /// (either or both) also keeps the prepared DiT and/or the video decoder
-    /// between generations. Not for use with LoRAs or the int8 attention
-    /// cache: the DiT's key does not cover their files yet.
-    private static let experimentalCacheTargets: UInt32 = {
-        let names = (ProcessInfo.processInfo.environment["H3CAPP_EXPERIMENT_CACHE"] ?? "")
-            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        var targets: UInt32 = 0
-        if names.contains("dit") { targets |= UInt32(H3_CACHE_DIT) }
-        if names.contains("decoder") { targets |= UInt32(H3_CACHE_DECODER) }
-        if targets != 0 { FileHandle.standardError.write(Data("H3cApp: experimental cache targets \(names)\n".utf8)) }
-        return targets
-    }()
+    /// Between a batch's first and last video (setBatchReuse), and what the
+    /// last generation asked to keep. On workQueue only.
+    private var batchReuse = false
+    private var keptModels = H3KeptModels.none
+
+    /// Every engine alive, so that one starting work frees what the others
+    /// keep: each window has its own engine, and only one may hold a model.
+    private static let enginesLock = NSLock()
+    private static let engines = NSHashTable<H3Engine>.weakObjects()
+
+    /// Frees the prepared DiT and video decoder that engines other than
+    /// `except` keep. On workQueue only.
+    static func releaseKeptModels(except: H3Engine?) {
+        enginesLock.lock()
+        let all = engines.allObjects
+        enginesLock.unlock()
+        for engine in all where engine !== except && engine.keptModels != .none {
+            engine.keptModels = .none
+            h3_cache_set_targets(engine.ctx, cacheTargets(batch: engine.batchReuse, kept: .none))
+        }
+    }
+
+    /// Frees the prepared DiT and video decoder every engine keeps, once the
+    /// work queued ahead has run: when the 常駐 setting is turned off, and
+    /// before other heavy work (images, upscaling) needs the memory.
+    public static func releaseAllKeptModels() {
+        workQueue.async { releaseKeptModels(except: nil) }
+    }
 
     /// Call with true before the first video of a batch and false after the
     /// last (or a cancel). Queued behind any generation in flight.
     public func setBatchReuse(_ batch: Bool) {
-        let targets = Self.cacheTargets(batch: batch)
         // Holds the engine (and so its context) until the block has run -
         // a job ahead of it can outlast the window that owns the engine.
-        Self.workQueue.async { [self] in h3_cache_set_targets(self.ctx, targets) }
+        Self.workQueue.async { [self] in
+            self.batchReuse = batch
+            h3_cache_set_targets(self.ctx, Self.cacheTargets(batch: batch, kept: self.keptModels))
+        }
     }
 
     deinit {
@@ -1162,6 +1198,13 @@ public final class H3Engine: @unchecked Sendable {
                 // Read through self, so the engine - and the context h3_free
                 // releases in deinit - lives until this job has finished.
                 let ctx = self.ctx
+
+                // What this generation keeps for the next (常駐), and only
+                // this engine keeps a model: the other windows' engines
+                // let go of theirs first.
+                Self.releaseKeptModels(except: self)
+                self.keptModels = params.keptModels
+                h3_cache_set_targets(ctx, Self.cacheTargets(batch: self.batchReuse, kept: params.keptModels))
 
                 // A GUI app that's occluded or in the background is eligible
                 // for App Nap, which lowers CPU/disk I/O priority - measured

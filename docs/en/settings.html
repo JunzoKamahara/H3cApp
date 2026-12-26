@@ -65,6 +65,7 @@
           <li><a href="#presets">Restore Defaults and presets</a></li>
           <li><a href="#general">General Settings: overview and opening</a></li>
           <li><a href="#adaln">Speeding up the condition computation</a></li>
+          <li><a href="#keep-loaded">Keeping the video model loaded</a></li>
           <li><a href="#preview">Progress previews</a></li>
           <li><a href="#saved-quality">Saved quality</a></li>
           <li><a href="#api">API</a></li>
@@ -295,6 +296,7 @@
           <thead><tr><th scope="col">Tab</th><th scope="col">Item</th><th scope="col">Default</th><th scope="col">Main effect</th></tr></thead>
           <tbody>
             <tr><th scope="row">Generation</th><td><a href="#adaln">Speed up the condition computation with an approximation</a></td><td>On</td><td>About 10 s faster per video</td></tr>
+            <tr><th scope="row">Generation</th><td><a href="#keep-loaded">Keep the video model loaded</a></td><td>Off</td><td>The next video with the same prompt starts a few seconds sooner, in exchange for memory used while nothing is generating (Macs with 64 GB or more only)</td></tr>
             <tr><th scope="row">Generation</th><td><a href="#preview">Show progress previews while making images</a></td><td>On</td><td>Shows an image as it takes shape (generation time about the same)</td></tr>
             <tr><th scope="row">Generation</th><td><a href="#preview">Show progress previews while making videos</a></td><td>Off</td><td>Shows a frame as it takes shape (generation time about the same)</td></tr>
             <tr><th scope="row">Saved Quality</th><td><a href="#saved-quality">Quality of Saved Videos</a></td><td>High</td><td>Picture quality and file size</td></tr>
@@ -317,6 +319,17 @@
         <li><strong>Speed</strong>: about 10 s faster per video, in every <a href="#compute">compute mode</a>.</li>
         <li><strong>First run</strong>: the first generation with each model spends about 7 s building a file of about 0.6 GB, shown as “Preparing the computation (first time only)”.</li>
         <li><strong>Result</strong>: the approximation error is about the size of the rounding error in the original computation, but the same seed gives a slightly different video than with it off.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="keep-loaded" aria-labelledby="keep-loaded-title">
+      <h2 id="keep-loaded-title">Keeping the video model loaded (General Settings &gt; Generation &gt; Keeping the model loaded)</h2>
+      <p>“<span class="ui">Keep the video model loaded</span>” keeps the prepared model (DiT) and the video decoder after a generation, until the next one. It is off by default. It is not the same as the “<a href="#compute">resident</a>” compute mode.</p>
+      <ul>
+        <li><strong>When it is faster</strong>: the next video with the same prompt (the second and later videos of a batch, a rerun with only the seed changed) skips preparing the model. Measured, that saved 1.5–4.6 s per video (672×384, 2 s on a 128 GB M4 Max; 1 s on a 24 GB M5) — small next to a generation of one to two minutes.</li>
+        <li><strong>When it prepares again</strong>: a changed prompt, size, length, step count, compute mode, LoRA or int8 cache file prepares the model again.</li>
+        <li><strong>Memory</strong>: while nothing is generating it keeps using about 13 GB with SSD streaming, about 47 GB in the resident compute mode and about 5 GB with the int8 cache. So <strong>it cannot be chosen on a Mac with less than 64 GB</strong>. In the resident compute mode, below 96 GB only the video decoder is kept.</li>
+        <li><strong>Freeing it</strong>: generating an image or starting an upscale frees it first, and so do turning the setting off and the API's <code>POST /api/cache/clear</code>.</li>
       </ul>
     </section>
 

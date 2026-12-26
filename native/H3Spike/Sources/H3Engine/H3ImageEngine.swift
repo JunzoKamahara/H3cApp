@@ -294,6 +294,8 @@ public final class H3ImageEngine: @unchecked Sendable {
             H3Engine.workQueue.async { [self] in
                 defer { bridgeHandle.release() }
                 let ctx = self.ctx
+                // A video model kept loaded (常駐) gives its memory back first.
+                H3Engine.releaseKeptModels(except: nil)
                 // As for a video: no App Nap while the user waits for it.
                 let activity = ProcessInfo.processInfo.beginActivity(
                     options: [.userInitiated, .idleSystemSleepDisabled],

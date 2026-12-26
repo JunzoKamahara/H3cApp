@@ -510,6 +510,17 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
+    /* What the environment gives the DiT when it is prepared: the int8
+     * attention cache file and whether its MLP is streamed (the compute
+     * mode's switch between the cache and resident), and the AdaLN curve
+     * file. A retained DiT is reused only with the same files. */
+    const char *stream_mlp = h3_option("H3_INT8_STREAM_MLP");
+    if (!h3_key_file(&key, "attention-cache", h3_option("H3_ATTENTION_CACHE")) ||
+        !h3_key_append(&key, "|stream-mlp=%s", stream_mlp ? stream_mlp : "") ||
+        !h3_key_file(&key, "adaln-curve", h3_option("H3_ADALN_CURVE"))) {
+        free(key.text);
+        return NULL;
+    }
     /* The same adapter and step count can run two different schedules.
      * Keep the ordinary six-step control separate from the Flex AdaLN. */
     int flex_grid = params->sampler == H3_SAMPLER_PIKA_FLEX;
@@ -517,16 +528,12 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
-    /* For Flex retain the file size and mtime as well as the path.
-     * Keep the original representation for all other requests. */
+    /* Each adapter's file by path, size and mtime as well as its strength:
+     * a LoRA file replaced under the same name is not reused. */
     for (size_t index = 0; index < params->lora_count; index++) {
         const h3_lora *adapter = &params->loras[index];
-        int added = flex_grid
-            ? h3_key_file(&key, "flex-adapter", adapter->path) &&
-              h3_key_append(&key, "@%.6g", (double)adapter->strength)
-            : h3_key_append(&key, "|lora=%s@%.6g", adapter->path,
-                            (double)adapter->strength);
-        if (!added) {
+        if (!h3_key_file(&key, flex_grid ? "flex-adapter" : "lora", adapter->path) ||
+            !h3_key_append(&key, "@%.6g", (double)adapter->strength)) {
             free(key.text);
             return NULL;
         }

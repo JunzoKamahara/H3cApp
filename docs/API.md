@@ -636,6 +636,8 @@ generation's working memory are not in it.
            "adaln": {"bytes": 0}, "prepared_dit": {"kept": false, "bytes": null},
            "video_decoder": {"kept": false, "bytes": null}},
  "counted_bytes": 3795763, "kept_between_generations": ["conditioning", "refined_text", "adaln during a batch"],
+ "keep_models_loaded": {"available": true, "enabled": false, "keeps": "nothing", "minimum_memory_gb": 64,
+                        "set_in": "H3cApp settings (General > Generation)"},
  "note": "…"}
 ```
 
@@ -646,6 +648,21 @@ generation's working memory are not in it.
   references. `refined_text` is the token refiner's output. `adaln` is the
   AdaLN schedule, kept during a batch. A prepared DiT or video decoder is
   reported as kept or not; its size is not counted.
+- `keep_models_loaded` is the app's setting “Keep the video model loaded” (General settings >
+  Generation, モデルの保持; it is set in the app only, also shown under
+  `GET /api/capabilities` `cache`). When it is on, a generation leaves the
+  prepared DiT and the video decoder loaded for the next one, and the AdaLN
+  schedule too: `"keeps": "prepared_dit and video_decoder"`, and
+  `kept_between_generations` lists them. A next video with the same prompt
+  (the next item of a batch, a seed-only rerun) skips preparing them, a few
+  seconds; a changed prompt, size, length, step count, compute mode, LoRA or
+  int8 cache file prepares them again. They stay in memory between
+  generations: measured 12.6 GiB (SSD streaming) and 46.6 GiB (resident) on a
+  128 GB Mac, 4.7 GiB (int8 cache) on a 24 GB M5. So it can be turned on only
+  on a Mac with 64 GB or more (`"available": false` below), and in the resident
+  compute mode below 96 GB it keeps only the video decoder
+  (`"keeps": "video_decoder"`). Generating an image or starting an upscale
+  frees them first; `POST /api/cache/clear` frees them too.
 
 `POST /api/cache/clear` frees all of it when nothing runs, and answers with the
 readings before and after (`200`, `"cleared": true`, `freed_counted_bytes`).

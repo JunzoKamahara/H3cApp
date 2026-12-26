@@ -41,6 +41,21 @@ extension GenerationViewModel {
     static let cacheNote = "What the engine keeps between generations to start the next one sooner. "
         + "Not the GPU memory in use: the model weights and a generation's working memory are not in it."
 
+    /// The 常駐 setting (ModelResidency) as GET /api/capabilities and
+    /// GET /api/cache show it: it is set in the app only.
+    static func residencyJSON(enabled: Bool, computeMode: ComputeMode,
+                              physicalGiB: Double = ModelResidency.physicalGiB) -> [String: Any] {
+        let available = ModelResidency.isAvailable(physicalGiB: physicalGiB)
+        let keeps: String
+        switch ModelResidency.kept(enabled: enabled, computeMode: computeMode, physicalGiB: physicalGiB) {
+        case .none: keeps = "nothing"
+        case .decoder: keeps = "video_decoder"
+        case .ditAndDecoder: keeps = "prepared_dit and video_decoder"
+        }
+        return ["available": available, "enabled": enabled && available, "keeps": keeps,
+                "minimum_memory_gb": Int(ModelResidency.minimumMemoryGiB.rounded(.up)), "set_in": "H3cApp settings (General > Generation)"]
+    }
+
     static func cacheJSON(_ info: H3CacheInfo) -> [String: Any] {
         let format = ISO8601DateFormatter()
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -73,7 +88,15 @@ extension GenerationViewModel {
         var body: [String: Any] = info.map(Self.cacheJSON) ?? ["taken_at": NSNull(), "items": [:], "counted_bytes": 0]
         body["fresh"] = fresh
         body["generating"] = generating
-        body["kept_between_generations"] = ["conditioning", "refined_text", "adaln during a batch"]
+        let residency = Self.residencyJSON(enabled: AppPreferences.shared.keepsModelsLoaded, computeMode: defaultComputeMode)
+        var kept = ["conditioning", "refined_text"]
+        switch residency["keeps"] as? String {
+        case "prepared_dit and video_decoder": kept += ["adaln", "prepared_dit", "video_decoder"]
+        case "video_decoder": kept += ["adaln", "video_decoder"]
+        default: kept.append("adaln during a batch")
+        }
+        body["kept_between_generations"] = kept
+        body["keep_models_loaded"] = residency
         body["note"] = Self.cacheNote
         return .json(200, body)
     }

@@ -1653,6 +1653,7 @@ final class GenerationViewModel: ObservableObject {
         let computeMode = effectiveComputeMode
         params.ssdStreaming = computeMode == .ssdStreaming
         params.attentionCachePath = computeMode == .attentionCache ? currentAttentionCachePath : nil
+        params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         // HyperFlow's AdaLN is its own two-time projection (no curve file).
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { attentionCacheDirectory(for: $0) } : nil

@@ -6,6 +6,7 @@
  *   ./h3_text_rows_tests */
 #include "h3.h"
 #include "h3_private.h"
+#include <unistd.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -559,6 +560,59 @@ int main(void) {
         memset(&unset, 0, sizeof(unset));
         check(!h3_text_rows_encode(NULL, "a", &unset, NULL, NULL),
               "encode: no context refused");
+    }
+    /* ---- the prepared DiT's key (kept between generations when the app
+     * keeps the model): the files the environment and the LoRAs give it ---- */
+    {
+        char lora_path[] = "/tmp/h3_prepared_key_lora_XXXXXX";
+        char cache_path[] = "/tmp/h3_prepared_key_cache_XXXXXX";
+        int lora_fd = mkstemp(lora_path), cache_fd = mkstemp(cache_path);
+        check(lora_fd >= 0 && cache_fd >= 0, "prepared key: temp files");
+        if (lora_fd >= 0 && cache_fd >= 0) {
+            check(write(lora_fd, "a", 1) == 1 && write(cache_fd, "a", 1) == 1,
+                  "prepared key: temp files written");
+            unsetenv("H3_ATTENTION_CACHE");
+            unsetenv("H3_INT8_STREAM_MLP");
+            unsetenv("H3_ADALN_CURVE");
+            h3_params params;
+            memset(&params, 0, sizeof(params));
+            params.frames = 25;
+            params.steps = 8;
+            params.dit_layers = 50;
+            char *plain = h3_prepared_key("text", &params, 512, 512);
+            char *again = h3_prepared_key("text", &params, 512, 512);
+            check(plain && again && !strcmp(plain, again), "prepared key: same request, same key");
+            setenv("H3_ATTENTION_CACHE", cache_path, 1);
+            char *cached = h3_prepared_key("text", &params, 512, 512);
+            setenv("H3_INT8_STREAM_MLP", "1", 1);
+            char *streamed = h3_prepared_key("text", &params, 512, 512);
+            check(cached && streamed && strcmp(plain, cached) && strcmp(cached, streamed),
+                  "prepared key: the int8 cache file and MLP streaming are in it");
+            check(write(cache_fd, "b", 1) == 1, "prepared key: cache file grows");
+            char *rebuilt = h3_prepared_key("text", &params, 512, 512);
+            check(rebuilt && strcmp(rebuilt, streamed), "prepared key: a rebuilt cache file is not the same");
+            unsetenv("H3_ATTENTION_CACHE");
+            unsetenv("H3_INT8_STREAM_MLP");
+            setenv("H3_ADALN_CURVE", cache_path, 1);
+            char *curve = h3_prepared_key("text", &params, 512, 512);
+            check(curve && strcmp(curve, plain), "prepared key: the AdaLN curve file is in it");
+            unsetenv("H3_ADALN_CURVE");
+            h3_lora adapter = {.path = lora_path, .strength = 1.0f};
+            params.loras = &adapter;
+            params.lora_count = 1;
+            char *with_lora = h3_prepared_key("text", &params, 512, 512);
+            check(write(lora_fd, "b", 1) == 1, "prepared key: LoRA file grows");
+            char *replaced = h3_prepared_key("text", &params, 512, 512);
+            check(with_lora && replaced && strcmp(with_lora, plain) && strcmp(with_lora, replaced),
+                  "prepared key: a LoRA file replaced under the same name is not the same");
+            adapter.strength = 0.5f;
+            char *weaker = h3_prepared_key("text", &params, 512, 512);
+            check(weaker && strcmp(weaker, replaced), "prepared key: the LoRA strength is in it");
+            free(plain); free(again); free(cached); free(streamed); free(rebuilt);
+            free(curve); free(with_lora); free(replaced); free(weaker);
+        }
+        if (lora_fd >= 0) { close(lora_fd); unlink(lora_path); }
+        if (cache_fd >= 0) { close(cache_fd); unlink(cache_path); }
     }
     printf("ok: %d checks (external text rows)\n", checks);
     return 0;

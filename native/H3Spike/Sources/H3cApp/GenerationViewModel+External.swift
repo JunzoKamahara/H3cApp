@@ -506,6 +506,7 @@ extension GenerationViewModel {
         params.denoiseReuse = Int32(reuse)
         params.ssdStreaming = computeMode == .ssdStreaming
         params.attentionCachePath = computeMode == .attentionCache ? cachePath : nil
+        params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { modelCacheDirectory(path: $0.path, id: $0.id) } : nil
         params.ditLayers = Int32(defaultDitLayers)

@@ -299,7 +299,11 @@ extension GenerationViewModel {
             "cache": ["info": "GET /api/cache", "clear": "POST /api/cache/clear", "gpu_memory": false,
                       "clear_while_generating": false,
                       "items": ["conditioning", "refined_text", "adaln", "prepared_dit", "video_decoder"],
-                      "keeps": ["models", "loras", "uploads", "int8 cache file"]] as [String: Any],
+                      "keeps": ["models", "loras", "uploads", "int8 cache file"],
+                      // 全体設定 > 生成 > 常駐: whether the prepared DiT and the
+                      // video decoder stay loaded between generations.
+                      "keep_models_loaded": Self.residencyJSON(enabled: AppPreferences.shared.keepsModelsLoaded,
+                                                               computeMode: defaultComputeMode)] as [String: Any],
             "validate": ["kinds": ["video"], "changes_nothing": true],
             "draft": ["kinds": ["video"], "starts_generation": false, "revision_field": "expected_form_revision"],
             "jobs": ["client_request_id": true, "duplicate_returns_same_job": true,

@@ -79,6 +79,23 @@ private struct GenerationSettingsTab: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Section("モデルの保持") {
+                Toggle("動画モデルを読み込んだままにする", isOn: $preferences.keepsModelsLoaded)
+                    .toggleStyle(.switch)
+                    .disabled(!ModelResidency.isAvailable())
+                Text("準備したモデルと動画デコーダを、生成のあと次の1本まで残します。同じプロンプトで続けて作るとき（複数本の2本目以降、シードだけを変えた作り直し）に1本あたり数秒速くなります。その代わり、生成していないあいだもメモリを使います（SSDストリーミングで約13GB、常駐モードで約47GB）。プロンプトを変えると作り直します。画像の生成や拡大を始めると解放します。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !ModelResidency.isAvailable() {
+                    Text("このMacのメモリ（\(Int(ModelResidency.physicalGiB.rounded()))GB）では選べません。64GB以上のMacで選べます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if ModelResidency.physicalGiB < ModelResidency.residentComputeMinimumGiB {
+                    Text("このMacでは、計算方式が「常駐」のときは動画デコーダだけを残します（モデルも残すのは96GB以上）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Section {
                 DenoisePreviewSettingRow(preferences: preferences, downloader: preferences.denoisePreviewDownloader)
             } header: {
