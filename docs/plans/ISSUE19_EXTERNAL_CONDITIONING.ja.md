@@ -441,9 +441,31 @@ comfy.icu に載った同じノード集（https://github.com/CoZooo/ComfyUI-H3c
 - RefMod の強さ 1 を受け付ける修正はこのブランチだけにある。公開中の 0.14.5（main）では、このノードの既定の強さ 1.0 は今も断られる。
 - 道具：`~/H3cApp-models/issue19-run/cozooo_m5.py`・`cozooo_refmod_m5.py`。結果：`out/cozooo_m5`。
 
+### ComfyUI の画面から（キット 17、Mac Studio M4 Max 128 GB）
+
+同じアプリ（daab2e8 のコード）と同じノード集を、Mac Studio の ComfyUI の画面から動かした。どの例も 2 秒・8 steps・`landscape-medium`。秒数は ComfyUI の実行の開始から終了まで。
+
+| 項目 | 結果 | 秒 |
+|---|---|---|
+| ノード集の単体試験 | 28 件、失敗 0・スキップ 0 | — |
+| H3cApp Server Info | compatible、API v4、0.14.5 build 56。Connection の `config_json` にトークンの値はない | — |
+| 01 文章から | OK（672×384、音あり） | 105.5 |
+| 02 画像から（`auto`、127.0.0.1） | OK、1 フレーム目は先頭の画像。アップロードは 0 件（パスで渡った） | 116.4 |
+| 10 RefMod を作って参照（**強さ 1.0 のまま**、latent_frames 4） | OK。キット 7 の「H3cApp rejected the request.」は出なかった | 110.4 |
+| 06 拡大（`standard`、倍率 2） | OK（1344×768） | 105.3 |
+| 途中で中断 | H3cApp のジョブは `cancelled`、続けての実行は OK | 101.8 |
+| 自分のノード（ComfyUI-H3cApp-Jobs）と同居 | OK | 112.7 |
+| 02 を `image_transfer=upload` | OK。実行の始めにアップロードが 1 件増え、終わったときに消えた | 115.1 |
+| 02 を LAN のアドレス宛て（`http://<LAN>:8420`）で `auto` | OK。`auto` はアップロードを選び、終わったときに消えた。トークンなしで LAN のアドレスに送ると 401 | 115.7 |
+
+- LAN の試験のために「ほかの機器から…」を一時的にオンにし、終わってからオフに戻した（待ち受けは 127.0.0.1 だけ、トークンは作り直された）。
+- 結果のファイルにトークンの値はなかった。
+- 気づいたこと：API で RefMod を作ると、H3cApp のウインドウに「RefMod『…』を作りました」の OK のシートが出て、次に触るまで残る（`projectMessage` で知らせる既存の動き）。
+
 ### 未確認
 
-- ComfyUI の画面からの実行（今の版のアプリで）。ほかの機械の ComfyUI から LAN 越しに、`auto` でアップロードする経路。
+- ほかの機械（Linux など）の ComfyUI から LAN 越しに。今回の LAN の試験は同じ Mac の LAN のアドレス宛て。
+- 例 04（Pika-H3-Flex の LoRA）と例 07（画像モデル）。
 
 ## Phase 1b　プロンプトだけのエンコード（2026-12-25）
 
