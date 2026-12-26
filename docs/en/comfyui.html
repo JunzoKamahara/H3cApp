@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en" data-alt-href="../comfyui.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="../assets/js/lang.js"></script>
+  <title>Using H3cApp from ComfyUI (custom nodes) — H3cApp</title>
+  <meta name="description" content="How to have H3cApp make MiniMax H3 videos with sound from ComfyUI with the “H3cApp Jobs” custom nodes: installing them, sample workflows (JSON), nodes for the text conditioning, latent and VAE stages, and using ComfyUI on another machine.">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/en/comfyui.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/comfyui.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/comfyui.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/comfyui.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="Using H3cApp from ComfyUI (custom nodes) — H3cApp">
+  <meta property="og:description" content="Custom nodes that let a ComfyUI workflow have H3cApp on a Mac make MiniMax H3 videos with sound.">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/en/comfyui.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image-en.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="../assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="../assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="./#examples">Examples</a></li>
+          <li><a href="./#requirements">Requirements</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="guide.html">Guide</a></li>
+          <li><a href="image.html">Images</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">Troubleshooting</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="../comfyui.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>Using H3cApp from ComfyUI (custom nodes)</h1>
+      <p class="lead">With the ComfyUI custom nodes “<strong>H3cApp Jobs</strong>”, a ComfyUI workflow can have H3cApp on a Mac make MiniMax H3 videos with sound (from v0.15.0). The nodes are split at the text conditioning, latent and VAE stages, so ComfyUI nodes can go in between. H3cApp does the computing on the Mac's GPU; ComfyUI builds the workflow and receives the results.</p>
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#what">What it does</a></li>
+          <li><a href="#need">What you need</a></li>
+          <li><a href="#install">Installing the nodes</a></li>
+          <li><a href="#h3capp">Preparing H3cApp</a></li>
+          <li><a href="#workflows">Sample workflows</a></li>
+          <li><a href="#first">Your first video</a></li>
+          <li><a href="#clip">Using ComfyUI's text encoder</a></li>
+          <li><a href="#latent">Splitting at the latent, regenerating</a></li>
+          <li><a href="#encode">Latents from pictures and videos</a></li>
+          <li><a href="#remote">ComfyUI on another machine</a></li>
+          <li><a href="#trouble">When something goes wrong</a></li>
+          <li><a href="#checked">What was checked</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">What it does</h2>
+      <p>There are five nodes. Each sends a job to H3cApp's <a href="api.html">API</a>, waits for it to finish and takes the result.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Node</th><th scope="col">What H3cApp does</th><th scope="col">What ComfyUI gets back</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">H3cApp Text Encode</th><td>Encodes a prompt with H3's own text encoder (Qwen3-VL-32B)</td><td>Text conditioning (<code>CONDITIONING</code>)</td></tr>
+            <tr><th scope="row">H3cApp Video from Conditioning</th><td>Generates a video with sound from text conditioning and saves it in the project</td><td>The video's path, the job ID</td></tr>
+            <tr><th scope="row">H3cApp Latent from Conditioning</th><td>Runs only the DiT on text conditioning and stops at the latent</td><td>An audio-video latent (<code>LATENT</code>)</td></tr>
+            <tr><th scope="row">H3cApp Decode Latent</th><td>Decodes a latent into a video with the video and audio VAEs and saves it in the project</td><td>The video's path, the job ID</td></tr>
+            <tr><th scope="row">H3cApp Encode Video</th><td>Encodes pictures or a video, and its sound, into a latent with the video and audio VAEs</td><td>An audio-video latent (<code>LATENT</code>)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The text conditioning and the latents have the same shape as ComfyUI's own MiniMax H3 ones. So the output of ComfyUI's MiniMax H3 text encoder can go to H3cApp, and H3cApp's latents can be used by ComfyUI nodes. A video can also be regenerated from a latent made elsewhere, like the <code>denoise</code> of ComfyUI's KSampler.</p>
+      <p>Not taken: negative prompts and CFG (H3cApp's engine has none), pictures, videos or sounds to start from (first frames, references), LoRAs other than one pi-H3 adapter, models other than plain MiniMax H3, and speed settings. Speed and compute settings are the API's defaults.</p>
+    </section>
+
+    <section class="section section-narrow" id="need" aria-labelledby="need-title">
+      <h2 id="need-title">What you need</h2>
+      <ul>
+        <li><strong>H3cApp v0.15.0 or later</strong> with a plain MiniMax H3 video model (the official BF16 one or a GGUF quantization). For H3cApp Text Encode, the model must include its text encoder (Qwen3-VL-32B).</li>
+        <li><strong>ComfyUI</strong>. Checked with ComfyUI 0.49.0 (frontend 1.61.21) on a Mac Studio (M4 Max, 128 GB). The nodes use only Python's standard library and need no extra packages (the latent nodes use the torch that comes with ComfyUI).</li>
+        <li>Running ComfyUI and H3cApp on the same Mac is the simplest. ComfyUI on another machine, such as Linux, can also use H3cApp on a Mac (<a href="#remote">ComfyUI on another machine</a>).</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Installing the nodes</h2>
+      <ol class="steps">
+        <li><strong>Get the nodes.</strong> Download <code>ComfyUI-H3cApp-Jobs-0.7.1.zip</code> from <strong>Assets</strong> on the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a> and unzip it. The node's files are also in the repository at <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs"><code>tools/comfyui/ComfyUI-H3cApp-Jobs</code></a>.</li>
+        <li><strong>Put them in ComfyUI's <code>custom_nodes</code>.</strong> The result should be <code>ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/</code>. From the repository, for example:
+          <pre><code>git clone --depth 1 https://github.com/JunzoKamahara/H3cApp.git
+cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre></li>
+        <li><strong>Restart ComfyUI.</strong> Type “H3cApp” where you add nodes and the five nodes come up. They carry an “H3cApp-Jobs” badge.</li>
+      </ol>
+    </section>
+
+    <section class="section section-narrow" id="h3capp" aria-labelledby="h3capp-title">
+      <h2 id="h3capp-title">Preparing H3cApp</h2>
+      <ol class="steps">
+        <li><strong>Start H3cApp and turn the API on.</strong> In “<span class="ui">General Settings…</span>” (⌥⌘,), on the “<span class="ui">API</span>” tab, turn on “<span class="ui">Use the API</span>” (off by default). For ComfyUI on the same Mac, the nodes read the token themselves, so there is nothing to copy (<a href="api.html#token">Handling the token</a>).</li>
+        <li><strong>Choose a plain MiniMax H3 model.</strong> Use no LoRA, or just one pi-H3 adapter registered in H3cApp.</li>
+        <li><strong>Open the project that should receive the videos.</strong> Finished videos are saved in the project open in H3cApp. Encoding text, generations stopped at the latent and encoding into latents save nothing in the project.</li>
+      </ol>
+      <div class="note">
+        <p><strong>The window's form is left alone.</strong> Generations from ComfyUI neither read nor change the prompt and settings in H3cApp's window. But the app runs one generation at a time: sent while H3cApp is generating, a node stops with “busy” (409).</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="workflows" aria-labelledby="workflows-title">
+      <h2 id="workflows-title">Sample workflows</h2>
+      <p>Five workflows are ready to try. Download a JSON file and drop it onto ComfyUI's window to open it.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Workflow</th><th scope="col">What it does</th><th scope="col">Model needed in ComfyUI</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="../assets/comfyui/H3cApp_text_encode_to_video.json" download>H3cApp_text_encode_to_video.json</a></th><td>Prompt → H3cApp Text Encode → H3cApp Video from Conditioning. Start here (<a href="#first">Your first video</a>)</td><td>None</td></tr>
+            <tr><th scope="row"><a href="../assets/comfyui/H3cApp_text_to_video.json" download>H3cApp_text_to_video.json</a></th><td>ComfyUI's Load CLIP → CLIP Text Encode → H3cApp Video from Conditioning (<a href="#clip">Using ComfyUI's text encoder</a>)</td><td>MiniMax H3's text encoder</td></tr>
+            <tr><th scope="row"><a href="../assets/comfyui/H3cApp_latent_split.json" download>H3cApp_latent_split.json</a></th><td>H3cApp Latent from Conditioning up to the latent, H3cApp Decode Latent to the video (<a href="#latent">Splitting at the latent</a>)</td><td>None</td></tr>
+            <tr><th scope="row"><a href="../assets/comfyui/H3cApp_regenerate_from_latent.json" download>H3cApp_regenerate_from_latent.json</a></th><td>Regenerates the first take's latent with another seed at denoise 0.6 (<a href="#regenerate">Regenerating from a latent</a>)</td><td>None</td></tr>
+            <tr><th scope="row"><a href="../assets/comfyui/H3cApp_encode_picture_and_regenerate.json" download>H3cApp_encode_picture_and_regenerate.json</a></th><td>Encodes ComfyUI's <code>example.png</code> as a still and brings it to life with a prompt (<a href="#encode">Latents from pictures and videos</a>)</td><td>None</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The same files are in the repository at <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows"><code>tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows</code></a>. The files ending in <code>_api.json</code> are the same workflows in the format for ComfyUI's own API (<code>POST /prompt</code>).</p>
+      <p>With the nodes installed, you can also open them from “<span class="ui">Templates</span>” by searching for “H3cApp”.</p>
+      <figure class="shot">
+        <img src="../assets/images/comfyui-templates-en.jpg" width="942" height="760" loading="lazy" alt="ComfyUI's Templates window. With “H3cApp” in the search box, workflows such as H3cApp_latent_split and H3cApp_text_to_video are listed.">
+        <figcaption>Searching “Templates” for “H3cApp” lists the workflows that come with the nodes.</figcaption>
+      </figure>
+    </section>
+
+    <section class="section section-narrow" id="first" aria-labelledby="first-title">
+      <h2 id="first-title">Your first video</h2>
+      <p>Open <code>H3cApp_text_encode_to_video.json</code>. It encodes the prompt with H3cApp's own text encoder and makes a video from that conditioning. ComfyUI loads no model.</p>
+      <figure class="shot">
+        <img src="../assets/images/comfyui-text-encode-en.jpg" width="942" height="501" loading="lazy" alt="H3cApp_text_encode_to_video open in ComfyUI. From the left, H3cApp Text Encode (prompt, server_url, api_token, timeout_seconds), H3cApp Video from Conditioning (seconds, size_profile, steps, seed and more) and Preview as Text, linked together.">
+        <figcaption>H3cApp Text Encode → H3cApp Video from Conditioning → Preview as Text.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><strong>Write the prompt.</strong> Write it in English in H3cApp Text Encode (up to 2,048 tokens), as you would in H3cApp.</li>
+        <li><strong>Choose the length, size, steps and seed.</strong> In H3cApp Video from Conditioning, set <code>seconds</code> (1–15), <code>size_profile</code> (<code>landscape-medium</code> is 672×384, for example), <code>steps</code> (2–40) and <code>seed</code>. For a try, 2 seconds and 8 steps as in the sample are about right.</li>
+        <li><strong>Press “<span class="ui">Run</span>”.</strong> The node's progress bar follows the progress in H3cApp's window. Stopping in ComfyUI also cancels H3cApp's job.</li>
+        <li><strong>Watch the video.</strong> The video is saved in H3cApp's project and the preview node shows its path. With <code>copy_video</code> set to <code>yes</code>, it is also copied to ComfyUI's <code>output/H3cApp</code> and plays under the node (the path shown is then the copy's).</li>
+      </ol>
+      <figure class="shot">
+        <img src="../assets/images/comfyui-text-encode-done-en.jpg" width="1211" height="542" loading="lazy" alt="The finished run. The video plays under H3cApp Video from Conditioning and the preview node shows the copied file's path.">
+        <figcaption>The finished run (with <code>copy_video</code> set to <code>yes</code>).</figcaption>
+      </figure>
+      <p>With the same prompt, settings and seed, the video is the same as one generated from the prompt in H3cApp. The video's record in H3cApp holds only the conditioning's digest and row count; neither the prompt nor the conditioning itself is stored.</p>
+      <h3 id="inputs">Inputs of H3cApp Video from Conditioning</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Input</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>conditioning</code></th><td>Text conditioning (one positive entry, text only).</td></tr>
+            <tr><th scope="row"><code>latent</code>, <code>denoise</code></th><td>Optional. Linked, the generation starts from that latent instead of noise (<a href="#regenerate">Regenerating from a latent</a>).</td></tr>
+            <tr><th scope="row"><code>seconds</code>, <code>size_profile</code>, <code>steps</code>, <code>seed</code></th><td>Length (1–15 s), size (<code>-x2</code> enlarges after decoding), steps (2–40), seed. H3cApp refuses, with the reason, sizes this Mac cannot handle.</td></tr>
+            <tr><th scope="row"><code>server_url</code></th><td>H3cApp's address. <code>http://127.0.0.1:8420</code> (the same Mac) by default.</td></tr>
+            <tr><th scope="row"><code>api_token</code></th><td>Leave it empty on the same Mac. Fill it in only for H3cApp on another machine (<a href="#remote">below</a>).</td></tr>
+            <tr><th scope="row"><code>timeout_seconds</code></th><td>The job is cancelled after this.</td></tr>
+            <tr><th scope="row"><code>copy_video</code></th><td><code>auto</code> (default) downloads the MP4 to ComfyUI's <code>output/H3cApp</code> and plays it only when H3cApp is on another machine, <code>yes</code> always does. <code>no</code> only returns the path on H3cApp's Mac.</td></tr>
+            <tr><th scope="row"><code>pi_h3_adapter</code></th><td>Empty for plain MiniMax H3. The name of a pi-H3 adapter registered in H3cApp uses that adapter (set <code>steps</code> to its step count, 2 or 4).</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The other nodes' inputs mean the same. Hovering over an input shows its description. All inputs and limits are in the nodes' <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/tools/comfyui/ComfyUI-H3cApp-Jobs/README.md">README</a>.</p>
+    </section>
+
+    <section class="section section-narrow" id="clip" aria-labelledby="clip-title">
+      <h2 id="clip-title">Using ComfyUI's text encoder</h2>
+      <p><code>H3cApp_text_to_video.json</code> makes the conditioning with MiniMax H3's text encoder loaded by ComfyUI's “Load CLIP” (type <code>minimax</code>) and “CLIP Text Encode”, and passes it to H3cApp. H3cApp does not use its own text encoder, so it works even without one on the Mac. This lets you run the text encoder on a machine with an NVIDIA GPU and make only the video on the Mac.</p>
+      <figure class="shot">
+        <img src="../assets/images/comfyui-clip-en.jpg" width="1211" height="292" loading="lazy" alt="H3cApp_text_to_video open. Load CLIP (minimax) → CLIP Text Encode (Prompt) → H3cApp Video from Conditioning → Preview as Text.">
+        <figcaption>ComfyUI's Load CLIP → CLIP Text Encode → H3cApp Video from Conditioning.</figcaption>
+      </figure>
+      <ul>
+        <li>Put the text encoder file in ComfyUI's <code>models/text_encoders</code> yourself. The file name in the sample is the one from ComfyUI's example; choose your own file.</li>
+        <li>Do not change the layer with “CLIP Set Last Layer” or the like. H3cApp expects the values after layer 50, before the final norm, and the nodes cannot check that.</li>
+        <li>The node checks the conditioning (one entry, text only, <code>[1, rows, 5120]</code>, 1–2,048 rows) and refuses, with the reason, what does not fit. It never trims to make it fit. It rounds the values to BF16 before sending.</li>
+      </ul>
+      <p>On the Mac Studio's ComfyUI, H3cApp made videos from the conditioning of ComfyUI's text encoder (run on the CPU), and the rows were nearly the same as H3cApp's own (mean cosine similarity 0.995).</p>
+    </section>
+
+    <section class="section section-narrow" id="latent" aria-labelledby="latent-title">
+      <h2 id="latent-title">Splitting at the latent, regenerating</h2>
+      <p><code>H3cApp_latent_split.json</code> splits the generation in two at the latent. <strong>H3cApp Latent from Conditioning</strong> runs only the DiT and stops at the latent; <strong>H3cApp Decode Latent</strong> turns that latent into a video with only the VAEs. ComfyUI nodes can go in between, or either step can be replaced by ComfyUI's own.</p>
+      <figure class="shot">
+        <img src="../assets/images/comfyui-latent-split-en.jpg" width="1211" height="321" loading="lazy" alt="H3cApp_latent_split after a run. H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent → Preview as Text, with the video playing under Decode Latent.">
+        <figcaption>H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent.</figcaption>
+      </figure>
+      <ul>
+        <li>The latent is ComfyUI's MiniMax H3 audio-video <code>LATENT</code> (video <code>[1, 24, T, H/16, W/16]</code> and audio <code>[1, 32, 2, A]</code>, normalized), the same shape as ComfyUI's “Empty MiniMax H3 AV Latent”.</li>
+        <li>Split or in one go, the latent is byte-identical and decodes to the same frames and sound (the MP4 files themselves differ: the hardware encoder writes slightly different bytes each time).</li>
+        <li>H3cApp Latent from Conditioning saves nothing in the project. H3cApp Decode Latent's video is saved as <code>(date)_decoded.mp4</code>, and its record keeps only the latent's digest, length and size.</li>
+      </ul>
+      <h3 id="regenerate">Regenerating from a latent</h3>
+      <p>H3cApp Video from Conditioning and H3cApp Latent from Conditioning have an optional <code>latent</code> and <code>denoise</code> (0.01–1, 1 by default). With a latent linked, they regenerate from it, like the <code>denoise</code> of ComfyUI's KSampler. <code>H3cApp_regenerate_from_latent.json</code> regenerates the first take's latent (seed 1919) at denoise 0.6 with seed 7.</p>
+      <figure class="shot">
+        <img src="../assets/images/comfyui-regenerate-en.jpg" width="1211" height="576" loading="lazy" alt="H3cApp_regenerate_from_latent after a run. The latent of H3cApp Latent from Conditioning goes both to H3cApp Decode Latent and to H3cApp Video from Conditioning at denoise 0.60.">
+        <figcaption>Decoding the first take while regenerating it at denoise 0.6.</figcaption>
+      </figure>
+      <ul>
+        <li><code>steps</code> is the number of steps actually run. At 8 steps and denoise 0.6, the last 8 steps of a 13-step schedule are run.</li>
+        <li>The size and length are the latent's. Only the picture is regenerated; the sound of the latent is kept as it is.</li>
+        <li>MiniMax H3's sigma schedule starts high, so even denoise 0.7 redraws almost from noise. To keep the original picture, start around 0.2–0.3.</li>
+        <li>A latent whose sound is all zeros (as Empty MiniMax H3 AV Latent makes) gives a video with silent sound.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="encode" aria-labelledby="encode-title">
+      <h2 id="encode-title">Latents from pictures and videos</h2>
+      <p><strong>H3cApp Encode Video</strong> encodes a ComfyUI <code>IMAGE</code> (one picture, or frames at 24 fps) and an optional <code>AUDIO</code> into a latent with H3cApp's video and audio VAEs, like ComfyUI's “VAE Encode”. <code>H3cApp_encode_picture_and_regenerate.json</code> encodes ComfyUI's <code>example.png</code> as a 2-second still and brings it to life from a prompt at denoise 0.3.</p>
+      <figure class="shot">
+        <img src="../assets/images/comfyui-encode-en.jpg" width="942" height="505" loading="lazy" alt="H3cApp_encode_picture_and_regenerate after a run. Load Image → H3cApp Encode Video, going to H3cApp Decode Latent and, with H3cApp Text Encode, to H3cApp Video from Conditioning at denoise 0.30; videos play under both.">
+        <figcaption>A picture made into a latent and brought to life at denoise 0.3.</figcaption>
+      </figure>
+      <ul>
+        <li>One picture becomes a still of <code>still_seconds</code> (1–15, 5 by default). Of a sequence of frames, the first 17k + 5 frames (22–362) are used.</li>
+        <li><code>size_profile</code> <code>auto</code> (default) is the medium size that fits the picture's shape. The picture is scaled to fill the size, centred, and the overflow is cut off.</li>
+        <li>Sound is made 32 kHz stereo (sound at other rates needs torchaudio). Without sound, silence is encoded.</li>
+        <li>The video encoder takes about 15 seconds per 17 frames at 672×384 on an M5 (24 GB).</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="remote" aria-labelledby="remote-title">
+      <h2 id="remote-title">ComfyUI on another machine</h2>
+      <p>The nodes use nothing from macOS, so ComfyUI on Linux or elsewhere can send to H3cApp on a Mac. There are two ways to connect. Either way, the token is needed.</p>
+      <ul>
+        <li><strong>An SSH tunnel (recommended)</strong>: turn on “<span class="ui">Remote Login</span>” in the Mac's “<span class="ui">System Settings</span>”, and run <code>ssh -L 8420:127.0.0.1:8420 &lt;user&gt;@&lt;mac-name&gt;.local</code> on the ComfyUI machine. The connection is encrypted and <code>server_url</code> can stay as it is. Keep the local port at 8420 too (otherwise you get <code>403 host_not_allowed</code>). Through a tunnel, <code>server_url</code> points at the ComfyUI machine, so set <code>copy_video</code> to <code>yes</code>.</li>
+        <li><strong>Directly on the same network</strong>: in H3cApp's “<span class="ui">General Settings…</span>”, on the “<span class="ui">API</span>” tab, turn on “<span class="ui">Let other devices on the same network use the API</span>”, and set <code>server_url</code> to <code>http://&lt;mac-name&gt;.local:8420</code> or the Mac's address. The connection is not encrypted, so use this only on a network you trust, such as at home.</li>
+      </ul>
+      <ul>
+        <li><strong>The token</strong>: put the token shown on H3cApp's “<span class="ui">API</span>” tab in the node's <code>api_token</code>, or pass it in the environment variable <code>H3CAPP_TOKEN</code> when starting ComfyUI. With the environment variable, the token does not end up in the workflow's JSON. While other devices are allowed, the token does not change.</li>
+        <li><strong>The token file is never sent elsewhere</strong>: the nodes read this Mac's token file only when <code>server_url</code> is <code>127.0.0.1</code>, <code>localhost</code> or <code>::1</code>. A workflow pointing at another address never sends the local H3cApp's token.</li>
+        <li><strong>Getting the video</strong>: with <code>copy_video</code> at <code>auto</code>, when H3cApp is on another machine, the MP4 is downloaded to ComfyUI's <code>output/H3cApp</code> and plays under the node. A file with the same name is never replaced.</li>
+      </ul>
+      <p>What goes back and forth is summed up on the <a href="api.html#exchange">API page</a>.</p>
+    </section>
+
+    <section class="section section-narrow" id="trouble" aria-labelledby="trouble-title">
+      <h2 id="trouble-title">When something goes wrong</h2>
+      <p>A node's error says what went wrong.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Error</th><th scope="col">What to check</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">H3cApp cannot be reached (unreachable)</th><td>Is H3cApp running, is “<span class="ui">Use the API</span>” on, is <code>server_url</code> right?</td></tr>
+            <tr><th scope="row">The token is refused (401)</th><td>On the same Mac, leave <code>api_token</code> empty. From another machine, copy the token from H3cApp's “<span class="ui">API</span>” tab again (it changes with “<span class="ui">Regenerate…</span>” and when other devices are turned off).</td></tr>
+            <tr><th scope="row">Busy (409 busy)</th><td>H3cApp is running another generation or encoding. Run again when it is done.</td></tr>
+            <tr><th scope="row">The model does not fit (409 unsupported_model)</th><td>Choose a plain MiniMax H3 model in H3cApp. H3cApp Text Encode needs a model with its text encoder.</td></tr>
+            <tr><th scope="row">Too large (too_large)</th><td>The size or length does not fit this Mac's memory. Make <code>size_profile</code> or <code>seconds</code> smaller.</td></tr>
+            <tr><th scope="row">Host not allowed (403 host_not_allowed)</th><td>Make the SSH tunnel's local port 8420. For Tailscale or a proxy, add the name and port to H3cApp's “<span class="ui">Extra hosts that may use the API</span>”.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="checked" aria-labelledby="checked-title">
+      <h2 id="checked-title">What was checked</h2>
+      <ul>
+        <li>The five nodes and the sample workflows were run in the window of ComfyUI 0.49.0 on a Mac Studio (M4 Max, 128 GB). The screens on this page are from those runs.</li>
+        <li>On the same Mac, the latents of a video made through H3cApp Text Encode were byte-identical to those of the same prompt, settings and seed generated by H3cApp. The same holds when split at the latent.</li>
+        <li>Decoding ComfyUI's own empty latent, and going back and forth with ComfyUI's video VAE (VAE Decode, VAE Encode), also worked. Decoding with ComfyUI's audio VAE and combining with ComfyUI's own MiniMax H3 sampler have not been checked yet.</li>
+        <li>The nodes on another machine (an M5 Mac) sent jobs through an SSH tunnel to the Mac Studio's H3cApp, and the downloaded videos were byte-identical to those saved in the Mac Studio's project. ComfyUI's window through a tunnel and ComfyUI on Linux have not been checked yet.</li>
+      </ul>
+      <p>The videos you make fall under the model's license (MiniMax H3 Community License). See also the <a href="faq.html#license">license summary</a>.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">Report a problem (Issues)</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.md">README</a></li>
+        <li><a href="faq.html#license">License</a></li>
+        <li><a href="../comfyui.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+      </ul>
+      <p>H3cApp by Junzo Kamahara, Faculty of Data Science, Osaka Seikei University</p>
+      <p class="small muted">H3cApp is a macOS app based on <a href="https://github.com/antirez/h3.c">h3.c</a> by Salvatore Sanfilippo (antirez) (MIT License). Videos are generated with <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>, a video generation model by MiniMax, which comes under its own license, the MiniMax H3 Community License.</p>
+    </div>
+  </footer>
+  <script src="../assets/js/main.js" defer></script>
+</body>
+</html>

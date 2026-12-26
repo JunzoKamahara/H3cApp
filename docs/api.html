@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ja" data-alt-href="en/api.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="assets/js/lang.js"></script>
+  <title>APIで使う — H3cApp</title>
+  <meta name="description" content="H3cAppのローカルAPIの使い方。オンにする方法、トークンの扱い、最初のリクエスト、ほかの機械から使うときにやり取りできるもの・できないもの、安全のための決まり。">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/api.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/api.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/api.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/api.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="APIで使う — H3cApp">
+  <meta property="og:description" content="スクリプトやほかの機械から、H3cAppに動画や静止画をつくらせるローカルAPIの使い方。">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/api.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="サイト内">
+        <ul>
+          <li><a href="./#examples">生成例</a></li>
+          <li><a href="./#requirements">動作条件</a></li>
+          <li><a href="getting-started.html">はじめ方</a></li>
+          <li><a href="guide.html">使い方</a></li>
+          <li><a href="image.html">静止画</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">困ったとき</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="en/api.html?lang=en" hreflang="en" lang="en">English</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>APIで使う</h1>
+      <p class="lead">H3cAppには、スクリプトやほかのアプリから操作するためのAPI（HTTPでやり取りする窓口）があります。生成を始める、終わるまで待つ、できたファイルを受け取る、といったことが、ウィンドウを操作せずにできます。<strong>APIは既定でオフです。</strong>使うときは、ご自分で全体設定からオンにしてください。このページは使い方の案内で、すべてのエンドポイントと項目は<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIリファレンス</a>にあります。</p>
+      <nav class="toc" aria-label="このページの目次">
+        <p>このページの内容</p>
+        <ol>
+          <li><a href="#what">できること</a></li>
+          <li><a href="#enable">オンにする</a></li>
+          <li><a href="#token">トークンの扱い</a></li>
+          <li><a href="#first">最初のリクエスト</a></li>
+          <li><a href="#remote">ほかの機械から使う</a></li>
+          <li><a href="#exchange">ほかの機械とやり取りできるもの</a></li>
+          <li><a href="#safety">安全のための決まり</a></li>
+          <li><a href="#tools">APIを使う道具</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">できること</h2>
+      <ul>
+        <li><strong>生成</strong>：動画（文章から、最初と最後の絵から、参照から、続き・つなげて生成）と静止画を、ウィンドウでできるのとほぼ同じ設定でつくります。ジョブの進み具合を追い、取り消せます。</li>
+        <li><strong>状態とプロジェクト</strong>：アプリの状態、選んでいるモデル、LoRAの一覧、開いているプロジェクトとその動画を調べ、プロジェクトを開けます。</li>
+        <li><strong>ファイルのやり取り</strong>：参照に使う画像をアップロードし、できた動画や静止画をダウンロードできます（ほかの機械から使うため）。</li>
+        <li><strong>段階ごとの処理</strong>（v0.15.0から）：プロンプトを文章の条件にエンコードする、ほかで作った条件から生成する、潜在で止める、潜在を復号する、動画や画像を潜在にエンコードする。<a href="comfyui.html">ComfyUIのカスタムノード</a>はこれを使います。</li>
+        <li><strong>エンジンが保持しているもの</strong>（v0.15.0から）：次の生成のために残しているものを調べ、解放できます。</li>
+      </ul>
+      <p>APIは、アプリが開いている1つの生成の枠を、ウィンドウと分け合って使います。生成は一度に1件で、ウィンドウで生成しているあいだにAPIから送ると「実行中」（<code>409</code>）が返ります。</p>
+    </section>
+
+    <section class="section section-narrow" id="enable" aria-labelledby="enable-title">
+      <h2 id="enable-title">オンにする</h2>
+      <ol class="steps">
+        <li><strong>「<span class="ui">全体設定…</span>」（⌥⌘,）を開き、「<span class="ui">API</span>」タブを選びます。</strong></li>
+        <li><strong>「<span class="ui">APIを使う</span>」をオンにします。</strong>すぐに <code>http://127.0.0.1:8420</code> で受け付けを始めます。この設定は次の起動にも引き継がれます。</li>
+        <li><strong>状態とアドレスを確かめます。</strong>タブには、受け付けているかどうか、アドレス、アクセストークン（「<span class="ui">表示</span>」「<span class="ui">コピー</span>」「<span class="ui">作り直す…</span>」）、トークンのファイルを読んで状態を調べる「<span class="ui">curlの例をコピー</span>」が並びます。</li>
+      </ol>
+      <p>オフにすると、ポートを閉じ、トークンのファイルも消します。オフのあいだは、どのリクエストにも応えません。タブの項目の説明は、<a href="settings.html#api">詳細設定の説明</a>にもあります。</p>
+    </section>
+
+    <section class="section section-narrow" id="token" aria-labelledby="token-title">
+      <h2 id="token-title">トークンの扱い</h2>
+      <p>APIへのリクエストには、すべてアクセストークンが要ります。<code>127.0.0.1</code> には、そのMacのほかのアカウントやほかのアプリからも接続できます。APIはプロンプトや結果を読み出し、あなたの権限でファイルを書けるので、トークンを持つ人だけが使えるようにしています。</p>
+      <ul>
+        <li><strong>付け方</strong>：<code>Authorization: Bearer &lt;トークン&gt;</code> ヘッダーで送ります。無い・違うときは、どのエンドポイントも <code>401</code> を返します。</li>
+        <li><strong>置き場所</strong>：トークンは <code>~/Library/Application Support/H3cApp/api-token</code> に書かれます。自分のアカウントだけが読めるファイル（モード <code>0600</code>）です。</li>
+        <li><strong>変わるとき</strong>：ふだんは、アプリを起動するたびに新しいトークンになり、アプリを終了するとファイルは消えます。スクリプトでは控えておかず、始めるたびにこのファイルを読んでください。「<span class="ui">作り直す…</span>」を押すと、今のトークンはすぐに使えなくなります。</li>
+        <li><strong>ほかの機器からの接続をオンにしているとき</strong>：ほかの機器はファイルを読めないので、トークンはアプリを終了しても変わりません。オフに戻すと作り直され、ほかの機器に渡したトークンは使えなくなります。</li>
+      </ul>
+      <div class="warn">
+        <p><strong>トークンをコマンドラインやURLに書かないでください。</strong>そのMacのほかのアカウントは、<code>ps</code> ですべてのプロセスのコマンドラインを読めます。curlでは、下の例のようにヘッダーを標準入力から渡します（<code>printf</code> はシェルの組み込みコマンドなので <code>ps</code> に出ません）。ほかの言語では、ファイルを読んでコードの中でヘッダーを付けてください。ワークフローやスクリプトのファイル、チャット、画面の写真にトークンを残さないようにしてください。</p>
+      </div>
+      <p>H3cAppの道具は、どれもこの決まりで作っています。<a href="agent-skill.html">エージェントスキル</a>のスクリプトは、トークンをファイルか標準入力から読み、表示も保存もしません。<a href="comfyui.html">ComfyUIのノード</a>は、同じMacのH3cAppならファイルを自分で読みます。ほかの機械のH3cAppには、ノードの <code>api_token</code> か環境変数 <code>H3CAPP_TOKEN</code> でトークンを渡し、このMacのファイルのトークンを、ほかのアドレスに送ることはしません。</p>
+    </section>
+
+    <section class="section section-narrow" id="first" aria-labelledby="first-title">
+      <h2 id="first-title">最初のリクエスト</h2>
+      <p>同じMacのターミナルから、状態を調べて、2秒の動画をつくってみます。</p>
+      <pre><code>TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+auth() { printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")"; }
+
+# 状態
+auth | curl -s -H @- http://127.0.0.1:8420/api/status
+
+# 生成を始める（202 と job_id が返る）
+auth | curl -s -H @- -X POST http://127.0.0.1:8420/api/generate \
+  -H "Content-Type: application/json" -d '{
+  "prompt": "A small orange cat plays with a ball of yarn on a wooden floor. Static camera. Soft room ambience, no speech, no music.",
+  "seconds": 2, "steps": 8, "size_profile": "square"
+}'
+
+# 進み具合（completed になると result に動画のパスが入る）
+auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;
+
+# できた動画を受け取る
+auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;/result -o cat.mp4</code></pre>
+      <ul>
+        <li>動画は、ウィンドウで開いているプロジェクトのフォルダにも保存されます。</li>
+        <li>JSONの生成のリクエストは、ウィンドウのフォームをその内容に置き換えます。書きかけのプロンプトがあるときは、先に保存しておいてください。ほかで作った条件からの生成（multipart）は、フォームに触れません。</li>
+        <li>本文に <code>client_request_id</code> を付けると、返事が届かなかったときに同じ本文で安全に送り直せます（新しい生成は始まりません）。</li>
+        <li>何を受け付けるかは <code>GET /api/capabilities</code> で調べられます。<code>POST /api/validate</code> は、生成せずに設定を確かめます。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="remote" aria-labelledby="remote-title">
+      <h2 id="remote-title">ほかの機械から使う</h2>
+      <p>既定では、APIはそのMacの中（<code>127.0.0.1</code>）からしか使えません。ほかのMac、Linux、スマートフォンから使うには、次のどれかの方法をとります。どの方法でも、トークンは必要です。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">方法</th><th scope="col">設定</th><th scope="col">通信</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">SSHのトンネル</th><td>Macの「<span class="ui">リモートログイン</span>」をオンにし、相手の機械で <code>ssh -L 8420:127.0.0.1:8420 &lt;ユーザー名&gt;@&lt;Mac名&gt;.local</code>。相手の機械からは <code>http://127.0.0.1:8420</code> で使えます。手元のポートも8420にします（違うとアップロードやmultipartの生成が <code>403 host_not_allowed</code> になります）。</td><td>暗号化される</td></tr>
+            <tr><th scope="row">同じネットワークから直接</th><td>「<span class="ui">API</span>」タブで「<span class="ui">同じネットワークのほかの機器からAPIを使えるようにする</span>」をオン。表示されるアドレス（<code>http://&lt;Mac名&gt;.local:8420</code> やIPアドレス）で使えます。初めてオンにしたとき、macOSが受信を許可するか尋ねることがあります。</td><td>暗号化されない</td></tr>
+            <tr><th scope="row">TailscaleやHTTPSのプロキシ</th><td>その名前とポートを「<span class="ui">APIを使える追加ホスト</span>」に1件ずつ登録します（完全一致、ワイルドカードなし）。登録していない名前あてのリクエストは断られます。</td><td>経路しだい</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="warn">
+        <p><strong>「同じネットワークから直接」の通信は暗号化されません。</strong>同じネットワークの機器なら、行き来するトークン・プロンプト・画像・動画を読み取れます。自宅など信頼できるネットワークでだけ使い、それ以外ではSSHのトンネルを使ってください。</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="exchange" aria-labelledby="exchange-title">
+      <h2 id="exchange-title">ほかの機械とやり取りできるもの</h2>
+      <p>ほかの機械のクライアントは、Macの上のファイルを直接は見られません。リクエストの中のパスは、H3cAppが動いているMacの上のパスです。そのため、ファイルはAPIで送り、APIで受け取ります。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col"></th><th scope="col">内容</th><th scope="col">エンドポイント</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">送れるもの</th><td>プロンプトと生成の設定（JSON）</td><td><code>POST /api/generate</code>、<code>/api/validate</code></td></tr>
+            <tr><th scope="row">送れるもの</th><td>参照や最初・最後の絵に使う画像（PNG・JPEG・静止画のWebP、1枚32MiBまで）。アプリが24時間保管し、<code>upload:&lt;id&gt;</code> と書いて使います。</td><td><code>POST /api/uploads</code></td></tr>
+            <tr><th scope="row">送れるもの</th><td>ほかで作った文章の条件と、始めにする潜在（safetensors）</td><td><code>POST /api/generate</code>（multipart）、<code>/api/decode</code></td></tr>
+            <tr><th scope="row">送れるもの</th><td>潜在にエンコードする動画・画像（MP4・QuickTime・PNG・JPEG、512MiBまで）か、フレームと音（safetensors）</td><td><code>POST /api/encode/video</code></td></tr>
+            <tr><th scope="row">受け取れるもの</th><td>状態、ジョブの記録、モデルとLoRAの一覧、プロジェクトの情報（JSON）</td><td><code>GET /api/status</code>、<code>/api/jobs/{id}</code> など</td></tr>
+            <tr><th scope="row">受け取れるもの</th><td>ジョブがつくった動画（MP4）・静止画（PNG）・文章の条件・潜在</td><td><code>GET /api/jobs/{id}/result</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>APIではできないこと</strong></p>
+      <ul>
+        <li>動画や音声の参照・続きの元の動画は、アップロードできません。H3cAppのMacの上のパスで指定します。</li>
+        <li>APIのオンとオフ、ほかの機器からの接続、追加ホスト、「動画モデルを読み込んだままにする」は、アプリでだけ変えられます。</li>
+        <li>モデルのダウンロードとライセンスへの同意は、アプリでご自身が行うものです。APIの <code>confirm_license</code> は、ご自身がライセンスを読んで同意したときだけ使ってください。</li>
+        <li>任意のファイルの読み出しはできません。受け取れるのはジョブの結果だけです。</li>
+      </ul>
+      <p><strong>Macに残るもの・残らないもの</strong></p>
+      <ul>
+        <li>生成した動画と静止画は、H3cAppで開いているプロジェクトに保存されます（受け取ったあとも、Macから消えません）。</li>
+        <li>アップロードした画像は、アプリのキャッシュに24時間保管され、APIで早めに消せます。</li>
+        <li>ほかで作った文章の条件、送った潜在、エンコードしたプロンプトの結果は、プロジェクトに保存しません。動画の記録に残るのは識別値（SHA-256）と大きさだけです。文章の条件と潜在の結果は、新しい8件をメモリに置き、アプリを終了すると消えます（その後は <code>410</code>）。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="safety" aria-labelledby="safety-title">
+      <h2 id="safety-title">安全のための決まり</h2>
+      <ul>
+        <li><strong>Webページからは使えません。</strong>ブラウザが付ける <code>Origin</code> ヘッダーがアプリ自身のもの以外のPOSTは <code>403</code> です。閲覧中のサイトがアプリを操作することはできません。スクリプトやcurlには影響しません。</li>
+        <li><strong>知らない名前あてのリクエストは断ります。</strong><code>Host</code> が <code>localhost</code>・IPアドレス・登録した追加ホスト以外なら <code>403 host_not_allowed</code> です（DNSリバインディングを防ぐため）。アップロードには、さらに厳しい決まりがあります。</li>
+        <li><strong>大きさと時間に上限があります。</strong>アップロード以外の本文は1MiBまで（文章の条件と潜在は、その大きさの上限まで）、同時に扱う接続は32本までです。途中で止まった接続は切ります。</li>
+        <li><strong>人の生成を止めないように。</strong>取り消すときは、自分が始めたジョブの <code>job_id</code> を指定します（<code>POST /api/cancel {"job_id": "…"}</code>）。そのジョブが実行中のときだけ止まります。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="tools" aria-labelledby="tools-title">
+      <h2 id="tools-title">APIを使う道具</h2>
+      <ul>
+        <li><a href="agent-skill.html"><strong>エージェントスキル</strong></a>：Claude CodeやCodexなどのコーディングエージェントにH3cAppでの生成を頼めるようにするスキルと、エージェントなしでも使えるPythonのスクリプト。</li>
+        <li><a href="comfyui.html"><strong>ComfyUIのカスタムノード</strong></a>：ComfyUIのワークフローから、H3cAppに動画をつくらせるノード。</li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api"><strong>APIリファレンス</strong></a>：すべてのエンドポイント、項目、エラーの一覧（英語版は<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md#api">API.md</a>）。</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">不具合の報告（Issues）</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.ja.md">README</a></li>
+        <li><a href="faq.html#license">ライセンス</a></li>
+        <li><a href="en/api.html?lang=en" hreflang="en" lang="en">English</a></li>
+      </ul>
+      <p>H3cApp：大阪成蹊大学データサイエンス学部 鎌原淳三／Junzo Kamahara</p>
+      <p class="small muted">H3cAppは、Salvatore Sanfilippo氏（antirez）による<a href="https://github.com/antirez/h3.c">h3.c</a>をもとにしたmacOSアプリです（MIT License）。動画の生成にはMiniMaxの動画生成モデル<a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>を使っています。モデルにはMiniMax H3独自のライセンス（MiniMax H3 Community License）が適用されます。</p>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en" data-alt-href="../api.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="../assets/js/lang.js"></script>
+  <title>Using the API — H3cApp</title>
+  <meta name="description" content="How to use H3cApp's local API: turning it on, handling the token, a first request, what can and cannot go back and forth with another machine, and the rules that keep it safe.">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/en/api.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/api.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/api.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/api.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="ja_JP">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="Using the API — H3cApp">
+  <meta property="og:description" content="How scripts and other machines can have H3cApp make videos and pictures through its local API.">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/en/api.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image-en.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="../assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="../assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="../assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="Site">
+        <ul>
+          <li><a href="./#examples">Examples</a></li>
+          <li><a href="./#requirements">Requirements</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="guide.html">Guide</a></li>
+          <li><a href="image.html">Images</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">Troubleshooting</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="../api.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>Using the API</h1>
+      <p class="lead">H3cApp has an API (a door that speaks HTTP) so that scripts and other apps can drive it. Starting a generation, waiting for it and getting the finished file all work without touching the window. <strong>The API is off by default.</strong> Turn it on yourself in General Settings when you want it. This page is a guide; every endpoint and field is in the <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md#api">API reference</a>.</p>
+      <nav class="toc" aria-label="On this page">
+        <p>On this page</p>
+        <ol>
+          <li><a href="#what">What it does</a></li>
+          <li><a href="#enable">Turning it on</a></li>
+          <li><a href="#token">Handling the token</a></li>
+          <li><a href="#first">A first request</a></li>
+          <li><a href="#remote">Using it from another machine</a></li>
+          <li><a href="#exchange">What can go back and forth</a></li>
+          <li><a href="#safety">Rules that keep it safe</a></li>
+          <li><a href="#tools">Tools that use the API</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">What it does</h2>
+      <ul>
+        <li><strong>Generating</strong>: videos (from text, from first and last frames, from references, continuations and chains) and pictures, with nearly the same settings as the window. Jobs can be followed and cancelled.</li>
+        <li><strong>State and projects</strong>: the app's state, the chosen model, the LoRA list, the open project and its videos; projects can be opened.</li>
+        <li><strong>Files</strong>: pictures for references can be uploaded, and finished videos and pictures downloaded (for use from another machine).</li>
+        <li><strong>Stage by stage</strong> (from v0.15.0): encoding a prompt into text conditioning, generating from conditioning made elsewhere, stopping at the latent, decoding latents, encoding videos and pictures into latents. The <a href="comfyui.html">ComfyUI custom nodes</a> use these.</li>
+        <li><strong>What the engine keeps</strong> (from v0.15.0): what it keeps for the next generation can be inspected and freed.</li>
+      </ul>
+      <p>The API shares the app's single generation slot with the window. One generation runs at a time; a request sent while the window is generating gets “busy” (<code>409</code>).</p>
+    </section>
+
+    <section class="section section-narrow" id="enable" aria-labelledby="enable-title">
+      <h2 id="enable-title">Turning it on</h2>
+      <ol class="steps">
+        <li><strong>Open “<span class="ui">General Settings…</span>” (⌥⌘,) and choose the “<span class="ui">API</span>” tab.</strong></li>
+        <li><strong>Turn on “<span class="ui">Use the API</span>”.</strong> It starts listening at <code>http://127.0.0.1:8420</code> right away. The setting stays on at the next launch.</li>
+        <li><strong>Check the state and address.</strong> The tab shows whether it is listening, the address, the access token (“<span class="ui">Show</span>”, “<span class="ui">Copy</span>”, “<span class="ui">Regenerate…</span>”) and “<span class="ui">Copy curl Example</span>”, a command that reads the token file and asks for the state.</li>
+      </ol>
+      <p>Turned off, it closes the port and deletes the token file. While off, it answers no request. The tab's items are also described in <a href="settings.html#api">Settings explained</a>.</p>
+    </section>
+
+    <section class="section section-narrow" id="token" aria-labelledby="token-title">
+      <h2 id="token-title">Handling the token</h2>
+      <p>Every request to the API needs the access token. Other accounts and other apps on the Mac can also connect to <code>127.0.0.1</code>, and the API reads out prompts and results and writes files with your rights, so the token keeps it to whoever holds it.</p>
+      <ul>
+        <li><strong>How to send it</strong>: in an <code>Authorization: Bearer &lt;token&gt;</code> header. Without it, or with a wrong one, every endpoint answers <code>401</code>.</li>
+        <li><strong>Where it is</strong>: the token is written to <code>~/Library/Application Support/H3cApp/api-token</code>, a file only your account can read (mode <code>0600</code>).</li>
+        <li><strong>When it changes</strong>: normally the app makes a new token at each launch and deletes the file when it quits. Scripts should not keep it but read the file each time they start. “<span class="ui">Regenerate…</span>” makes the current token unusable at once.</li>
+        <li><strong>With other devices allowed</strong>: other devices cannot read the file, so the token stays the same across quits. Turning it off again makes a new one, and tokens given to other devices stop working.</li>
+      </ul>
+      <div class="warn">
+        <p><strong>Do not put the token on a command line or in a URL.</strong> Other accounts on the Mac can read every process's command line with <code>ps</code>. With curl, pass the header on standard input as in the example below (<code>printf</code> is a shell built-in and does not show in <code>ps</code>). In other languages, read the file and set the header in code. Keep the token out of workflow and script files, chats and screenshots.</p>
+      </div>
+      <p>H3cApp's own tools all follow this. The <a href="agent-skill.html">agent skill</a>'s script reads the token from the file or standard input and neither shows nor stores it. The <a href="comfyui.html">ComfyUI nodes</a> read the file themselves for H3cApp on the same Mac. For H3cApp on another machine they take the token from the node's <code>api_token</code> or the environment variable <code>H3CAPP_TOKEN</code>, and they never send this Mac's token file to another address.</p>
+    </section>
+
+    <section class="section section-narrow" id="first" aria-labelledby="first-title">
+      <h2 id="first-title">A first request</h2>
+      <p>From Terminal on the same Mac, check the state and make a 2-second video.</p>
+      <pre><code>TOKEN_FILE="$HOME/Library/Application Support/H3cApp/api-token"
+auth() { printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")"; }
+
+# State
+auth | curl -s -H @- http://127.0.0.1:8420/api/status
+
+# Start a generation (202 with a job_id)
+auth | curl -s -H @- -X POST http://127.0.0.1:8420/api/generate \
+  -H "Content-Type: application/json" -d '{
+  "prompt": "A small orange cat plays with a ball of yarn on a wooden floor. Static camera. Soft room ambience, no speech, no music.",
+  "seconds": 2, "steps": 8, "size_profile": "square"
+}'
+
+# Progress (when completed, result holds the video's path)
+auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;
+
+# Get the finished video
+auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;/result -o cat.mp4</code></pre>
+      <ul>
+        <li>The video is also saved in the folder of the project open in the window.</li>
+        <li>A JSON generation request replaces the window's form with its contents. Save a half-written prompt first. Generations from conditioning made elsewhere (multipart) leave the form alone.</li>
+        <li>With a <code>client_request_id</code> in the body, the same body can be sent again safely when the answer was lost (no new generation starts).</li>
+        <li><code>GET /api/capabilities</code> tells what is accepted. <code>POST /api/validate</code> checks settings without generating.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="remote" aria-labelledby="remote-title">
+      <h2 id="remote-title">Using it from another machine</h2>
+      <p>By default the API can be used only from inside the Mac (<code>127.0.0.1</code>). For another Mac, Linux or a phone, use one of the ways below. Every way still needs the token.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Way</th><th scope="col">Setup</th><th scope="col">Connection</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">SSH tunnel</th><td>Turn on the Mac's “<span class="ui">Remote Login</span>” and run <code>ssh -L 8420:127.0.0.1:8420 &lt;user&gt;@&lt;mac-name&gt;.local</code> on the other machine, which then uses <code>http://127.0.0.1:8420</code>. Keep the local port at 8420 (otherwise uploads and multipart generations get <code>403 host_not_allowed</code>).</td><td>Encrypted</td></tr>
+            <tr><th scope="row">Directly on the same network</th><td>On the “<span class="ui">API</span>” tab, turn on “<span class="ui">Let other devices on the same network use the API</span>”. The addresses shown (<code>http://&lt;mac-name&gt;.local:8420</code> or the IP address) work. The first time, macOS may ask whether to allow incoming connections.</td><td>Not encrypted</td></tr>
+            <tr><th scope="row">Tailscale or an HTTPS proxy</th><td>Add the name and port, one per entry, to “<span class="ui">Extra hosts that may use the API</span>” (exact match, no wildcards). Requests to names not listed are refused.</td><td>Depends on the route</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="warn">
+        <p><strong>“Directly on the same network” is not encrypted.</strong> Devices on the same network can read the tokens, prompts, pictures and videos going back and forth. Use it only on a network you trust, such as at home, and use an SSH tunnel elsewhere.</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="exchange" aria-labelledby="exchange-title">
+      <h2 id="exchange-title">What can go back and forth</h2>
+      <p>A client on another machine cannot see the Mac's files. Paths in requests are paths on the Mac that runs H3cApp. So files are sent through the API and received through the API.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col"></th><th scope="col">What</th><th scope="col">Endpoint</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Can send</th><td>Prompts and generation settings (JSON)</td><td><code>POST /api/generate</code>, <code>/api/validate</code></td></tr>
+            <tr><th scope="row">Can send</th><td>Pictures for references and first/last frames (PNG, JPEG, still WebP, up to 32 MiB each). The app keeps them 24 hours; refer to them as <code>upload:&lt;id&gt;</code>.</td><td><code>POST /api/uploads</code></td></tr>
+            <tr><th scope="row">Can send</th><td>Text conditioning made elsewhere, and a latent to start from (safetensors)</td><td><code>POST /api/generate</code> (multipart), <code>/api/decode</code></td></tr>
+            <tr><th scope="row">Can send</th><td>Videos and pictures to encode into latents (MP4, QuickTime, PNG, JPEG, up to 512 MiB), or frames and sound (safetensors)</td><td><code>POST /api/encode/video</code></td></tr>
+            <tr><th scope="row">Can receive</th><td>State, job records, model and LoRA lists, project information (JSON)</td><td><code>GET /api/status</code>, <code>/api/jobs/{id}</code> and more</td></tr>
+            <tr><th scope="row">Can receive</th><td>The videos (MP4), pictures (PNG), text conditioning and latents that jobs made</td><td><code>GET /api/jobs/{id}/result</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>What the API cannot do</strong></p>
+      <ul>
+        <li>Video and sound references and the videos to continue cannot be uploaded. They are given as paths on H3cApp's Mac.</li>
+        <li>Turning the API on and off, allowing other devices, the extra hosts and “keep the video model loaded” can be changed only in the app.</li>
+        <li>Downloading models and agreeing to licenses are for you to do in the app. Use the API's <code>confirm_license</code> only when you have read and agreed to the license yourself.</li>
+        <li>Arbitrary files cannot be read. Only job results can be received.</li>
+      </ul>
+      <p><strong>What stays on the Mac and what does not</strong></p>
+      <ul>
+        <li>Generated videos and pictures are saved in the project open in H3cApp (they stay on the Mac after you download them).</li>
+        <li>Uploaded pictures are kept in the app's cache for 24 hours and can be deleted earlier through the API.</li>
+        <li>Text conditioning made elsewhere, latents sent in and the results of encoding prompts are not saved in projects. A video's record keeps only their digests (SHA-256) and sizes. Results that are conditioning or latents stay in memory, the newest eight, and are gone when the app quits (<code>410</code> after that).</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="safety" aria-labelledby="safety-title">
+      <h2 id="safety-title">Rules that keep it safe</h2>
+      <ul>
+        <li><strong>Web pages cannot use it.</strong> A POST whose browser-set <code>Origin</code> header is not the app's own gets <code>403</code>, so a site you are browsing cannot drive the app. Scripts and curl are not affected.</li>
+        <li><strong>Requests to unknown names are refused.</strong> A <code>Host</code> other than <code>localhost</code>, an IP address or a listed extra host gets <code>403 host_not_allowed</code> (against DNS rebinding). Uploads have stricter rules.</li>
+        <li><strong>Sizes and times are limited.</strong> Bodies other than uploads are up to 1 MiB (conditioning and latents up to their own limit), up to 32 connections at once; stalled connections are closed.</li>
+        <li><strong>Do not stop other people's generations.</strong> To cancel, give the <code>job_id</code> of the job you started (<code>POST /api/cancel {"job_id": "…"}</code>). It stops only while that job is running.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="tools" aria-labelledby="tools-title">
+      <h2 id="tools-title">Tools that use the API</h2>
+      <ul>
+        <li><a href="agent-skill.html"><strong>Agent skill</strong></a>: a skill that lets coding agents such as Claude Code and Codex make things with H3cApp, with a Python script that also works without an agent.</li>
+        <li><a href="comfyui.html"><strong>ComfyUI custom nodes</strong></a>: nodes that let a ComfyUI workflow have H3cApp make videos.</li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md#api"><strong>API reference</strong></a>: every endpoint, field and error (Japanese: <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">API.ja.md</a>).</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">Report a problem (Issues)</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.md">README</a></li>
+        <li><a href="faq.html#license">License</a></li>
+        <li><a href="../api.html?lang=ja" hreflang="ja" lang="ja">日本語</a></li>
+      </ul>
+      <p>H3cApp by Junzo Kamahara, Faculty of Data Science, Osaka Seikei University</p>
+      <p class="small muted">H3cApp is a macOS app based on <a href="https://github.com/antirez/h3.c">h3.c</a> by Salvatore Sanfilippo (antirez) (MIT License). Videos are generated with <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>, a video generation model by MiniMax, which comes under its own license, the MiniMax H3 Community License.</p>
+    </div>
+  </footer>
+  <script src="../assets/js/main.js" defer></script>
+</body>
+</html>

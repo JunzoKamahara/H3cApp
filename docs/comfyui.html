@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="ja" data-alt-href="en/comfyui.html">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="assets/js/lang.js"></script>
+  <title>ComfyUIから使う（カスタムノード） — H3cApp</title>
+  <meta name="description" content="ComfyUIのカスタムノード「H3cApp Jobs」で、H3cAppにMiniMax H3の音声付き動画をつくらせる方法。入れ方、サンプルのワークフロー（JSON）、文章の条件・潜在・VAEの段階ごとのノード、ほかの機械のComfyUIからの使い方。">
+  <link rel="canonical" href="https://junzokamahara.github.io/H3cApp/comfyui.html">
+  <link rel="alternate" hreflang="ja" href="https://junzokamahara.github.io/H3cApp/comfyui.html">
+  <link rel="alternate" hreflang="en" href="https://junzokamahara.github.io/H3cApp/en/comfyui.html">
+  <link rel="alternate" hreflang="x-default" href="https://junzokamahara.github.io/H3cApp/comfyui.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ja_JP">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:site_name" content="H3cApp">
+  <meta property="og:title" content="ComfyUIから使う（カスタムノード） — H3cApp">
+  <meta property="og:description" content="ComfyUIのワークフローから、MacのH3cAppにMiniMax H3の音声付き動画をつくらせるカスタムノード。">
+  <meta property="og:url" content="https://junzokamahara.github.io/H3cApp/comfyui.html">
+  <meta property="og:image" content="https://junzokamahara.github.io/H3cApp/assets/images/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/images/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/images/apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">本文へ移動</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="assets/images/favicon-64.png" alt="" width="32" height="32">H3cApp</a>
+      <nav class="site-nav" aria-label="サイト内">
+        <ul>
+          <li><a href="./#examples">生成例</a></li>
+          <li><a href="./#requirements">動作条件</a></li>
+          <li><a href="getting-started.html">はじめ方</a></li>
+          <li><a href="guide.html">使い方</a></li>
+          <li><a href="image.html">静止画</a></li>
+          <li><a href="gguf.html">GGUF</a></li>
+          <li><a href="faq.html">困ったとき</a></li>
+          <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+          <li class="lang-switch"><a href="en/comfyui.html?lang=en" hreflang="en" lang="en">English</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="page-head">
+      <h1>ComfyUIから使う（カスタムノード）</h1>
+      <p class="lead">ComfyUIのカスタムノード「<strong>H3cApp Jobs</strong>」を使うと、ComfyUIのワークフローから、MacのH3cAppにMiniMax H3の音声付き動画をつくらせることができます（v0.15.0から）。文章の条件・潜在・VAEの段階ごとにノードが分かれているので、途中にComfyUIのノードを挟むこともできます。計算はH3cAppがMacのGPUで行い、ComfyUIはワークフローを組んで結果を受け取ります。</p>
+      <nav class="toc" aria-label="このページの目次">
+        <p>このページの内容</p>
+        <ol>
+          <li><a href="#what">できること</a></li>
+          <li><a href="#need">必要なもの</a></li>
+          <li><a href="#install">ノードを入れる</a></li>
+          <li><a href="#h3capp">H3cAppの準備</a></li>
+          <li><a href="#workflows">サンプルのワークフロー</a></li>
+          <li><a href="#first">最初の動画をつくる</a></li>
+          <li><a href="#clip">ComfyUIのテキストエンコーダを使う</a></li>
+          <li><a href="#latent">潜在で分ける・作り直す</a></li>
+          <li><a href="#encode">絵や動画から潜在をつくる</a></li>
+          <li><a href="#remote">ほかの機械のComfyUIから使う</a></li>
+          <li><a href="#trouble">うまくいかないとき</a></li>
+          <li><a href="#checked">確かめたこと</a></li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="section section-narrow" id="what" aria-labelledby="what-title">
+      <h2 id="what-title">できること</h2>
+      <p>ノードは5つです。どれも、H3cAppの<a href="api.html">API</a>にジョブを送り、終わるまで待って結果を受け取ります。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">ノード</th><th scope="col">H3cAppがすること</th><th scope="col">ComfyUIに返すもの</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">H3cApp Text Encode</th><td>プロンプトを、H3自身のテキストエンコーダ（Qwen3-VL-32B）でエンコードする</td><td>文章の条件（<code>CONDITIONING</code>）</td></tr>
+            <tr><th scope="row">H3cApp Video from Conditioning</th><td>文章の条件から、音声付きの動画を生成してプロジェクトに保存する</td><td>動画のパス、ジョブID</td></tr>
+            <tr><th scope="row">H3cApp Latent from Conditioning</th><td>文章の条件から、DiTだけを動かして潜在で止める</td><td>音声付き動画の潜在（<code>LATENT</code>）</td></tr>
+            <tr><th scope="row">H3cApp Decode Latent</th><td>潜在を、映像と音声のVAEで動画に復号してプロジェクトに保存する</td><td>動画のパス、ジョブID</td></tr>
+            <tr><th scope="row">H3cApp Encode Video</th><td>絵や動画と音を、映像と音声のVAEで潜在にエンコードする</td><td>音声付き動画の潜在（<code>LATENT</code>）</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>文章の条件と潜在は、ComfyUIが持っているMiniMax H3のものと同じ形です。そのため、ComfyUIのMiniMax H3のテキストエンコーダの出力をH3cAppに渡したり、H3cAppがつくった潜在をComfyUIのノードで扱ったりできます。ほかで作った潜在から、ComfyUIのKSamplerの <code>denoise</code> と同じように動画を作り直すこともできます。</p>
+      <p>受け付けないもの：負のプロンプトとCFG（H3cAppのエンジンにありません）、生成元にする画像・動画・音声（最初の絵、参照など）、pi-H3のアダプタ1つ以外のLoRA、通常のMiniMax H3以外のモデル、速度の設定。速度と計算の設定はAPIの既定値になります。</p>
+    </section>
+
+    <section class="section section-narrow" id="need" aria-labelledby="need-title">
+      <h2 id="need-title">必要なもの</h2>
+      <ul>
+        <li><strong>H3cApp v0.15.0以降</strong>と、通常のMiniMax H3の動画モデル（公式のBF16か、GGUFの量子化モデル）。H3cApp Text Encodeを使うときは、そのモデルにテキストエンコーダ（Qwen3-VL-32B）が入っていること。</li>
+        <li><strong>ComfyUI</strong>。Mac Studio（M4 Max・128GB）のComfyUI 0.49.0（フロントエンド 1.61.21）で確かめました。ノードはPythonの標準ライブラリだけで動き、追加のパッケージは要りません（潜在を扱うノードは、ComfyUIに入っているtorchを使います）。</li>
+        <li>ComfyUIとH3cAppは、同じMacで動かすのがいちばん簡単です。LinuxなどほかのマシンのComfyUIから、MacのH3cAppを使うこともできます（<a href="#remote">ほかの機械のComfyUIから使う</a>）。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">ノードを入れる</h2>
+      <ol class="steps">
+        <li><strong>ノードを取ってきます。</strong><a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>にある <code>ComfyUI-H3cApp-Jobs-0.7.1.zip</code> をダウンロードして展開します。ノードのファイルは、リポジトリの <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs"><code>tools/comfyui/ComfyUI-H3cApp-Jobs</code></a> にもあります。</li>
+        <li><strong>ComfyUIの <code>custom_nodes</code> に置きます。</strong><code>ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/</code> になるように置きます。リポジトリから入れるときは、たとえば次のようにします。
+          <pre><code>git clone --depth 1 https://github.com/JunzoKamahara/H3cApp.git
+cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre></li>
+        <li><strong>ComfyUIを起動し直します。</strong>ノードを追加する画面で「H3cApp」と入れると、5つのノードが出ます。ノードの上には「H3cApp-Jobs」の印が付きます。</li>
+      </ol>
+    </section>
+
+    <section class="section section-narrow" id="h3capp" aria-labelledby="h3capp-title">
+      <h2 id="h3capp-title">H3cAppの準備</h2>
+      <ol class="steps">
+        <li><strong>H3cAppを起動して、APIをオンにします。</strong>「<span class="ui">全体設定…</span>」（⌥⌘,）の「<span class="ui">API</span>」タブで「<span class="ui">APIを使う</span>」をオンにします（既定はオフ）。同じMacのComfyUIなら、ノードがトークンを自分で読むので、トークンを書き写す必要はありません（<a href="api.html#token">トークンの扱い</a>）。</li>
+        <li><strong>通常のMiniMax H3のモデルを選びます。</strong>LoRAは使わないか、H3cAppに登録したpi-H3のアダプタ1つだけにします。</li>
+        <li><strong>動画を保存するプロジェクトを開いておきます。</strong>できた動画は、H3cAppでいま開いているプロジェクトに保存されます。テキストのエンコード、潜在で止める生成、潜在へのエンコードは、プロジェクトに何も保存しません。</li>
+      </ol>
+      <div class="note">
+        <p><strong>ウィンドウのフォームは変わりません。</strong>ComfyUIからの生成は、H3cAppのウィンドウのプロンプトや設定を読みも書き換えもしません。ただし、生成はアプリ全体で一度に1件です。H3cAppで生成しているあいだにComfyUIから送ると、ノードは「実行中」（409）のエラーになります。</p>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="workflows" aria-labelledby="workflows-title">
+      <h2 id="workflows-title">サンプルのワークフロー</h2>
+      <p>すぐに試せるワークフローを5つ用意しました。JSONファイルをダウンロードして、ComfyUIの画面にドラッグ＆ドロップすると開きます。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">ワークフロー</th><th scope="col">内容</th><th scope="col">ComfyUIに要るモデル</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="assets/comfyui/H3cApp_text_encode_to_video.json" download>H3cApp_text_encode_to_video.json</a></th><td>プロンプト → H3cApp Text Encode → H3cApp Video from Conditioning。まずはこれから（<a href="#first">最初の動画をつくる</a>）</td><td>なし</td></tr>
+            <tr><th scope="row"><a href="assets/comfyui/H3cApp_text_to_video.json" download>H3cApp_text_to_video.json</a></th><td>ComfyUIのLoad CLIP → CLIP Text Encode → H3cApp Video from Conditioning（<a href="#clip">ComfyUIのテキストエンコーダを使う</a>）</td><td>MiniMax H3のテキストエンコーダ</td></tr>
+            <tr><th scope="row"><a href="assets/comfyui/H3cApp_latent_split.json" download>H3cApp_latent_split.json</a></th><td>H3cApp Latent from Conditioning で潜在まで、H3cApp Decode Latent で動画に（<a href="#latent">潜在で分ける</a>）</td><td>なし</td></tr>
+            <tr><th scope="row"><a href="assets/comfyui/H3cApp_regenerate_from_latent.json" download>H3cApp_regenerate_from_latent.json</a></th><td>1本目の潜在から、denoise 0.6 で別のシードの動画に作り直す（<a href="#regenerate">潜在から作り直す</a>）</td><td>なし</td></tr>
+            <tr><th scope="row"><a href="assets/comfyui/H3cApp_encode_picture_and_regenerate.json" download>H3cApp_encode_picture_and_regenerate.json</a></th><td>ComfyUIの <code>example.png</code> を静止画の潜在にエンコードし、プロンプトで動かす（<a href="#encode">絵や動画から潜在をつくる</a>）</td><td>なし</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>同じものがリポジトリの <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows"><code>tools/comfyui/ComfyUI-H3cApp-Jobs/example_workflows</code></a> にあります。名前が <code>_api.json</code> で終わるファイルは、ComfyUIのAPI（<code>POST /prompt</code>）に送る形式にしたものです。</p>
+      <p>ノードを入れたComfyUIでは、「<span class="ui">テンプレート</span>」で「H3cApp」と検索しても開けます。</p>
+      <figure class="shot">
+        <img src="assets/images/comfyui-templates.jpg" width="1211" height="908" loading="lazy" alt="ComfyUIの「テンプレート」の画面。検索欄に「H3cApp」と入れると、H3cApp_latent_split、H3cApp_text_to_video などのワークフローが並ぶ。">
+        <figcaption>「テンプレート」で「H3cApp」と検索したところ。ノードに入っているワークフローが並びます。</figcaption>
+      </figure>
+    </section>
+
+    <section class="section section-narrow" id="first" aria-labelledby="first-title">
+      <h2 id="first-title">最初の動画をつくる</h2>
+      <p><code>H3cApp_text_encode_to_video.json</code> を開きます。プロンプトをH3cApp自身のテキストエンコーダでエンコードし、その条件から動画をつくるワークフローです。ComfyUIにモデルを読み込む必要はありません。</p>
+      <figure class="shot">
+        <img src="assets/images/comfyui-text-encode.jpg" width="1211" height="638" loading="lazy" alt="ComfyUIで H3cApp_text_encode_to_video を開いたところ。左から H3cApp Text Encode（プロンプト、server_url、api_token、timeout_seconds）、H3cApp Video from Conditioning（seconds、size_profile、steps、seed など）、Preview as Text がつながっている。">
+        <figcaption>H3cApp Text Encode → H3cApp Video from Conditioning → プレビュー。</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><strong>プロンプトを書きます。</strong>H3cApp Text Encode の欄に、英語でプロンプトを書きます（2,048トークンまで）。書き方は、H3cAppで書くときと同じです。</li>
+        <li><strong>長さ・大きさ・ステップ数・シードを決めます。</strong>H3cApp Video from Conditioning の <code>seconds</code>（1〜15秒）、<code>size_profile</code>（<code>landscape-medium</code> は672×384など）、<code>steps</code>（2〜40）、<code>seed</code> を決めます。試すときは、サンプルのとおり2秒・8ステップくらいが手ごろです。</li>
+        <li><strong>「<span class="ui">実行する</span>」を押します。</strong>ノードの進捗バーは、H3cAppの画面の進捗に合わせて進みます。ComfyUIで中止すると、H3cAppのジョブも中止します。</li>
+        <li><strong>動画を見ます。</strong>動画はH3cAppのプロジェクトに保存され、プレビューのノードにそのパスが出ます。<code>copy_video</code> を <code>yes</code> にすると、ComfyUIの <code>output/H3cApp</code> にも写して、ノードの下で再生します（そのとき出るパスは、写したほうのものです）。</li>
+      </ol>
+      <figure class="shot">
+        <img src="assets/images/comfyui-text-encode-done.jpg" width="1211" height="542" loading="lazy" alt="実行が終わったところ。H3cApp Video from Conditioning の下で動画が再生され、プレビューのノードに、ComfyUIの output/H3cApp に写した動画のパスが出ている。">
+        <figcaption>実行が終わったところ（<code>copy_video</code> を <code>yes</code> にしたとき）。</figcaption>
+      </figure>
+      <p>同じプロンプト・同じ設定・同じシードなら、H3cAppにプロンプトを入れて生成したときと同じ動画になります。H3cAppに残る動画の記録には、条件の識別値と行数だけが入り、プロンプトや条件そのものは保存されません。</p>
+      <h3 id="inputs">H3cApp Video from Conditioning の入力</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">入力</th><th scope="col">意味</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>conditioning</code></th><td>文章の条件（正の条件1件、文章のみ）。</td></tr>
+            <tr><th scope="row"><code>latent</code>、<code>denoise</code></th><td>任意。つなぐと、ノイズの代わりにその潜在から作り直します（<a href="#regenerate">潜在から作り直す</a>）。</td></tr>
+            <tr><th scope="row"><code>seconds</code>、<code>size_profile</code>、<code>steps</code>、<code>seed</code></th><td>長さ（1〜15秒）、大きさ（<code>-x2</code> は復号の後で拡大）、ステップ数（2〜40）、シード。このMacで扱えない大きさは、H3cAppが理由を付けて断ります。</td></tr>
+            <tr><th scope="row"><code>server_url</code></th><td>H3cAppのアドレス。既定は <code>http://127.0.0.1:8420</code>（同じMac）。</td></tr>
+            <tr><th scope="row"><code>api_token</code></th><td>同じMacなら空のままにします。ほかの機械のH3cAppを使うときだけ入れます（<a href="#remote">下</a>）。</td></tr>
+            <tr><th scope="row"><code>timeout_seconds</code></th><td>これを過ぎるとジョブを中止します。</td></tr>
+            <tr><th scope="row"><code>copy_video</code></th><td><code>auto</code>（既定）はH3cAppがほかの機械にあるときだけ、<code>yes</code> はいつも、MP4をComfyUIの <code>output/H3cApp</code> にダウンロードして再生します。<code>no</code> はH3cAppのMac上のパスを返すだけです。</td></tr>
+            <tr><th scope="row"><code>pi_h3_adapter</code></th><td>空なら通常のMiniMax H3。H3cAppに登録したpi-H3のアダプタの名前を入れると、それを使います（<code>steps</code> はアダプタのステップ数の2か4に）。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>ほかのノードの入力も、意味は同じです。ノードの入力にマウスを載せると、説明が出ます。すべての入力と制限は、ノードの<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/tools/comfyui/ComfyUI-H3cApp-Jobs/README.ja.md">README</a>にあります。</p>
+    </section>
+
+    <section class="section section-narrow" id="clip" aria-labelledby="clip-title">
+      <h2 id="clip-title">ComfyUIのテキストエンコーダを使う</h2>
+      <p><code>H3cApp_text_to_video.json</code> は、ComfyUIの「Load CLIP」（タイプ <code>minimax</code>）で読み込んだMiniMax H3のテキストエンコーダと「CLIP Text Encode」で条件をつくり、それをH3cAppに渡します。H3cAppは自分のテキストエンコーダを使わないので、Mac側にテキストエンコーダが入っていなくても動きます。テキストエンコーダをNVIDIAのGPUのある機械で動かし、動画だけMacでつくる、といった分け方ができます。</p>
+      <figure class="shot">
+        <img src="assets/images/comfyui-clip.jpg" width="1211" height="292" loading="lazy" alt="H3cApp_text_to_video を開いたところ。CLIPを読み込む（minimax）→ CLIPテキストエンコード（プロンプト）→ H3cApp Video from Conditioning → Preview as Text。">
+        <figcaption>ComfyUIのLoad CLIP → CLIP Text Encode → H3cApp Video from Conditioning。</figcaption>
+      </figure>
+      <ul>
+        <li>テキストエンコーダのファイルは、ComfyUIの <code>models/text_encoders</code> にご自分で用意してください。サンプルのファイル名はComfyUIの例のもので、お使いのファイルに合わせて選び直します。</li>
+        <li>「CLIP Set Last Layer」などで層を変えないでください。H3cAppが前提にしているのは、50層目を通った後・最終正規化の前の値で、ノードはそれを確かめられません。</li>
+        <li>ノードは条件を確かめ（1件・文章のみ・<code>[1, 行数, 5120]</code>、1〜2,048行）、合わないものは理由を付けて断ります。合わせるために削ることはしません。送る前にBF16に丸めます。</li>
+      </ul>
+      <p>Mac StudioのComfyUIで、ComfyUIのテキストエンコーダ（CPUで実行）の条件からH3cAppで動画をつくれること、行がH3cApp自身のものとほぼ同じであること（コサイン類似度の平均0.995）を確かめています。</p>
+    </section>
+
+    <section class="section section-narrow" id="latent" aria-labelledby="latent-title">
+      <h2 id="latent-title">潜在で分ける・作り直す</h2>
+      <p><code>H3cApp_latent_split.json</code> は、生成を潜在のところで2つに分けます。<strong>H3cApp Latent from Conditioning</strong> はDiTだけを動かして潜在で止め、<strong>H3cApp Decode Latent</strong> はその潜在をVAEだけで動画にします。あいだにComfyUIのノードを挟んだり、どちらかをComfyUIのものに置き換えたりできます。</p>
+      <figure class="shot">
+        <img src="assets/images/comfyui-latent-split.jpg" width="1211" height="321" loading="lazy" alt="H3cApp_latent_split を実行したところ。H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent → Preview as Text がつながり、Decode Latent の下で動画が再生されている。">
+        <figcaption>H3cApp Text Encode → H3cApp Latent from Conditioning → H3cApp Decode Latent。</figcaption>
+      </figure>
+      <ul>
+        <li>潜在はComfyUIのMiniMax H3の音声付き動画の <code>LATENT</code>（映像 <code>[1, 24, T, H/16, W/16]</code> と音声 <code>[1, 32, 2, A]</code>、正規化済み）で、ComfyUIの「Empty MiniMax H3 AV Latent」と同じ形です。</li>
+        <li>分けても一度に生成しても、潜在はバイト単位で同じで、復号すると同じフレームと音になります（MP4のファイル自体は、ハードウェアのエンコーダが毎回少し違うバイト列をつくるので一致しません）。</li>
+        <li>H3cApp Latent from Conditioning はプロジェクトに何も保存しません。H3cApp Decode Latent の動画は <code>（日時）_decoded.mp4</code> として保存され、記録には潜在の識別値・長さ・大きさだけが残ります。</li>
+      </ul>
+      <h3 id="regenerate">潜在から作り直す</h3>
+      <p>H3cApp Video from Conditioning と H3cApp Latent from Conditioning には、任意の <code>latent</code> と <code>denoise</code>（0.01〜1、既定は1）があります。潜在をつなぐと、ComfyUIのKSamplerの <code>denoise</code> と同じように、その潜在から作り直します。<code>H3cApp_regenerate_from_latent.json</code> は、1本目（シード1919）の潜在を、denoise 0.6・シード7で作り直す例です。</p>
+      <figure class="shot">
+        <img src="assets/images/comfyui-regenerate.jpg" width="1211" height="576" loading="lazy" alt="H3cApp_regenerate_from_latent を実行したところ。H3cApp Latent from Conditioning の潜在が、H3cApp Decode Latent と、denoise 0.60 の H3cApp Video from Conditioning の両方につながっている。">
+        <figcaption>1本目の潜在を復号しつつ、denoise 0.6 で作り直す。</figcaption>
+      </figure>
+      <ul>
+        <li><code>steps</code> は実際に回すステップ数です。8ステップ・denoise 0.6なら、13ステップの並びの最後の8ステップを回します。</li>
+        <li>大きさと長さは潜在のものを使います。作り直すのは映像だけで、音は潜在のものをそのまま使います。</li>
+        <li>MiniMax H3のσの並びは始めが高いので、denoise 0.7でもほとんどノイズから描き直します。元の絵を残したいときは0.2〜0.3くらいから試してください。</li>
+        <li>音がすべて0の潜在（Empty MiniMax H3 AV Latent が作るもの）からは、音が無音の動画になります。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="encode" aria-labelledby="encode-title">
+      <h2 id="encode-title">絵や動画から潜在をつくる</h2>
+      <p><strong>H3cApp Encode Video</strong> は、ComfyUIの <code>IMAGE</code>（1枚の絵、または24 fpsのフレームの並び）と、任意の <code>AUDIO</code> を、H3cAppの映像と音声のVAEで潜在にします。ComfyUIの「VAE Encode」にあたるノードです。<code>H3cApp_encode_picture_and_regenerate.json</code> は、ComfyUIの <code>example.png</code> を2秒の静止画としてエンコードし、プロンプトから denoise 0.3 で動かす例です。</p>
+      <figure class="shot">
+        <img src="assets/images/comfyui-encode.jpg" width="1211" height="598" loading="lazy" alt="H3cApp_encode_picture_and_regenerate を実行したところ。画像を読み込む → H3cApp Encode Video → H3cApp Decode Latent と、H3cApp Text Encode とともに denoise 0.30 の H3cApp Video from Conditioning につながり、それぞれの下で動画が再生されている。">
+        <figcaption>絵を潜在にして、denoise 0.3 で動かす。</figcaption>
+      </figure>
+      <ul>
+        <li>1枚の絵は <code>still_seconds</code>（1〜15秒、既定5）の静止画にします。フレームの並びは、最初の17k + 5フレーム（22〜362）を使います。</li>
+        <li><code>size_profile</code> の <code>auto</code>（既定）は、絵の形に合う中サイズです。絵は大きさいっぱいに拡大縮小して中央に置き、はみ出した分を切り落とします。</li>
+        <li>音は32 kHzのステレオにそろえます（32 kHz以外の音にはtorchaudioが要ります）。つながないと、無音をエンコードします。</li>
+        <li>映像のエンコードは、M5（24GB）で672×384の17フレームごとに約15秒かかります。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="remote" aria-labelledby="remote-title">
+      <h2 id="remote-title">ほかの機械のComfyUIから使う</h2>
+      <p>ノードはmacOSのものを使わないので、LinuxなどのComfyUIから、MacのH3cAppに送れます。つなぎ方は2通りです。どちらでも、トークンは必要です。</p>
+      <ul>
+        <li><strong>SSHのトンネル（おすすめ）</strong>：Macの「<span class="ui">システム設定</span>」で「<span class="ui">リモートログイン</span>」をオンにし、ComfyUIの機械で <code>ssh -L 8420:127.0.0.1:8420 &lt;ユーザー名&gt;@&lt;Mac名&gt;.local</code> を実行します。通信が暗号化され、<code>server_url</code> は既定のままで使えます。手元のポートも8420にしてください（違うと <code>403 host_not_allowed</code> になります）。トンネルでは <code>server_url</code> がComfyUIの機械を指すので、<code>copy_video</code> を <code>yes</code> にします。</li>
+        <li><strong>同じネットワークから直接</strong>：H3cAppの「<span class="ui">全体設定…</span>」の「<span class="ui">API</span>」タブで「<span class="ui">同じネットワークのほかの機器からAPIを使えるようにする</span>」をオンにし、<code>server_url</code> を <code>http://&lt;Mac名&gt;.local:8420</code> かMacのアドレスにします。通信は暗号化されないので、自宅など信頼できるネットワークでだけ使ってください。</li>
+      </ul>
+      <ul>
+        <li><strong>トークン</strong>：H3cAppの「<span class="ui">API</span>」タブで見られるトークンを、ノードの <code>api_token</code> に入れるか、ComfyUIを起動するときの環境変数 <code>H3CAPP_TOKEN</code> で渡します。環境変数で渡すと、ワークフローのJSONにトークンが残りません。ほかの機器からの接続をオンにしているあいだ、トークンは変わりません。</li>
+        <li><strong>トークンのファイルを送らない</strong>：ノードがこのMacのトークンのファイルを読むのは、<code>server_url</code> が <code>127.0.0.1</code>・<code>localhost</code>・<code>::1</code> のときだけです。ほかのアドレスを指すワークフローに、手元のH3cAppのトークンが送られることはありません。</li>
+        <li><strong>動画の受け取り</strong>：<code>copy_video</code> が <code>auto</code> のとき、H3cAppがほかの機械にあれば、MP4をComfyUIの <code>output/H3cApp</code> にダウンロードして、ノードの下で再生します。同じ名前のファイルは置き換えません。</li>
+      </ul>
+      <p>何がやり取りされるかは、<a href="api.html#exchange">APIのページ</a>にまとめています。</p>
+    </section>
+
+    <section class="section section-narrow" id="trouble" aria-labelledby="trouble-title">
+      <h2 id="trouble-title">うまくいかないとき</h2>
+      <p>ノードのエラーは、原因を書いて止まります。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">エラーの内容</th><th scope="col">確かめること</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">H3cAppに届かない（unreachable）</th><td>H3cAppが起動しているか、「<span class="ui">APIを使う</span>」がオンか、<code>server_url</code> が合っているか。</td></tr>
+            <tr><th scope="row">トークンが受け付けられない（401）</th><td>同じMacなら <code>api_token</code> を空にします。ほかの機械なら、H3cAppの「<span class="ui">API</span>」タブのトークンをもう一度写します（「<span class="ui">作り直す…</span>」を押したり、ほかの機器からの接続をオフにしたりすると変わります）。</td></tr>
+            <tr><th scope="row">実行中（409 busy）</th><td>H3cAppでほかの生成やエンコードが動いています。終わってから実行し直します。</td></tr>
+            <tr><th scope="row">モデルが合わない（409 unsupported_model）</th><td>H3cAppで通常のMiniMax H3のモデルを選びます。H3cApp Text Encode には、テキストエンコーダの入ったモデルが要ります。</td></tr>
+            <tr><th scope="row">大きすぎる（too_large）</th><td>そのMacのメモリで扱えない大きさや長さです。<code>size_profile</code> か <code>seconds</code> を小さくします。</td></tr>
+            <tr><th scope="row">ホストが許されない（403 host_not_allowed）</th><td>SSHのトンネルの手元のポートを8420にします。TailscaleやプロキシのときはH3cAppの「<span class="ui">APIを使える追加ホスト</span>」に名前とポートを登録します。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section section-narrow" id="checked" aria-labelledby="checked-title">
+      <h2 id="checked-title">確かめたこと</h2>
+      <ul>
+        <li>Mac Studio（M4 Max・128GB）のComfyUI 0.49.0の画面から、5つのノードとサンプルのワークフローを実行しました。このページの画面はそのときのものです。</li>
+        <li>同じMacでは、H3cApp Text Encode から作った動画の潜在が、同じプロンプト・設定・シードでH3cAppに生成させたものとバイト単位で同じでした。潜在で分けたときも同じです。</li>
+        <li>ComfyUI自身の空の潜在の復号、ComfyUIの映像VAE（VAE Decode・VAE Encode）との行き来も動きました。ComfyUIの音声VAEでの復号と、ComfyUI自身のMiniMax H3のサンプラーとの組み合わせは、まだ確かめていません。</li>
+        <li>ほかの機械（M5のMac）のノードから、SSHのトンネルでMac StudioのH3cAppに送り、ダウンロードした動画がMac Studioのプロジェクトに保存されたものとバイト単位で同じであることを確かめました。トンネルの先のComfyUIの画面からと、LinuxのComfyUIからは、まだ確かめていません。</li>
+      </ul>
+      <p>生成した動画には、使ったモデルのライセンス（MiniMax H3 Community License）が適用されます。<a href="faq.html#license">ライセンスの要点</a>もご覧ください。</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <ul class="footer-links">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp">GitHub</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/issues">不具合の報告（Issues）</a></li>
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/blob/main/README.ja.md">README</a></li>
+        <li><a href="faq.html#license">ライセンス</a></li>
+        <li><a href="en/comfyui.html?lang=en" hreflang="en" lang="en">English</a></li>
+      </ul>
+      <p>H3cApp：大阪成蹊大学データサイエンス学部 鎌原淳三／Junzo Kamahara</p>
+      <p class="small muted">H3cAppは、Salvatore Sanfilippo氏（antirez）による<a href="https://github.com/antirez/h3.c">h3.c</a>をもとにしたmacOSアプリです（MIT License）。動画の生成にはMiniMaxの動画生成モデル<a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a>を使っています。モデルにはMiniMax H3独自のライセンス（MiniMax H3 Community License）が適用されます。</p>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>
