@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-h3capp-jobs"
 description = "MiniMax H3 videos with sound from H3cApp on this Mac, with text conditioning made in ComfyUI, and H3cApp's own text encoder as a ComfyUI node."
-version = "0.6.0"
+version = "0.7.0"
 license = { file = "LICENSE" }
 dependencies = []
 

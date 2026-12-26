@@ -2,9 +2,9 @@
 
 A ComfyUI node that has [H3cApp](https://github.com/JunzoKamahara/H3cApp) generate a MiniMax H3 video, with its sound, from text conditioning made in ComfyUI. H3cApp runs on the same Mac. It skips its own text encoder (Qwen3-VL-32B), and needs none installed.
 
-A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that conditioning from a prompt (phase 1b). Two more split the generation at its latents, as ComfyUI's MiniMax H3 audio-video `LATENT` (phase 2): **H3cApp Latent from Conditioning** runs only H3cApp's DiT, and **H3cApp Decode Latent** runs only H3cApp's VAEs.
+A second node, **H3cApp Text Encode**, has H3cApp's own text encoder make that conditioning from a prompt (phase 1b). Two more split the generation at its latents, as ComfyUI's MiniMax H3 audio-video `LATENT` (phase 2): **H3cApp Latent from Conditioning** runs only H3cApp's DiT, and **H3cApp Decode Latent** runs only H3cApp's VAEs. **H3cApp Encode Video** encodes pictures and their sound into that latent with H3cApp's VAEs.
 
-**Status:** phases 1a, 1b and 2 of issue #19. The video, text encode and pi-H3 paths are tested in ComfyUI 0.49.0 on a Mac Studio. So are the two latent nodes, including decoding ComfyUI's empty latent (`EmptyMiniMaxH3LatentAV`) and going back and forth with ComfyUI's video VAE (`VAEDecode`, `VAEEncode`). Decoding with ComfyUI's audio VAE and ComfyUI's own MiniMax H3 samplers are not tested yet.
+**Status:** phases 1a, 1b and 2 of issue #19. The video, text encode and pi-H3 paths are tested in ComfyUI 0.49.0 on a Mac Studio. So are the two latent nodes, including decoding ComfyUI's empty latent (`EmptyMiniMaxH3LatentAV`) and going back and forth with ComfyUI's video VAE (`VAEDecode`, `VAEEncode`). Decoding with ComfyUI's audio VAE and ComfyUI's own MiniMax H3 samplers are not tested yet. Nor is H3cApp Encode Video in ComfyUI (its API is tested on an M5).
 
 ## What it needs
 
@@ -138,6 +138,34 @@ digest and the denoise, not the latent.
 `example_workflows/H3cApp_regenerate_from_latent.json` (and `_api.json`) makes a
 first take with **H3cApp Latent from Conditioning** (seed 1919), decodes it, and
 redraws its video with **H3cApp Video from Conditioning** at denoise 0.6 (seed 7).
+
+## The node: H3cApp Encode Video (MiniMax H3)
+
+Encodes pictures, and their sound, with H3cApp's own video and audio VAEs
+into ComfyUI's MiniMax H3 audio-video `LATENT`, as ComfyUI's VAE Encode does
+with MiniMax H3's VAEs: for regenerating from it (above) or for ComfyUI's own
+nodes. Nothing is saved in H3cApp's project.
+
+- `images` (ComfyUI's `IMAGE`): frames taken at 24 fps, or one picture for a
+  still of `still_seconds` (1 to 15, default 5). Of a longer run of frames the
+  first 17k + 5 are used (22 to 362); fewer than 22 frames are refused. A video
+  at another rate needs loading at 24 fps (the frames are not retimed).
+- `size_profile`: the latent's size, without `-x2`; `auto` (default) takes
+  the medium size of the pictures' shape. The pictures are scaled to fill it
+  and centred, the overflow cropped, as H3cApp reads a file.
+- `audio` (optional, ComfyUI's `AUDIO`): the sound under the frames,
+  resampled to 32 kHz stereo (a rate other than 32 kHz needs torchaudio) and
+  cut to the frames' length; a shorter sound is filled with silence. Without
+  it, silence is encoded (never all-zero latents, which decode to a hum).
+- The frames and sound go to H3cApp as one safetensors part
+  (`POST /api/encode/video`); H3cApp's SHA-256 of what it received and of the
+  latents it gives are both checked.
+- The video encoder takes about 15 s for each 17 frames at 672×384 on an M5
+  (24 GB).
+
+`example_workflows/H3cApp_encode_picture_and_regenerate.json` (and `_api.json`)
+encodes ComfyUI's `example.png` as a 2 s still, decodes it, and redraws it with
+**H3cApp Video from Conditioning** at denoise 0.7 (seed 7) from a prompt.
 
 ## H3cApp on another machine (Linux ComfyUI and the like)
 

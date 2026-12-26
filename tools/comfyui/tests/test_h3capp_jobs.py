@@ -1,5 +1,6 @@
 """Tests of the ComfyUI node's client, without ComfyUI, torch or H3cApp:
 python3 -I -m unittest discover -s tools/comfyui/tests -v"""
+import hashlib
 import importlib.util
 import json
 import os
@@ -793,11 +794,23 @@ class FakeLatentApp(BaseHTTPRequestHandler):
         if self.path == "/api/decode":
             return self.answer(202, {"job_id": "D1", "kind": "decode", "state": "running",
                                      "latents": {"sha256": s["accepted"]}})
+        if self.path == "/api/encode/video":
+            boundary = self.headers["Content-Type"].split("boundary=")[1].encode()
+            part = body.split(b'name="frames"')[1].split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--" + boundary, 1)[0]
+            return self.answer(202, {"job_id": "L1", "kind": "encode_video", "state": "running",
+                                     "source": {"kind": "frames",
+                                                "sha256": s.get("frames_taken") or hashlib.sha256(part).hexdigest()}})
         self.answer(404, {})
 
 
-def latent_capabilities(output=True, decode=True, available=True, regenerate=True):
+def latent_capabilities(output=True, decode=True, available=True, regenerate=True, encode=True):
     caps = capabilities()
+    if encode:
+        caps["encode_video"] = {"available": available, "endpoint": "POST /api/encode/video",
+                                "parts": {"frames": {"max_bytes": 1123000000}},
+                                "format": {"metadata": {"format_version": ["1"],
+                                                        "latent_space": ["minimax-h3-av-normalized"],
+                                                        "model_family": ["minimax-h3"]}}}
     params = caps["external_conditioning"]["params"]
     if output:
         params["output"] = {"values": ["video", "latent"]}
@@ -1214,3 +1227,129 @@ console.log(JSON.stringify(results));
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EncodeVideoTests(unittest.TestCase):
+    """H3cApp Encode Video (P2-5): frames and sound packed as POST
+    /api/encode/video takes them, the job, and the digests both ways."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeLatentApp)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.video, self.audio, self.dims = client.latent_arrays(small_latent())
+        sha = client.latents_digest(self.video, self.audio, self.dims)
+        FakeLatentApp.state = {"capabilities": latent_capabilities(), "polls": 0, "reported": sha, "accepted": sha,
+                               "latents_file": client.pack_latents(self.video, self.audio, self.dims)}
+        # A tiny size so that nested lists stay quick.
+        patcher = unittest.mock.patch.dict(client.PROFILE_SIZES, {"tiny": (4, 2)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def images(count, width=4, height=2, value=0.5):
+        return [[[[value, value / 2, 1.0] for _ in range(width)] for _ in range(height)] for _ in range(count)]
+
+    def call(self, fn, *args, **kw):
+        kw = dict(dict(base_url=self.url, token="test-token", log=lambda *_: None), **kw)
+        with unittest.mock.patch.object(client.time, "sleep", lambda _: None):
+            return fn(*args, **kw)
+
+    def code(self, fn, *args, **kw):
+        with self.assertRaises(client.H3cAppError) as caught:
+            self.call(fn, *args, **kw)
+        return caught.exception.code
+
+    def test_frames_and_sound(self):
+        self.assertEqual([client.aligned_frames(s) for s in (1, 2, 5, 15)], [39, 56, 124, 362])
+        self.assertEqual(client.profile_for(1920, 1080), (672, 384))
+        self.assertEqual(client.profile_for(1080, 1920), (384, 672))
+        self.assertEqual(client.profile_for(500, 520), (512, 512))
+        self.assertEqual(client.profile_for(10, 10, "landscape-large"), (960, 544))
+        with self.assertRaises(client.H3cAppError):
+            client.profile_for(10, 10, "landscape-large-x2")
+        rgb, frames, width, height = client.frames_of_images(self.images(30), "tiny")
+        self.assertEqual((frames, width, height, len(rgb)), (22, 4, 2, 22 * 2 * 4 * 3))
+        self.assertEqual(rgb[:3], bytes([128, 64, 255]))
+        rgb, frames, _, _ = client.frames_of_images(self.images(1), "tiny", still_seconds=1)
+        self.assertEqual((frames, len(rgb)), (39, 39 * 24))
+        for bad in (self.images(21), self.images(0), [[[0.5]]]):
+            with self.assertRaises(client.H3cAppError):
+                client.frames_of_images(bad, "tiny")
+        with self.assertRaises(client.H3cAppError):  # resizing needs torch
+            client.frames_of_images(self.images(22, width=8), "tiny")
+        # Mono at 32 kHz: both channels, cut to the frames' length.
+        mono = {"waveform": [[[0.25] * 40000]], "sample_rate": 32000}
+        pcm, samples = client.pcm_of_audio(mono, 22)
+        self.assertEqual(samples, 37 * 800)
+        self.assertEqual(len(pcm), 2 * samples * 4)
+        self.assertEqual(struct.unpack("<f", pcm[-4:])[0], 0.25)
+        self.assertEqual(client.pcm_of_audio(None, 22), (None, 0))
+        for bad in ({"waveform": [[[0.1] * 10]], "sample_rate": 48000}, {"waveform": [[[float("nan")]]],
+                    "sample_rate": 32000}, {"sample_rate": 32000}, [1, 2]):
+            with self.assertRaises(client.H3cAppError):
+                client.pcm_of_audio(bad, 22)
+        blob = client.pack_frames(b"\0" * 24 * 22, 22, 4, 2, pcm, samples)
+        n = struct.unpack("<Q", blob[:8])[0]
+        header = json.loads(blob[8:8 + n])
+        self.assertEqual(n % 8, 0)
+        self.assertEqual(header["frames"], {"dtype": "U8", "shape": [22, 2, 4, 3], "data_offsets": [0, 528]})
+        self.assertEqual(header["audio"]["shape"], [2, samples])
+        self.assertEqual(header["__metadata__"], {"fps": "24", "sample_rate": "32000"})
+        self.assertEqual(len(blob), 8 + n + 528 + len(pcm))
+        silent = client.pack_frames(b"\0" * 528, 22, 4, 2)
+        silent = json.loads(silent[8:8 + struct.unpack("<Q", silent[:8])[0]])
+        self.assertEqual(silent["__metadata__"], {"fps": "24"})
+        self.assertNotIn("audio", silent)
+
+    def test_the_latents_come_back_checked(self):
+        mono = {"waveform": [[[0.25] * 1000]], "sample_rate": 32000}
+        (video, audio, dims), job = self.call(client.encode_video, self.images(22), mono, size_profile="tiny")
+        self.assertEqual((video, audio, dims, job["job_id"]), (self.video, self.audio, self.dims, "L1"))
+        path, content_type, body = FakeLatentApp.state["posts"][0]
+        self.assertEqual(path, "/api/encode/video")
+        self.assertIn(b'name="frames"', body)
+        self.assertNotIn(b'name="media"', body)
+        # Latents other than the ones reported.
+        FakeLatentApp.state.update(polls=0, reported="0" * 64)
+        self.assertEqual(self.code(client.encode_video, self.images(22), size_profile="tiny"), "digest_mismatch")
+        # Frames other than the ones sent: cancelled.
+        FakeLatentApp.state.update(polls=0, reported=client.latents_digest(self.video, self.audio, self.dims),
+                                   frames_taken="1" * 64)
+        self.assertEqual(self.code(client.encode_video, self.images(22), size_profile="tiny"), "digest_mismatch")
+        self.assertEqual(FakeLatentApp.state["cancelled"], "L1")
+
+    def test_refused_before_sending(self):
+        FakeLatentApp.state["capabilities"] = latent_capabilities(encode=False)
+        self.assertEqual(self.code(client.encode_video, self.images(22), size_profile="tiny"), "unsupported_version")
+        FakeLatentApp.state["capabilities"] = latent_capabilities(available=False)
+        self.assertEqual(self.code(client.encode_video, self.images(22), size_profile="tiny"), "unsupported_model")
+        FakeLatentApp.state["capabilities"] = latent_capabilities()
+        FakeLatentApp.state["capabilities"]["encode_video"]["parts"]["frames"]["max_bytes"] = 100
+        self.assertEqual(self.code(client.encode_video, self.images(22), size_profile="tiny"), "part_too_large")
+        self.assertNotIn("posts", FakeLatentApp.state)
+
+    def test_the_node(self):
+        sys.modules.pop("h3capp_jobs", None)
+        spec = importlib.util.spec_from_file_location("h3capp_jobs", os.path.join(PACKAGE, "__init__.py"),
+                                                      submodule_search_locations=[PACKAGE])
+        package = importlib.util.module_from_spec(spec)
+        sys.modules["h3capp_jobs"] = package
+        spec.loader.exec_module(package)
+        node = package.NODE_CLASS_MAPPINGS["H3cAppEncodeVideo"]
+        self.assertEqual(package.NODE_DISPLAY_NAME_MAPPINGS["H3cAppEncodeVideo"], "H3cApp Encode Video (MiniMax H3)")
+        types = node.INPUT_TYPES()
+        self.assertEqual(set(types["required"]), {"images", "size_profile"})
+        sizes = types["required"]["size_profile"][0]
+        self.assertEqual(sizes[0], "auto")
+        self.assertFalse(any(p.endswith("-x2") for p in sizes))
+        self.assertEqual(set(types["optional"]), {"audio", "still_seconds", "server_url", "api_token", "timeout_seconds"})
+        self.assertEqual(node.RETURN_TYPES, ("LATENT", "STRING"))

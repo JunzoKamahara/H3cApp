@@ -622,6 +622,35 @@ class H3cAppClient:
         raise H3cAppError(f"H3cApp refused to decode the latents ({status} {answer.get('code', '')}): "
                           f"{answer.get('error', answer)}", answer.get("code"), status)
 
+    def check_encode_video(self, size):
+        """The capabilities' "encode_video" (POST /api/encode/video), refused
+        here with the reason when this H3cApp would refuse the frames anyway."""
+        caps = self.capabilities().get("encode_video")
+        if not isinstance(caps, dict):
+            raise H3cAppError("this H3cApp cannot encode pictures into latents (POST /api/encode/video); update it",
+                              "unsupported_version")
+        meta = (caps.get("format") or {}).get("metadata") or {}
+        if LATENT_FORMAT_VERSION not in meta.get("format_version", []) or LATENT_SPACE not in meta.get("latent_space", []) \
+                or LATENT_FAMILY not in meta.get("model_family", []):
+            raise H3cAppError("this H3cApp gives another latents format; update the node or H3cApp",
+                              "unsupported_version")
+        if not caps.get("available"):
+            raise H3cAppError("H3cApp's active video model cannot encode into MiniMax H3 latents (plain MiniMax-H3 "
+                              "only); choose it in H3cApp", "unsupported_model")
+        limit = ((caps.get("parts") or {}).get("frames") or {}).get("max_bytes")
+        if limit and size > limit:
+            raise H3cAppError(f"the frames are {size} bytes; this H3cApp takes at most {limit}", "part_too_large")
+        return caps
+
+    def encode_video(self, params, frames):
+        """POST /api/encode/video with a "frames" part: the accepted job."""
+        body, content_type = multipart(params, frames, part="frames")
+        status, answer = self.request("POST", "/api/encode/video", body, content_type, timeout=max(self.timeout, 600))
+        if status in (200, 202) and answer.get("job_id"):
+            return answer
+        raise H3cAppError(f"H3cApp refused to encode the frames ({status} {answer.get('code', '')}): "
+                          f"{answer.get('error', answer)}", answer.get("code"), status)
+
     def encode_text(self, prompt, client_request_id=""):
         """POST /api/encode/text: the accepted job."""
         caps = self.capabilities().get("text_encode")
@@ -942,6 +971,185 @@ def decode(latent, client_request_id="", base_url=DEFAULT_URL, token="", timeout
     log(f"H3cApp: decode job {job_id} {accepted.get('state')}")
     job = client.wait(job_id, timeout=timeout, interrupted=interrupted, progress=progress)
     return _video_of(client, job, copy, can_send, output_dir, interrupted, log)
+
+
+# Pictures into latents (POST /api/encode/video, P2-5).
+
+PROFILE_SIZES = {}
+for _tier, _landscape, _square in (("small", (448, 256), 256), ("medium", (672, 384), 512),
+                                   ("large", (960, 544), 768)):
+    PROFILE_SIZES[f"square-{_tier}"] = (_square, _square)
+    PROFILE_SIZES[f"landscape-{_tier}"] = _landscape
+    PROFILE_SIZES[f"portrait-{_tier}"] = (_landscape[1], _landscape[0])
+SAMPLE_RATE = 32000
+
+
+def aligned_frames(seconds):
+    """The frame count of `seconds` as H3cApp makes it: 24 a second, up to
+    the next 17k + 5."""
+    value = max(5, round(seconds * 24))
+    return value + (-(value - 5)) % 17
+
+
+def profile_for(width, height, size_profile="auto"):
+    """(width, height) of a size profile; "auto": the medium preset of the
+    pictures' shape, as H3cApp chooses for a file."""
+    if size_profile in (None, "", "auto"):
+        if width > height * 1.15:
+            size_profile = "landscape-medium"
+        elif height > width * 1.15:
+            size_profile = "portrait-medium"
+        else:
+            size_profile = "square-medium"
+    if size_profile not in PROFILE_SIZES:
+        raise H3cAppError(f"size_profile {size_profile!r}: one of auto, {', '.join(PROFILE_SIZES)}", "invalid_params")
+    return PROFILE_SIZES[size_profile]
+
+
+def _fill(frames, width, height):
+    """Torch frames [F, H, W, 3] in 0..1 scaled to fill width x height and
+    centred, the overflow cropped (as H3cApp reads a file)."""
+    try:
+        import comfy.utils
+        return comfy.utils.common_upscale(frames.movedim(-1, 1), width, height, "bilinear", "center").movedim(1, -1)
+    except ImportError:
+        import torch.nn.functional as F
+        _, h, w, _ = frames.shape
+        scale = max(width / w, height / h)
+        new_w, new_h = max(width, round(w * scale)), max(height, round(h * scale))
+        x = F.interpolate(frames.movedim(-1, 1), size=(new_h, new_w), mode="bilinear", align_corners=False)
+        top, left = (new_h - height) // 2, (new_w - width) // 2
+        return x[:, :, top:top + height, left:left + width].movedim(1, -1)
+
+
+def frames_of_images(images, size_profile="auto", still_seconds=5):
+    """(RGB24 bytes [F, H, W, 3], F, width, height) from ComfyUI's IMAGE
+    [B, H, W, 3] in 0..1 (taken at 24 fps): the first 17k + 5 frames, up to
+    362; one picture is a still of `still_seconds`. Scaled to fill the size
+    and centred; without torch (tests) the pictures must already be that size."""
+    shape = _shape(images)
+    if len(shape) != 4 or shape[3] not in (3, 4) or shape[0] < 1:
+        raise H3cAppError(f"the images are {list(shape)}; ComfyUI's IMAGE is [frames, height, width, 3]",
+                          "invalid_frames")
+    count, height, width = shape[0], shape[1], shape[2]
+    target_w, target_h = profile_for(width, height, size_profile)
+    if count == 1:
+        frames = aligned_frames(still_seconds)
+    else:
+        if count < 22:
+            raise H3cAppError(f"{count} frames: latents need at least 22 (17k + 5), or a single picture for a still",
+                              "invalid_frames")
+        frames = (min(count, 362) - 5) // 17 * 17 + 5
+    if hasattr(images, "detach") and hasattr(images, "dtype"):
+        import torch
+
+        t = images.detach().to("cpu", torch.float32)[..., :3]
+        t = t[:1].expand(frames, -1, -1, -1) if count == 1 else t[:frames]
+        if (height, width) != (target_h, target_w):
+            t = _fill(t[:1] if count == 1 else t, target_w, target_h)
+            if count == 1:
+                t = t.expand(frames, -1, -1, -1)
+        u8 = (t.clamp(0, 1) * 255).round().to(torch.uint8).contiguous()
+        return u8.numpy().tobytes(), frames, target_w, target_h
+    if (height, width) != (target_h, target_w):
+        raise H3cAppError(f"the images are {width}x{height}; resizing to {target_w}x{target_h} needs torch",
+                          "invalid_frames")
+    rows = _tensor_list(images)
+    picked = [rows[0]] * frames if count == 1 else rows[:frames]
+    out = bytearray()
+    for frame in picked:
+        for row in frame:
+            for pixel in row:
+                for value in pixel[:3]:
+                    out.append(max(0, min(255, round(float(value) * 255))))
+    return bytes(out), frames, target_w, target_h
+
+
+def pcm_of_audio(audio, frames):
+    """(F32 bytes [2, samples] channel-major, samples) of ComfyUI's AUDIO
+    ({"waveform": [B, C, L], "sample_rate"}) at 32 kHz, cut to the frames'
+    length (H3cApp pads a shorter sound with silence); None: no sound."""
+    if audio is None:
+        return None, 0
+    if not isinstance(audio, dict) or "waveform" not in audio or "sample_rate" not in audio:
+        raise H3cAppError("this is not ComfyUI's AUDIO (a dict with \"waveform\" and \"sample_rate\")",
+                          "invalid_frames")
+    rate = int(audio["sample_rate"])
+    wave = audio["waveform"]
+    shape = _shape(wave)
+    if len(shape) != 3 or shape[0] < 1 or shape[1] < 1 or shape[2] < 1:
+        raise H3cAppError(f"the waveform is {list(shape)}; ComfyUI's AUDIO is [batch, channels, samples]",
+                          "invalid_frames")
+    samples = round(frames * 40 / 24) * 800
+    if hasattr(wave, "detach") and hasattr(wave, "dtype"):
+        import torch
+
+        w = wave.detach().to("cpu", torch.float32)[0]
+        if rate != SAMPLE_RATE:
+            try:
+                import torchaudio
+            except ImportError:
+                raise H3cAppError(f"the sound is at {rate} Hz; resampling it to 32 kHz needs torchaudio",
+                                  "invalid_frames") from None
+            w = torchaudio.functional.resample(w, rate, SAMPLE_RATE)
+        w = w.repeat(2, 1) if w.shape[0] == 1 else w[:2]
+        w = w[:, :samples].contiguous()
+        if not torch.isfinite(w).all():
+            raise H3cAppError("the sound has a value that is not finite", "invalid_frames")
+        return w.numpy().astype("<f4").tobytes(), int(w.shape[1])
+    if rate != SAMPLE_RATE:
+        raise H3cAppError(f"the sound is at {rate} Hz; resampling it to 32 kHz needs torch", "invalid_frames")
+    channels = _tensor_list(wave)[0]
+    channels = [channels[0], channels[0]] if len(channels) == 1 else channels[:2]
+    channels = [[float(v) for v in channel[:samples]] for channel in channels]
+    flat = channels[0] + channels[1]
+    if any(v != v or v in (float("inf"), float("-inf")) for v in flat):
+        raise H3cAppError("the sound has a value that is not finite", "invalid_frames")
+    return struct.pack(f"<{len(flat)}f", *flat), len(channels[0])
+
+
+def pack_frames(rgb, frames, width, height, pcm=None, samples=0):
+    """The "frames" part POST /api/encode/video takes: "frames" U8
+    [F, H, W, 3] and optionally "audio" F32 [2, samples] at 32 kHz."""
+    if len(rgb) != frames * height * width * 3:
+        raise H3cAppError("the frames' bytes do not match their shape", "invalid_frames")
+    header = {"__metadata__": {"fps": "24"},
+              "frames": {"dtype": "U8", "shape": [frames, height, width, 3], "data_offsets": [0, len(rgb)]}}
+    if pcm is not None:
+        if len(pcm) != 2 * samples * 4:
+            raise H3cAppError("the sound's bytes do not match its length", "invalid_frames")
+        header["__metadata__"]["sample_rate"] = str(SAMPLE_RATE)
+        header["audio"] = {"dtype": "F32", "shape": [2, samples], "data_offsets": [len(rgb), len(rgb) + len(pcm)]}
+    head = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("ascii")
+    head += b" " * (-len(head) % 8)
+    return struct.pack("<Q", len(head)) + head + rgb + (pcm or b"")
+
+
+def encode_video(images, audio=None, size_profile="auto", still_seconds=5, base_url=DEFAULT_URL, token="",
+                 timeout=1800, client_request_id="", interrupted=None, progress=None, log=print):
+    """ComfyUI's IMAGE (and AUDIO) encoded by H3cApp's own VAEs (POST
+    /api/encode/video) into MiniMax H3 latents: ((video bytes, audio bytes,
+    dims), job). What H3cApp received and the latents it gives are checked
+    against the digests it reports."""
+    rgb, frames, width, height = frames_of_images(images, size_profile, still_seconds)
+    pcm, samples = pcm_of_audio(audio, frames)
+    blob = pack_frames(rgb, frames, width, height, pcm, samples)
+    digest = hashlib.sha256(blob).hexdigest()
+    client = H3cAppClient(base_url, token)
+    client.check_encode_video(len(blob))
+    params = {"client_request_id": client_request_id} if client_request_id else {}
+    sound = f", sound {samples / SAMPLE_RATE:.2f} s" if pcm is not None else ", silence"
+    log(f"H3cApp: sending {frames} frames at {width}x{height}{sound} ({len(blob)} bytes, sha256 {digest[:12]}...)")
+    accepted = client.encode_video(params, blob)
+    job_id = accepted["job_id"]
+    taken = (accepted.get("source") or {}).get("sha256")
+    if taken and taken != digest:
+        client.cancel(job_id)
+        raise H3cAppError(f"H3cApp read other frames than were sent (sha256 {taken[:12]}... vs {digest[:12]}...)",
+                          "digest_mismatch")
+    log(f"H3cApp: encode job {job_id} {accepted.get('state')}")
+    job = client.wait(job_id, timeout=timeout, interrupted=interrupted, progress=progress)
+    return _latents_of(client, job, log), job
 
 
 def encode(prompt, base_url=DEFAULT_URL, token="", timeout=900, client_request_id="", interrupted=None,

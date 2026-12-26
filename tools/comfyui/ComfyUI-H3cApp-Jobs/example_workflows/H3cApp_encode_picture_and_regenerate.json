@@ -1,0 +1,354 @@
+{
+ "last_node_id": 7,
+ "last_link_id": 6,
+ "nodes": [
+  {
+   "id": 1,
+   "type": "LoadImage",
+   "pos": [
+    40,
+    120
+   ],
+   "size": [
+    320,
+    320
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      1
+     ]
+    },
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "LoadImage"
+   },
+   "widgets_values": [
+    "example.png",
+    "image"
+   ]
+  },
+  {
+   "id": 2,
+   "type": "H3cAppEncodeVideo",
+   "title": "Picture -> latent (a 2 s still)",
+   "pos": [
+    420,
+    120
+   ],
+   "size": [
+    360,
+    220
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "images",
+     "type": "IMAGE",
+     "link": 1
+    },
+    {
+     "name": "audio",
+     "type": "AUDIO",
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "latent",
+     "type": "LATENT",
+     "links": [
+      2,
+      3
+     ]
+    },
+    {
+     "name": "job_id",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "H3cAppEncodeVideo"
+   },
+   "widgets_values": [
+    "landscape-medium",
+    2,
+    "http://127.0.0.1:8420",
+    "",
+    1800
+   ]
+  },
+  {
+   "id": 3,
+   "type": "H3cAppTextEncode",
+   "pos": [
+    420,
+    400
+   ],
+   "size": [
+    360,
+    240
+   ],
+   "flags": {},
+   "order": 2,
+   "mode": 0,
+   "inputs": [],
+   "outputs": [
+    {
+     "name": "conditioning",
+     "type": "CONDITIONING",
+     "links": [
+      4
+     ]
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "H3cAppTextEncode"
+   },
+   "widgets_values": [
+    "The scene comes to life: a gentle breeze moves through it, the camera slowly pushes in, soft natural light, quiet ambient sound.",
+    "http://127.0.0.1:8420",
+    "",
+    900
+   ]
+  },
+  {
+   "id": 4,
+   "type": "H3cAppVideoFromConditioning",
+   "title": "Redrawn from the still (denoise 0.7, seed 7)",
+   "pos": [
+    840,
+    120
+   ],
+   "size": [
+    380,
+    320
+   ],
+   "flags": {},
+   "order": 3,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "conditioning",
+     "type": "CONDITIONING",
+     "link": 4
+    },
+    {
+     "name": "latent",
+     "type": "LATENT",
+     "link": 2
+    }
+   ],
+   "outputs": [
+    {
+     "name": "video_path",
+     "type": "STRING",
+     "links": [
+      5
+     ]
+    },
+    {
+     "name": "job_id",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "H3cAppVideoFromConditioning"
+   },
+   "widgets_values": [
+    2,
+    "landscape-medium",
+    8,
+    7,
+    "fixed",
+    "http://127.0.0.1:8420",
+    "",
+    3600,
+    "auto",
+    "",
+    0.7
+   ]
+  },
+  {
+   "id": 5,
+   "type": "H3cAppDecodeLatent",
+   "title": "The still, decoded",
+   "pos": [
+    840,
+    500
+   ],
+   "size": [
+    380,
+    200
+   ],
+   "flags": {},
+   "order": 4,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "latent",
+     "type": "LATENT",
+     "link": 3
+    }
+   ],
+   "outputs": [
+    {
+     "name": "video_path",
+     "type": "STRING",
+     "links": [
+      6
+     ]
+    },
+    {
+     "name": "job_id",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "H3cAppDecodeLatent"
+   },
+   "widgets_values": [
+    "http://127.0.0.1:8420",
+    "",
+    1800,
+    "auto"
+   ]
+  },
+  {
+   "id": 6,
+   "type": "PreviewAny",
+   "pos": [
+    1280,
+    120
+   ],
+   "size": [
+    420,
+    120
+   ],
+   "flags": {},
+   "order": 5,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "source",
+     "type": "*",
+     "link": 5
+    }
+   ],
+   "outputs": [
+    {
+     "name": "STRING",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "PreviewAny"
+   },
+   "widgets_values": []
+  },
+  {
+   "id": 7,
+   "type": "PreviewAny",
+   "pos": [
+    1280,
+    500
+   ],
+   "size": [
+    420,
+    120
+   ],
+   "flags": {},
+   "order": 6,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "source",
+     "type": "*",
+     "link": 6
+    }
+   ],
+   "outputs": [
+    {
+     "name": "STRING",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "Node name for S&R": "PreviewAny"
+   },
+   "widgets_values": []
+  }
+ ],
+ "links": [
+  [
+   1,
+   1,
+   0,
+   2,
+   0,
+   "IMAGE"
+  ],
+  [
+   2,
+   2,
+   0,
+   4,
+   1,
+   "LATENT"
+  ],
+  [
+   3,
+   2,
+   0,
+   5,
+   0,
+   "LATENT"
+  ],
+  [
+   4,
+   3,
+   0,
+   4,
+   0,
+   "CONDITIONING"
+  ],
+  [
+   5,
+   4,
+   0,
+   6,
+   0,
+   "STRING"
+  ],
+  [
+   6,
+   5,
+   0,
+   7,
+   0,
+   "STRING"
+  ]
+ ],
+ "groups": [],
+ "config": {},
+ "extra": {},
+ "version": 0.4
+}

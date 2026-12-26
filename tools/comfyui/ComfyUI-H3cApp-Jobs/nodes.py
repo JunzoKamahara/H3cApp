@@ -233,6 +233,54 @@ class H3cAppDecodeLatent:
         return {"ui": _video_ui(path, job, output), "result": (path, job["job_id"])}
 
 
+class H3cAppEncodeVideo:
+    """Encodes pictures (and their sound) with H3cApp's own video and audio
+    VAEs into ComfyUI's MiniMax H3 audio-video LATENT, as ComfyUI's MiniMax
+    H3 VAEs encode: for H3cApp's regeneration (latent + denoise) or
+    ComfyUI's own nodes. Nothing is saved in H3cApp's project."""
+
+    CATEGORY = "H3cApp"
+    FUNCTION = "encode"
+    RETURN_TYPES = ("LATENT", "STRING")
+    RETURN_NAMES = ("latent", "job_id")
+    DESCRIPTION = ("Encodes frames (24 fps) and their sound with H3cApp's MiniMax H3 VAEs into an audio-video latent. "
+                   "The first 17k + 5 frames are used (22 to 362); a single picture becomes a still. Scaled to fill "
+                   "the size and centred. Without sound, silence is encoded.")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "images": ("IMAGE", {"tooltip": "The frames, taken at 24 fps (e.g. from Load Video at 24 fps), or "
+                                     "one picture for a still."}),
+                "size_profile": (["auto"] + [p for p in SIZE_PROFILES if not p.endswith("-x2")],
+                                 {"default": "auto", "tooltip": "The latents' size. auto: the medium size of the "
+                                  "pictures' shape."}),
+            },
+            "optional": {
+                "audio": ("AUDIO", {"tooltip": "Optional: the sound under the frames (resampled to 32 kHz stereo). "
+                                    "Without it, silence is encoded (not all-zero latents, which decode to a hum)."}),
+                "still_seconds": ("INT", {"default": 5, "min": 1, "max": 15, "tooltip": "Length of the still made "
+                                          "from a single picture."}),
+                "server_url": ("STRING", {"default": client.DEFAULT_URL, "tooltip": "H3cApp's local API."}),
+                "api_token": ("STRING", {"default": "", "tooltip": "Empty: read from H3cApp on this Mac."}),
+                "timeout_seconds": ("INT", {"default": 1800, "min": 60, "max": 86400, "tooltip": "Seconds to wait "
+                                    "for the latents; the H3cApp job is cancelled after that."}),
+            },
+        }
+
+    def encode(self, images, size_profile="auto", audio=None, still_seconds=5, server_url=client.DEFAULT_URL,
+               api_token="", timeout_seconds=1800):
+        try:
+            (video, sound, dims), job = client.encode_video(
+                images, audio, size_profile=size_profile, still_seconds=still_seconds, base_url=server_url,
+                token=api_token, timeout=timeout_seconds, interrupted=_interrupted, progress=_progress_bar(1))
+        except client.H3cAppError as e:
+            code = f" [{e.code}]" if e.code else ""
+            raise RuntimeError(f"H3cApp{code}: {e}") from None
+        return (latent_from_arrays(video, sound, dims), job["job_id"])
+
+
 def conditioning_from_rows(bf16, rows):
     """ComfyUI's CONDITIONING for MiniMax H3 from BF16 rows, as its own text
     encoder gives it: [[float32 [1, rows, 5120], {"pooled_output": None,
@@ -284,8 +332,10 @@ class H3cAppTextEncode:
 NODE_CLASS_MAPPINGS = {"H3cAppVideoFromConditioning": H3cAppVideoFromConditioning,
                        "H3cAppTextEncode": H3cAppTextEncode,
                        "H3cAppLatentFromConditioning": H3cAppLatentFromConditioning,
-                       "H3cAppDecodeLatent": H3cAppDecodeLatent}
+                       "H3cAppDecodeLatent": H3cAppDecodeLatent,
+                       "H3cAppEncodeVideo": H3cAppEncodeVideo}
 NODE_DISPLAY_NAME_MAPPINGS = {"H3cAppVideoFromConditioning": "H3cApp Video from Conditioning (MiniMax H3)",
                               "H3cAppTextEncode": "H3cApp Text Encode (MiniMax H3)",
                               "H3cAppLatentFromConditioning": "H3cApp Latent from Conditioning (MiniMax H3)",
-                              "H3cAppDecodeLatent": "H3cApp Decode Latent (MiniMax H3)"}
+                              "H3cAppDecodeLatent": "H3cApp Decode Latent (MiniMax H3)",
+                              "H3cAppEncodeVideo": "H3cApp Encode Video (MiniMax H3)"}

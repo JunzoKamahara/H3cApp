@@ -1,0 +1,85 @@
+{
+ "1": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "example.png"
+  }
+ },
+ "2": {
+  "class_type": "H3cAppEncodeVideo",
+  "inputs": {
+   "images": [
+    "1",
+    0
+   ],
+   "size_profile": "landscape-medium",
+   "still_seconds": 2,
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 1800
+  }
+ },
+ "3": {
+  "class_type": "H3cAppTextEncode",
+  "inputs": {
+   "text": "The scene comes to life: a gentle breeze moves through it, the camera slowly pushes in, soft natural light, quiet ambient sound.",
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 900
+  }
+ },
+ "4": {
+  "class_type": "H3cAppVideoFromConditioning",
+  "inputs": {
+   "conditioning": [
+    "3",
+    0
+   ],
+   "latent": [
+    "2",
+    0
+   ],
+   "seconds": 2,
+   "size_profile": "landscape-medium",
+   "steps": 8,
+   "seed": 7,
+   "denoise": 0.7,
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 3600,
+   "copy_video": "auto",
+   "pi_h3_adapter": ""
+  }
+ },
+ "5": {
+  "class_type": "H3cAppDecodeLatent",
+  "inputs": {
+   "latent": [
+    "2",
+    0
+   ],
+   "server_url": "http://127.0.0.1:8420",
+   "api_token": "",
+   "timeout_seconds": 1800,
+   "copy_video": "auto"
+  }
+ },
+ "6": {
+  "class_type": "PreviewAny",
+  "inputs": {
+   "source": [
+    "4",
+    0
+   ]
+  }
+ },
+ "7": {
+  "class_type": "PreviewAny",
+  "inputs": {
+   "source": [
+    "5",
+    0
+   ]
+  }
+ }
+}
