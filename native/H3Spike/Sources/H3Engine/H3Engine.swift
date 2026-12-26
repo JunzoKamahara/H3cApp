@@ -960,8 +960,22 @@ public final class H3Engine: @unchecked Sendable {
     private static func cacheTargets(batch: Bool) -> UInt32 {
         var targets = UInt32(H3_CACHE_CONDITIONING) | UInt32(H3_CACHE_REFINED_TEXT)
         if batch { targets |= UInt32(H3_CACHE_ADALN) }
-        return targets
+        return targets | experimentalCacheTargets
     }
+
+    /// Issue #19 phase 3 measurements only: H3CAPP_EXPERIMENT_CACHE=dit,decoder
+    /// (either or both) also keeps the prepared DiT and/or the video decoder
+    /// between generations. Not for use with LoRAs or the int8 attention
+    /// cache: the DiT's key does not cover their files yet.
+    private static let experimentalCacheTargets: UInt32 = {
+        let names = (ProcessInfo.processInfo.environment["H3CAPP_EXPERIMENT_CACHE"] ?? "")
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        var targets: UInt32 = 0
+        if names.contains("dit") { targets |= UInt32(H3_CACHE_DIT) }
+        if names.contains("decoder") { targets |= UInt32(H3_CACHE_DECODER) }
+        if targets != 0 { FileHandle.standardError.write(Data("H3cApp: experimental cache targets \(names)\n".utf8)) }
+        return targets
+    }()
 
     /// Call with true before the first video of a batch and false after the
     /// last (or a cancel). Queued behind any generation in flight.
