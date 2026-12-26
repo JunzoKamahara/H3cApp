@@ -865,6 +865,8 @@
 "音声: %@（%@秒から）" = "audio: %1$@ (from %2$@ s)";
 "  %lld本目（%@）" = "  Clip %1$lld (%2$@)";
 "%lld本をつなぐ（計%@秒）" = "%1$lld clips joined (%2$@ s in all)";
+"APIの使い方" = "Using the API";
+"ComfyUIから使う" = "Using from ComfyUI";
 "APIの説明" = "API Reference";
 "H3cAppについて" = "About H3cApp";
 "H3cAppのライセンス" = "H3cApp License";

@@ -1025,6 +1025,16 @@ class LatentNodeTests(unittest.TestCase):
                 self.assertLessEqual(set(node["inputs"]), known, name)
                 self.assertLessEqual(set(types["required"]), set(node["inputs"]), name)
 
+    def test_the_sites_workflows_are_the_examples(self):
+        # docs/comfyui.html offers these for download: they must stay the node's own examples.
+        site = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "docs", "assets", "comfyui")
+        folder = os.path.join(PACKAGE, "example_workflows")
+        examples = sorted(n for n in os.listdir(folder) if n.endswith(".json") and not n.endswith("_api.json"))
+        self.assertEqual(sorted(n for n in os.listdir(site) if n.endswith(".json")), examples)
+        for name in examples:
+            with self.subTest(name), open(os.path.join(folder, name), "rb") as a, open(os.path.join(site, name), "rb") as b:
+                self.assertEqual(a.read(), b.read())
+
     def test_latents_go_back_and_forth_as_comfyuis(self):
         try:
             import torch  # noqa: F401

@@ -275,8 +275,12 @@ private struct APISettingsTab: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                Button("APIの説明") { NSWorkspace.shared.open(AppLinks.apiGuide) }
-                    .buttonStyle(.link)
+                HStack(spacing: 16) {
+                    Button("APIの使い方") { NSWorkspace.shared.open(AppLinks.site("api.html")) }
+                    Button("ComfyUIから使う") { NSWorkspace.shared.open(AppLinks.site("comfyui.html")) }
+                    Button("APIの説明") { NSWorkspace.shared.open(AppLinks.apiGuide) }
+                }
+                .buttonStyle(.link)
             }
 
             Section("ほかの機器からのアクセス") {

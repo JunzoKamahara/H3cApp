@@ -128,6 +128,8 @@ struct HelpCommands: Commands {
             Button("詳細設定の説明") { NSWorkspace.shared.open(AppLinks.site("settings.html")) }
             Button("量子化モデル（GGUF）の使い方") { NSWorkspace.shared.open(AppLinks.site("gguf.html")) }
             Button("よくある質問") { NSWorkspace.shared.open(AppLinks.site("faq.html")) }
+            Button("APIの使い方") { NSWorkspace.shared.open(AppLinks.site("api.html")) }
+            Button("ComfyUIから使う") { NSWorkspace.shared.open(AppLinks.site("comfyui.html")) }
             Button("APIの説明") { NSWorkspace.shared.open(AppLinks.apiGuide) }
             Divider()
             Button("リリースノート") { NSWorkspace.shared.open(AppLinks.releases) }
