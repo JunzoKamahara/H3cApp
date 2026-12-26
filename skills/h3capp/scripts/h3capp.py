@@ -291,6 +291,10 @@ def cmd_generate_conditioning(client, args):
                        ("seed", args.seed), ("denoise", args.denoise)):
         if value is not None:
             params[key] = value
+    if args.seed is not None and args.seed > 2 ** 53:
+        # A JSON number is read as a double: exact only up to 2^53, so a
+        # larger seed goes as a decimal string (as the ComfyUI node sends it).
+        params["seed"] = str(args.seed)
     if args.pi_h3:
         params["loras"] = [args.pi_h3]
     if args.latent_out:

@@ -165,6 +165,25 @@ class SkillCLI(unittest.TestCase):
             self.assertEqual(self.invoke("generate-conditioning", str(path)), 2)
         self.assertEqual(len(self.http.call_args_list), 3)
 
+    def test_generate_conditioning_sends_a_large_seed_as_a_string(self):
+        # Up to 2^53 a seed is a JSON number; beyond it the app reads a
+        # decimal string, since a JSON number is a double there.
+        caps = {"external_conditioning": {"available": True}}
+        cases = [(0, 0), (2 ** 53, 2 ** 53), (2 ** 53 + 1, str(2 ** 53 + 1)), (2 ** 63, str(2 ** 63)),
+                 (2 ** 64 - 1, str(2 ** 64 - 1))]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rows.safetensors"
+            path.write_bytes(b"SAFETENSORS")
+            for seed, sent in cases:
+                self.http.reset_mock()
+                self.http.side_effect = [response(caps), response({"job_id": "j1", "state": "running"}, 202)]
+                self.assertEqual(self.invoke("generate-conditioning", str(path), "--seed", str(seed),
+                                             "--client-request-id", "c1"), 0)
+                body = self.http.call_args_list[1].args[0].data
+                start = body.index(b"\r\n\r\n") + 4
+                params = json.loads(body[start:body.index(b"\r\n--", start)])
+                self.assertEqual(params["seed"], sent, seed)
+
     def test_generate_conditioning_names_a_pi_h3_adapter(self):
         caps = {"external_conditioning": {"available": True}}
         job = {"job_id": "j2", "state": "running"}

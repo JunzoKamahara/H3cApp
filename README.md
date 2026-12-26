@@ -29,6 +29,7 @@ It draws pictures from text and turns text, images and other media into short vi
 - **Reference-based video:** Guide the result using images, videos or audio (optional Ref2VA model required), or RefMods: references encoded once and saved as small files, compatible with ComfyUI-MiniMaxH3Mod.
 - **Lip sync:** Create video matching a voice recording or song.
 - **Longer videos:** Continue previous clips and join them automatically.
+- **ComfyUI and scripts:** Use H3cApp as the generator behind ComfyUI workflows, or drive it from scripts through its local API — see [Using from ComfyUI](https://junzokamahara.github.io/H3cApp/en/comfyui.html) and [Using the API](https://junzokamahara.github.io/H3cApp/en/api.html).
 - **Other features:** Progress previews, project management (new windows open on an untitled project you can name later; videos move between projects), and compatible LoRAs.
 
 ## Mac requirements
@@ -95,7 +96,8 @@ For screenshots and step-by-step instructions, visit the [Getting Started guide]
 - [Model downloads and GGUF imports](docs/GGUF.md)
 - [Making and using RefMods (saved references)](docs/REFMOD.md)
 - [User guide and advanced settings](https://junzokamahara.github.io/H3cApp/en/guide.html)
-- [Technical reference](docs/TECHNICAL.md) · [Local API](docs/API.md) · [Building from source](docs/BUILD.md)
+- [Using from ComfyUI (nodes and sample workflows)](https://junzokamahara.github.io/H3cApp/en/comfyui.html) · [Using the API (the token, other machines)](https://junzokamahara.github.io/H3cApp/en/api.html)
+- [Technical reference](docs/TECHNICAL.md) · [Local API reference](docs/API.md) · [Building from source](docs/BUILD.md)
 - [FAQ](https://junzokamahara.github.io/H3cApp/en/faq.html) · [Report an issue](https://github.com/JunzoKamahara/H3cApp/issues)
 
 ## Publishing videos and images, and licenses

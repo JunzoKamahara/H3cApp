@@ -94,6 +94,7 @@
         <li><strong>置き場所</strong>：トークンは <code>~/Library/Application Support/H3cApp/api-token</code> に書かれます。自分のアカウントだけが読めるファイル（モード <code>0600</code>）です。</li>
         <li><strong>変わるとき</strong>：ふだんは、アプリを起動するたびに新しいトークンになり、アプリを終了するとファイルは消えます。スクリプトでは控えておかず、始めるたびにこのファイルを読んでください。「<span class="ui">作り直す…</span>」を押すと、今のトークンはすぐに使えなくなります。</li>
         <li><strong>ほかの機器からの接続をオンにしているとき</strong>：ほかの機器はファイルを読めないので、トークンはアプリを終了しても変わりません。オフに戻すと作り直され、ほかの機器に渡したトークンは使えなくなります。</li>
+        <li><strong>APIをオフにしたとき</strong>：「<span class="ui">APIを使う</span>」をオフにすると、ほかの機器からの接続をオンにしていてもファイルは消え、次にオンにしたときは新しいトークンになります。</li>
       </ul>
       <div class="warn">
         <p><strong>トークンをコマンドラインやURLに書かないでください。</strong>そのMacのほかのアカウントは、<code>ps</code> ですべてのプロセスのコマンドラインを読めます。curlでは、下の例のようにヘッダーを標準入力から渡します（<code>printf</code> はシェルの組み込みコマンドなので <code>ps</code> に出ません）。ほかの言語では、ファイルを読んでコードの中でヘッダーを付けてください。ワークフローやスクリプトのファイル、チャット、画面の写真にトークンを残さないようにしてください。</p>
@@ -110,18 +111,24 @@ auth() { printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")"; }
 # 状態
 auth | curl -s -H @- http://127.0.0.1:8420/api/status
 
-# 生成を始める（202 と job_id が返る）
-auth | curl -s -H @- -X POST http://127.0.0.1:8420/api/generate \
+# 生成を始めて、返ってきた job_id を控える（202）
+JOB=$(auth | curl -s -H @- -X POST http://127.0.0.1:8420/api/generate \
   -H "Content-Type: application/json" -d '{
   "prompt": "A small orange cat plays with a ball of yarn on a wooden floor. Static camera. Soft room ambience, no speech, no music.",
   "seconds": 2, "steps": 8, "size_profile": "square"
-}'
+}' | plutil -extract job_id raw -o - -)
+echo "$JOB"
 
-# 進み具合（completed になると result に動画のパスが入る）
-auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;
+# 終わるまで、2秒ごとに state を見る
+while :; do
+  STATE=$(auth | curl -s -H @- "http://127.0.0.1:8420/api/jobs/$JOB" | plutil -extract state raw -o - -)
+  echo "$STATE"
+  case "$STATE" in accepted|running) sleep 2 ;; *) break ;; esac
+done
 
-# できた動画を受け取る
-auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;/result -o cat.mp4</code></pre>
+# completed のときだけ動画を受け取る（-f：エラーの応答はファイルにしない）
+[ "$STATE" = completed ] &amp;&amp; auth | curl -sf -H @- "http://127.0.0.1:8420/api/jobs/$JOB/result" -o cat.mp4</code></pre>
+      <p><code>plutil</code> はmacOSに入っているコマンドで、ここでは返事のJSONから値を1つ取り出すのに使っています。<code>failed</code>・<code>cancelled</code>・<code>interrupted</code> で終わったときは、<code>auth | curl -s -H @- "http://127.0.0.1:8420/api/jobs/$JOB"</code> の <code>message</code> に理由が入ります。</p>
       <ul>
         <li>動画は、ウィンドウで開いているプロジェクトのフォルダにも保存されます。</li>
         <li>JSONの生成のリクエストは、ウィンドウのフォームをその内容に置き換えます。書きかけのプロンプトがあるときは、先に保存しておいてください。ほかで作った条件からの生成（multipart）は、フォームに触れません。</li>
@@ -175,7 +182,7 @@ auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;/result -o cat
       <ul>
         <li>生成した動画と静止画は、H3cAppで開いているプロジェクトに保存されます（受け取ったあとも、Macから消えません）。</li>
         <li>アップロードした画像は、アプリのキャッシュに24時間保管され、APIで早めに消せます。</li>
-        <li>ほかで作った文章の条件、送った潜在、エンコードしたプロンプトの結果は、プロジェクトに保存しません。動画の記録に残るのは識別値（SHA-256）と大きさだけです。文章の条件と潜在の結果は、新しい8件をメモリに置き、アプリを終了すると消えます（その後は <code>410</code>）。</li>
+        <li>ほかで作った文章の条件、送った潜在、エンコードしたプロンプトの結果は、プロジェクトに保存しません。動画の記録に残るのは識別値（SHA-256）と大きさだけです。文章の条件と潜在の結果は、それぞれ新しい8件まで（合わせて文章の条件は96 MiB、潜在は192 MiBまで）をメモリに置き、アプリを終了すると消えます（その後は <code>410</code>）。</li>
       </ul>
     </section>
 

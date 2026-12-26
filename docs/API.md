@@ -56,8 +56,10 @@ is what keeps it yours. The app makes a new token each time it starts and
 writes it to `~/Library/Application Support/H3cApp/api-token`, a file only
 your account can read (mode `0600`), and deletes the file when it quits
 (from the menu, or on SIGTERM as `kill` sends; not when it crashes or is
-force-quit); read the file each time a script starts rather than keeping a copy
-of the token. **H3cApp > 全体設定…** (General Settings, ⌥⌘,) shows the
+force-quit) - except while other devices may use the API (below): then the
+token and its file are kept across launches. Turning **Use the API** off
+always deletes the file, and the next start makes a new token. Read the file
+each time a script starts rather than keeping a copy of the token. **H3cApp > 全体設定…** (General Settings, ⌥⌘,) shows the
 addresses and the token with buttons to copy them (and a curl example),
 and **作り直す…** replaces the token at once. Do not put the token on a
 command line or in a URL: other accounts on the Mac can read every process's command line with `ps`. With
@@ -72,7 +74,7 @@ language should read the file and set the header in its own code.
 | `POST` | `/api/cancel` | Cancels the running job, if any. With `{"job_id": "…"}`, cancels **that job only, and only while it runs** (an unknown ID gets `404`; a finished job, or another generation running, gets `409` and nothing is cancelled). |
 | `GET` | `/api/jobs` | The record of the jobs `POST /api/generate` accepted (newest first, `limit`, default 50) and `active_job`. `?client_request_id=…` gives that ID's job (`404` if none). The last 200 are kept in `~/Library/Application Support/H3cApp/api-jobs.json` and survive a restart. |
 | `GET` | `/api/jobs/{id}` | One job: `job_id`, `client_request_id`, `kind`, `state` (`accepted`, `running`, `completed`, `failed`, `cancelled`, `interrupted`), `message`, `project_path`, times (`created_at`, `started_at`, `finished_at`), `cancel_requested`, `outputs` (the files the job added to the project: `file`, `path`, `joined_clips`) and `result` (the one to show: a chain's joined video, else the last). While the job runs, `progress`: `fraction` (0 to 1, the window's progress bar), `stage`, `detail` (such as the step), `elapsed_seconds`, `remaining_seconds` (null until estimated). A job running when the app quits becomes `interrupted` (its `client_request_id` keeps returning it; generate again with a new ID). |
-| `GET` | `/api/jobs/{id}/result` | The job's result file itself (`result` above: its MP4, or an image's PNG; for a `text_encode` job its rows, and for a job with `"output": "latent"` or an `encode_video` job its latents, as safetensors), for a client on another machine. `409` `job_not_completed` until the job has completed, `404` `no_result` when it made none, `410` `result_gone` once the file was moved, deleted or - a run without a project open - replaced by the next result, and for rows and latents (kept in memory, the newest eight) once newer ones pushed them out or H3cApp quit. Sent with `Content-Length` and `Content-Disposition` (the file's name). |
+| `GET` | `/api/jobs/{id}/result` | The job's result file itself (`result` above: its MP4, or an image's PNG; for a `text_encode` job its rows, and for a job with `"output": "latent"` or an `encode_video` job its latents, as safetensors), for a client on another machine. `409` `job_not_completed` until the job has completed, `404` `no_result` when it made none, `410` `result_gone` once the file was moved, deleted or - a run without a project open - replaced by the next result, and for rows and latents (kept in memory: at most the newest eight of each, and 96 MiB of rows or 192 MiB of latents together) once newer ones pushed them out or H3cApp quit. Sent with `Content-Length` and `Content-Disposition` (the file's name). |
 | `POST` | `/api/validate` | Checks a video body for `POST /api/generate` (with `count`) without generating. The body is read by the same code as `generate`, the form's own checks run (prompt, inputs, text encoder, continuation, custom clips, LoRA files, pi-H3 steps...), and then **the form and the LoRA settings are put back**: nothing changes, nothing starts. Always `200`, with `valid`, `problems`, `warnings` (what is worth knowing about a request that can still run: a list of `{"code", "message"}`, empty when there is nothing, without effect on `valid`; for now only `pika_low_resolution`, a Pika-H3-Flex LoRA below its published 480p sizes), `status` and `error` (and no `warnings`) when reading the body refused it, `normalized` (the form as read, in the shape a project saves), `memory` (`verdict`, `peak_bytes`, `memory_bytes` once estimated, else `"unchecked"`; with `codecopsd` also `counts: "upper_bound"`, `needs_mask` (too large uncompressed, decided once the references are read), `reference_share` and `limited_speedup`) and `form_revision`. Not yet for `"kind": "image"` or `from_form`. |
 | `POST` | `/api/draft` | Puts the same video body into the form without starting a generation (to check it in the window and press Generate there). With `expected_form_revision` (`form_revision` of `GET /api/status`), a form changed since then gets `409` and nothing changes. A body refused while reading leaves the form and the LoRA settings as they were (`400`). `409` while generating. Accepted: `{"ok": true, "problems", "form", "form_revision"}` (`problems` are the form's warnings; they do not stop the draft). |
 | `GET` | `/api/capabilities` | What this app and its models can be asked for: `api_version` (4), `jobs` (`client_request_id`, duplicate requests, cancel by job, the states), the app's version and build, the main endpoints, what `validate` and `draft` take, the ranges of seconds, custom-clip seconds, steps and count, the custom size limit on this Mac (`custom_size`: `max_pixels`, `side`), the active video model (name, `family`, steps, and **whether it actually has the standard text encoder, Qwen3-VL-32B**), the image model (P-H3-Image or not, light text encoders allowed or not), and per text encoder `ready`, `available` (for the standard one: the active model has it) and `can` (text, first/last frames, image references, RefMods, video/audio references, continuation, chained, custom clips, forced audio), and `codecopsd` (`available`, `profile_version`, `mask_algorithm`, `adapter`, what it needs and excludes, `image_edits`, and `correction`: the field `codecopsd_correction`, what it goes with and needs, its file's repository, size and SHA-256, `required: false` and `state` - `not_registered`, `checking`, `ready`, `missing` or `mismatch`). `pika_flex`: whether the active model takes Pika-H3-Flex, whether its FL2VA file is registered, its steps, inputs, what it excludes, `codecopsd` (`ref2va: true`, `fl2va: false`), and under `models` (`fl2va`, `ref2va`) whether each file is registered and its own inputs. `uploads`: whether images can be uploaded (`enabled`; `false` when uploads are turned off on this Mac or the build has no image decoder), the form field, `ref_prefix` (`upload:`), the content types taken, the limits and timeouts, how a picture is kept (`stored_content_type` `image/png`, `max_stored_bytes`, `normalization_profile` `png-rgba8-v1`, `max_concurrent_decodes`), and under `fields` where an `upload:` ref may go (see "Uploading images" below). This says what is set up; whether a request can run is `POST /api/validate`'s answer. |
@@ -85,7 +87,16 @@ language should read the file and set the header in its own code.
 | `POST` | `/api/cache/clear` | Frees what `GET /api/cache` shows, while nothing runs: `200` with `"cleared": true` and `freed_counted_bytes`; `409` `busy` during a generation, a batch or an int8 cache build. Models, LoRAs, uploads and int8 cache files are not touched. |
 | `GET` | `/api/result/video` | Streams the current result as `video/mp4`; `404` if none, or once the next job's `generate()` call deletes it. |
 | `GET` | `/api/result/image` | The project image in the preview, as `image/png`; `404` when none is shown. |
+| `GET` | `/api/preview` | The progress preview of the running generation (General Settings > Generation > Progress Previews) as `image/png`: the latest picture. `404` until there is one, and while the preview is off. |
+| `POST` | `/api/preview/settings` | `{"enabled": true \| false}` turns that preview on or off; turning it on downloads its small decoder (22.7 MB) when it is not here yet. Returns `enabled`, `decoder_ready`, `available`, `downloading` or `download_error` while it downloads or after it failed, and with a picture `step` and `steps`. `400` without a boolean `enabled`. The status (`GET /api/status`) carries the same as `denoise_preview`. |
 | `GET` | `/api/models` | Registered H3 model directories (id, name, path, whether active). |
+| `GET` | `/api/models/detail` | `?id=<model id>`: what a model holds, as Model Manager's details show it: `name`, `path`, `total_bytes`, `family` (`h3` or `hyperflow`), `steps` (the step counts it takes, or `{"min", "max"}`), and `sections` (`title`, `note`, `rows` with `title`, `status`, `lines`). `400` for an unknown id. |
+| `POST` | `/api/models/add` | `{"path", "name"?}` registers a model folder (one holding `FL2VA`), as Model Manager's Add Folder… does. Returns `{"id"}`; `400` when the folder has no `FL2VA`. |
+| `POST` | `/api/models/select` | `{"id"}` makes that model the active one. `400` for an unknown id, `409` while a generation runs. |
+| `POST` | `/api/models/remove` | `{"id", "delete_files"?, "dry_run"?}` unregisters a model and deletes its generation caches; `"delete_files": true` also moves its files to the Trash where a request may (see [GGUF](GGUF.md#api)). Reports `targets`, `caches`, `freed_bytes`, `cache_bytes`, `shared_bytes`, `shared_files`, `refused` and `text_encoder_dependents` (with `dry_run`, only that), then `ok` and `failed`. `409` while a generation runs and for the active model. |
+| `POST` | `/api/models/import` | Imports GGUF files (and a DiT in ComfyUI's int8 format) as a model: `files` or `folder`, `base_model` or `base_path`, `name`, `ref2va`, `without_text_encoder`, and `dry_run` for the import wizard's review only (nothing written). Returns `id`, `path`, `items` and `notes`. See [GGUF](GGUF.md#api). `409` while a generation runs. |
+| `GET` | `/api/models/import/downloads` | `?kind=dit\|ref2va\|textEncoder\|vision\|shared` (and `repo`, a name or URL): what the import wizard would offer to download for that part - `repo`, `destination` and `choices` (`title`, `files`, `bytes`, `verified`, `unsupported`). It only lists. `403` when a web page on another site sends it; `502` when the listing fails. |
+| `POST` | `/api/models/add_ref2va` | `{"id", "file"?, "dry_run"?}` adds Ref2VA to a model without it, as Model Manager's Add Ref2VA… does: for a model made from GGUF files `file` is the Ref2VA DiT GGUF and the rest is cloned from its FL2VA. An official model's Ref2VA is downloaded from Model Manager only (here, `dry_run` gives the plan: `downloads`, `download_bytes`, `clones`, `clone_bytes`). `409` when it already has Ref2VA. |
 | `GET` | `/api/image-models` | Registered still-image model folders (id, name, path, whether active). An image model folder holds `transformer/` (the MiniMax H3 Image DiT), `vae/` (the image VAE and its `config.json`), `tokenizer/`; without a `text_encoder/` of its own (the same as a video model's), the `FL2VA/text_encoder` of a registered video model is read. `setup` describes the model the app downloads itself: `phase` (`idle`, `listing`, `downloading`, `copying the text encoder`, `verifying`, `done` or `failed: ...`), `location` (the folder the model's own folder is made in), `directory` (that folder), `installed`, `verified` (every weight's SHA-256 matched the pinned revision), `repo`, `revision`, `license`, `license_url`, `download_bytes`, while downloading `downloaded_bytes` / `total_bytes`, `text_encoder` (`own`: in the model's folder; `shared`: a video model's, read where it is; `needs_choice`: the chosen video model's was not found and those of the registered video models are not known to have the same contents (the same SHA-256 of each whole file), so none is read until it is chosen; `missing`: none to read), `text_encoder_directory` (the folder read, or `null`) and `text_encoder_video_model` (the folder of the video model chosen for it, recorded in the model's folder as `H3IMAGE_TEXT_ENCODER.json` with each file's size, the SHA-256 of its first MiB and the SHA-256 of the whole file; while it is not found, only another registered video model whose files are known to have the same whole-file SHA-256 is read; `null` when none was chosen). `phase` can also be `comparing the text encoder` (the check before a copy is given up) and `reading the text encoder` (a chosen video model's text encoder being read through for its SHA-256). |
 | `POST` | `/api/image-models/add` | `{"path", "name"?}` registers an image model folder and makes it the active one; `400` with the reason when the folder is not one (a part is missing, or its transformer is a video model). Returns the list. |
 | `POST` | `/api/image-models/setup` | `{"confirm_license": true}` starts the same chain as the setup sheet's button: downloads the MiniMax H3 Image DiT and VAE from Comfy-Org/MiniMax-H3-Image at its pinned revision (about 22 GB, resumable), fetches the VAE config, the tokenizer and the license text from MiniMaxAI/MiniMax-H3-Image, makes the text encoder of an installed video model available (a clone when the video model is on the same volume; on another volume no copy is made: the video model is recorded and its text encoder read where it is), checks every file's SHA-256 (a file that differs is deleted and named), writes the record beside the weights and registers the model. `400` without the confirmation - the MiniMax-H3-Image Community License Agreement applies, a different agreement from the video model's, which excludes the EU, the UK, the Republic of Korea and the USA for the model and for the images made; `409` while it is already running. A video model must be installed first. `"location"` (optional) is the folder the model's own folder is made in, on another disk for example - the sheet's Location; `null` goes back to the app's own. `400` with the reason when the model already has files at its present location (delete them in the sheet first), or when the folder is missing or cannot be written to. Returns the list; poll `GET /api/image-models` for `setup.phase`. |
@@ -361,11 +372,14 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 
 - Two parts, each once, in either order: `params` (`application/json`, a JSON
   object, at most 1 MiB) and `positive_conditioning`
-  (`application/octet-stream` or `application/x-safetensors`). An unknown,
+  (`application/octet-stream` or `application/x-safetensors`), and
+  optionally a third, `latent` (see [Regenerating from latents](#regenerating-from-latents)). An unknown,
   repeated, missing or empty part gets `400`, a part too large `413`, another
   type `415`. `Content-Length` is required; the body is at most
-  `max_body_bytes` (about 22 MB), two such bodies are taken at once (`429`
-  `intake_busy`), and nothing is written to disk.
+  `max_body_bytes` (63,986,448 bytes, about 64 MB: the largest rows, the
+  largest latents and 1 MiB of params, with room for the framing), two such
+  bodies are taken at once (`429` `intake_busy`), and nothing is written to
+  disk.
 - The safetensors: `embedding` BF16 `[rows, 5120]` (1 to 2,048 rows, finite
   values), optional `tags` U8 `[rows]` all 1 (text only), and `__metadata__`
   with `format_version` `1`, `target_space`
@@ -419,8 +433,10 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
     -H 'Content-Type: application/json' -d '{"prompt": "A cat plays with a ball of yarn."}'
 # 202 {"job_id": "…", "kind": "text_encode", "state": "running", …}
 
+# Once GET /api/jobs/$JOB_ID says completed (JOB_ID: the job_id above);
+# -f saves nothing when the answer is an error (409 until then)
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
-  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o rows.safetensors
+  curl -f "http://127.0.0.1:8420/api/jobs/$JOB_ID/result" -H @- -o rows.safetensors
 ```
 
 - The body is JSON: `prompt` (required, trimmed as `POST /api/generate`
@@ -442,7 +458,7 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   with `X-H3cApp-Rows` and `X-H3cApp-SHA256`): `embedding`, `tags` all 1 and
   the `__metadata__` above, `source_profile`
   `qwen3-vl-32b-l50-pre-final-norm`. H3cApp keeps the newest 8 files in
-  memory (96 MB together) until it quits; older ones and those from before a
+  memory (96 MiB together) until it quits; older ones and those from before a
   restart get `410` `result_gone`. Before `completed`: `409`.
 - `POST /api/cancel {"job_id"}` lets the encoder finish its pass (seconds) and
   ends the job `cancelled` without a result.
@@ -460,14 +476,16 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
     -F 'params={"seconds": 5, "size_profile": "landscape-medium", "seed": 7, "output": "latent"};type=application/json' \
     -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
 # 202 {"job_id": "…", "kind": "latent", "state": "running", …}
+# Once GET /api/jobs/$JOB_ID says completed (JOB_ID: the job_id above);
+# -f saves nothing when the answer is an error (409 until then)
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
-  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+  curl -f "http://127.0.0.1:8420/api/jobs/$JOB_ID/result" -H @- -o latents.safetensors
 
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   curl -X POST http://127.0.0.1:8420/api/decode -H @- \
     -F 'params={"client_request_id": "d1"};type=application/json' \
     -F 'latent=@latents.safetensors;type=application/octet-stream'
-# 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 121, …}, …}
+# 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 124, …}, …}
 ```
 
 - The file: safetensors with `video_latent` F32 `[24, T, H, W]`,
@@ -489,7 +507,7 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   `latents` (digest, frames, size, shapes), and
   `GET /api/jobs/{job_id}/result` gives the file
   (`application/x-safetensors`, with `X-H3cApp-SHA256`). H3cApp keeps the
-  newest 8 (192 MB together) in memory until it quits, then `410`
+  newest 8 (192 MiB together; the newest always stays) in memory until it quits, then `410`
   `result_gone`. A `-x2` size (the enlargement comes after decoding) and a
   pi-H3 adapter with a pixel head (its picture comes from the last step,
   not from the latents) get `400` `unsupported_param`. `"output": "video"`
@@ -579,8 +597,10 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
     -F 'params={"seconds": 2, "start": 1.5};type=application/json' \
     -F 'media=@clip.mp4;type=video/mp4'
 # 202 {"job_id": "…", "kind": "encode_video", "state": "running", "frames": 56, "width": 672, "height": 384, …}
+# Once GET /api/jobs/$JOB_ID says completed (JOB_ID: the job_id above);
+# -f saves nothing when the answer is an error (409 until then)
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
-  curl http://127.0.0.1:8420/api/jobs/<job_id>/result -H @- -o latents.safetensors
+  curl -f "http://127.0.0.1:8420/api/jobs/$JOB_ID/result" -H @- -o latents.safetensors
 ```
 
 - `POST /api/encode/video` takes `multipart/form-data` with exactly one of

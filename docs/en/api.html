@@ -94,6 +94,7 @@
         <li><strong>Where it is</strong>: the token is written to <code>~/Library/Application Support/H3cApp/api-token</code>, a file only your account can read (mode <code>0600</code>).</li>
         <li><strong>When it changes</strong>: normally the app makes a new token at each launch and deletes the file when it quits. Scripts should not keep it but read the file each time they start. “<span class="ui">Regenerate…</span>” makes the current token unusable at once.</li>
         <li><strong>With other devices allowed</strong>: other devices cannot read the file, so the token stays the same across quits. Turning it off again makes a new one, and tokens given to other devices stop working.</li>
+        <li><strong>With the API turned off</strong>: turning “<span class="ui">Use the API</span>” off deletes the file even while other devices are allowed, and turning it on again makes a new token.</li>
       </ul>
       <div class="warn">
         <p><strong>Do not put the token on a command line or in a URL.</strong> Other accounts on the Mac can read every process's command line with <code>ps</code>. With curl, pass the header on standard input as in the example below (<code>printf</code> is a shell built-in and does not show in <code>ps</code>). In other languages, read the file and set the header in code. Keep the token out of workflow and script files, chats and screenshots.</p>
@@ -110,18 +111,24 @@ auth() { printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")"; }
 # State
 auth | curl -s -H @- http://127.0.0.1:8420/api/status
 
-# Start a generation (202 with a job_id)
-auth | curl -s -H @- -X POST http://127.0.0.1:8420/api/generate \
+# Start a generation and keep the job_id it answers with (202)
+JOB=$(auth | curl -s -H @- -X POST http://127.0.0.1:8420/api/generate \
   -H "Content-Type: application/json" -d '{
   "prompt": "A small orange cat plays with a ball of yarn on a wooden floor. Static camera. Soft room ambience, no speech, no music.",
   "seconds": 2, "steps": 8, "size_profile": "square"
-}'
+}' | plutil -extract job_id raw -o - -)
+echo "$JOB"
 
-# Progress (when completed, result holds the video's path)
-auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;
+# Until it ends, look at its state every 2 seconds
+while :; do
+  STATE=$(auth | curl -s -H @- "http://127.0.0.1:8420/api/jobs/$JOB" | plutil -extract state raw -o - -)
+  echo "$STATE"
+  case "$STATE" in accepted|running) sleep 2 ;; *) break ;; esac
+done
 
-# Get the finished video
-auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;/result -o cat.mp4</code></pre>
+# Get the video only when completed (-f: an error answer is not saved as the file)
+[ "$STATE" = completed ] &amp;&amp; auth | curl -sf -H @- "http://127.0.0.1:8420/api/jobs/$JOB/result" -o cat.mp4</code></pre>
+      <p><code>plutil</code> comes with macOS; here it takes one value out of the JSON answer. When the job ends <code>failed</code>, <code>cancelled</code> or <code>interrupted</code>, <code>auth | curl -s -H @- "http://127.0.0.1:8420/api/jobs/$JOB"</code> gives the reason in <code>message</code>.</p>
       <ul>
         <li>The video is also saved in the folder of the project open in the window.</li>
         <li>A JSON generation request replaces the window's form with its contents. Save a half-written prompt first. Generations from conditioning made elsewhere (multipart) leave the form alone.</li>
@@ -175,7 +182,7 @@ auth | curl -s -H @- http://127.0.0.1:8420/api/jobs/&lt;job_id&gt;/result -o cat
       <ul>
         <li>Generated videos and pictures are saved in the project open in H3cApp (they stay on the Mac after you download them).</li>
         <li>Uploaded pictures are kept in the app's cache for 24 hours and can be deleted earlier through the API.</li>
-        <li>Text conditioning made elsewhere, latents sent in and the results of encoding prompts are not saved in projects. A video's record keeps only their digests (SHA-256) and sizes. Results that are conditioning or latents stay in memory, the newest eight, and are gone when the app quits (<code>410</code> after that).</li>
+        <li>Text conditioning made elsewhere, latents sent in and the results of encoding prompts are not saved in projects. A video's record keeps only their digests (SHA-256) and sizes. Results that are conditioning or latents stay in memory, at most the newest eight of each (and 96 MiB of conditioning or 192 MiB of latents together), and are gone when the app quits (<code>410</code> after that).</li>
       </ul>
     </section>
 

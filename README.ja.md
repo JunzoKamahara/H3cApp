@@ -29,6 +29,7 @@ H3cAppは、[MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3)とその�
 - **参照画像・動画・音声を使って生成**：画像・動画・音声を参照にできます（追加のRef2VAモデルが必要）。一度符号化して小さなファイルに保存したRefMod（ComfyUI-MiniMaxH3Modと互換）も使えます。
 - **声や歌に合わせる**：録音した声や音楽に合わせて動画を生成できます。
 - **長い動画を作る**：動画の続きを生成し、複数の動画をつなげられます。
+- **ComfyUIやスクリプトから使う**：ComfyUIのワークフローの生成エンジンとして使ったり、ローカルAPIでスクリプトから動かしたりできます。[ComfyUIから使う](https://junzokamahara.github.io/H3cApp/comfyui.html)・[APIの使い方](https://junzokamahara.github.io/H3cApp/api.html)を参照してください。
 - **便利な機能**：生成途中のプレビュー、プロジェクト管理（新しいウィンドウは無題のプロジェクトで開き、あとから名前を付けて保存。動画を別のプロジェクトへ移動）、対応LoRAの利用など。
 
 ## 対応するMac
@@ -95,7 +96,8 @@ M5で高速化用のキャッシュを作る場合は、**モデルごとに約1
 - [GGUFモデルのダウンロードと取り込み](docs/GGUF.ja.md)
 - [RefMod（保存した参照）の作り方と使い方](docs/REFMOD.ja.md)
 - [操作ガイドと詳細設定](https://junzokamahara.github.io/H3cApp/guide.html)
-- [技術資料](docs/TECHNICAL.ja.md) · [ローカルAPI](docs/API.ja.md) · [ソースからのビルド](docs/BUILD.ja.md)
+- [ComfyUIから使う（ノードとサンプルのワークフロー）](https://junzokamahara.github.io/H3cApp/comfyui.html) · [APIの使い方（トークン、ほかの機械から使う）](https://junzokamahara.github.io/H3cApp/api.html)
+- [技術資料](docs/TECHNICAL.ja.md) · [ローカルAPIの仕様](docs/API.ja.md) · [ソースからのビルド](docs/BUILD.ja.md)
 - [よくある質問](https://junzokamahara.github.io/H3cApp/faq.html) · [不具合の報告](https://github.com/JunzoKamahara/H3cApp/issues)
 
 ## 動画・画像の公開とライセンス

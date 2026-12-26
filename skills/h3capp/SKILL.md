@@ -27,7 +27,8 @@ is. It reads the token for you and never puts it on a command line.
   still be running if the reply was lost.
 - **The token stays out of sight.** The app writes a new token at each launch
   to `~/Library/Application Support/H3cApp/api-token` (mode 0600) and deletes
-  it on quit. Read it each time (the script does); never print it, paste it
+  it on quit (while other devices may use the API, it keeps the same token and
+  file across launches). Read it each time (the script does); never print it, paste it
   into chat, put it in a command line or URL, or save a copy. Exit code 5
   (401) means the token changed (the app relaunched, or the user made a new
   one). A read or `wait JOB_ID` can simply be run again. For `generate`, look

@@ -61,7 +61,8 @@ class H3cAppVideoFromConditioning:
     OUTPUT_NODE = True
     DESCRIPTION = ("Generates a MiniMax H3 video with sound in H3cApp from text conditioning made in ComfyUI "
                    "(MiniMax H3 text encoder: Qwen3-VL-32B). One positive conditioning, text only; no "
-                   "negative conditioning, no LoRA. The MP4 is saved in the project open in H3cApp.")
+                   "negative conditioning; no LoRA but, optionally, one pi-H3 adapter registered in H3cApp "
+                   "(pi_h3_adapter). The MP4 is saved in the project open in H3cApp.")
 
     @classmethod
     def INPUT_TYPES(cls):

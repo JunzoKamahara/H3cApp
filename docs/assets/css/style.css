@@ -420,6 +420,11 @@ pre {
   color: var(--text-muted);
 }
 
+/* The guides to the newest version's ways of use, under the list. */
+.update-guides {
+  margin-top: 14px;
+}
+
 .example {
   margin: 0;
   background: var(--surface);
