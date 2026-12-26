@@ -18,7 +18,9 @@ Commands (run with -h for the options of each):
   cancel ID                 POST /api/cancel (only a job you started)
   fetch-video OUT.mp4       GET /api/result/video into a file
   fetch-result ID OUT       GET /api/jobs/{id}/result into a file (an MP4, rows or latents)
-  generate-conditioning F   POST /api/generate with text conditioning (--latent-out: the latents only)
+  generate-conditioning F   POST /api/generate with text conditioning (--latent-out: the latents only;
+                            --latent F --denoise X: start from latents)
+  encode-text --prompt ...  POST /api/encode/text (a prompt to rows; --out writes them)
   decode-latents FILE       POST /api/decode (latents to an MP4 in the project)
   encode-media FILE         POST /api/encode/video (a video or image to latents; --out writes them)
   upload FILE               POST /api/uploads (a PNG, JPEG or WebP; prints its "ref")
@@ -230,34 +232,44 @@ class Client:
                             content_type=f"multipart/form-data; boundary={boundary}", timeout=timeout)[1]
 
 
-    def generate_conditioning(self, file_path, params):
+    def generate_conditioning(self, file_path, params, latent_path=None):
         """POST /api/generate with text conditioning made elsewhere (issue
         #19): the parts "params" (JSON) and "positive_conditioning" (the
-        safetensors in GET /api/capabilities, "external_conditioning")."""
-        return self._json_and_file("/api/generate", params, "positive_conditioning", file_path)
+        safetensors in GET /api/capabilities, "external_conditioning"), and
+        "latent" (latents to start from, with params' "denoise") if given."""
+        files = [("positive_conditioning", file_path)]
+        if latent_path:
+            files.append(("latent", latent_path))
+        return self._json_and_files("/api/generate", params, files)
 
     def decode_latents(self, file_path, params):
         """POST /api/decode (issue #19 Phase 2): the parts "params" (JSON)
         and "latent" (the safetensors in GET /api/capabilities, "decode")."""
-        return self._json_and_file("/api/decode", params, "latent", file_path)
+        return self._json_and_files("/api/decode", params, [("latent", file_path)])
 
     def encode_media(self, file_path, params):
         """POST /api/encode/video (issue #19 P2-5): the parts "params" (JSON)
         and "media" (an MP4, QuickTime, PNG or JPEG file, recognized by the
         app from its first bytes)."""
-        return self._json_and_file("/api/encode/video", params, "media", file_path)
+        return self._json_and_files("/api/encode/video", params, [("media", file_path)])
 
-    def _json_and_file(self, path, params, part, file_path):
-        with open(file_path, "rb") as f:
-            content = f.read()
+    def _json_and_files(self, path, params, files):
+        """multipart/form-data: the part "params" (JSON), then each
+        (part name, file path) of `files` as application/octet-stream."""
+        contents = []
+        for part, file_path in files:
+            with open(file_path, "rb") as f:
+                contents.append((part, f.read()))
         text = json.dumps(params).encode("utf-8")
         boundary = "h3capp-" + uuid.uuid4().hex
-        while boundary.encode() in content or boundary.encode() in text:
+        while boundary.encode() in text or any(boundary.encode() in content for _, content in contents):
             boundary = "h3capp-" + uuid.uuid4().hex
         data = (f'--{boundary}\r\nContent-Disposition: form-data; name="params"\r\n'
-                "Content-Type: application/json\r\n\r\n").encode() + text + (
-                f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part}"\r\n'
-                "Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
+                "Content-Type: application/json\r\n\r\n").encode() + text
+        for part, content in contents:
+            data += (f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part}"\r\n'
+                     "Content-Type: application/octet-stream\r\n\r\n").encode() + content
+        data += f"\r\n--{boundary}--\r\n".encode()
         return self.request("POST", path, data=data,
                             content_type=f"multipart/form-data; boundary={boundary}", timeout=UPLOAD_TIMEOUT)[1]
 
@@ -267,9 +279,16 @@ def cmd_generate_conditioning(client, args):
     if not isinstance(caps, dict):
         eprint("This H3cApp does not take external conditioning; update it.")
         return EXIT_ERROR
+    if args.denoise is not None and not args.latent:
+        eprint("--denoise needs --latent: the latents to start from.")
+        return EXIT_ERROR
+    if args.latent and (args.size or args.seconds is not None or args.pi_h3):
+        eprint("With --latent, the size and length are the latents' own, and a pi-H3 adapter cannot be used: "
+               "leave out --size, --seconds and --pi-h3.")
+        return EXIT_ERROR
     params = {"kind": "video"}
     for key, value in (("seconds", args.seconds), ("size_profile", args.size), ("steps", args.steps),
-                       ("seed", args.seed)):
+                       ("seed", args.seed), ("denoise", args.denoise)):
         if value is not None:
             params[key] = value
     if args.pi_h3:
@@ -277,7 +296,7 @@ def cmd_generate_conditioning(client, args):
     if args.latent_out:
         params["output"] = "latent"
     params["client_request_id"] = args.client_request_id or f"agent-{uuid.uuid4()}"
-    reply = client.generate_conditioning(args.file, params)
+    reply = client.generate_conditioning(args.file, params, latent_path=args.latent)
     if not args.wait and not args.latent_out:
         print_json(reply)
         return EXIT_OK
@@ -286,6 +305,31 @@ def cmd_generate_conditioning(client, args):
     job = wait_for_job(client, job_id, args.interval, args.timeout, args.quiet)
     if args.latent_out and job.get("state") == "completed":
         fetch_result(client, job_id, args.latent_out)
+    return finish(job)
+
+
+def cmd_encode_text(client, args):
+    if not isinstance(client.get("/api/capabilities").get("text_encode"), dict):
+        eprint("This H3cApp does not encode a prompt alone; update it.")
+        return EXIT_ERROR
+    if (args.prompt is None) == (args.prompt_file is None):
+        eprint("Give the prompt with --prompt or --prompt-file (one of them).")
+        return EXIT_ERROR
+    if args.prompt_file:
+        with open(args.prompt_file, encoding="utf-8") as f:
+            prompt = f.read()
+    else:
+        prompt = args.prompt
+    body = {"prompt": prompt, "client_request_id": args.client_request_id or f"agent-{uuid.uuid4()}"}
+    _, reply = client.post("/api/encode/text", body)
+    if not args.wait and not args.out:
+        print_json(reply)
+        return EXIT_OK
+    job_id = reply.get("job_id")
+    eprint(f"Accepted job {job_id} (client_request_id {body['client_request_id']})")
+    job = wait_for_job(client, job_id, args.interval, args.timeout, args.quiet)
+    if args.out and job.get("state") == "completed":
+        fetch_result(client, job_id, args.out)
     return finish(job)
 
 
@@ -589,6 +633,20 @@ def main():
                                                     "steps default to its own count")
     p.add_argument("--latent-out", metavar="PATH", help="stop at the latents (\"output\": \"latent\"), wait, and "
                                                         "write them here as safetensors; no video")
+    p.add_argument("--latent", metavar="PATH", help="start from these latents (a safetensors file, as --latent-out "
+                                                    "or encode-media writes) instead of noise; their size and length")
+    p.add_argument("--denoise", type=float, help="with --latent: how much is redrawn, above 0 and at most 1 "
+                                                 "(default 1; about 0.2 to 0.3 keeps a picture's content)")
+    p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
+    p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
+    p.add_argument("--interval", type=interval_seconds, default=5)
+    p.add_argument("--timeout", type=seconds, default=0)
+    p.add_argument("--quiet", action="store_true")
+    p = sub.add_parser("encode-text", help="encode a prompt alone with H3's own text encoder into rows "
+                                           "(the file generate-conditioning sends); no video")
+    p.add_argument("--prompt")
+    p.add_argument("--prompt-file", help="read the prompt from a file (keeps long prompts out of the shell)")
+    p.add_argument("--out", metavar="PATH", help="wait and write the rows here as safetensors")
     p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
     p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
     p.add_argument("--interval", type=interval_seconds, default=5)
@@ -680,6 +738,8 @@ def main():
             print_json(client.upload(args.file, timeout=args.timeout))
         elif args.command == "generate-conditioning":
             return cmd_generate_conditioning(client, args)
+        elif args.command == "encode-text":
+            return cmd_encode_text(client, args)
         elif args.command == "decode-latents":
             return cmd_decode_latents(client, args)
         elif args.command == "encode-media":

@@ -197,6 +197,64 @@ class SkillCLI(unittest.TestCase):
             self.assertEqual(params, {"kind": "video", "output": "latent", "client_request_id": "c3"})
             self.assertTrue(self.http.call_args_list[3].args[0].full_url.endswith("/api/jobs/j3/result"))
 
+    def test_generate_conditioning_can_start_from_latents(self):
+        caps = {"external_conditioning": {"available": True}}
+        job = {"job_id": "j4", "state": "running"}
+        self.http.side_effect = [response(caps), response(job, 202)]
+        with tempfile.TemporaryDirectory() as folder:
+            rows = Path(folder) / "rows.safetensors"
+            rows.write_bytes(b"SAFETENSORS")
+            latents = Path(folder) / "latents.safetensors"
+            latents.write_bytes(b"LATENTS")
+            self.assertEqual(self.invoke("generate-conditioning", str(rows), "--latent", str(latents),
+                                         "--denoise", "0.3", "--steps", "8", "--client-request-id", "c4"), 0)
+            request = self.http.call_args_list[1].args[0]
+            boundary = request.get_header("Content-type").split("boundary=", 1)[1].encode()
+            params = json.dumps({"kind": "video", "steps": 8, "denoise": 0.3, "client_request_id": "c4"}).encode()
+            self.assertEqual(request.data,
+                             b"--" + boundary + b'\r\nContent-Disposition: form-data; name="params"\r\n'
+                             b"Content-Type: application/json\r\n\r\n" + params + b"\r\n--" + boundary +
+                             b'\r\nContent-Disposition: form-data; name="positive_conditioning"\r\n'
+                             b"Content-Type: application/octet-stream\r\n\r\nSAFETENSORS\r\n--" + boundary +
+                             b'\r\nContent-Disposition: form-data; name="latent"\r\n'
+                             b"Content-Type: application/octet-stream\r\n\r\nLATENTS\r\n--" + boundary + b"--\r\n")
+        self.assertEqual(len(self.http.call_args_list), 2)
+
+    def test_generate_conditioning_refuses_denoise_without_latents_and_latents_with_a_size(self):
+        caps = {"external_conditioning": {"available": True}}
+        self.http.side_effect = [response(caps), response(caps)]
+        with tempfile.TemporaryDirectory() as folder:
+            rows = Path(folder) / "rows.safetensors"
+            rows.write_bytes(b"SAFETENSORS")
+            self.assertEqual(self.invoke("generate-conditioning", str(rows), "--denoise", "0.3"), 2)
+            self.assertIn("--latent", self.stderr)
+            self.assertEqual(self.invoke("generate-conditioning", str(rows), "--latent", str(rows),
+                                         "--seconds", "2"), 2)
+        # Nothing but the capabilities was asked for.
+        self.assertEqual(len(self.http.call_args_list), 2)
+
+    def test_encode_text_writes_the_rows(self):
+        caps = {"text_encode": {"available": True}}
+        job = {"job_id": "t1", "kind": "text_encode", "state": "completed", "result": None}
+        rows = io.BytesIO(b"ROWS")
+        rows.status = 200
+        self.http.side_effect = [response(caps), response({"job_id": "t1", "state": "running"}, 202),
+                                 response(job), rows]
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "rows.safetensors"
+            self.assertEqual(self.invoke("encode-text", "--prompt", "A cat plays.", "--out", str(out),
+                                         "--client-request-id", "t1"), 0)
+            self.assertEqual(out.read_bytes(), b"ROWS")
+            request = self.http.call_args_list[1].args[0]
+            self.assertTrue(request.full_url.endswith("/api/encode/text"))
+            self.assertEqual(json.loads(request.data), {"prompt": "A cat plays.", "client_request_id": "t1"})
+            self.assertTrue(self.http.call_args_list[3].args[0].full_url.endswith("/api/jobs/t1/result"))
+        # Without a prompt, or from an app without the field, nothing is sent.
+        self.http.side_effect = [response(caps), response({})]
+        self.assertEqual(self.invoke("encode-text"), 2)
+        self.assertEqual(self.invoke("encode-text", "--prompt", "x"), 2)
+        self.assertEqual(len(self.http.call_args_list), 6)
+
     def test_decode_latents_sends_the_latent_part(self):
         caps = {"decode": {"available": True}}
         job = {"job_id": "d1", "kind": "decode", "state": "running"}

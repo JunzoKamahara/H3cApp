@@ -198,7 +198,15 @@ ComfyUI's MiniMax H3 text encoder, with no prompt (format and limits under
 `external_conditioning` in `capabilities`; plain MiniMax-H3 only, no LoRA but
 one pi-H3 adapter with `--pi-h3 NAME`, no negative conditioning); with
 `--latent-out FILE.safetensors` it stops at the latents, waits and writes them
-there (no video). `decode-latents FILE.safetensors --wait` decodes such
+there (no video); with `--latent FILE.safetensors --denoise 0.3` it starts
+from those latents instead of noise, as ComfyUI's KSampler does (their size
+and length, so no `--size`, `--seconds` or `--pi-h3`; about 0.2 to 0.3 keeps
+the picture's content, from about 0.6 it is redrawn almost from noise; the
+sound is kept as it is, and all-zero sound latents give silence).
+`encode-text --prompt TEXT --out rows.safetensors` (or `--prompt-file`)
+runs H3's own text encoder alone (`POST /api/encode/text`, `text_encode` in
+`capabilities`) and writes its rows, the file `generate-conditioning` sends.
+`decode-latents FILE.safetensors --wait` decodes such
 latents, or ComfyUI's MiniMax H3 latents in the same layout (`decode` in
 `capabilities`), into an MP4 in the project. `encode-media FILE --out
 FILE.safetensors` encodes a video with its sound (MP4, QuickTime) or an image
@@ -208,10 +216,10 @@ as a still (PNG, JPEG) into such latents with the app's own VAEs
 and the latents can be decoded or regenerated from. `fetch-result ID OUT` writes a
 job's result (its MP4, rows or latents) to a file. `get PATH` and `post PATH --json FILE` reach other
 endpoints in `docs/API.md`, such as `get /api/cache` (what the engine keeps
-between generations), `post /api/cache/clear` (frees it; 409 while a
-generation runs) and `post /api/encode/text` (`{"prompt": ...}`: a job that
-runs H3's own text encoder alone; its rows file, the one
-`generate-conditioning` sends, is `GET /api/jobs/{job_id}/result`).
+between generations, and under `keep_models_loaded` whether the app's
+setting "Keep the video model loaded" is on: Macs with 64 GB or more,
+changed in the app only, not over the API) and `post /api/cache/clear`
+(frees it; 409 while a generation runs).
 Exit codes are 0 for success, 1 for a failed, cancelled or interrupted job,
 2 for invalid input, failed validation or another HTTP error, 3 for a
 conflict (409) or wait limit, 4 for an unreachable API or transport timeout
