@@ -38,6 +38,11 @@ struct GeneralSettingsView: View {
                 .tabItem { Label("アップデート", systemImage: "arrow.down.circle") }
                 .tag(Tab.updates)
         }
+        // Tabs along the top of the content, as on macOS 15: the automatic
+        // style puts them in the toolbar on newer macOS, where this narrow
+        // window hid all six behind its overflow menu (»).
+        .tabViewStyle(.grouped)
+        .padding(.top, 8)
         .frame(width: 640)
         .fixedSize(horizontal: false, vertical: true)
     }
