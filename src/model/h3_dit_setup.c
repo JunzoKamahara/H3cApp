@@ -1489,10 +1489,10 @@ static h3_dit *load_dit(const char *weight_directory,
                       "H3_ATTENTION_CACHE and H3_ATTENTION_CACHE_DIR";
         else if (dit->active_block_count != H3_DIT_BLOCKS)
             refusal = " runs all 50 blocks (no layer skipping)";
-        /* LoRA is fine: patch_streamed_int8 applies it to each freshly
-         * converted slot, as it does to each block read from H3AC. */
-        else if (dit->overlay)
-            refusal = " does not run with pi-H3 or Pika adapters yet";
+        /* LoRA and pi-H3 are fine: patch_streamed_int8 applies a LoRA to
+         * each freshly converted slot, and a pi-H3 adapter's replaced
+         * projections take the slot's place after it, as they do for a
+         * block read from H3AC (h3_dit_prepare_overlay_blocks). */
         else if (!dit->fused_mlp || use_slower_bf16_mlp ||
                  use_slower_bf16_qkv || use_slower_bf16_attention_output)
             refusal = " needs the int8 QKV, attention-output and MLP paths "
