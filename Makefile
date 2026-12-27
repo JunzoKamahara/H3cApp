@@ -27,6 +27,15 @@ ifeq ($(ISSUE18_TRACE),1)
 CFLAGS += -DH3_ISSUE18_TRACE=1
 BUILD ?= build-issue18-trace
 endif
+# `make TENSOR_OPS_ANY=1 ...` lets any Metal 4 GPU, not only the M5's
+# family, run the TensorOps and int8 kernels, into build-tensor-any: a Mac
+# without the M5's matrix units can then check their numbers (slowly). Not
+# for measuring speed, and never in the app's build/libh3.a.
+TENSOR_OPS_ANY ?= 0
+ifeq ($(TENSOR_OPS_ANY),1)
+CFLAGS += -DH3_TENSOR_OPS_ANY_METAL4=1
+BUILD ?= build-tensor-any
+endif
 OBJCFLAGS := $(CFLAGS) -fobjc-arc
 FRAMEWORKS := -framework Foundation -framework Metal \
 	-framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph \
@@ -41,7 +50,7 @@ LDLIBS := $(FRAMEWORKS) -licucore -lm $(MINOS_FLAG)
 LIB_C := h3.c h3_image.c h3_conditioning.c h3_text_rows.c h3_external_text.c h3_av_encode.c h3_params.c h3_references.c h3_plan_generation.c h3_host.c h3_safetensors.c h3_weights.c h3_text_encoder.c h3_text_projection.c h3_qwen35_encoder.c \
 	h3_dit_schedule.c h3_dit.c h3_dit_weights.c h3_dit_setup.c h3_dit_block.c h3_dit_fbc_log.c h3_lora.c h3_hyperflow.c h3_model_family.c \
 	h3_video_vae.c h3_video_encoder.c h3_audio_vae.c h3_image_vae.c h3_pixel_head.c \
-	h3_vision_encoder.c h3_multimodal.c h3_attention_cache.c h3_adaln_curve.c \
+	h3_vision_encoder.c h3_multimodal.c h3_attention_cache.c h3_gguf_int8.c h3_adaln_curve.c \
 	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c h3_codec_layout.c h3_codec_mask.c h3_codec_lora.c h3_dit_codec.c \
 	h3_issue18_trace.c
 LIB_M := h3_metal.m h3_gpu.m h3_gpu_attention.m h3_gpu_conv.m h3_gpu_linear.m h3_gpu_blocks.m h3_tokenizer.m h3_av_writer.m h3_av_reader.m
@@ -100,7 +109,7 @@ LDLIBS += $(CCV_LIB) -lblas -lc++ \
 	-framework CoreML -framework IOSurface -framework QuartzCore
 endif
 
-.PHONY: all test parity real-parity clean libh3.a
+.PHONY: all test parity real-parity clean libh3.a gguf-int8-stream-test
 
 all: libh3.a
 
@@ -296,6 +305,16 @@ $(BIN)/h3_audio_gpu_tests: $(OBJ)/test_audio_gpu.o $(LIB_OBJ)
 
 $(BIN)/h3_quant_tests: $(OBJ)/test_quant.o $(CORE_OBJ)
 	$(CC) -o $@ $^ $(LDLIBS)
+
+# int8 weights made from a GGUF on the GPU against the cache's own
+# conversion. Alone it checks made-up blocks; with a transformer directory
+# it goes through the model (tests/test_gguf_int8_stream.c). Not in `make
+# test`: it needs TensorOps (an M5, or TENSOR_OPS_ANY=1).
+$(BIN)/h3_gguf_int8_stream_tests: $(OBJ)/test_gguf_int8_stream.o $(CORE_OBJ)
+	$(CC) -o $@ $^ $(LDLIBS)
+
+gguf-int8-stream-test: h3_gguf_int8_stream_tests
+	$(BIN)/h3_gguf_int8_stream_tests
 
 # GGUF header parsing alone: no Apple frameworks or model weights.
 $(BIN)/h3_gguf_header_tests: $(OBJ)/test_gguf.o $(OBJ)/h3_gguf.o $(OBJ)/h3_safetensors.o $(OBJ)/h3_quant.o
@@ -611,7 +630,7 @@ PROGRAMS := h3_llm h3_llm_worker h3_options h3_model_family_tests build_attentio
 	h3_metal_tests h3_renoise_tests h3_bf16_tests h3_sdpa_tests \
 	h3_seedvr2_tests h3_seedvr2_temporal_tests h3_hyperflow_tests h3_hyperflow_real_tests \
 	h3_lora_extract_tests h3_seedvr2_cli h3_tokenizer_tests h3_text_tests \
-	h3_audio_gpu_tests h3_quant_tests h3_gguf_header_tests h3_determinism_tests \
+	h3_audio_gpu_tests h3_quant_tests h3_gguf_header_tests h3_gguf_int8_stream_tests h3_determinism_tests \
 	h3_repro_check h3_codec_cache_check h3_clip_encode_check h3_clip_fast_check h3_real_audio_vae_test h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_text_rows_tests h3_av_latents_tests h3_frame_latent_tests h3_reference_noise_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
 	h3_real_qwen_vision_test h3_real_multimodal_text_test h3_real_ref_video_text_test h3_real_prompt_test \

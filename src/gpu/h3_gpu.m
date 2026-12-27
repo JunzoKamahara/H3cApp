@@ -44,6 +44,12 @@ void h3_gpu_register_kernels(const char *const *names, size_t count, int needs_t
  * querying it via -supportsFamily: reflects the real capability and, unlike
  * a name match, keeps working for future chips in the same GPU family. */
 BOOL h3_device_has_tensor_ops(id<MTLDevice> device) {
+#ifdef H3_TENSOR_OPS_ANY_METAL4
+    /* `make TENSOR_OPS_ANY=1` only: these kernels also run, slowly, on the
+     * Metal 4 GPUs before the M5's, which is enough to check their numbers. */
+    if (@available(macOS 26.0, *))
+        if ([device supportsFamily:MTLGPUFamilyMetal4]) return YES;
+#endif
     return device && [device supportsFamily:MTLGPUFamilyApple10];
 }
 
