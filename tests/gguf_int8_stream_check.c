@@ -31,7 +31,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MAX_RUNS = 64 };
+enum { MAX_RUNS = 64, MAX_RUN_LORAS = 4 };
 
 typedef struct {
     char name[64];
@@ -46,6 +46,9 @@ typedef struct {
     int width, height, frames, steps, core_reuse;
     uint64_t seed;
     unsigned targets;        /* h3_cache_set_targets */
+    char lora_path[MAX_RUN_LORAS][PATH_MAX];
+    float lora_strength[MAX_RUN_LORAS];
+    int lora_count;
 } run_spec;
 
 typedef struct {
@@ -73,7 +76,8 @@ static void usage(void) {
         "  keys: name (required), method=T|R|S|default, cache=H3AC (R),\n"
         "  ref=PNG|none, size=WxH, frames, steps, core_reuse, seed,\n"
         "  retain=0|1 (keep the prepared DiT), same=NAME (latent must equal),\n"
-        "  cancel=SECONDS, short=FILE@SECONDS, expect=ok|fail.\n"
+        "  cancel=SECONDS, short=FILE@SECONDS, expect=ok|fail,\n"
+        "  lora=FILE[@STRENGTH] (up to 4, repeat the key).\n"
         "  Defaults: 448x256, 49 frames, 4 steps, core_reuse 1, seed 42,\n"
         "  method T, retain 1.\n");
     exit(2);
@@ -104,6 +108,13 @@ static int set_key(run_spec *spec, const char *key, const char *value) {
         snprintf(spec->short_file, sizeof(spec->short_file), "%.*s",
                  (int)(at - value), value);
         spec->short_after = atof(at + 1);
+    } else if (!strcmp(key, "lora")) {
+        if (spec->lora_count == MAX_RUN_LORAS) return 0;
+        const char *at = strrchr(value, '@');
+        int index = spec->lora_count++;
+        snprintf(spec->lora_path[index], sizeof(spec->lora_path[index]),
+                 "%.*s", at ? (int)(at - value) : (int)strlen(value), value);
+        spec->lora_strength[index] = at ? (float)atof(at + 1) : 1.0f;
     } else if (!strcmp(key, "expect")) {
         if (strcmp(value, "ok") && strcmp(value, "fail")) return 0;
         spec->expect_fail = !strcmp(value, "fail");
@@ -278,6 +289,14 @@ static int run_one(h3_ctx *ctx, run_result *result, const char *prompt) {
     if (spec->reference[0]) {
         params.references = &reference;
         params.reference_count = 1;
+    }
+    h3_lora loras[MAX_RUN_LORAS];
+    for (int index = 0; index < spec->lora_count; index++)
+        loras[index] = (h3_lora){spec->lora_path[index],
+                                 spec->lora_strength[index]};
+    if (spec->lora_count) {
+        params.loras = loras;
+        params.lora_count = (size_t)spec->lora_count;
     }
     atomic_store(&cancel_flag, 0);
     atomic_store(&denoise_started, 0.0);
