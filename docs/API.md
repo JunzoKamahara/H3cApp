@@ -217,9 +217,14 @@ Remote Login on), which keeps the API on `127.0.0.1`. Paths in requests are
 paths on the Mac running H3cApp; send pictures with `POST /api/uploads`
 (below) and name them as `upload:<upload_id>`, and fetch what a job made with
 `GET /api/jobs/{id}/result`. A connection has 10 seconds
-to send its request line and headers; a body may pause for at most 30
-seconds and take at most 120 in all; a request body other than an upload is
-at most 1 MiB (`413`); and 32 connections are served at once.
+to send its request line and headers, and 32 connections are served at once.
+An ordinary (JSON) body may pause for at most 30 seconds, take at most 120 in
+all, and is at most 1 MiB (`413`). The multipart bodies have limits of their
+own (their sizes are in the sections below): a picture to upload, text
+conditioning and latents (`POST /api/uploads`, a multipart `POST
+/api/generate`, `POST /api/decode`) may pause for 20 seconds and take 120 in
+all; what `POST /api/encode/video` encodes may pause for 30 seconds and take
+900 (15 minutes), one body at a time.
 
 ### Uploading images
 
@@ -477,13 +482,12 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
     -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
 # 202 {"job_id": "…", "kind": "latent", "state": "running", …}
 # Once GET /api/jobs/$JOB_ID says completed (JOB_ID: the job_id above);
-# -f saves nothing when the answer is an error (409 until then)
+# -f saves nothing when the answer is an error (409 until then), and &&
+# decodes only a file this fetch saved, never one left from before
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
-  curl -f "http://127.0.0.1:8420/api/jobs/$JOB_ID/result" -H @- -o latents.safetensors
-
+  curl -f "http://127.0.0.1:8420/api/jobs/$JOB_ID/result" -H @- -o latents.safetensors &&
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   curl -X POST http://127.0.0.1:8420/api/decode -H @- \
-    -F 'params={"client_request_id": "d1"};type=application/json' \
     -F 'latent=@latents.safetensors;type=application/octet-stream'
 # 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 124, …}, …}
 ```
@@ -515,7 +519,10 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
 - `POST /api/decode` takes `multipart/form-data` with a `latent` part
   (`application/octet-stream` or `application/x-safetensors`) and an
   optional `params` part (JSON, only `client_request_id`; the size, length
-  and model family come from the file's metadata). It is received as the
+  and model family come from the file's metadata). Give each file its own
+  `client_request_id`, or none: the same ID with the same latents gets the
+  first job (`200`, `"duplicate": true`), with other latents `409`
+  `client_request_id_conflict`. It is received as the
   conditioning is: in memory, bounded, two at once, never written to disk;
   file names are not read. Plain MiniMax-H3 only (`409`
   `unsupported_model`), its `FL2VA/video_vae` and `FL2VA/audio_vae` there

@@ -168,6 +168,7 @@ done
             <tr><th scope="row">送れるもの</th><td>潜在にエンコードする動画・画像（MP4・QuickTime・PNG・JPEG、512MiBまで）か、フレームと音（safetensors）</td><td><code>POST /api/encode/video</code></td></tr>
             <tr><th scope="row">受け取れるもの</th><td>状態、ジョブの記録、モデルとLoRAの一覧、プロジェクトの情報（JSON）</td><td><code>GET /api/status</code>、<code>/api/jobs/{id}</code> など</td></tr>
             <tr><th scope="row">受け取れるもの</th><td>ジョブがつくった動画（MP4）・静止画（PNG）・文章の条件・潜在</td><td><code>GET /api/jobs/{id}/result</code></td></tr>
+            <tr><th scope="row">受け取れるもの</th><td>いまプレビューに出ている結果の動画（MP4）・静止画（PNG）と、生成中の途中の様子（PNG）</td><td><code>GET /api/result/video</code>、<code>/api/result/image</code>、<code>/api/preview</code></td></tr>
           </tbody>
         </table>
       </div>
@@ -175,8 +176,8 @@ done
       <ul>
         <li>動画や音声の参照・続きの元の動画は、アップロードできません。H3cAppのMacの上のパスで指定します。</li>
         <li>APIのオンとオフ、ほかの機器からの接続、追加ホスト、「動画モデルを読み込んだままにする」は、アプリでだけ変えられます。</li>
-        <li>モデルのダウンロードとライセンスへの同意は、アプリでご自身が行うものです。APIの <code>confirm_license</code> は、ご自身がライセンスを読んで同意したときだけ使ってください。</li>
-        <li>任意のファイルの読み出しはできません。受け取れるのはジョブの結果だけです。</li>
+        <li>動画モデルのダウンロード（公式モデルのRef2VAを含む）は、アプリのモデル管理でだけ行えます。APIからダウンロードを始められるのは、静止画モデル（<code>POST /api/image-models/setup</code>）、軽い文章エンコーダ（<code>/api/text-encoders/setup</code>）、拡大用のモデル（<code>/api/upscalers/…/setup</code>）のセットアップと、途中の様子の小さなデコーダ（<code>/api/preview/settings</code>）だけです（GGUFから作ったモデルにRef2VAを足す <code>/api/models/add_ref2va</code> は、設定ファイル <code>model_index.json</code> を1つ取りに行くだけです）。セットアップの <code>confirm_license</code> は、ご自身がそのライセンスを読んで同意したときだけ使ってください。</li>
+        <li>任意のファイルの読み出しはできません。受け取れるファイルは、上の表のもの（ジョブの結果、いまの結果の動画・静止画、途中の様子）だけです。</li>
       </ul>
       <p><strong>Macに残るもの・残らないもの</strong></p>
       <ul>

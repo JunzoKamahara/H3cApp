@@ -168,6 +168,7 @@ done
             <tr><th scope="row">Can send</th><td>Videos and pictures to encode into latents (MP4, QuickTime, PNG, JPEG, up to 512 MiB), or frames and sound (safetensors)</td><td><code>POST /api/encode/video</code></td></tr>
             <tr><th scope="row">Can receive</th><td>State, job records, model and LoRA lists, project information (JSON)</td><td><code>GET /api/status</code>, <code>/api/jobs/{id}</code> and more</td></tr>
             <tr><th scope="row">Can receive</th><td>The videos (MP4), pictures (PNG), text conditioning and latents that jobs made</td><td><code>GET /api/jobs/{id}/result</code></td></tr>
+            <tr><th scope="row">Can receive</th><td>The result shown in the preview now, as a video (MP4) or picture (PNG), and the progress preview of a running generation (PNG)</td><td><code>GET /api/result/video</code>, <code>/api/result/image</code>, <code>/api/preview</code></td></tr>
           </tbody>
         </table>
       </div>
@@ -175,8 +176,8 @@ done
       <ul>
         <li>Video and sound references and the videos to continue cannot be uploaded. They are given as paths on H3cApp's Mac.</li>
         <li>Turning the API on and off, allowing other devices, the extra hosts and “keep the video model loaded” can be changed only in the app.</li>
-        <li>Downloading models and agreeing to licenses are for you to do in the app. Use the API's <code>confirm_license</code> only when you have read and agreed to the license yourself.</li>
-        <li>Arbitrary files cannot be read. Only job results can be received.</li>
+        <li>Video models (an official model's Ref2VA included) are downloaded only in the app's Model Manager. The API can start only these downloads: the setups of the still-image model (<code>POST /api/image-models/setup</code>), the light text encoders (<code>/api/text-encoders/setup</code>) and the enlargement models (<code>/api/upscalers/…/setup</code>), and the progress preview's small decoder (<code>/api/preview/settings</code>). Adding Ref2VA to a model made from GGUF files (<code>/api/models/add_ref2va</code>) fetches only one small settings file, <code>model_index.json</code>. Use a setup's <code>confirm_license</code> only when you have read and agreed to that license yourself.</li>
+        <li>Arbitrary files cannot be read. The only files that can be received are those in the table above (job results, the current result's video or picture, and the progress preview).</li>
       </ul>
       <p><strong>What stays on the Mac and what does not</strong></p>
       <ul>

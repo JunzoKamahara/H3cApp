@@ -215,9 +215,14 @@ Macのネットワークのアドレス（`http://192.168.1.5:8420`や
 リクエストの中のパスは、H3cAppが動いているMacの上のパスです。画像は
 `POST /api/uploads`（下記）で送り、`upload:<upload_id>`と書いて使います。
 ジョブが作ったファイルは`GET /api/jobs/{id}/result`で受け取れます。
-1つの接続がリクエスト行とヘッダーを送り終えるまでの時間は10秒まで、本文の
-途中で止まってよいのは30秒まで、本文全体で120秒まで、アップロード以外の
-本文は1MiBまで（超えると`413`）で、同時に扱う接続は32本までです。
+1つの接続がリクエスト行とヘッダーを送り終えるまでの時間は10秒まで、同時に
+扱う接続は32本までです。ふつうの（JSONの）本文は、途中で止まってよいのが
+30秒まで、全体で120秒まで、大きさは1MiBまで（超えると`413`）です。
+multipartの本文には、それぞれの上限があります（大きさは下の各節）。
+アップロードする画像、文章の条件、潜在（`POST /api/uploads`、multipartの
+`POST /api/generate`、`POST /api/decode`）は、途中で止まってよいのが20秒、
+全体で120秒まで。`POST /api/encode/video` でエンコードするものは、30秒と
+900秒（15分）までで、一度に1件ずつ受けます。
 
 ### 画像のアップロード
 
@@ -403,20 +408,19 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
     -F 'positive_conditioning=@rows.safetensors;type=application/octet-stream'
 # 202 {"job_id": "…", "kind": "latent", "state": "running", …}
 # GET /api/jobs/$JOB_ID が completed になってから（JOB_ID は上の job_id）。
-# -f：エラーの応答（それまでは 409）はファイルにしない
+# -f：エラーの応答（それまでは 409）はファイルにしない。&&：この取得で
+# 保存できたときだけ復号する（前に残ったファイルは送らない）
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
-  curl -f "http://127.0.0.1:8420/api/jobs/$JOB_ID/result" -H @- -o latents.safetensors
-
+  curl -f "http://127.0.0.1:8420/api/jobs/$JOB_ID/result" -H @- -o latents.safetensors &&
 printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   curl -X POST http://127.0.0.1:8420/api/decode -H @- \
-    -F 'params={"client_request_id": "d1"};type=application/json' \
     -F 'latent=@latents.safetensors;type=application/octet-stream'
 # 202 {"job_id": "…", "kind": "decode", "state": "running", "latents": {"sha256": "…", "frames": 124, …}, …}
 ```
 
 - ファイル：safetensorsで、`video_latent` F32 `[24, T, H, W]`、`audio_latent` F32 `[32, 2, A]`、`__metadata__` はちょうど `format_version` `1`、`latent_space` `minimax-h3-av-normalized`、`model_family` `minimax-h3`、`frames`（17k + 5、22〜362）、`fps` `24`、`width` と `height`（16·W と 16·H。W・Hは偶数、768×1344に収まること）で、すべて文字列。Tは (frames − 5) / 17 · 5 + 2、Aは frames · 5 / 3 を丸めたもの。値は有限で、DiTが出したまま（VAE自身の平均・標準偏差をかける前）の正規化された潜在です。ComfyUIのMiniMax H3の潜在からバッチの次元を除いたものにあたります。それ以外（ほかのキー、フレーム数や大きさに合わない形、テンソルの間のすき間や余分なバイト）は `400` `invalid_latents`。ヘッダは64 KiBまで、ファイルは `decode.parts.latent.max_bytes`（1344×768で362フレームなら約42 MB）までです。
 - `POST /api/generate`（multipart）の `params` に `"output": "latent"`：ジョブ（`kind` は `latent`）はDiTが終わったところで止まります。動画は作らず保存もせず、プロジェクトには何も書きません。`completed` になるとジョブに `latents`（識別値・フレーム数・大きさ・形）が入り、`GET /api/jobs/{job_id}/result` がファイルを返します（`application/x-safetensors`、`X-H3cApp-SHA256` 付き）。H3cAppは新しい8件（合わせて192 MiBまで。いちばん新しいものは必ず残す）をメモリに置いて終了まで持ち、その後は `410` `result_gone`。`-x2` の大きさ（拡大は復号の後）と、画素ヘッドを持つpi-H3アダプタ（絵を潜在からではなく最後のステップから作る）は `400` `unsupported_param`。既定は `"output": "video"` です。
-- `POST /api/decode` は `multipart/form-data` で、`latent` パート（`application/octet-stream` か `application/x-safetensors`）と任意の `params` パート（JSON。受けるのは `client_request_id` だけで、大きさ・長さ・モデル系統はファイルのメタデータから取ります）。受け取り方は文章条件と同じで、メモリ上に上限つきで、同時に2件まで、ディスクには書かず、ファイル名も読みません。通常のMiniMax-H3のみ（`409` `unsupported_model`）、その `FL2VA/video_vae` と `FL2VA/audio_vae` があること（`409` `no_vae`）、ほかに何も動いていないこと（`409` `busy`。復号中に送った生成も同じ）。
+- `POST /api/decode` は `multipart/form-data` で、`latent` パート（`application/octet-stream` か `application/x-safetensors`）と任意の `params` パート（JSON。受けるのは `client_request_id` だけで、大きさ・長さ・モデル系統はファイルのメタデータから取ります）。`client_request_id` はファイルごとに新しくするか、付けないでください。同じIDで同じ潜在なら最初のジョブ（`200`、`"duplicate": true`）、違う潜在なら `409` `client_request_id_conflict` になります。受け取り方は文章条件と同じで、メモリ上に上限つきで、同時に2件まで、ディスクには書かず、ファイル名も読みません。通常のMiniMax-H3のみ（`409` `unsupported_model`）、その `FL2VA/video_vae` と `FL2VA/audio_vae` があること（`409` `no_vae`）、ほかに何も動いていないこと（`409` `busy`。復号中に送った生成も同じ）。
 - 復号のジョブは、潜在そのものの大きさと長さでMP4（H.265、AACステレオ）に復号し、今開いているプロジェクトに `<日時>_decoded.mp4` として保存します。その記録は `decodedLatents`（識別値・フレーム数・大きさ）を持ち、シードを含め自分の設定はありません（`seed` は空。`GET /api/project` の `videos[]` には `seed` が付きません）（「設定を戻す」「続きを生成」はそう伝えます）。`GET /api/jobs/{job_id}` は実行中は `progress.fraction`（復号の区切りの進み）、`completed` になると `outputs[].path` を持ち、`GET /api/jobs/{job_id}/result` がMP4を返します。`POST /api/cancel {"job_id"}` で止まります（`cancelled`）。同じ潜在で同じ `client_request_id` なら同じジョブ（`"duplicate": true`）、違えば `409` です。
 - 分けても一度でも同じ動画になります：`"output": "latent"` の潜在は、同じ生成を `"output": "video"` でしたときの潜在とバイト単位で同じで、復号すると同じフレームと音になります。ただしH.265のエンコードはバイト単位では繰り返せません（ハードウェアのエンコーダは、同じフレームでも毎回わずかに違うファイルを作ります）。比べるときはMP4のファイルではなく、復号したフレームを比べてください。
 
