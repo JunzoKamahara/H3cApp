@@ -1409,6 +1409,19 @@ void h3_dit_free(h3_dit *dit) {
     h3_dit_free_attention_slot(&dit->attention_slots[0]);
     h3_dit_free_attention_slot(&dit->attention_slots[1]);
     h3_dit_free_comfy_blocks(dit);
+    if (dit->gguf_int8) {
+        /* Always, so a run's log says where the int8 weights came from. */
+        double gib = (double)dit->attn_stream_bytes /
+            (1024.0 * 1024.0 * 1024.0);
+        fprintf(stderr,
+                "h3: weight_source=gguf_int8_two_stage blocks_converted=%llu "
+                "matrices_converted=%llu raw_read=%.3fGiB read_seconds=%.3f "
+                "unhidden_wait=%.3fs h3ac_read_bytes=0 h3ac_write_bytes=0\n",
+                (unsigned long long)dit->gguf_int8_blocks,
+                (unsigned long long)dit->gguf_int8_converted, gib,
+                dit->attn_stream_read_seconds, dit->attn_stream_wait_seconds);
+    }
+    h3_dit_free_gguf_int8(dit);
     free(dit->attention_cache_path);
     h3_dit_free_tensor(&dit->final_norm);
     h3_dit_free_tensor(&dit->final_video_w); h3_dit_free_tensor(&dit->final_video_b);

@@ -708,10 +708,12 @@ static int load_core(h3_dit *dit, h3_dit_progress progress, void *opaque,
         dit->stream_read_seconds += job.seconds;
     }
     if (dit->attention_stream) {
-        if (!h3_dit_allocate_attention_slot(dit, &dit->attention_slots[0],
-                                     error, error_size) ||
-            !h3_dit_allocate_attention_slot(dit, &dit->attention_slots[1],
-                                     error, error_size)) return 0;
+        if (dit->gguf_int8) {
+            if (!h3_dit_allocate_gguf_int8(dit, error, error_size)) return 0;
+        } else if (!h3_dit_allocate_attention_slot(dit, &dit->attention_slots[0],
+                                            error, error_size) ||
+                   !h3_dit_allocate_attention_slot(dit, &dit->attention_slots[1],
+                                            error, error_size)) return 0;
         unsigned first = h3_dit_first_active_block(dit);
         if (first == H3_DIT_BLOCKS) {
             h3_dit_fail(error, error_size,
@@ -1456,9 +1458,56 @@ static h3_dit *load_dit(const char *weight_directory,
         use_slower_unfused_int8_inputs = 1;
         use_slower_row_major_attention_output = 1;
     }
-    const char *attention_cache_path = dit->comfy_direct ? NULL :
+    /* Experimental: the int8 blocks made on the GPU from the GGUF's own
+     * raw blocks as they stream in, in place of an attention cache file
+     * (h3_gguf_int8.h; docs/perf/GGUF_INT8_STREAM.ja.md). Asked for
+     * together with SSD streaming; everything it cannot serve is refused
+     * here rather than quietly run another way. */
+    const char *gguf_int8 = h3_option("H3_GGUF_INT8_STREAM");
+    if (gguf_int8 && *gguf_int8 && strcmp(gguf_int8, "off") &&
+        strcmp(gguf_int8, "0")) {
+        const char *refusal = NULL;
+        const char *cache_file = h3_option("H3_ATTENTION_CACHE");
+        const char *cache_dir = h3_option("H3_ATTENTION_CACHE_DIR");
+        if (!strcmp(gguf_int8, "fused"))
+            refusal = "=fused is not implemented yet (two_stage or off)";
+        else if (strcmp(gguf_int8, "two_stage"))
+            refusal = " takes two_stage or off";
+        else if (!dit->ssd_streaming)
+            refusal = " is asked for together with SSD streaming";
+        else if ((cache_file && *cache_file) || (cache_dir && *cache_dir))
+            refusal = " replaces the attention cache: unset "
+                      "H3_ATTENTION_CACHE and H3_ATTENTION_CACHE_DIR";
+        else if (still || dit->hyperflow ||
+                 !(dit->family->info.capabilities & H3_CAN_ATTENTION_CACHE))
+            refusal = " runs plain MiniMax H3 video checkpoints only";
+        else if (dit->active_block_count != H3_DIT_BLOCKS)
+            refusal = " runs all 50 blocks (no layer skipping)";
+        else if (lora_count || dit->overlay)
+            refusal = " does not run with LoRA, pi-H3 or Pika adapters yet";
+        else if (!dit->fused_mlp || use_slower_bf16_mlp ||
+                 use_slower_bf16_qkv || use_slower_bf16_attention_output)
+            refusal = " needs the int8 QKV, attention-output and MLP paths "
+                      "(no --use-slower-bf16-*)";
+        else if (dit->sequence < 128 || !h3_gpu_has_int8_mlp(dit->gpu))
+            refusal = " needs the int8 kernels (an M5-class GPU) and a "
+                      "sequence of 128 rows or more";
+        if (refusal) {
+            h3_dit_fail(error, error_size, "H3_GGUF_INT8_STREAM%s", refusal);
+            goto failed;
+        }
+        if (!h3_dit_gguf_int8_available(dit, error, error_size)) goto failed;
+        dit->gguf_int8 = 1;
+        dit->ssd_streaming = 0;
+        dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
+        dit->attention_stream = 1;
+        dit->mlp_stream = 1;
+    }
+    const char *attention_cache_path =
+        dit->comfy_direct || dit->gguf_int8 ? NULL :
         h3_option("H3_ATTENTION_CACHE");
-    const char *attention_cache_dir = dit->comfy_direct ? NULL :
+    const char *attention_cache_dir =
+        dit->comfy_direct || dit->gguf_int8 ? NULL :
         h3_option("H3_ATTENTION_CACHE_DIR");
     h3_cache_model_kind model_kind = h3_dit_detect_model_kind(weight_directory);
     char *selected_cache_path = NULL;

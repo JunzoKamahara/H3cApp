@@ -177,6 +177,8 @@ static const h3_option_info options[] = {
      "Write the forced audio's trip through the audio VAE instead of the file's own sound."},
     {"H3_FORCED_AUDIO_MODE", "generation", "noised",
      "Hold forced audio on its noise trajectory instead of feeding it clean."},
+    {"H3_GGUF_INT8_STREAM", "dit-int8", "two_stage|off",
+     "Experimental, with SSD streaming: make each block's int8 weights on the GPU from the GGUF's own Q4_K/Q8_0 blocks as they stream in, instead of reading an attention cache (no cache file)."},
     {"H3_GPU_SAMPLER", "sampler", "0|1",
      "Force the denoising step onto or off the GPU."},
     {"H3_GPU_SAMPLER_WINDOW", "sampler", "<n>",

@@ -1184,7 +1184,31 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                     return 0;
                 }
                 h3_dit_attention_slot *slot =
-                    &dit->attention_slots[dit->attn_ready_slot];
+                    &dit->attention_slots[dit->gguf_int8 ? 0 :
+                                          dit->attn_ready_slot];
+                if (dit->gguf_int8) {
+                    /* The ready raw slot's four payloads into the one int8
+                     * slot, ahead of the block in the same command. The
+                     * last block that read this int8 slot, and the last
+                     * conversion that read the other raw slot (which the
+                     * prefetch below fills), completed with their commands. */
+                    h3_gpu_tensor *values[H3_GGUF_INT8_MATRICES] = {
+                        slot->qkv_int8, slot->out_int8,
+                        slot->fc1_int8, slot->fc2_int8};
+                    h3_gpu_tensor *scales[H3_GGUF_INT8_MATRICES] = {
+                        slot->qkv_scales, slot->out_scales,
+                        slot->fc1_scales, slot->fc2_scales};
+                    for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES;
+                         linear++)
+                        OP(h3_gguf_int8_encode(
+                               dit->gpu, &dit->gguf_int8_matrices[block][linear],
+                               dit->gguf_int8_raw[dit->attn_ready_slot][linear],
+                               dit->gguf_int8_work, values[linear],
+                               scales[linear]),
+                           "GGUF int8 conversion");
+                    dit->gguf_int8_converted += H3_GGUF_INT8_MATRICES;
+                    dit->gguf_int8_blocks++;
+                }
                 streamed_weight = dit->blocks[block];
                 streamed_weight.qkv_int8 = slot->qkv_int8;
                 streamed_weight.qkv_scales = slot->qkv_scales;

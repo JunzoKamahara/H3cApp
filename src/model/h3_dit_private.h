@@ -11,6 +11,7 @@
 #include "h3_lora.h"
 #include "h3_codec_lora.h"
 #include "h3_quant.h"
+#include "h3_gguf_int8.h"
 #include "h3_weights.h"
 #include <errno.h>
 #include <limits.h>
@@ -381,6 +382,22 @@ struct h3_dit {
      * mlp_stream are on, attention_cache_path is NULL. */
     int comfy_direct;
     h3_dit_comfy_block *comfy_blocks;
+    /* H3_GGUF_INT8_STREAM=two_stage (experimental): the int8 slot filled
+     * from the GGUF checkpoint's own blocks instead of an attention cache.
+     * The reader thread puts a block's raw payloads into gguf_int8_raw[slot]
+     * (the slots alternate); at the start of the block's command the GPU
+     * decodes each into the one shared BF16 work area and quantizes it into
+     * attention_slots[0] the way the cache is built (h3_gguf_int8.h), so
+     * the values are the cache's, bit for bit. One int8 slot is enough:
+     * every streamed block's command completes (h3_gpu_submit) before the
+     * next one is encoded. attention_stream and mlp_stream are on,
+     * attention_cache_path is NULL; attention_slots[1] stays empty. */
+    int gguf_int8;
+    h3_gguf_int8_matrix (*gguf_int8_matrices)[H3_GGUF_INT8_MATRICES];
+    h3_gpu_tensor *gguf_int8_raw[2][H3_GGUF_INT8_MATRICES];
+    h3_gpu_tensor *gguf_int8_work;
+    uint64_t gguf_int8_converted;     /* matrices */
+    uint64_t gguf_int8_blocks;        /* blocks converted */
     unsigned attn_ready_layer;
     unsigned attn_ready_slot;
     uint64_t attn_stream_bytes;
@@ -553,6 +570,9 @@ int h3_dit_allocate_attention_slot(h3_dit *dit, h3_dit_attention_slot *slot,
                                    char *error, size_t error_size);
 void h3_dit_free_attention_slot(h3_dit_attention_slot *slot);
 int h3_dit_read_attention_layer(h3_dit_attention_job *job);
+int h3_dit_gguf_int8_available(h3_dit *dit, char *error, size_t error_size);
+int h3_dit_allocate_gguf_int8(h3_dit *dit, char *error, size_t error_size);
+void h3_dit_free_gguf_int8(h3_dit *dit);
 /* comfy_direct: whether every active block's four dense linears are
  * ComfyUI int8 weights the int8 kernels can take as stored; describing one
  * block's (after its norms are loaded); releasing them all. */

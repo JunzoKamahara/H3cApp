@@ -515,6 +515,15 @@ char *h3_prepared_key(const char *conditioning,
      * mode's switch between the cache and resident), and the AdaLN curve
      * file. A retained DiT is reused only with the same files. */
     const char *stream_mlp = h3_option("H3_INT8_STREAM_MLP");
+    /* The experimental GGUF int8 stream gets a key of its own (mode and
+     * the rule's version); unset, the key is as before. */
+    const char *gguf_int8 = h3_option("H3_GGUF_INT8_STREAM");
+    if (gguf_int8 && *gguf_int8 && strcmp(gguf_int8, "off") &&
+        strcmp(gguf_int8, "0") &&
+        !h3_key_append(&key, "|gguf-int8=%s-v1", gguf_int8)) {
+        free(key.text);
+        return NULL;
+    }
     if (!h3_key_file(&key, "attention-cache", h3_option("H3_ATTENTION_CACHE")) ||
         !h3_key_append(&key, "|stream-mlp=%s", stream_mlp ? stream_mlp : "") ||
         !h3_key_file(&key, "adaln-curve", h3_option("H3_ADALN_CURVE"))) {
