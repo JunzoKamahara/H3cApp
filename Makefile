@@ -316,6 +316,12 @@ $(BIN)/h3_gguf_int8_stream_tests: $(OBJ)/test_gguf_int8_stream.o $(CORE_OBJ)
 gguf-int8-stream-test: h3_gguf_int8_stream_tests
 	$(BIN)/h3_gguf_int8_stream_tests
 
+# Same-process generations with H3_GGUF_INT8_STREAM and the other weight
+# sources, cancels and short reads (tests/gguf_int8_stream_check.c). Needs
+# the weights; not in `make test`.
+$(BIN)/h3_gguf_int8_stream_check: $(OBJ)/gguf_int8_stream_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
+	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
+
 # GGUF header parsing alone: no Apple frameworks or model weights.
 $(BIN)/h3_gguf_header_tests: $(OBJ)/test_gguf.o $(OBJ)/h3_gguf.o $(OBJ)/h3_safetensors.o $(OBJ)/h3_quant.o
 	$(CC) -o $@ $^ -lm $(MINOS_FLAG)
@@ -630,7 +636,7 @@ PROGRAMS := h3_llm h3_llm_worker h3_options h3_model_family_tests build_attentio
 	h3_metal_tests h3_renoise_tests h3_bf16_tests h3_sdpa_tests \
 	h3_seedvr2_tests h3_seedvr2_temporal_tests h3_hyperflow_tests h3_hyperflow_real_tests \
 	h3_lora_extract_tests h3_seedvr2_cli h3_tokenizer_tests h3_text_tests \
-	h3_audio_gpu_tests h3_quant_tests h3_gguf_header_tests h3_gguf_int8_stream_tests h3_determinism_tests \
+	h3_audio_gpu_tests h3_quant_tests h3_gguf_header_tests h3_gguf_int8_stream_tests h3_gguf_int8_stream_check h3_determinism_tests \
 	h3_repro_check h3_codec_cache_check h3_clip_encode_check h3_clip_fast_check h3_real_audio_vae_test h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_text_rows_tests h3_av_latents_tests h3_frame_latent_tests h3_reference_noise_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
 	h3_real_qwen_vision_test h3_real_multimodal_text_test h3_real_ref_video_text_test h3_real_prompt_test \

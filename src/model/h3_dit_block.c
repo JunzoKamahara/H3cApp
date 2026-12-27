@@ -1208,6 +1208,7 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                            "GGUF int8 conversion");
                     dit->gguf_int8_converted += H3_GGUF_INT8_MATRICES;
                     dit->gguf_int8_blocks++;
+                    dit->gguf_int8_ready_unused = 0;
                 }
                 streamed_weight = dit->blocks[block];
                 streamed_weight.qkv_int8 = slot->qkv_int8;
@@ -1342,6 +1343,13 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                 }
                 dit->attn_ready_layer = attn_job.layer;
                 dit->attn_ready_slot = attn_job.slot;
+                if (dit->gguf_int8) {
+                    dit->gguf_int8_ready_unused = 1;
+                    if (attn_job.layer <= block) {
+                        dit->gguf_int8_wraps++;
+                        dit->gguf_int8_wrap_bytes += attn_job.bytes;
+                    }
+                }
                 OP(h3_gpu_begin(dit->gpu),
                    "continue after attention-streamed DiT block");
             }

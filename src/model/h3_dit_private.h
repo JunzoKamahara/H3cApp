@@ -398,6 +398,14 @@ struct h3_dit {
     h3_gpu_tensor *gguf_int8_work;
     uint64_t gguf_int8_converted;     /* matrices */
     uint64_t gguf_int8_blocks;        /* blocks converted */
+    /* Of attn_stream_bytes: the first block, read at load; the reads that
+     * wrapped from the last block to the first (each full computation's
+     * end); whether the ready raw slot is still to be converted (read
+     * for nothing if the DiT is released now). */
+    uint64_t gguf_int8_prime_bytes;
+    uint64_t gguf_int8_wraps;
+    uint64_t gguf_int8_wrap_bytes;
+    int gguf_int8_ready_unused;
     unsigned attn_ready_layer;
     unsigned attn_ready_slot;
     uint64_t attn_stream_bytes;

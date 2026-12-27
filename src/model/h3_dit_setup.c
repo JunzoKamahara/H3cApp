@@ -732,6 +732,10 @@ static int load_core(h3_dit *dit, h3_dit_progress progress, void *opaque,
         dit->attn_ready_slot = 0;
         dit->attn_stream_bytes += job.bytes;
         dit->attn_stream_read_seconds += job.seconds;
+        if (dit->gguf_int8) {
+            dit->gguf_int8_prime_bytes = job.bytes;
+            dit->gguf_int8_ready_unused = 1;
+        }
     }
     dit->video_patch_w = h3_dit_f2(dit, "video_patch_proj.weight", HIDDEN,
                             VIDEO_PATCH, error, error_size);
@@ -1473,14 +1477,16 @@ static h3_dit *load_dit(const char *weight_directory,
             refusal = "=fused is not implemented yet (two_stage or off)";
         else if (strcmp(gguf_int8, "two_stage"))
             refusal = " takes two_stage or off";
+        /* Ahead of the SSD test: a still image's int8 direct path above
+         * has already taken ssd_streaming over. */
+        else if (still || dit->hyperflow ||
+                 !(dit->family->info.capabilities & H3_CAN_ATTENTION_CACHE))
+            refusal = " runs plain MiniMax H3 video checkpoints only";
         else if (!dit->ssd_streaming)
             refusal = " is asked for together with SSD streaming";
         else if ((cache_file && *cache_file) || (cache_dir && *cache_dir))
             refusal = " replaces the attention cache: unset "
                       "H3_ATTENTION_CACHE and H3_ATTENTION_CACHE_DIR";
-        else if (still || dit->hyperflow ||
-                 !(dit->family->info.capabilities & H3_CAN_ATTENTION_CACHE))
-            refusal = " runs plain MiniMax H3 video checkpoints only";
         else if (dit->active_block_count != H3_DIT_BLOCKS)
             refusal = " runs all 50 blocks (no layer skipping)";
         else if (lora_count || dit->overlay)
