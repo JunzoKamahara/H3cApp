@@ -266,8 +266,8 @@ extension GenerationViewModel {
             request.imageInputMode = nil
             draft.creationMethod = CreationMethod.text.rawValue
         }
-        if request.params.attentionCachePath != nil {
-            request.params.attentionCachePath = attentionCachePath(usesReferences: usesReferences)
+        if request.params.attentionCachePath != nil || request.params.ggufInt8Stream {
+            applyComputeMode(.attentionCache, usesReferences: usesReferences, to: &request.params)
         }
 
         // Lip sync.

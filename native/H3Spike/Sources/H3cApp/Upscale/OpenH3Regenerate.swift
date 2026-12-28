@@ -204,10 +204,9 @@ extension GenerationViewModel {
         params.loras = [H3LoRAInput(path: OpenH3Model.refinerPath, strength: 1),
                         H3LoRAInput(path: turboPath, strength: 1)]
         params.seed = UInt64(record.seed) ?? 1
-        params.ssdStreaming = computeMode == .ssdStreaming
         // Always the FL2VA transformer: the latent carries the picture, so
         // no references go in, whatever made the clip.
-        params.attentionCachePath = computeMode == .attentionCache ? attentionCachePath(usesReferences: false) : nil
+        applyComputeMode(computeMode, usesReferences: false, to: &params)
         params.adalnCurveDirectory = preferences.useAdaLNCurve
             ? library.activeModel.map { modelCacheDirectory(path: $0.path, id: $0.id) } : nil
         params.fastAttention = useFastAttention

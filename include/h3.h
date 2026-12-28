@@ -218,7 +218,9 @@ typedef struct {
      * the Qwen layers read ahead (0: as H3_QWEN_PREFETCH_DEPTH says now, else
      * 3 on M5 and 2 elsewhere). plan_attention_cache: 1 when the int8
      * attention cache will stream the DiT blocks, -1 when the transformer
-     * will stay resident, 0: as H3_ATTENTION_CACHE says now. h3_generate
+     * will stay resident, 2 when, with ssd_streaming, the blocks will be
+     * made in int8 from the GGUF as they stream (H3_GGUF_INT8_STREAM=fused),
+     * 0: as H3_ATTENTION_CACHE and H3_GGUF_INT8_STREAM say now. h3_generate
      * ignores both. */
     int plan_text_prefetch_depth;
     int plan_attention_cache;
@@ -871,6 +873,12 @@ int h3_adaln_curve_matches(const char *curve_path, const char *transformer_dir);
  * derived checkpoint such as unsloth's GGUFs): the engine reads the curve
  * from it, and no separate curve file can be built for it. */
 int h3_adaln_curve_in_dir(const char *transformer_dir);
+
+/* 1 when the model's FL2VA (ref2va 0) or Ref2VA (1) transformer is a GGUF
+ * whose block linears are all Q4_K or Q8_0: H3_GGUF_INT8_STREAM can make
+ * its int8 blocks while streaming, with no attention cache file. Reads
+ * the file's tensor table only. */
+int h3_gguf_int8_stream_available(const char *model_dir, int ref2va);
 
 /* What a GGUF file holds, from its tensor table alone (h3_gguf_inspect) -
  * for an importer to sort files into a model's parts. */

@@ -307,6 +307,13 @@ public struct H3GenerationParams: Sendable {
     // (and H3_INT8_STREAM_MLP) don't apply - generate() clears those
     // instead of passing along a combination the engine would ignore.
     public var ssdStreaming = false
+    // H3_GGUF_INT8_STREAM=fused (docs/perf/GGUF_INT8_STREAM.ja.md): stream
+    // the DiT blocks as SSD streaming does, but make each block's int8
+    // weights on the GPU from the GGUF's own Q4_K/Q8_0 blocks - the same
+    // values as the int8 attention cache, with no cache file. Experimental.
+    // In place of attentionCachePath and ssdStreaming (generate() and
+    // plan() pass SSD streaming for it); see ggufInt8StreamAvailable.
+    public var ggufInt8Stream = false
     // What the engine keeps for the next generation beyond the conditioning
     // (H3Engine.cacheTargets): the app's 常駐 setting, on a Mac with the
     // memory for it.
@@ -1129,6 +1136,15 @@ public final class H3Engine: @unchecked Sendable {
     /// accelerators it needs.
     public static var fastAttentionAvailable: Bool { h3_fast_attention_available() != 0 }
 
+    /// Whether H3GenerationParams.ggufInt8Stream can serve this model's
+    /// FL2VA (usesReferences false) or Ref2VA transformer: a GGUF whose
+    /// block linears are all Q4_K or Q8_0. Reads the tensor table only. The
+    /// engine refuses the stream also with layer skipping, HyperFlow and a
+    /// GPU without int8 tensor ops.
+    public static func ggufInt8StreamAvailable(modelDirectory: String, usesReferences: Bool) -> Bool {
+        h3_gguf_int8_stream_available(modelDirectory, usesReferences ? 1 : 0) != 0
+    }
+
     /// h3_plan_generation for these settings: reads only the references'
     /// sizes and lengths and the tokenizer, so it takes a fraction of a
     /// second and can run beside a generation (not on workQueue). nil when
@@ -1143,12 +1159,12 @@ public final class H3Engine: @unchecked Sendable {
         cParams.render_height = params.renderHeight
         cParams.frames = params.frames
         cParams.steps = params.steps
-        cParams.ssd_streaming = params.ssdStreaming ? 1 : 0
+        cParams.ssd_streaming = params.ssdStreaming || params.ggufInt8Stream ? 1 : 0
         // As generate() will set the environment for this job (below): the
         // plan may run before any generation has, or after one in another
         // mode.
         cParams.plan_text_prefetch_depth = getenv("H3_QWEN_PREFETCH_DEPTH") == nil ? 1 : 0
-        cParams.plan_attention_cache = params.attentionCachePath != nil ? 1 : -1
+        cParams.plan_attention_cache = params.ggufInt8Stream ? 2 : params.attentionCachePath != nil ? 1 : -1
         cParams.continue_frames = params.continueFrames
         // The LoRAs' factors are counted; the step rule and what it allows
         // are checked as generate() would.
@@ -1241,7 +1257,13 @@ public final class H3Engine: @unchecked Sendable {
                     reason: "Generating video")
                 defer { ProcessInfo.processInfo.endActivity(activity) }
 
-                if params.ssdStreaming {
+                if params.ggufInt8Stream {
+                    // In place of the cache: h3_dit_setup.c refuses the
+                    // stream next to H3_ATTENTION_CACHE.
+                    unsetenv("H3_ATTENTION_CACHE")
+                    unsetenv("H3_INT8_STREAM_MLP")
+                    setenv("H3_GGUF_INT8_STREAM", "fused", 1)
+                } else if params.ssdStreaming {
                     // Exclusive with the int8 cache - see
                     // H3GenerationParams.ssdStreaming.
                     unsetenv("H3_ATTENTION_CACHE")
@@ -1258,6 +1280,7 @@ public final class H3Engine: @unchecked Sendable {
                     unsetenv("H3_ATTENTION_CACHE")
                     unsetenv("H3_INT8_STREAM_MLP")
                 }
+                if !params.ggufInt8Stream { unsetenv("H3_GGUF_INT8_STREAM") }
                 // gui/server.py also pins the Qwen text-encoder prefetch
                 // depth to 1 (default is 3 on M5) to keep its footprint down.
                 if getenv("H3_QWEN_PREFETCH_DEPTH") == nil {
@@ -1311,7 +1334,7 @@ public final class H3Engine: @unchecked Sendable {
                 cParams.denoise_reuse = params.denoiseReuse
                 cParams.core_reuse = params.coreReuse
                 cParams.token_reduction = params.tokenReduction ? 1 : 0
-                cParams.ssd_streaming = params.ssdStreaming ? 1 : 0
+                cParams.ssd_streaming = params.ssdStreaming || params.ggufInt8Stream ? 1 : 0
                 cParams.cancel_requested = UnsafePointer(cancelFlag.engineFlag)
                 cParams.fast_attention = params.fastAttention ? 1 : 0
                 cParams.sparse_attention = params.solTau == nil ? 0 : 1

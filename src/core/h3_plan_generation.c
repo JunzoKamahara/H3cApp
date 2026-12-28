@@ -64,11 +64,12 @@ static uint64_t h3_hyperflow_resident_bytes(const h3_ctx *ctx, int ref2va) {
  * 707 for a Q8_0 one, the DiT stage's measured growth over the cache
  * (docs/perf/GGUF_INT8_STREAM.ja.md). 0 where the transformer is not a GGUF whose
  * blocks it can convert: h3_dit_setup.c refuses it then. */
-static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va,
-                                          int fused) {
+static uint64_t h3_gguf_int8_stream_scan(const char *model_dir, int ref2va,
+                                         int fused, int *available) {
+    *available = 0;
     const char *part = ref2va ? "Ref2VA/transformer" : "FL2VA/transformer";
-    if (!h3_dir_has_gguf(ctx->model_dir, part)) return 0;
-    char *path = h3_path(ctx->model_dir, part);
+    if (!model_dir || !h3_dir_has_gguf(model_dir, part)) return 0;
+    char *path = h3_path(model_dir, part);
     char detail[512];
     h3_weight_store *store = path ?
         h3_weight_store_open(path, detail, sizeof(detail)) : NULL;
@@ -92,6 +93,7 @@ static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va,
         }
     h3_weight_store_free(store);
     if (!ok) return 0;
+    *available = 1;
     enum { HIDDEN = 5376, INNER = 7168, FFN = 14336 };
     uint64_t raw = 0;
     for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++)
@@ -102,6 +104,20 @@ static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va,
             sizeof(float);
     uint64_t bytes = 2 * raw + 2 * work + maxima;
     return bytes > slot ? bytes - slot : 0;
+}
+
+static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va,
+                                          int fused) {
+    int available;
+    uint64_t bytes = h3_gguf_int8_stream_scan(ctx->model_dir, ref2va, fused,
+                                              &available);
+    return available ? (bytes ? bytes : 1) : 0;
+}
+
+int h3_gguf_int8_stream_available(const char *model_dir, int ref2va) {
+    int available;
+    h3_gguf_int8_stream_scan(model_dir, ref2va, 1, &available);
+    return available;
 }
 
 int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
@@ -454,7 +470,7 @@ counted_rows:;
      * elsewhere (~37 GiB). */
     const char *cache = h3_option("H3_ATTENTION_CACHE");
     int cached = params->plan_attention_cache ?
-        params->plan_attention_cache > 0 : (cache && *cache);
+        params->plan_attention_cache == 1 : (cache && *cache);
     uint64_t hyperflow_resident = h3_hyperflow_resident_bytes(ctx, ref2va);
     /* HyperFlow never uses the attention cache (h3_dit.c ignores it). */
     if (hyperflow_resident && params->sampler == H3_SAMPLER_PIKA_FLEX) {
@@ -466,8 +482,11 @@ counted_rows:;
      * (h3_dit_setup.c): the blocks stream in int8 as with the attention
      * cache, made on the GPU from the GGUF's own blocks, in buffers of
      * their own. Where h3_dit_setup.c would refuse it, counted as SSD
-     * streaming. */
-    const char *gguf_int8 = h3_option("H3_GGUF_INT8_STREAM");
+     * streaming. plan_attention_cache 2 asks for =fused whatever the
+     * environment says now; 1 and -1, for neither. */
+    const char *gguf_int8 = params->plan_attention_cache == 2 ? "fused" :
+        params->plan_attention_cache ? NULL :
+        h3_option("H3_GGUF_INT8_STREAM");
     uint64_t gguf_int8_bytes =
         gguf_int8 && (!strcmp(gguf_int8, "two_stage") ||
                       !strcmp(gguf_int8, "fused")) &&

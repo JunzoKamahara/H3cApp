@@ -521,6 +521,10 @@ struct ResolvedResult {
     let ccvAttentionDirectCalls: Int
     /// Sol-Attn requested, and its threshold (nil: not requested).
     var solTau: Double? = nil
+    /// The int8 cache choice ran on int8 made from the GGUF, with no cache
+    /// file (H3GenerationParams.ggufInt8Stream). Not kept in a project:
+    /// false for a result read back from one.
+    var ggufInt8Stream = false
     let seed: UInt64
     let seedWasRandom: Bool
     let loras: [ResolvedLoRA]
@@ -625,7 +629,9 @@ struct ResolvedResult {
             String(localized: "生成ステップ数: \(steps)"),
             reuseLine,
             layersLine,
-            String(localized: "計算方式: \(computeMode.label)"),
+            ggufInt8Stream
+                ? String(localized: "計算方式: \(computeMode.label)・GGUFから直接（キャッシュファイルなし）")
+                : String(localized: "計算方式: \(computeMode.label)"),
             String(localized: "速度: \(speedMode.label)"),
             String(localized: "注意の計算: \(attentionSummary)"),
             String(localized: "生成時間: \(formatElapsed(generationSeconds))"),

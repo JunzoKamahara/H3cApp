@@ -2171,3 +2171,9 @@
 "この動画は外部（ComfyUIなど）から受け取った潜在を復号しただけなので、戻せる設定や続きを作るためのデータがありません" = "This video was only decoded from latents received from outside (ComfyUI or the like), so it has no settings to put back and nothing to continue from";
 "潜在をつくりました" = "The latents are ready";
 "潜在から復号" = "Decoded from latents";
+"GGUFから直接int8を作る（試験的）" = "Make int8 straight from the GGUF (experimental)";
+"キャッシュファイルを作らず、モデルのGGUF（Q4_K・Q8_0）から、ブロックを読むたびにGPUでint8を作ります。キャッシュと同じ値で計算するので、映像と音声はキャッシュを使うときと同じになります。時間はM5で約0.4〜1.9%長くなり、メモリは約0.35〜0.7GB増えます。層の省略とは併用できません。" = "Builds no cache file: the GPU makes the int8 weights from the model's GGUF (Q4_K, Q8_0) each time it reads a block. They have the same values as the cache, so the video and sound come out the same as with the cache. On an M5 it takes about 0.4–1.9% longer and about 0.35–0.7 GB more memory. It cannot be combined with skipping layers.";
+"このモデルの参照画像用（Ref2VA）のTransformerは対応していないため、参照画像の生成ではint8キャッシュを使います。" = "This model's reference-image (Ref2VA) transformer does not support it, so generations from reference images use the int8 cache.";
+"このモデルの、文章や最初・最後の画像から作る生成用（FL2VA）のTransformerは対応していないため、この生成ではint8キャッシュを使います。" = "This model's transformer for generating from text or first and last frames (FL2VA) does not support it, so this generation uses the int8 cache.";
+"GGUFから直接int8を作る方式は、層の省略と併用できません。詳細設定で層数を50に戻すか、「GGUFから直接int8を作る」をオフにしてください" = "Making int8 straight from the GGUF cannot be combined with skipping layers. Set the layers back to 50 in the advanced settings, or turn off “Make int8 straight from the GGUF”";
+"計算方式: %@・GGUFから直接（キャッシュファイルなし）" = "Compute mode: %@, straight from the GGUF (no cache file)";

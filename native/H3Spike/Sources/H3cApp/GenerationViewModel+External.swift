@@ -485,7 +485,8 @@ extension GenerationViewModel {
                                                code: "too_large")))
         }
         let cachePath = attentionCachePath(usesReferences: false)
-        if computeMode == .attentionCache, !FileManager.default.fileExists(atPath: cachePath) {
+        if computeMode == .attentionCache, !usesGGUFInt8Stream(usesReferences: false),
+           !FileManager.default.fileExists(atPath: cachePath) {
             return .failure(HTTPRefusal(.error(409, "the int8 cache of the active model is missing; build it in H3cApp first",
                                                code: "attention_cache_missing")))
         }
@@ -504,8 +505,7 @@ extension GenerationViewModel {
         params.frames = Int32(frames)
         params.steps = Int32(steps)
         params.denoiseReuse = Int32(reuse)
-        params.ssdStreaming = computeMode == .ssdStreaming
-        params.attentionCachePath = computeMode == .attentionCache ? cachePath : nil
+        applyComputeMode(computeMode, usesReferences: false, to: &params)
         params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { modelCacheDirectory(path: $0.path, id: $0.id) } : nil

@@ -530,6 +530,58 @@ final class GenerationViewModel: ObservableObject {
         !FileManager.default.fileExists(atPath: currentAttentionCachePath)
     }
 
+    /// Whether this job runs the Ref2VA transformer (reference images).
+    var currentUsesReferences: Bool { creationMethod == .image && imageInputMode == .referenceImage }
+
+    /// What H3Engine.ggufInt8StreamAvailable said for the active model's
+    /// FL2VA/Ref2VA transformer, by model directory: it reads the GGUF's
+    /// tensor table, and the form asks on every redraw. Emptied when an
+    /// engine is installed.
+    private var ggufInt8StreamAvailability: [String: Bool] = [:]
+
+    /// Whether the active model can make its int8 blocks from its own GGUF
+    /// while streaming (AppPreferences.useGGUFInt8Stream): a plain H3 model
+    /// whose transformer is a Q4_K/Q8_0 GGUF, on a GPU with int8 tensor ops.
+    func ggufInt8StreamAvailable(usesReferences: Bool) -> Bool {
+        guard supportsInt8Cache, modelFamily.can(.attentionCache), !modelDirectory.isEmpty else { return false }
+        let key = "\(modelDirectory)|\(usesReferences)"
+        if let known = ggufInt8StreamAvailability[key] { return known }
+        let available = H3Engine.ggufInt8StreamAvailable(modelDirectory: modelDirectory, usesReferences: usesReferences)
+        ggufInt8StreamAvailability[key] = available
+        return available
+    }
+
+    /// Whether a job on the int8 cache choice makes its int8 blocks from
+    /// the GGUF instead of reading the cache file.
+    func usesGGUFInt8Stream(usesReferences: Bool) -> Bool {
+        preferences.useGGUFInt8Stream && ggufInt8StreamAvailable(usesReferences: usesReferences)
+    }
+
+    /// The same for the form as it is now.
+    var currentUsesGGUFInt8Stream: Bool {
+        effectiveComputeMode == .attentionCache && usesGGUFInt8Stream(usesReferences: currentUsesReferences)
+    }
+
+    /// 詳細設定's switch for AppPreferences.useGGUFInt8Stream: through the
+    /// view model, so the form (its plan and messages) redraws with it.
+    var useGGUFInt8Stream: Bool {
+        get { preferences.useGGUFInt8Stream }
+        set {
+            objectWillChange.send()
+            preferences.useGGUFInt8Stream = newValue
+        }
+    }
+
+    /// Where the DiT's weights come from for `mode`: the SSD streaming,
+    /// the int8 cache file, or - on the int8 cache choice, where the
+    /// setting asks and the model allows - int8 made from the GGUF.
+    func applyComputeMode(_ mode: ComputeMode, usesReferences: Bool, to params: inout H3GenerationParams) {
+        params.ssdStreaming = mode == .ssdStreaming
+        params.ggufInt8Stream = mode == .attentionCache && usesGGUFInt8Stream(usesReferences: usesReferences)
+        params.attentionCachePath = mode == .attentionCache && !params.ggufInt8Stream
+            ? attentionCachePath(usesReferences: usesReferences) : nil
+    }
+
     /// What a generation started now would actually request.
     var useFastAttention: Bool { fastAttention && !solAttention && fastAttentionAvailable }
     var useSolAttention: Bool { solAttention && fastAttentionAvailable }
@@ -696,7 +748,7 @@ final class GenerationViewModel: ObservableObject {
         }
         // The engine too: another model has its own tokenizer.
         return (["\(ObjectIdentifier(engine).hashValue)", prompt, "\(params.width)x\(params.height)", "\(params.renderWidth)x\(params.renderHeight)",
-                 "\(params.frames)", "\(params.ssdStreaming)", params.attentionCachePath ?? "",
+                 "\(params.frames)", "\(params.ssdStreaming)", "\(params.ggufInt8Stream)", params.attentionCachePath ?? "",
                  params.continueLatentPath ?? "",
                  "\(params.continueFrames)", "\(params.codecopsd)", correctionKey] + inputs + referenceKeys).joined(separator: "\n")
     }
@@ -726,8 +778,7 @@ final class GenerationViewModel: ObservableObject {
         }
         params.loras = effectiveLoRAs.map { H3LoRAInput(path: $0.path, strength: $0.strength) }
         params.pikaFlex = samplingSettings.pikaFlex
-        params.ssdStreaming = effectiveComputeMode == .ssdStreaming
-        params.attentionCachePath = effectiveComputeMode == .attentionCache ? currentAttentionCachePath : nil
+        applyComputeMode(effectiveComputeMode, usesReferences: currentUsesReferences, to: &params)
         params.continueLatentPath = continuation?.latentURL.path
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
         params.codecopsd = useCodecOPSD
@@ -1128,6 +1179,8 @@ final class GenerationViewModel: ObservableObject {
 
     private func install(_ engine: H3Engine, modelDirectory modelDir: String) {
         self.engine = engine
+        // The folder may hold other files than when it was last asked about.
+        ggufInt8StreamAvailability = [:]
         adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
         if let device = engine.device {
             deviceLine = "\(device.name) · \(device.architecture)"
@@ -1400,7 +1453,11 @@ final class GenerationViewModel: ObservableObject {
             if !supportsInt8Cache {
                 return String(localized: "このGPUではint8キャッシュを使えません。詳細設定の「計算方式」でSSDストリーミングを選んでください")
             }
-            if attentionCacheMissing {
+            if currentUsesGGUFInt8Stream {
+                if speedSettings.ditLayers < Int32(defaultDitLayers) {
+                    return String(localized: "GGUFから直接int8を作る方式は、層の省略と併用できません。詳細設定で層数を50に戻すか、「GGUFから直接int8を作る」をオフにしてください")
+                }
+            } else if attentionCacheMissing {
                 return String(localized: "int8キャッシュが見つかりません。詳細設定の「計算方式」から作成するか、SSDストリーミングに切り替えてください")
             }
         }
@@ -1661,8 +1718,7 @@ final class GenerationViewModel: ObservableObject {
         }
         params.references = effectiveReferences
         let computeMode = effectiveComputeMode
-        params.ssdStreaming = computeMode == .ssdStreaming
-        params.attentionCachePath = computeMode == .attentionCache ? currentAttentionCachePath : nil
+        applyComputeMode(computeMode, usesReferences: currentUsesReferences, to: &params)
         params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         // HyperFlow's AdaLN is its own two-time projection (no curve file).
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
@@ -1992,6 +2048,7 @@ final class GenerationViewModel: ObservableObject {
             ccvAttentionCalls: result.ccvAttentionCalls,
             ccvAttentionDirectCalls: result.ccvAttentionDirectCalls,
             solTau: request.params.solTau,
+            ggufInt8Stream: request.params.ggufInt8Stream,
             seed: result.seed,
             seedWasRandom: seedWasRandom,
             loras: request.loras,
