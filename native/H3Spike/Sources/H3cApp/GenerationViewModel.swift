@@ -551,10 +551,20 @@ final class GenerationViewModel: ObservableObject {
         return available
     }
 
+    /// The API's answer for the form (POST /api/generate, /api/validate,
+    /// /api/draft "gguf_int8_stream"), over the setting; nil: the setting.
+    /// Set from each such body, as compute_mode is; 詳細設定's switch
+    /// clears it.
+    var ggufInt8StreamOverride: Bool?
+
+    /// Whether the form asks for int8 made from the GGUF.
+    var ggufInt8StreamChoice: Bool { ggufInt8StreamOverride ?? preferences.useGGUFInt8Stream }
+
     /// Whether a job on the int8 cache choice makes its int8 blocks from
-    /// the GGUF instead of reading the cache file.
-    func usesGGUFInt8Stream(usesReferences: Bool) -> Bool {
-        preferences.useGGUFInt8Stream && ggufInt8StreamAvailable(usesReferences: usesReferences)
+    /// the GGUF instead of reading the cache file: `choice` (the form's
+    /// when nil) where the model allows it.
+    func usesGGUFInt8Stream(usesReferences: Bool, choice: Bool? = nil) -> Bool {
+        (choice ?? ggufInt8StreamChoice) && ggufInt8StreamAvailable(usesReferences: usesReferences)
     }
 
     /// The same for the form as it is now.
@@ -563,11 +573,14 @@ final class GenerationViewModel: ObservableObject {
     }
 
     /// 詳細設定's switch for AppPreferences.useGGUFInt8Stream: through the
-    /// view model, so the form (its plan and messages) redraws with it.
+    /// view model, so the form (its plan and messages) redraws with it. It
+    /// shows what the form asks for (an API body's answer included) and
+    /// sets the setting.
     var useGGUFInt8Stream: Bool {
-        get { preferences.useGGUFInt8Stream }
+        get { ggufInt8StreamChoice }
         set {
             objectWillChange.send()
+            ggufInt8StreamOverride = nil
             preferences.useGGUFInt8Stream = newValue
         }
     }
@@ -575,9 +588,12 @@ final class GenerationViewModel: ObservableObject {
     /// Where the DiT's weights come from for `mode`: the SSD streaming,
     /// the int8 cache file, or - on the int8 cache choice, where the
     /// setting asks and the model allows - int8 made from the GGUF.
-    func applyComputeMode(_ mode: ComputeMode, usesReferences: Bool, to params: inout H3GenerationParams) {
+    /// `streamChoice`: whether to ask for that, when not the form's.
+    func applyComputeMode(_ mode: ComputeMode, usesReferences: Bool, streamChoice: Bool? = nil,
+                          to params: inout H3GenerationParams) {
         params.ssdStreaming = mode == .ssdStreaming
-        params.ggufInt8Stream = mode == .attentionCache && usesGGUFInt8Stream(usesReferences: usesReferences)
+        params.ggufInt8Stream = mode == .attentionCache
+            && usesGGUFInt8Stream(usesReferences: usesReferences, choice: streamChoice)
         params.attentionCachePath = mode == .attentionCache && !params.ggufInt8Stream
             ? attentionCachePath(usesReferences: usesReferences) : nil
     }

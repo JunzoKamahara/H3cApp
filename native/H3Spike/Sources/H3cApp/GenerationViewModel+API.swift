@@ -1685,6 +1685,17 @@ extension GenerationViewModel {
         } else {
             computeMode = defaultComputeMode
         }
+        // "gguf_int8_stream": true makes the int8 weights from the model's
+        // GGUF instead of reading the int8 cache file, false reads the
+        // file; omitted follows the app's setting (詳細設定). Checked
+        // against the inputs and layers at the end.
+        ggufInt8StreamOverride = nil
+        if let value = json["gguf_int8_stream"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .error(400, "\"gguf_int8_stream\" must be true or false")
+            }
+            ggufInt8StreamOverride = number.boolValue
+        }
 
         if let speedRaw = json["speed_mode"] as? String {
             guard let speed = SpeedMode(rawValue: speedRaw) else {
@@ -1974,6 +1985,20 @@ extension GenerationViewModel {
         }
         compressReferences = compress && !usesPikaFlex
         compressPikaReferences = compress && usesPikaFlex
+        // "gguf_int8_stream": true, once the inputs (which transformer),
+        // the compute mode and the layers are in the form.
+        if ggufInt8StreamOverride == true {
+            if effectiveComputeMode != .attentionCache {
+                return .error(400, "\"gguf_int8_stream\" needs compute_mode attentionCache")
+            }
+            if !ggufInt8StreamAvailable(usesReferences: currentUsesReferences) {
+                let transformer = currentUsesReferences ? "Ref2VA" : "FL2VA"
+                return .error(400, "\"gguf_int8_stream\": the active model's \(transformer) transformer is not a Q4_K or Q8_0 GGUF of plain MiniMax-H3, or this GPU has no int8 tensor ops")
+            }
+            if speedSettings.ditLayers < Int32(defaultDitLayers) {
+                return .error(400, "\"gguf_int8_stream\" cannot be combined with dit_layers below \(defaultDitLayers)")
+            }
+        }
         // "codecopsd_correction": true adds 参照補正 (Pika-H3-Flex's Ref2VA
         // adapter with "codecopsd": true); omitted is off. Its file is
         // optional: a request for it without one is a 409, never run

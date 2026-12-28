@@ -140,7 +140,7 @@ struct ExternalVideoSpec: Equatable {
         }
         reasons["text_encoder"] = "the conditioning replaces every text encoder"
         reasons["from_form"] = "a generation with external conditioning never reads the form"
-        for key in ["compute_mode", "speed_mode", "reuse", "dit_layers", "dit_layer_order",
+        for key in ["compute_mode", "gguf_int8_stream", "speed_mode", "reuse", "dit_layers", "dit_layer_order",
                     "fast_attention", "sol_attention", "sol_tau"] {
             reasons[key] = "speed and compute settings are not taken with external conditioning yet; the defaults are used"
         }
@@ -485,7 +485,9 @@ extension GenerationViewModel {
                                                code: "too_large")))
         }
         let cachePath = attentionCachePath(usesReferences: false)
-        if computeMode == .attentionCache, !usesGGUFInt8Stream(usesReferences: false),
+        // The app's setting: this request does not read the form.
+        let streamChoice = preferences.useGGUFInt8Stream
+        if computeMode == .attentionCache, !usesGGUFInt8Stream(usesReferences: false, choice: streamChoice),
            !FileManager.default.fileExists(atPath: cachePath) {
             return .failure(HTTPRefusal(.error(409, "the int8 cache of the active model is missing; build it in H3cApp first",
                                                code: "attention_cache_missing")))
@@ -505,7 +507,7 @@ extension GenerationViewModel {
         params.frames = Int32(frames)
         params.steps = Int32(steps)
         params.denoiseReuse = Int32(reuse)
-        applyComputeMode(computeMode, usesReferences: false, to: &params)
+        applyComputeMode(computeMode, usesReferences: false, streamChoice: streamChoice, to: &params)
         params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { modelCacheDirectory(path: $0.path, id: $0.id) } : nil

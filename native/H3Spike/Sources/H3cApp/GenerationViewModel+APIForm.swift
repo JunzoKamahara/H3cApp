@@ -26,6 +26,7 @@ struct GenerateFormSnapshot {
     let clipReferences: [Bool]
     let customClips: [ChainClipSpec]
     let computeMode: ComputeMode
+    let ggufInt8StreamOverride: Bool?
     let speedMode: SpeedMode
     let denoiseReuse: Int
     let ditLayers: Int
@@ -60,7 +61,8 @@ extension GenerationViewModel {
             generationKind: generationKind, frameLatentsOverride: frameLatentsOverride, prompt: prompt,
             sizeProfile: sizeProfile, chained: chained, chainCustom: chainCustom, seconds: seconds,
             chainClipLength: chainClipLength, clipPrompts: clipPrompts, clipReferences: clipReferences,
-            customClips: customClips, computeMode: computeMode, speedMode: speedMode,
+            customClips: customClips, computeMode: computeMode,
+            ggufInt8StreamOverride: ggufInt8StreamOverride, speedMode: speedMode,
             denoiseReuse: denoiseReuse, ditLayers: ditLayers, ditLayerOrder: ditLayerOrder,
             fastAttention: fastAttention, textEncoder: textEncoder,
             compressReferences: compressReferences, compressPikaReferences: compressPikaReferences,
@@ -91,6 +93,7 @@ extension GenerationViewModel {
         clipReferences = saved.clipReferences
         customClips = saved.customClips
         computeMode = saved.computeMode
+        ggufInt8StreamOverride = saved.ggufInt8StreamOverride
         speedMode = saved.speedMode
         denoiseReuse = saved.denoiseReuse
         ditLayers = saved.ditLayers
@@ -324,7 +327,16 @@ extension GenerationViewModel {
                       // and the sides.
                       "custom_size": ["max_pixels": customMaxPixels,
                                       "side": [Int(SizeProfile.customCanvasSideRange.lowerBound),
-                                               Int(SizeProfile.customCanvasSideRange.upperBound)]]],
+                                               Int(SizeProfile.customCanvasSideRange.upperBound)]],
+                      // "gguf_int8_stream": int8 made from the active
+                      // model's GGUF in place of its int8 cache file - the
+                      // app's setting (詳細設定), and which transformer can.
+                      "gguf_int8_stream": [
+                        "setting": preferences.useGGUFInt8Stream,
+                        "fl2va": ggufInt8StreamAvailable(usesReferences: false),
+                        "ref2va": ggufInt8StreamAvailable(usesReferences: true),
+                        "needs": ["compute_mode attentionCache", "dit_layers 50"],
+                        "experimental": true] as [String: Any]],
             "video_model": videoModel,
             "image_model": imageModel,
             "text_encoders": encoders,
