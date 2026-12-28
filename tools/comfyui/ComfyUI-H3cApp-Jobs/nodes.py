@@ -96,18 +96,25 @@ class H3cAppVideoFromConditioning:
                 "denoise": ("FLOAT", {"default": 1.0, "min": 0.01, "max": 1.0, "step": 0.01, "tooltip": "With a "
                             "latent: how much of its video is redrawn, as ComfyUI's KSampler denoise (steps are the "
                             "steps run, the last ones of steps / denoise). 1: the video from noise."}),
+                "gguf_int8_stream": (list(client.GGUF_INT8_STREAM_CHOICES), {"default": "app setting", "tooltip":
+                                     "Experimental. on: H3cApp makes the int8 weights from its model's Q4_K/Q8_0 GGUF "
+                                     "as each block is read, instead of reading its int8 cache file (the same video, "
+                                     "no cache file needed, about 1-2% slower). off: the cache file. app setting: as "
+                                     "H3cApp's advanced settings say."}),
             },
         }
 
     def generate(self, conditioning, seconds, size_profile, steps, seed, server_url=client.DEFAULT_URL,
-                 api_token="", timeout_seconds=3600, copy_video="auto", pi_h3_adapter="", latent=None, denoise=1.0):
+                 api_token="", timeout_seconds=3600, copy_video="auto", pi_h3_adapter="", latent=None, denoise=1.0,
+                 gguf_int8_stream="app setting"):
         output = _output_directory()
         try:
             path, job = client.run(conditioning, seconds=seconds, size_profile=size_profile, steps=steps,
                                    seed=seed, base_url=server_url, token=api_token, timeout=timeout_seconds,
                                    interrupted=_interrupted, progress=_progress_bar(steps), copy_video=copy_video,
                                    output_dir=os.path.join(output, "H3cApp") if output else None,
-                                   pi_h3_adapter=pi_h3_adapter, latent=latent, denoise=denoise)
+                                   pi_h3_adapter=pi_h3_adapter, latent=latent, denoise=denoise,
+                                   gguf_int8_stream=gguf_int8_stream)
         except client.H3cAppError as e:
             code = f" [{e.code}]" if e.code else ""
             raise RuntimeError(f"H3cApp{code}: {e}") from None
@@ -177,13 +184,14 @@ class H3cAppLatentFromConditioning:
         return {"required": required, "optional": optional}
 
     def generate(self, conditioning, seconds, size_profile, steps, seed, server_url=client.DEFAULT_URL,
-                 api_token="", timeout_seconds=3600, pi_h3_adapter="", latent=None, denoise=1.0):
+                 api_token="", timeout_seconds=3600, pi_h3_adapter="", latent=None, denoise=1.0,
+                 gguf_int8_stream="app setting"):
         try:
             (video, audio, dims), job = client.run(
                 conditioning, seconds=seconds, size_profile=size_profile, steps=steps, seed=seed,
                 base_url=server_url, token=api_token, timeout=timeout_seconds, interrupted=_interrupted,
                 progress=_progress_bar(steps), pi_h3_adapter=pi_h3_adapter, output="latent", latent=latent,
-                denoise=denoise)
+                denoise=denoise, gguf_int8_stream=gguf_int8_stream)
         except client.H3cAppError as e:
             code = f" [{e.code}]" if e.code else ""
             raise RuntimeError(f"H3cApp{code}: {e}") from None

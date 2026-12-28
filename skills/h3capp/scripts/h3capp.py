@@ -299,6 +299,8 @@ def cmd_generate_conditioning(client, args):
         params["loras"] = [args.pi_h3]
     if args.latent_out:
         params["output"] = "latent"
+    if args.gguf_int8_stream:
+        params["gguf_int8_stream"] = args.gguf_int8_stream == "on"
     params["client_request_id"] = args.client_request_id or f"agent-{uuid.uuid4()}"
     reply = client.generate_conditioning(args.file, params, latent_path=args.latent)
     if not args.wait and not args.latent_out:
@@ -458,6 +460,8 @@ def load_body(args):
             body[key] = value
     if getattr(args, "seed", None) is not None:
         body["seed"] = str(args.seed)
+    if getattr(args, "gguf_int8_stream", None):
+        body["gguf_int8_stream"] = args.gguf_int8_stream == "on"
     if getattr(args, "reference", None):
         # Like every other flag, --reference replaces what the JSON had, so
         # the pictures and their <Picture N> order are exactly the flags'.
@@ -641,6 +645,8 @@ def main():
                                                     "or encode-media writes) instead of noise; their size and length")
     p.add_argument("--denoise", type=float, help="with --latent: how much is redrawn, above 0 and at most 1 "
                                                  "(default 1; about 0.2 to 0.3 keeps a picture's content)")
+    p.add_argument("--gguf-int8-stream", choices=["on", "off"],
+                   help="experimental: on makes the int8 weights from the model's Q4_K/Q8_0 GGUF instead of its int8 cache file (the same video), off reads the file (default: the app's setting)")
     p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
     p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")
     p.add_argument("--interval", type=interval_seconds, default=5)
@@ -706,6 +712,8 @@ def main():
         p.add_argument("--last-frame", help="last frame image path")
         p.add_argument("--reference", action="append", help="reference path (repeat for several; replaces the list in --json)")
         p.add_argument("--continue-from", help="file name of a project video to continue")
+        p.add_argument("--gguf-int8-stream", choices=["on", "off"],
+                       help="experimental: on makes the int8 weights from the model's Q4_K/Q8_0 GGUF instead of its int8 cache file (the same video), off reads the file (default: the app's setting)")
         if name == "generate":
             p.add_argument("--client-request-id", help="your own ID, so a resend starts nothing new (default: a new UUID)")
             p.add_argument("--wait", action="store_true", help="poll the job until it finishes and print it")

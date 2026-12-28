@@ -603,7 +603,9 @@ R（H3AC）とF（融合版）を交互に実行した。値は3回の中央値 
 - 生成記録の「計算方式」には「GGUFから直接（キャッシュファイルなし）」と書く。プロジェクトから読み直した記録には残らない。
 - APIでは、`POST /api/generate`・`/api/validate`・`/api/draft` の `gguf_int8_stream`（`true`・`false`）で、その要求だけアプリの設定に代えて指定できる。省くとアプリの設定に従う。
   - `true` は、`compute_mode` が `attentionCache` で、入力が使うTransformerが対応し、`dit_layers` が50のときだけ受け付ける。それ以外は `400` で理由を返す。
-  - 外部の文章条件からの生成では、ほかの計算の設定と同じく受け付けない。アプリの設定に従う。
+  - 外部の文章条件からの生成（ComfyUIのノードなど）の `params` でも同じ `gguf_int8_stream` を受け付ける。省くとアプリの設定に従う。計算方式がint8キャッシュでないときと、FL2VAが対応しないときは `400`。
+  - ComfyUIのノード（H3cApp Video from Conditioning、H3cApp Latent from Conditioning）には入力 `gguf_int8_stream`（`app setting`・`on`・`off`、既定は `app setting`）を足した（ノード0.8.0）。例のワークフローとサイトの写しにも既定の値で入れた。サイトのダウンロードの案内（0.7.1）はリリースのときに直す。
+  - エージェント用スキルの `h3capp.py` は、`generate`・`validate`・`generate-conditioning` に `--gguf-int8-stream on|off` を取る。
   - `GET /api/capabilities` の `video.gguf_int8_stream` に、アプリの設定と、FL2VA・Ref2VAが対応するかを出す。
 
 確認（M5、Q4_K、条件S）：
@@ -616,7 +618,8 @@ R（H3AC）とF（融合版）を交互に実行した。値は3回の中央値 
   - GGUF直接の4回は、どれもキャッシュの2回、CLIのRと潜在がbit一致した。
   - 準備済みDiTを残した2回目では、800行列すべてが融合版だった。
   - キャッシュとSSDストリーミングの回では、`H3_GGUF_INT8_STREAM` が外れていた。
-- アプリの試験は、APIの5件（受け付けない要求、validateの後に元に戻ること、詳細設定のスイッチ、モデルが無いときの経路、capabilities）を足して374件で、失敗0件（24件は以前から飛ばす設定）。翻訳の漏れは0件。`make test` は変更前と同じ結果（時間の表示を除く）。
+- ComfyUIノードの試験（66件）とスキルの試験（41件）は、どちらも合格。
+- アプリの試験は、外部の文章条件の4件と、APIの5件（受け付けない要求、validateの後に元に戻ること、詳細設定のスイッチ、モデルが無いときの経路、capabilities）を足して378件で、失敗0件（24件は以前から飛ばす設定）。翻訳の漏れは0件。`make test` は変更前と同じ結果（時間の表示を除く）。
 - 画面の見た目、アプリの画面とAPIからの実際の生成は確かめていない。
 
 ## 共有作業領域の扱い

@@ -173,6 +173,7 @@ cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre
             <tr><th scope="row"><code>timeout_seconds</code></th><td>これを過ぎるとジョブを中止します。</td></tr>
             <tr><th scope="row"><code>copy_video</code></th><td><code>auto</code>（既定）はH3cAppがほかの機械にあるときだけ、<code>yes</code> はいつも、MP4をComfyUIの <code>output/H3cApp</code> にダウンロードして再生します。<code>no</code> はH3cAppのMac上のパスを返すだけです。</td></tr>
             <tr><th scope="row"><code>pi_h3_adapter</code></th><td>空なら通常のMiniMax H3。H3cAppに登録したpi-H3のアダプタの名前を入れると、それを使います（<code>steps</code> はアダプタのステップ数の2か4に）。</td></tr>
+            <tr><th scope="row"><code>gguf_int8_stream</code></th><td>試験的。<code>app setting</code>（既定）はH3cAppの詳細設定に従います。<code>on</code> は、int8キャッシュのファイルを読む代わりに、モデルのGGUF（Q4_K・Q8_0）からその場でint8を作ります（動画は同じで、キャッシュファイルは要りません。1〜2%ほど遅くなります）。<code>off</code> はキャッシュファイルを読みます。</td></tr>
           </tbody>
         </table>
       </div>

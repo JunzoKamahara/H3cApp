@@ -275,6 +275,32 @@ class ClientTests(unittest.TestCase):
         self.run_node(seed=2 ** 60)
         self.assertIn(b'"seed":"1152921504606846976"', FakeH3cApp.state["body"])
 
+    def sent_params(self):
+        return json.loads(FakeH3cApp.state["body"].split(b"application/json\r\n\r\n")[1].split(b"\r\n")[0])
+
+    def test_gguf_int8_stream_goes_only_when_chosen(self):
+        FakeH3cApp.state["capabilities"] = capabilities(
+            params=dict(capabilities()["external_conditioning"]["params"],
+                        gguf_int8_stream={"values": [True, False], "default": "the app's setting"}))
+        for choice, sent in (("on", True), ("off", False), (True, True), (False, False)):
+            with self.subTest(choice):
+                self.run_node(gguf_int8_stream=choice)
+                self.assertIs(self.sent_params()["gguf_int8_stream"], sent)
+        for choice in ("app setting", None):
+            with self.subTest(choice):
+                self.run_node(gguf_int8_stream=choice)
+                self.assertNotIn("gguf_int8_stream", self.sent_params())
+
+    def test_an_older_h3capp_takes_no_gguf_int8_stream(self):
+        with self.assertRaises(client.H3cAppError) as caught:
+            self.run_node(gguf_int8_stream="on")
+        self.assertEqual(caught.exception.code, "unknown_param")
+        self.assertNotIn("body", FakeH3cApp.state)
+        with self.assertRaises(client.H3cAppError) as caught:
+            self.run_node(gguf_int8_stream="yes")
+        self.assertEqual(caught.exception.code, "invalid_params")
+        self.assertNotIn("body", FakeH3cApp.state)
+
     def test_refused_before_sending(self):
         cases = {
             "no field": ({"api_version": 4}, "unsupported_version"),

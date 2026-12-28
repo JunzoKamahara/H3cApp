@@ -32,6 +32,7 @@ Unzip into `ComfyUI/custom_nodes/`, so that you get `ComfyUI/custom_nodes/ComfyU
 | `timeout_seconds` | After this, the job is cancelled. |
 | `copy_video` | `auto`: download the MP4 into ComfyUI's `output/H3cApp` when H3cApp runs on another machine (below). |
 | `pi_h3_adapter` | Empty: plain MiniMax H3. Or the name of a pi-H3 adapter registered in H3cApp, run at its own strength; set `steps` to its own count (2 or 4). |
+| `gguf_int8_stream` | Experimental. `app setting` (default): as H3cApp's advanced settings say. `on`: H3cApp makes the int8 weights from its model's Q4_K/Q8_0 GGUF as each block is read, instead of reading its int8 cache file (the same video, no cache file needed, about 1-2% slower); refused when the Mac does not use the int8 cache compute mode or the model's GGUF cannot. `off`: the cache file. |
 
 Outputs: `video_path`, the MP4 saved in the project open in H3cApp, and `job_id`.
 ComfyUI does not show them on the node: connect `video_path` to ComfyUI's

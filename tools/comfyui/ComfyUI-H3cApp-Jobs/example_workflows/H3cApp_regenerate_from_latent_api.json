@@ -23,7 +23,8 @@
    "api_token": "",
    "timeout_seconds": 3600,
    "pi_h3_adapter": "",
-   "denoise": 1.0
+   "denoise": 1.0,
+   "gguf_int8_stream": "app setting"
   }
  },
  "3": {
@@ -68,7 +69,8 @@
    "api_token": "",
    "timeout_seconds": 3600,
    "copy_video": "auto",
-   "pi_h3_adapter": ""
+   "pi_h3_adapter": "",
+   "gguf_int8_stream": "app setting"
   }
  },
  "6": {

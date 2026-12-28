@@ -75,6 +75,53 @@ final class GGUFInt8StreamAPITests: XCTestCase {
         XCTAssertNil(params.attentionCachePath)
     }
 
+    // MARK: External conditioning (the ComfyUI node's params)
+
+    func testExternalParamsTakeTheStreamAsABoolean() throws {
+        XCTAssertNil(try ExternalVideoSpec.parse([:]).get().ggufInt8Stream)
+        XCTAssertEqual(try ExternalVideoSpec.parse(["gguf_int8_stream": true]).get().ggufInt8Stream, true)
+        XCTAssertEqual(try ExternalVideoSpec.parse(["gguf_int8_stream": false]).get().ggufInt8Stream, false)
+        for value in ["on", 1, NSNull()] as [Any] {
+            guard case .failure(let refusal) = ExternalVideoSpec.parse(["gguf_int8_stream": value]) else {
+                return XCTFail("\(value) taken")
+            }
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: refusal.response.body) as? [String: Any])
+            XCTAssertEqual(body["code"] as? String, "invalid_params")
+        }
+        XCTAssertNil(ExternalVideoSpec.refusedKeys["gguf_int8_stream"])
+    }
+
+    func testTheDuplicateCheckSeesTheStreamOnlyWhenGiven() throws {
+        let rows = try ExternalTextRows.parse(ExternalConditioningTests.safetensors()).get()
+        let plain = try ExternalVideoSpec.parse([:]).get().requestHash(conditioning: rows)
+        let on = try ExternalVideoSpec.parse(["gguf_int8_stream": true]).get().requestHash(conditioning: rows)
+        let off = try ExternalVideoSpec.parse(["gguf_int8_stream": false]).get().requestHash(conditioning: rows)
+        XCTAssertEqual(Set([plain, on, off]).count, 3)
+    }
+
+    func testAnExternalRequestForTheStreamIsRefusedWithoutATransformerThatCan() throws {
+        let model = GenerationViewModel()
+        let rows = try ExternalTextRows.parse(ExternalConditioningTests.safetensors()).get()
+        let spec = try ExternalVideoSpec.parse(["gguf_int8_stream": true]).get()
+        guard case .failure(let refusal) = model.makeExternalRequest(spec, rows: rows) else {
+            return XCTFail("taken without a model")
+        }
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: refusal.response.body) as? [String: Any])
+        XCTAssertEqual(refusal.response.status, 400)
+        XCTAssertEqual(body["code"] as? String, "unsupported_param")
+    }
+
+    func testExternalCapabilitiesNameTheStream() throws {
+        let response = GenerationViewModel().capabilitiesResponse()
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+        let external = try XCTUnwrap(body["external_conditioning"] as? [String: Any])
+        let params = try XCTUnwrap(external["params"] as? [String: Any])
+        let stream = try XCTUnwrap(params["gguf_int8_stream"] as? [String: Any])
+        XCTAssertEqual(stream["available"] as? Bool, false)
+        XCTAssertEqual(stream["values"] as? [Bool], [true, false])
+        XCTAssertFalse((external["refused_params"] as? [String] ?? []).contains("gguf_int8_stream"))
+    }
+
     func testCapabilitiesSayWhichTransformerCan() throws {
         let response = GenerationViewModel().capabilitiesResponse()
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])

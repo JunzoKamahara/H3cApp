@@ -48,7 +48,8 @@
    "api_token": "",
    "timeout_seconds": 3600,
    "copy_video": "auto",
-   "pi_h3_adapter": ""
+   "pi_h3_adapter": "",
+   "gguf_int8_stream": "app setting"
   }
  },
  "5": {

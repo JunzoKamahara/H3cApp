@@ -402,6 +402,13 @@ printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE")" |
   sounds to generate from, continuing and chaining, `text_encoder`,
   `from_form` and speed settings. Others get `unknown_param`. What `params`
   does not name is as a JSON generation that leaves it out.
+- `params` may also give `gguf_int8_stream` (`true` or `false`; default the
+  app's setting), as in a JSON generation: `true` makes the int8 weights from
+  the active model's FL2VA GGUF instead of reading its int8 cache file (the
+  same video). It is `400` `unsupported_param` when this Mac does not use the
+  int8 cache compute mode or that transformer is not a Q4_K or Q8_0 GGUF.
+  `external_conditioning.params.gguf_int8_stream` in `capabilities` gives the
+  setting and `available`. The duplicate check sees it when it is given.
 - `params` may also name one pi-H3 adapter: `"loras": ["<name>"]` (a name
   from `GET /api/loras`, or `{"name"}`). It runs at its entry's strength,
   step rule and audio shift, every step whole (no denoiser reuse), and
