@@ -214,6 +214,18 @@ int h3_gpu_dequantize(h3_gpu *gpu, h3_gpu_tensor *output,
                       uint32_t blocks, uint32_t block_elements,
                       uint32_t block_bytes, uint32_t columns,
                       uint32_t qkv_inner, uint32_t qkv_head_dim);
+/* The GGUF int8 stream's later visits (h3_gguf_int8.h): Q4_K or Q8_0 raw
+ * blocks straight to int8 rows and one F32 scale per row, given each
+ * engine-order row's clipped largest |value| (`maxima`, from
+ * h3_gpu_quantize_weight_int8_maxima over the same weights). The values of
+ * h3_gpu_dequantize to BF16 then h3_gpu_quantize_weight_int8, bit for
+ * bit, without the BF16 work area. Rows reorder as in h3_gpu_dequantize. */
+int h3_gpu_gguf_int8_fused(h3_gpu *gpu, h3_gpu_tensor *output,
+                           h3_gpu_tensor *scales, const h3_gpu_tensor *raw,
+                           const h3_gpu_tensor *maxima, uint32_t quant,
+                           uint32_t blocks, uint32_t block_elements,
+                           uint32_t block_bytes, uint32_t columns,
+                           uint32_t qkv_inner, uint32_t qkv_head_dim);
 /* Restores a ComfyUI int8 weight - rows x columns int8 values in an I8
  * tensor, one F32 scale per row - into BF16 with
  * h3_comfy_int8_dequantize_row's arithmetic (bit-identical): un-rotated
@@ -554,6 +566,13 @@ int h3_gpu_quantize_weight_int8(h3_gpu *gpu, h3_gpu_tensor *output,
                                 h3_gpu_tensor *scales,
                                 const h3_gpu_tensor *input, uint32_t rows,
                                 uint32_t columns);
+/* h3_gpu_quantize_weight_int8 that also keeps each row's clipped largest
+ * |value| in `maxima` (F32, one per row), for h3_gpu_gguf_int8_fused. */
+int h3_gpu_quantize_weight_int8_maxima(h3_gpu *gpu, h3_gpu_tensor *output,
+                                       h3_gpu_tensor *scales,
+                                       h3_gpu_tensor *maxima,
+                                       const h3_gpu_tensor *input,
+                                       uint32_t rows, uint32_t columns);
 /* The int8 linear reduced in `splits` K slices (input_dim a multiple of
  * 128 * splits) into F32 `partial` [splits, padded rows, output_dim], then
  * summed to BF16: faster than one pass when K is long (14336). */

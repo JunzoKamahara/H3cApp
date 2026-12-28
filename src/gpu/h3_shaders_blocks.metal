@@ -2198,3 +2198,90 @@ kernel void h3_dequantize(device const uchar *raw [[buffer(0)]],
     }
 }
 
+/* Q4_K or Q8_0 raw blocks straight to int8 rows and their scales, given
+ * each (engine-order) row's clipped largest |value| from an earlier
+ * h3_quantize_bf16_int8_rows_scalar_maxima pass over the same weights: the
+ * values of h3_dequantize followed by h3_quantize_bf16_int8_rows_scalar,
+ * bit for bit, without the BF16 work area. Each thread takes 32 values
+ * (one Q8_0 block, or one of a Q4_K block's eight 32-value runs); the one
+ * that starts a row writes its scale. */
+struct h3_gguf_int8_fused_args {
+    h3_dequant_args q;
+    uint groups;            // 32-value runs in the matrix
+};
+
+kernel void h3_gguf_int8_fused(device const uchar *raw [[buffer(0)]],
+                               device int8_t *output [[buffer(1)]],
+                               device float *scales [[buffer(2)]],
+                               device const float *maxima [[buffer(3)]],
+                               constant h3_gguf_int8_fused_args &fused [[buffer(4)]],
+                               uint gid [[thread_position_in_grid]]) {
+    if (gid >= fused.groups) return;
+    constant h3_dequant_args &args = fused.q;
+    bool q4_k = args.quant == 11;
+    uint per_block = q4_k ? 8u : 1u;
+    // 32-bit index arithmetic (h3_gpu_gguf_int8_fused checks a matrix's
+    // values fit): 64-bit division is slow on the GPU.
+    uint block = gid / per_block;
+    uint group = gid % per_block;
+    uint element = block * args.block_elements;
+    uint row = element / args.columns;
+    uint column = element - row * args.columns + group * 32u;
+    if (args.qkv_inner) {
+        // As h3_q_destination: [all Q; all K; all V] to per-head [q; k; v].
+        uint part = row / args.qkv_inner, within = row - part * args.qkv_inner;
+        uint head = within / args.qkv_head_dim;
+        uint d = within - head * args.qkv_head_dim;
+        row = head * 3u * args.qkv_head_dim + part * args.qkv_head_dim + d;
+    }
+    uint start = row * args.columns + column;
+    float clipped_max = maxima[row];
+    float inverse = clipped_max > 0.0f ? 127.0f / clipped_max : 127.0f;
+    if (column == 0)
+        scales[row] = clipped_max > 0.0f ? clipped_max / 127.0f : 1.0f / 127.0f;
+    // 32 values: 32 bytes of output, 32-byte aligned (rows are whole
+    // blocks of 32 or 256 values), stored as two uint4.
+    uint packed[8];
+    if (q4_k) {
+        device const uchar *b = raw + (ulong)block * 144u;
+        float d = h3_q_half(b), dmin = h3_q_half(b + 2);
+        uint pair = group >> 1, high = group & 1u;
+        uint sc, mn;
+        h3_q_scale_min_k4(int(pair * 2 + high), b + 4, sc, mn);
+        float dx = d * float(sc), mx = dmin * float(mn);
+        // The 32 quants start 16 + 32 * pair bytes into a 144-byte block:
+        // 16-byte aligned.
+        device const uint4 *q4 = (device const uint4 *)(b + 16 + pair * 32);
+        uint4 first = q4[0], second = q4[1];
+        uint words[8] = {first.x, first.y, first.z, first.w,
+                         second.x, second.y, second.z, second.w};
+        uint shift = high ? 4u : 0u;
+        for (int w = 0; w < 8; w++) {
+            uint word = 0;
+            for (int k = 0; k < 4; k++) {
+                uint v = (words[w] >> (8u * uint(k) + shift)) & 0xFu;
+                float value = h3_bf16_to_f32(h3_f32_to_bf16(dx * float(v) - mx));
+                int quantized = clamp((int)rint(value * inverse), -127, 127);
+                word |= (uint(quantized) & 0xFFu) << (8u * uint(k));
+            }
+            packed[w] = word;
+        }
+    } else {
+        device const uchar *b = raw + (ulong)block * 34u;
+        float d = h3_q_half(b);
+        device const char *qs = (device const char *)(b + 2);
+        for (int w = 0; w < 8; w++) {
+            uint word = 0;
+            for (int k = 0; k < 4; k++) {
+                float value = h3_bf16_to_f32(h3_f32_to_bf16(float(qs[w * 4 + k]) * d));
+                int quantized = clamp((int)rint(value * inverse), -127, 127);
+                word |= (uint(quantized) & 0xFFu) << (8u * uint(k));
+            }
+            packed[w] = word;
+        }
+    }
+    device uint4 *out = (device uint4 *)(output + start);
+    out[0] = uint4(packed[0], packed[1], packed[2], packed[3]);
+    out[1] = uint4(packed[4], packed[5], packed[6], packed[7]);
+}
+

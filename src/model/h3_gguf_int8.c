@@ -107,3 +107,33 @@ int h3_gguf_int8_encode(h3_gpu *gpu, const h3_gguf_int8_matrix *matrix,
            h3_gpu_quantize_weight_int8(gpu, int8, scales, work, matrix->rows,
                                        matrix->columns);
 }
+
+int h3_gguf_int8_encode_maxima(h3_gpu *gpu, const h3_gguf_int8_matrix *matrix,
+                               const h3_gpu_tensor *raw, h3_gpu_tensor *work,
+                               h3_gpu_tensor *int8, h3_gpu_tensor *scales,
+                               h3_gpu_tensor *maxima) {
+    return h3_gguf_int8_encode_decode(gpu, matrix, raw, work) &&
+           h3_gpu_quantize_weight_int8_maxima(gpu, int8, scales, maxima, work,
+                                              matrix->rows, matrix->columns);
+}
+
+int h3_gguf_int8_fusable(const h3_gguf_int8_matrix *matrix) {
+    return matrix && (matrix->quant == H3_QUANT_Q4_K ||
+                      matrix->quant == H3_QUANT_Q8_0);
+}
+
+int h3_gguf_int8_encode_fused(h3_gpu *gpu, const h3_gguf_int8_matrix *matrix,
+                              const h3_gpu_tensor *raw,
+                              const h3_gpu_tensor *maxima,
+                              h3_gpu_tensor *int8, h3_gpu_tensor *scales) {
+    if (!gpu || !h3_gguf_int8_fusable(matrix)) return 0;
+    uint32_t per_block = h3_quant_block_elements(matrix->quant);
+    uint64_t blocks = (uint64_t)matrix->rows * matrix->columns / per_block;
+    if (blocks > UINT32_MAX) return 0;
+    return h3_gpu_gguf_int8_fused(gpu, int8, scales, raw, maxima,
+                                  (uint32_t)matrix->quant, (uint32_t)blocks,
+                                  per_block,
+                                  h3_quant_block_bytes(matrix->quant),
+                                  matrix->columns, matrix->qkv_inner,
+                                  matrix->qkv_head_dim);
+}

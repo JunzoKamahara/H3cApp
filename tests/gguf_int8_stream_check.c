@@ -35,7 +35,7 @@ enum { MAX_RUNS = 64, MAX_RUN_LORAS = 4 };
 
 typedef struct {
     char name[64];
-    char method[16];         /* T, R, S (SSD BF16) or default */
+    char method[16];         /* T, F (fused), R, S (SSD BF16) or default */
     char cache[PATH_MAX];    /* H3AC for R */
     char reference[PATH_MAX];
     char same[64];           /* the run whose latent this one must equal */
@@ -73,7 +73,7 @@ static void usage(void) {
     fprintf(stderr,
         "usage: h3_gguf_int8_stream_check --model ROOT --out DIR\n"
         "         [--prompt TEXT] [--run 'key=value;...'] ...\n"
-        "  keys: name (required), method=T|R|S|default, cache=H3AC (R),\n"
+        "  keys: name (required), method=T|F|R|S|default, cache=H3AC (R),\n"
         "  ref=PNG|none, size=WxH, frames, steps, core_reuse, seed,\n"
         "  retain=0|1 (keep the prepared DiT), same=NAME (latent must equal),\n"
         "  cancel=SECONDS, short=FILE@SECONDS, expect=ok|fail,\n"
@@ -150,9 +150,10 @@ static int select_method(const run_spec *spec, h3_params *params) {
     unsetenv("H3_INT8_STREAM_MLP");
     unsetenv("H3_GGUF_INT8_STREAM");
     params->ssd_streaming = 0;
-    if (!strcmp(spec->method, "T")) {
+    if (!strcmp(spec->method, "T") || !strcmp(spec->method, "F")) {
         params->ssd_streaming = 1;
-        setenv("H3_GGUF_INT8_STREAM", "two_stage", 1);
+        setenv("H3_GGUF_INT8_STREAM",
+               !strcmp(spec->method, "F") ? "fused" : "two_stage", 1);
     } else if (!strcmp(spec->method, "R")) {
         if (!spec->cache[0]) return 0;
         setenv("H3_ATTENTION_CACHE", spec->cache, 1);

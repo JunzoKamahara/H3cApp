@@ -391,8 +391,17 @@ struct h3_dit {
      * the values are the cache's, bit for bit. One int8 slot is enough:
      * every streamed block's command completes (h3_gpu_submit) before the
      * next one is encoded. attention_stream and mlp_stream are on,
-     * attention_cache_path is NULL; attention_slots[1] stays empty. */
+     * attention_cache_path is NULL; attention_slots[1] stays empty.
+     * =fused: a matrix's first conversion also keeps each row's largest
+     * |value| (gguf_int8_maxima); once the command that made them has
+     * completed (gguf_int8_maxima_state READY), later visits go from the
+     * raw blocks straight to int8 (h3_gguf_int8_encode_fused), without the
+     * work area. The maxima stay with the DiT, as its blocks do. */
     int gguf_int8;
+    int gguf_int8_fused;
+    h3_gpu_tensor *gguf_int8_maxima[H3_DIT_BLOCKS][H3_GGUF_INT8_MATRICES];
+    unsigned char gguf_int8_maxima_state[H3_DIT_BLOCKS][H3_GGUF_INT8_MATRICES];
+    uint64_t gguf_int8_fused_count;   /* matrices converted in one pass */
     h3_gguf_int8_matrix (*gguf_int8_matrices)[H3_GGUF_INT8_MATRICES];
     h3_gpu_tensor *gguf_int8_raw[2][H3_GGUF_INT8_MATRICES];
     /* The projections each raw slot's block left unread: a pi-H3
@@ -600,6 +609,10 @@ int h3_dit_prepare_overlay_blocks(h3_dit *dit, char *error, size_t error_size);
  * then neither reads nor converts it. */
 int h3_dit_gguf_int8_replaced(const h3_dit *dit, unsigned layer,
                               unsigned linear);
+/* gguf_int8_maxima_state: none yet, made by a command not yet known to have
+ * completed, or ready for the fused pass. */
+enum { H3_GGUF_INT8_MAXIMA_NONE, H3_GGUF_INT8_MAXIMA_PENDING,
+       H3_GGUF_INT8_MAXIMA_READY };
 void h3_dit_free_overlay(h3_dit *dit);
 const h3_weight_store *h3_dit_store_of(const h3_dit *dit, const char *name);
 void *h3_dit_read_attention_layer_thread(void *opaque);

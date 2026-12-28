@@ -59,6 +59,20 @@ int h3_gguf_int8_read(const h3_gguf_int8_matrix *matrix, h3_gpu_tensor *raw,
 int h3_gguf_int8_encode(h3_gpu *gpu, const h3_gguf_int8_matrix *matrix,
                         const h3_gpu_tensor *raw, h3_gpu_tensor *work,
                         h3_gpu_tensor *int8, h3_gpu_tensor *scales);
+/* h3_gguf_int8_encode that also keeps each row's clipped largest |value|
+ * (F32, matrix->rows of them) for h3_gguf_int8_encode_fused. */
+int h3_gguf_int8_encode_maxima(h3_gpu *gpu, const h3_gguf_int8_matrix *matrix,
+                               const h3_gpu_tensor *raw, h3_gpu_tensor *work,
+                               h3_gpu_tensor *int8, h3_gpu_tensor *scales,
+                               h3_gpu_tensor *maxima);
+/* The same int8 values and scales in one pass from the raw blocks and the
+ * maxima an h3_gguf_int8_encode_maxima of this matrix kept: no work area.
+ * Q4_K and Q8_0 only (h3_gguf_int8_fusable). */
+int h3_gguf_int8_fusable(const h3_gguf_int8_matrix *matrix);
+int h3_gguf_int8_encode_fused(h3_gpu *gpu, const h3_gguf_int8_matrix *matrix,
+                              const h3_gpu_tensor *raw,
+                              const h3_gpu_tensor *maxima,
+                              h3_gpu_tensor *int8, h3_gpu_tensor *scales);
 /* The first pass alone (measuring, and checking the BF16 values). */
 int h3_gguf_int8_encode_decode(h3_gpu *gpu, const h3_gguf_int8_matrix *matrix,
                                const h3_gpu_tensor *raw, h3_gpu_tensor *work);

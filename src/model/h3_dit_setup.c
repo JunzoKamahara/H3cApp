@@ -1473,10 +1473,8 @@ static h3_dit *load_dit(const char *weight_directory,
         const char *refusal = NULL;
         const char *cache_file = h3_option("H3_ATTENTION_CACHE");
         const char *cache_dir = h3_option("H3_ATTENTION_CACHE_DIR");
-        if (!strcmp(gguf_int8, "fused"))
-            refusal = "=fused is not implemented yet (two_stage or off)";
-        else if (strcmp(gguf_int8, "two_stage"))
-            refusal = " takes two_stage or off";
+        if (strcmp(gguf_int8, "two_stage") && strcmp(gguf_int8, "fused"))
+            refusal = " takes two_stage, fused or off";
         /* Ahead of the SSD test: a still image's int8 direct path above
          * has already taken ssd_streaming over. */
         else if (still || dit->hyperflow ||
@@ -1506,6 +1504,7 @@ static h3_dit *load_dit(const char *weight_directory,
         }
         if (!h3_dit_gguf_int8_available(dit, error, error_size)) goto failed;
         dit->gguf_int8 = 1;
+        dit->gguf_int8_fused = !strcmp(gguf_int8, "fused");
         dit->ssd_streaming = 0;
         dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
         dit->attention_stream = 1;

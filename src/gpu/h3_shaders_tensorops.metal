@@ -575,6 +575,41 @@ kernel void h3_quantize_bf16_int8_rows_scalar(
     }
 }
 
+/* h3_quantize_bf16_int8_rows_scalar, the same arithmetic, that also keeps
+ * each row's clipped largest |value| for h3_gguf_int8_fused (the GGUF int8
+ * stream's later visits to the same weights). */
+kernel void h3_quantize_bf16_int8_rows_scalar_maxima(
+                           device const bfloat *input [[buffer(0)]],
+                           device int8_t *output [[buffer(1)]],
+                           device float *scales [[buffer(2)]],
+                           constant int8_quant_args &args [[buffer(3)]],
+                           device float *maxima [[buffer(4)]],
+                           uint tid [[thread_index_in_threadgroup]],
+                           ushort simdgroup
+                               [[simdgroup_index_in_threadgroup]],
+                           ushort lane [[thread_index_in_simdgroup]],
+                           uint row [[threadgroup_position_in_grid]]) {
+    uint base = row * args.columns;
+    if (row >= args.rows) return;
+    threadgroup float scratch[8];
+    float local_max = 0.0f;
+    for (uint column = tid; column < args.columns; column += 256)
+        local_max = max(local_max, fabs((float)input[base + column]));
+    float max_abs = h3_int8_reduce_max(
+        local_max, scratch, simdgroup, lane);
+    float clipped_max = max_abs * args.clip;
+    float scale = clipped_max > 0.0f ? clipped_max / 127.0f : 1.0f / 127.0f;
+    float inverse = clipped_max > 0.0f ? 127.0f / clipped_max : 127.0f;
+    if (tid == 0) {
+        scales[row] = scale;
+        maxima[row] = clipped_max;
+    }
+    for (uint column = tid; column < args.columns; column += 256) {
+        int quantized = (int)rint((float)input[base + column] * inverse);
+        output[base + column] = (int8_t)clamp(quantized, -127, 127);
+    }
+}
+
 /* Convert SDPA's head-major source directly to the row-major int8 layout used
  * by the projection. The gather replaces the removed BF16 transpose while
  * preserving fully coalesced int8 stores and the proven projection kernel. */

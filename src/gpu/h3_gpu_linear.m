@@ -738,6 +738,46 @@ int h3_gpu_quantize_weight_int8(h3_gpu *opaque, h3_gpu_tensor *output,
         1.0f, @"BF16 weight to quantize");
 }
 
+int h3_gpu_quantize_weight_int8_maxima(h3_gpu *opaque, h3_gpu_tensor *output,
+                                       h3_gpu_tensor *scales,
+                                       h3_gpu_tensor *maxima,
+                                       const h3_gpu_tensor *input,
+                                       uint32_t rows, uint32_t columns) {
+    H3GPU *gpu = GPU(opaque);
+    if (!gpu.tensorOpsEnabled || !rows || !columns ||
+        !h3_gpu_require_bf16(gpu, input, (size_t)rows * columns,
+                             @"BF16 weight to quantize") ||
+        !h3_gpu_require_i8(gpu, output, (size_t)rows * columns,
+                           @"int8 quantized output") ||
+        !h3_gpu_require_f32(gpu, scales, rows, @"int8 quantization scales") ||
+        !h3_gpu_require_f32(gpu, maxima, rows, @"int8 row maxima") ||
+        !h3_gpu_require_command(gpu)) return 0;
+    id<MTLComputePipelineState> pipeline =
+        h3_gpu_pipeline(gpu, @"h3_quantize_bf16_int8_rows_scalar_maxima");
+    if (!pipeline || pipeline.maxTotalThreadsPerThreadgroup < 256) {
+        h3_gpu_set_error(gpu, @"device cannot dispatch M5 int8 quantizer");
+        return 0;
+    }
+    int8_quant_args args = {rows, columns, 1.0f};
+    @autoreleasepool {
+        id<MTLComputeCommandEncoder> encoder =
+            [gpu.command computeCommandEncoder];
+        [encoder setComputePipelineState:pipeline];
+        [encoder setBuffer:TENSOR(input).buffer offset:0 atIndex:0];
+        [encoder setBuffer:TENSOR(output).buffer offset:0 atIndex:1];
+        [encoder setBuffer:TENSOR(scales).buffer offset:0 atIndex:2];
+        [encoder setBytes:&args length:sizeof(args) atIndex:3];
+        [encoder setBuffer:TENSOR(maxima).buffer offset:0 atIndex:4];
+        [encoder dispatchThreadgroups:MTLSizeMake(rows, 1, 1)
+                 threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encoder endEncoding];
+    }
+    h3_gpu_stats stats = gpu.stats;
+    stats.direct_dispatches++;
+    gpu.stats = stats;
+    return 1;
+}
+
 static int h3_gpu_linear_int8_bf16_layout(
                             h3_gpu *opaque, h3_gpu_tensor *output,
                             h3_gpu_tensor *quantized_input,

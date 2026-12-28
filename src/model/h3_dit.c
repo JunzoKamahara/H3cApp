@@ -1425,14 +1425,17 @@ void h3_dit_free(h3_dit *dit) {
                     unused += dit->gguf_int8_matrices[dit->attn_ready_layer]
                                   [linear].bytes;
         fprintf(stderr,
-                "h3: weight_source=gguf_int8_two_stage blocks_converted=%llu "
-                "matrices_converted=%llu matrices_replaced=%llu "
+                "h3: weight_source=gguf_int8_%s blocks_converted=%llu "
+                "matrices_converted=%llu matrices_fused=%llu "
+                "matrices_replaced=%llu "
                 "raw_read=%.3fGiB prime_read=%.3fGiB "
                 "wrap_prefetches=%llu wrap_read=%.3fGiB unused_read=%.3fGiB "
                 "read_seconds=%.3f unhidden_wait=%.3fs h3ac_read_bytes=0 "
                 "h3ac_write_bytes=0\n",
+                dit->gguf_int8_fused ? "fused" : "two_stage",
                 (unsigned long long)dit->gguf_int8_blocks,
                 (unsigned long long)dit->gguf_int8_converted,
+                (unsigned long long)dit->gguf_int8_fused_count,
                 (unsigned long long)dit->gguf_int8_replaced,
                 (double)dit->attn_stream_bytes / gib,
                 (double)dit->gguf_int8_prime_bytes / gib,

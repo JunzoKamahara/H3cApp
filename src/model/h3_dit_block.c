@@ -1216,12 +1216,36 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                             dit->gguf_int8_replaced++;
                             continue;
                         }
-                        OP(h3_gguf_int8_encode(
-                               dit->gpu, &dit->gguf_int8_matrices[block][linear],
-                               dit->gguf_int8_raw[dit->attn_ready_slot][linear],
-                               dit->gguf_int8_work, values[linear],
-                               scales[linear]),
-                           "GGUF int8 conversion");
+                        const h3_gguf_int8_matrix *matrix =
+                            &dit->gguf_int8_matrices[block][linear];
+                        h3_gpu_tensor *raw =
+                            dit->gguf_int8_raw[dit->attn_ready_slot][linear];
+                        h3_gpu_tensor *maxima =
+                            dit->gguf_int8_maxima[block][linear];
+                        unsigned char *state =
+                            &dit->gguf_int8_maxima_state[block][linear];
+                        if (maxima && *state == H3_GGUF_INT8_MAXIMA_READY) {
+                            OP(h3_gguf_int8_encode_fused(
+                                   dit->gpu, matrix, raw, maxima,
+                                   values[linear], scales[linear]),
+                               "fused GGUF int8 conversion");
+                            dit->gguf_int8_fused_count++;
+                        } else if (maxima) {
+                            /* READY once this block's command completes
+                             * (after its h3_gpu_submit below). */
+                            OP(h3_gguf_int8_encode_maxima(
+                                   dit->gpu, matrix, raw,
+                                   dit->gguf_int8_work, values[linear],
+                                   scales[linear], maxima),
+                               "GGUF int8 conversion");
+                            *state = H3_GGUF_INT8_MAXIMA_PENDING;
+                        } else {
+                            OP(h3_gguf_int8_encode(
+                                   dit->gpu, matrix, raw,
+                                   dit->gguf_int8_work, values[linear],
+                                   scales[linear]),
+                               "GGUF int8 conversion");
+                        }
                         dit->gguf_int8_converted++;
                     }
                     dit->gguf_int8_blocks++;
@@ -1344,6 +1368,14 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                 int join_error = pthread_join(attn_thread, NULL);
                 dit->attn_stream_wait_seconds += h3_dit_stream_now() - wait_started;
                 if (!gpu_ok) return 0;
+                /* The command that kept this block's row maxima completed. */
+                for (unsigned linear = 0;
+                     dit->gguf_int8_fused && linear < H3_GGUF_INT8_MATRICES;
+                     linear++)
+                    if (dit->gguf_int8_maxima_state[block][linear] ==
+                        H3_GGUF_INT8_MAXIMA_PENDING)
+                        dit->gguf_int8_maxima_state[block][linear] =
+                            H3_GGUF_INT8_MAXIMA_READY;
                 if (join_error) {
                     h3_dit_fail(error, error_size,
                          "cannot join attention int8 prefetch: %s",

@@ -56,15 +56,16 @@ static uint64_t h3_hyperflow_resident_bytes(const h3_ctx *ctx, int ref2va) {
     return bytes;
 }
 
-/* What H3_GGUF_INT8_STREAM=two_stage's buffers take beyond the two int8
- * slots the attention cache streams through, the way
- * h3_dit_allocate_gguf_int8 sizes them: two raw slots (each projection as
- * large as its largest payload), the shared BF16 work area and one int8
- * slot in place of two. 340 MiB for a Q4_K checkpoint, 707 for a Q8_0 one,
- * the DiT stage's measured growth over the cache (docs/perf/
- * GGUF_INT8_STREAM.ja.md). 0 where the transformer is not a GGUF whose
+/* What H3_GGUF_INT8_STREAM's buffers take beyond the two int8 slots the
+ * attention cache streams through, the way h3_dit_allocate_gguf_int8 sizes
+ * them: two raw slots (each projection as large as its largest payload),
+ * the shared BF16 work area and one int8 slot in place of two; with
+ * =fused also the row maxima (11.62 MiB). 340 MiB for a Q4_K checkpoint,
+ * 707 for a Q8_0 one, the DiT stage's measured growth over the cache
+ * (docs/perf/GGUF_INT8_STREAM.ja.md). 0 where the transformer is not a GGUF whose
  * blocks it can convert: h3_dit_setup.c refuses it then. */
-static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va) {
+static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va,
+                                          int fused) {
     const char *part = ref2va ? "Ref2VA/transformer" : "FL2VA/transformer";
     if (!h3_dir_has_gguf(ctx->model_dir, part)) return 0;
     char *path = h3_path(ctx->model_dir, part);
@@ -73,7 +74,7 @@ static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va) {
         h3_weight_store_open(path, detail, sizeof(detail)) : NULL;
     free(path);
     uint64_t largest[H3_GGUF_INT8_MATRICES] = {0};
-    uint64_t work = 0;
+    uint64_t work = 0, maxima = 0;
     int ok = store != NULL;
     for (unsigned block = 0; ok && block < H3_DIT_BLOCKS; block++)
         for (unsigned linear = 0; ok && linear < H3_GGUF_INT8_MATRICES;
@@ -87,6 +88,7 @@ static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va) {
             if (matrix.bytes > largest[linear]) largest[linear] = matrix.bytes;
             uint64_t values = (uint64_t)matrix.rows * matrix.columns;
             if (values > work) work = values;
+            if (fused) maxima += (uint64_t)matrix.rows * sizeof(float);
         }
     h3_weight_store_free(store);
     if (!ok) return 0;
@@ -98,7 +100,7 @@ static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va) {
         (uint64_t)FFN * 2 * HIDDEN + (uint64_t)HIDDEN * FFN +
         ((uint64_t)INNER * 3 + HIDDEN + (uint64_t)FFN * 2 + HIDDEN) *
             sizeof(float);
-    uint64_t bytes = 2 * raw + 2 * work;
+    uint64_t bytes = 2 * raw + 2 * work + maxima;
     return bytes > slot ? bytes - slot : 0;
 }
 
@@ -460,18 +462,20 @@ counted_rows:;
         goto done;
     }
     if (hyperflow_resident) cached = 0;
-    /* H3_GGUF_INT8_STREAM=two_stage with SSD streaming (h3_dit_setup.c):
-     * the blocks stream in int8 as with the attention cache, made on the
-     * GPU from the GGUF's own blocks, in buffers of their own. Where
-     * h3_dit_setup.c would refuse it, counted as SSD streaming. */
+    /* H3_GGUF_INT8_STREAM=two_stage or fused with SSD streaming
+     * (h3_dit_setup.c): the blocks stream in int8 as with the attention
+     * cache, made on the GPU from the GGUF's own blocks, in buffers of
+     * their own. Where h3_dit_setup.c would refuse it, counted as SSD
+     * streaming. */
     const char *gguf_int8 = h3_option("H3_GGUF_INT8_STREAM");
     uint64_t gguf_int8_bytes =
-        gguf_int8 && !strcmp(gguf_int8, "two_stage") &&
+        gguf_int8 && (!strcmp(gguf_int8, "two_stage") ||
+                      !strcmp(gguf_int8, "fused")) &&
         params->ssd_streaming && !cached && !hyperflow_resident &&
         h3_device(ctx)->apple_gpu_family >= 10 &&
         !params->use_slower_bf16_mlp && !params->use_slower_bf16_qkv &&
         !params->use_slower_bf16_attention_output ?
-        h3_gguf_int8_stream_bytes(ctx, ref2va) : 0;
+        h3_gguf_int8_stream_bytes(ctx, ref2va, !strcmp(gguf_int8, "fused")) : 0;
     /* The DiT's blocks stream in int8: the attention cache or that stream. */
     int int8_blocks = cached || gguf_int8_bytes;
     uint64_t resident = params->ssd_streaming || cached ? 0 :

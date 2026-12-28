@@ -1219,16 +1219,40 @@ int h3_dit_allocate_gguf_int8(h3_dit *dit, char *error, size_t error_size) {
     }
     if (!h3_dit_allocate_attention_slot(dit, &dit->attention_slots[0], error,
                                         error_size)) return 0;
+    /* =fused: one F32 per row of every converted matrix (11.62 MiB for 50
+     * blocks), kept with the DiT. */
+    uint64_t maxima_bytes = 0;
+    for (unsigned layer = 0; dit->gguf_int8_fused && layer < H3_DIT_BLOCKS;
+         layer++) {
+        if (!dit->block_active[layer]) continue;
+        for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+            const h3_gguf_int8_matrix *matrix =
+                &dit->gguf_int8_matrices[layer][linear];
+            dit->gguf_int8_maxima_state[layer][linear] =
+                H3_GGUF_INT8_MAXIMA_NONE;
+            if (!h3_gguf_int8_fusable(matrix)) continue;
+            dit->gguf_int8_maxima[layer][linear] =
+                h3_gpu_tensor_new_f32(dit->gpu, matrix->rows);
+            if (!dit->gguf_int8_maxima[layer][linear]) {
+                h3_dit_fail(error, error_size, "cannot allocate the GGUF "
+                     "int8 row maxima: %s", h3_gpu_error(dit->gpu));
+                return 0;
+            }
+            maxima_bytes += (uint64_t)matrix->rows * sizeof(float);
+        }
+    }
     double mib = 1024.0 * 1024.0;
     uint64_t int8_bytes =
         (uint64_t)INNER * 3 * HIDDEN + (uint64_t)HIDDEN * INNER +
         (uint64_t)FFN * 2 * HIDDEN + (uint64_t)HIDDEN * FFN +
         ((uint64_t)INNER * 3 + HIDDEN + (uint64_t)FFN * 2 + HIDDEN) *
             sizeof(float);
-    fprintf(stderr, "h3: weight_source=gguf_int8_two_stage: raw 2 x %.2f MiB, "
-            "BF16 work %.2f MiB, int8 + scales 1 x %.2f MiB, no attention "
-            "cache\n", (double)raw_bytes / 2.0 / mib,
-            (double)work * 2.0 / mib, (double)int8_bytes / mib);
+    fprintf(stderr, "h3: weight_source=gguf_int8_%s: raw 2 x %.2f MiB, "
+            "BF16 work %.2f MiB, int8 + scales 1 x %.2f MiB, row maxima "
+            "%.2f MiB, no attention cache\n",
+            dit->gguf_int8_fused ? "fused" : "two_stage",
+            (double)raw_bytes / 2.0 / mib, (double)work * 2.0 / mib,
+            (double)int8_bytes / mib, (double)maxima_bytes / mib);
     return 1;
 }
 
@@ -1237,6 +1261,12 @@ void h3_dit_free_gguf_int8(h3_dit *dit) {
         for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++)
             h3_dit_free_tensor(&dit->gguf_int8_raw[slot][linear]);
     h3_dit_free_tensor(&dit->gguf_int8_work);
+    for (unsigned layer = 0; layer < H3_DIT_BLOCKS; layer++)
+        for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+            h3_dit_free_tensor(&dit->gguf_int8_maxima[layer][linear]);
+            dit->gguf_int8_maxima_state[layer][linear] =
+                H3_GGUF_INT8_MAXIMA_NONE;
+        }
     free(dit->gguf_int8_matrices);
     dit->gguf_int8_matrices = NULL;
 }

@@ -270,6 +270,53 @@ int h3_gpu_dequantize(h3_gpu *opaque, h3_gpu_tensor *output,
         });
 }
 
+int h3_gpu_gguf_int8_fused(h3_gpu *opaque, h3_gpu_tensor *output,
+                           h3_gpu_tensor *scales, const h3_gpu_tensor *raw,
+                           const h3_gpu_tensor *maxima, uint32_t quant,
+                           uint32_t blocks, uint32_t block_elements,
+                           uint32_t block_bytes, uint32_t columns,
+                           uint32_t qkv_inner, uint32_t qkv_head_dim) {
+    H3GPU *gpu = GPU(opaque);
+    /* Q4_K (11) and Q8_0 (8), as h3_quant_type numbers them. */
+    int q4_k = quant == 11 && block_elements == 256 && block_bytes == 144;
+    int q8_0 = quant == 8 && block_elements == 32 && block_bytes == 34;
+    size_t values = (size_t)blocks * block_elements;
+    size_t rows = columns ? values / columns : 0;
+    if ((!q4_k && !q8_0) || !columns || columns % block_elements ||
+        values % columns || values > UINT32_MAX) {
+        h3_gpu_set_error(gpu, @"invalid fused GGUF int8 conversion");
+        return 0;
+    }
+    if (!h3_gpu_require_elements(gpu, raw, (size_t)blocks * block_bytes,
+                                 @"fused int8 input") ||
+        TENSOR(raw).dtype != H3_GPU_I8 ||
+        !h3_gpu_require_i8(gpu, output, values, @"fused int8 output") ||
+        !h3_gpu_require_f32(gpu, scales, rows, @"fused int8 scales") ||
+        !h3_gpu_require_f32(gpu, maxima, rows, @"fused int8 row maxima"))
+        return 0;
+    if (qkv_inner && (!qkv_head_dim || qkv_inner % qkv_head_dim ||
+                      values != (size_t)3 * qkv_inner * columns)) {
+        h3_gpu_set_error(gpu, @"invalid QKV row reorder");
+        return 0;
+    }
+    struct {
+        struct {
+            uint32_t quant, blocks, out_f32, block_elements;
+            uint32_t columns, qkv_inner, qkv_head_dim;
+        } q;
+        uint32_t groups;
+    } args = {{quant, blocks, 0, block_elements, columns, qkv_inner,
+               qkv_head_dim}, blocks * (q4_k ? 8u : 1u)};
+    return h3_gpu_dispatch_1d(gpu, @"h3_gguf_int8_fused", args.groups,
+        ^(id<MTLComputeCommandEncoder> encoder) {
+            [encoder setBuffer:TENSOR(raw).buffer offset:0 atIndex:0];
+            [encoder setBuffer:TENSOR(output).buffer offset:0 atIndex:1];
+            [encoder setBuffer:TENSOR(scales).buffer offset:0 atIndex:2];
+            [encoder setBuffer:TENSOR(maxima).buffer offset:0 atIndex:3];
+            [encoder setBytes:&args length:sizeof(args) atIndex:4];
+        });
+}
+
 int h3_gpu_hadamard_rows_bf16(h3_gpu *opaque, h3_gpu_tensor *values,
                               uint32_t rows, uint32_t columns, uint32_t group) {
     H3GPU *gpu = GPU(opaque);

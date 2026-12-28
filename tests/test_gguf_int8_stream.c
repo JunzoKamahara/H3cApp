@@ -10,7 +10,10 @@
  *
  * Three conversions are compared:
  *   trial      the block's four matrices in one command through one shared
- *              BF16 work area (h3_gguf_int8_encode)
+ *              BF16 work area (h3_gguf_int8_encode); and, given the row
+ *              maxima that h3_gguf_int8_encode_maxima keeps, the fused
+ *              pass (h3_gguf_int8_encode_fused), which must give the same
+ *              values
  *   reference  h3_build_attention_cache's steps: h3_weight_load_bf16, then
  *              h3_gpu_quantize_weight_int8 in a command of its own; or the
  *              cache file itself with --cache
@@ -350,6 +353,34 @@ static void test_synthetic(h3_gpu *gpu, h3_quant_type quant) {
                 total += found[i].d.count;
             }
             CHECK(total == 0);
+            /* the maxima pass, then the fused pass from its maxima */
+            h3_gpu_tensor *maxima = h3_gpu_tensor_new_f32(gpu, rows);
+            int8_t *fused = need(elements);
+            float *fused_s = need(rows * 4);
+            CHECK(maxima && h3_gpu_begin(gpu) &&
+                  h3_gguf_int8_encode_maxima(gpu, &matrix[m], raw_gpu[m], work,
+                                             int8[m], scales[m], maxima) &&
+                  h3_gpu_submit(gpu));
+            CHECK(h3_gpu_tensor_read_i8(int8[m], fused, elements));
+            CHECK(h3_gpu_tensor_read_f32(scales[m], fused_s, rows));
+            difference maxima_d = compare(got, fused, elements, 1);
+            difference maxima_s = compare(got_s, fused_s, rows, 4);
+            CHECK(h3_gpu_begin(gpu) &&
+                  h3_gguf_int8_encode_fused(gpu, &matrix[m], raw_gpu[m], maxima,
+                                            int8[m], scales[m]) &&
+                  h3_gpu_submit(gpu));
+            CHECK(h3_gpu_tensor_read_i8(int8[m], fused, elements));
+            CHECK(h3_gpu_tensor_read_f32(scales[m], fused_s, rows));
+            difference fused_d = compare(got, fused, elements, 1);
+            difference fused_s_d = compare(got_s, fused_s, rows, 4);
+            report("int8 maxima pass", 0, names[m], maxima_d, columns);
+            report("scale maxima pass", 0, names[m], maxima_s, 1);
+            report("int8 fused", 0, names[m], fused_d, columns);
+            report("scale fused", 0, names[m], fused_s_d, 1);
+            CHECK(maxima_d.count + maxima_s.count + fused_d.count +
+                  fused_s_d.count == 0);
+            h3_gpu_tensor_free(maxima);
+            free(fused); free(fused_s);
             /* zero rows quantize to zeros with the scale of a unit range */
             for (uint32_t row = 0; row < rows; row += 8) {
                 size_t at = engine_row(&matrix[m], row);
@@ -369,7 +400,8 @@ static void test_synthetic(h3_gpu *gpu, h3_quant_type quant) {
         }
     }
     h3_gpu_tensor_free(work);
-    printf("synthetic %-5s: shared work area, separate commands and CPU agree\n",
+    printf("synthetic %-5s: shared work area, separate commands, the fused "
+           "pass and CPU agree\n",
            h3_quant_name(quant));
 }
 
@@ -379,6 +411,7 @@ typedef struct {
     h3_gpu *gpu;
     h3_weight_store *store;
     h3_gpu_tensor *raw[MATRICES], *work, *int8[MATRICES], *scales[MATRICES];
+    h3_gpu_tensor *maxima[MATRICES];
     h3_gguf_int8_matrix matrix[LAYERS][MATRICES];
     char problem[LAYERS][MATRICES][192];
     FILE *cache, *csv;
@@ -491,7 +524,8 @@ static void allocate(model *m, int checking) {
         m->raw[p] = h3_gpu_tensor_new_i8(m->gpu, raw ? (size_t)raw : 1);
         m->int8[p] = h3_gpu_tensor_new_i8(m->gpu, elements);
         m->scales[p] = h3_gpu_tensor_new_f32(m->gpu, rows);
-        CHECK(m->raw[p] && m->int8[p] && m->scales[p]);
+        m->maxima[p] = h3_gpu_tensor_new_f32(m->gpu, rows);
+        CHECK(m->raw[p] && m->int8[p] && m->scales[p] && m->maxima[p]);
     }
     m->work = h3_gpu_tensor_new_bf16(m->gpu, work);
     CHECK(m->work != NULL);
@@ -559,6 +593,30 @@ static size_t check_block(model *m, unsigned block) {
         CHECK(h3_gpu_tensor_read_i8(m->int8[p], got, elements));
         CHECK(h3_gpu_tensor_read_f32(m->scales[p], got_s, rows));
         CHECK(h3_gpu_tensor_read_i8(m->raw[p], raw, h3_gpu_tensor_elements(m->raw[p])));
+        /* the maxima pass (in want, want_s) and the fused pass from its
+         * maxima (in cpu, cpu_s), each against the trial */
+        difference maxima_d = {0}, maxima_s_d = {0}, fused_d = {0}, fused_s_d = {0};
+        int fusable = h3_gguf_int8_fusable(matrix);
+        CHECK(h3_gpu_begin(m->gpu) &&
+              h3_gguf_int8_encode_maxima(m->gpu, matrix, m->raw[p], m->own,
+                                         m->int8[p], m->scales[p],
+                                         m->maxima[p]) &&
+              h3_gpu_submit(m->gpu));
+        CHECK(h3_gpu_tensor_read_i8(m->int8[p], want, elements));
+        CHECK(h3_gpu_tensor_read_f32(m->scales[p], want_s, rows));
+        maxima_d = compare(got, want, elements, 1);
+        maxima_s_d = compare(got_s, want_s, rows, 4);
+        if (fusable) {
+            CHECK(h3_gpu_begin(m->gpu) &&
+                  h3_gguf_int8_encode_fused(m->gpu, matrix, m->raw[p],
+                                            m->maxima[p], m->int8[p],
+                                            m->scales[p]) &&
+                  h3_gpu_submit(m->gpu));
+            CHECK(h3_gpu_tensor_read_i8(m->int8[p], cpu, elements));
+            CHECK(h3_gpu_tensor_read_f32(m->scales[p], cpu_s, rows));
+            fused_d = compare(got, cpu, elements, 1);
+            fused_s_d = compare(got_s, cpu_s, rows, 4);
+        }
         /* this path's BF16 values: the work area holds only the last
          * matrix by now, so the decode runs again by itself */
         CHECK(h3_gpu_begin(m->gpu) &&
@@ -605,6 +663,12 @@ static size_t check_block(model *m, unsigned block) {
         report("scale vs CPU", block, h3_gguf_int8_name(p), cpu_scale_d, 1);
         report("int8 vs file", block, h3_gguf_int8_name(p), file_int8_d, columns);
         report("scale vs file", block, h3_gguf_int8_name(p), file_scale_d, 1);
+        report("int8 maxima pass", block, h3_gguf_int8_name(p), maxima_d, columns);
+        report("scale maxima pass", block, h3_gguf_int8_name(p), maxima_s_d, 1);
+        report("int8 fused", block, h3_gguf_int8_name(p), fused_d, columns);
+        report("scale fused", block, h3_gguf_int8_name(p), fused_s_d, 1);
+        total += maxima_d.count + maxima_s_d.count + fused_d.count +
+                 fused_s_d.count;
         total += bf16_d.count + int8_d.count + scale_d.count + cpu_bf16_d.count +
                  cpu_int8_d.count + cpu_scale_d.count + file_int8_d.count +
                  file_scale_d.count;
@@ -618,7 +682,11 @@ static size_t check_block(model *m, unsigned block) {
                     cpu_int8_d.count, cpu_scale_d.count);
             if (m->cache) fprintf(m->csv, "%zu,%zu,", file_int8_d.count, file_scale_d.count);
             else fprintf(m->csv, ",,");
-            fprintf(m->csv, "%zu,%zu\n", subnormal, zero_rows);
+            fprintf(m->csv, "%zu,%zu,", subnormal, zero_rows);
+            if (fusable)
+                fprintf(m->csv, "%zu,%zu\n", fused_d.count, fused_s_d.count);
+            else
+                fprintf(m->csv, ",\n");
         }
     }
     return total;
@@ -644,8 +712,9 @@ static void print_samples(const char *what, const char *name, samples *s, int ru
 /* Raw bytes already in memory; WARMUP runs dropped; medians and ranges. */
 static void bench_block(model *m, unsigned block, int runs) {
     static const char *const names[MATRICES + 1] = {"QKV", "OUT", "FC1", "FC2", "all4"};
-    enum { DECODE, QUANTIZE, BOTH, READ, KINDS };
-    static const char *const kinds[KINDS] = {"decode", "quantize", "two-stage", "read"};
+    enum { DECODE, QUANTIZE, BOTH, FUSED, READ, KINDS };
+    static const char *const kinds[KINDS] = {"decode", "quantize", "two-stage",
+                                             "fused", "read"};
     static samples s[MATRICES + 1][KINDS];
     char error[512] = "";
     printf("block %u, %d runs after %d warm-up: median [min, max]\n", block, runs, WARMUP);
@@ -658,9 +727,18 @@ static void bench_block(model *m, unsigned block, int runs) {
                 s[p][READ].gpu[run] = 0.0;
             }
         }
+        if (run == -WARMUP) {
+            /* the maxima the fused pass reads, once */
+            int ok = h3_gpu_begin(m->gpu);
+            for (unsigned p = 0; ok && p < MATRICES; p++)
+                ok = h3_gguf_int8_encode_maxima(
+                    m->gpu, &m->matrix[block][p], m->raw[p], m->work,
+                    m->int8[p], m->scales[p], m->maxima[p]);
+            CHECK(ok && h3_gpu_submit(m->gpu));
+        }
         for (unsigned p = 0; p <= MATRICES; p++) {
-            for (int kind = DECODE; kind <= BOTH; kind++) {
-                if (p == MATRICES && kind != BOTH) continue;
+            for (int kind = DECODE; kind <= FUSED; kind++) {
+                if (p == MATRICES && kind < BOTH) continue;
                 double gpu = gpu_seconds(m->gpu), start = now();
                 int ok = h3_gpu_begin(m->gpu);
                 for (unsigned q = p < MATRICES ? p : 0;
@@ -672,6 +750,10 @@ static void bench_block(model *m, unsigned block, int runs) {
                                                 m->gpu, m->int8[q], m->scales[q],
                                                 m->work, matrix->rows,
                                                 matrix->columns) :
+                         kind == FUSED ? h3_gguf_int8_encode_fused(
+                                             m->gpu, matrix, m->raw[q],
+                                             m->maxima[q], m->int8[q],
+                                             m->scales[q]) :
                          h3_gguf_int8_encode(m->gpu, matrix, m->raw[q], m->work,
                                              m->int8[q], m->scales[q]);
                 }
@@ -685,7 +767,7 @@ static void bench_block(model *m, unsigned block, int runs) {
     }
     for (unsigned p = 0; p <= MATRICES; p++)
         for (int kind = 0; kind < KINDS; kind++)
-            if (p < MATRICES || kind == BOTH)
+            if (p < MATRICES || kind == BOTH || kind == FUSED)
                 print_samples(kinds[kind], names[p], &s[p][kind], runs);
 }
 
@@ -769,7 +851,7 @@ int main(int argc, char **argv) {
             fprintf(m.csv, "layer,projection,format,rows,columns,raw_bytes,row_order,"
                     "path,bf16_diff,int8_diff,scale_diff,cpu_bf16_diff,cpu_int8_diff,"
                     "cpu_scale_diff,file_int8_diff,file_scale_diff,bf16_subnormals,"
-                    "zero_rows\n");
+                    "zero_rows,fused_int8_diff,fused_scale_diff\n");
         }
         unsigned compared = 0;
         size_t differing = 0;
@@ -800,6 +882,7 @@ int main(int argc, char **argv) {
         h3_gpu_tensor_free(m.raw[p]);
         h3_gpu_tensor_free(m.int8[p]);
         h3_gpu_tensor_free(m.scales[p]);
+        h3_gpu_tensor_free(m.maxima[p]);
     }
     h3_gpu_tensor_free(m.work);
     h3_gpu_tensor_free(m.own);
