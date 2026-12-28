@@ -873,6 +873,10 @@ extension GenerationViewModel {
                         .map { URL(fileURLWithPath: $0).lastPathComponent as Any } ?? NSNull()
                     // The project image its first frame is (an image's "asset_id").
                     if let source = record.sourceImage { item["source_image"] = source }
+                    // The model that made it: its name and id in GET /api/models.
+                    if let model = record.model {
+                        item["model"] = ["name": model.name, "id": model.id as Any? ?? NSNull()]
+                    }
                     // 参照を圧縮: the DiT rows before and after, per reference.
                     if let run = record.codecopsdRun {
                         item["codecopsd"] = run.apiItem

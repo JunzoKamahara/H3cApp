@@ -609,7 +609,8 @@ extension GenerationViewModel {
             draft: draft,
             externalConditioning: ExternalConditioningRecord(rows, initial: initial, denoise: spec.denoise),
             latentOutput: spec.latentOutput,
-            initialLatentFile: initialLatentFile))
+            initialLatentFile: initialLatentFile,
+            model: loadedModelRecord))
     }
 
     /// The job's video, once it is saved (in the project, or the preview's

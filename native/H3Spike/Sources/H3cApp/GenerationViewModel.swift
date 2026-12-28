@@ -1193,6 +1193,14 @@ final class GenerationViewModel: ObservableObject {
         }
     }
 
+    /// The model the engine has loaded, for the records of what it makes.
+    var loadedModelRecord: GenerationModelRecord? {
+        guard engine != nil, !modelDirectory.isEmpty else { return nil }
+        let entry = library.models.first { $0.path == modelDirectory }
+        return GenerationModelRecord(name: entry?.name ?? URL(fileURLWithPath: modelDirectory).lastPathComponent,
+                                     id: entry?.id.uuidString, path: modelDirectory, family: modelFamily)
+    }
+
     private func install(_ engine: H3Engine, modelDirectory modelDir: String) {
         self.engine = engine
         // The folder may hold other files than when it was last asked about.
@@ -1592,6 +1600,8 @@ final class GenerationViewModel: ObservableObject {
         /// The latents it regenerates from (P2-4), written for the engine;
         /// removed when the generation ends.
         var initialLatentFile: URL? = nil
+        /// The model it runs on (ProjectVideoRecord.model).
+        var model: GenerationModelRecord? = nil
     }
 
     private struct BatchState {
@@ -1857,7 +1867,8 @@ final class GenerationViewModel: ObservableObject {
             projectURL: project?.url,
             draft: draft,
             soundLateness: lateness,
-            enlargeAfter: continuation?.enlargement)
+            enlargeAfter: continuation?.enlargement,
+            model: loadedModelRecord)
     }
 
     private func runBatchItem(index: Int) {
@@ -2018,7 +2029,8 @@ final class GenerationViewModel: ObservableObject {
             latentSoundLateness: request.soundLateness,
             sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)),
             codecopsdRun: result.codecopsd?.recordingCorrection,
-            externalConditioning: request.externalConditioning)
+            externalConditioning: request.externalConditioning,
+            model: request.model)
         GenerationMetadata.tag(url, record: record)
         if let projectURL = request.projectURL {
             if let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,

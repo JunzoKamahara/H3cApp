@@ -343,7 +343,8 @@ extension GenerationViewModel {
             sampler: clips[0].record.sampler, audioSigmaShift: clips[0].record.audioSigmaShift,
             soundLateness: 0, latentSoundLateness: last.record.soundLateness ?? 0,
             joinedClips: clips.map { ProjectFiles.stored($0.url.path, in: projectURL) },
-            chainPlannedClips: chain.plan.count)
+            chainPlannedClips: chain.plan.count,
+            model: clips[0].record.model)
         switch await writeJoinedVideo(clips: clips.map { ($0.url, $0.record) }, record: record,
                                       baseName: chain.baseName, projectURL: projectURL) {
         case .success(let url):
