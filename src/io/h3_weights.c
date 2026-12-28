@@ -855,6 +855,30 @@ static int comfy_int8_layout(const h3_weight_store *store,
     return 1;
 }
 
+int h3_weight_comfy_int8_group(const h3_weight_store *store,
+                               const h3_st_tensor *tensor, uint32_t *group) {
+    *group = 0;
+    if (!h3_weight_is_comfy_int8(store, tensor)) return 0;
+    const h3_st_header *quant_header = NULL;
+    const h3_st_tensor *quant_tensor =
+        comfy_companion(store, tensor, "comfy_quant", &quant_header);
+    char json[1024] = "";
+    char detail[256];
+    if (quant_tensor) {
+        uint64_t bytes = quant_tensor->data_end - quant_tensor->data_begin;
+        if (quant_tensor->dtype != H3_DTYPE_U8 || !bytes ||
+            bytes >= sizeof(json) ||
+            !h3_st_read_data(quant_header, quant_tensor, json, (size_t)bytes,
+                             detail, sizeof(detail)))
+            return 0;
+    } else if (!h3_st_comfy_quant(header_of(store, tensor), tensor->name,
+                                  json, sizeof(json))) {
+        return 0;
+    }
+    return h3_comfy_quant_parse(json, group) &&
+           (!*group || tensor->shape[1] % *group == 0);
+}
+
 int h3_weight_comfy_int8_scales(const h3_weight_store *store, h3_gpu *gpu,
                                 const h3_st_tensor *tensor,
                                 uint64_t row_begin, uint64_t row_count,

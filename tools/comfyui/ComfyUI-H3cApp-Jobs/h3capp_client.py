@@ -876,10 +876,12 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     from it instead of noise, as ComfyUI's KSampler with `denoise`: the size
     and length are the latent's (seconds and size_profile are not sent), its
     sound is kept, and its video is redrawn from the last steps of
-    floor(steps / denoise). `gguf_int8_stream`: True makes H3cApp build the
-    int8 weights from its model's GGUF instead of reading its int8 cache file
-    (the same video, no file needed; experimental), False reads the file,
-    None (or "app setting") follows H3cApp's own setting."""
+    floor(steps / denoise). `gguf_int8_stream`: True makes H3cApp take the
+    int8 weights from its model's own file instead of reading its int8 cache
+    file (experimental; no file needed): made from a GGUF (the same video), or
+    a ComfyUI int8 safetensors model's values as stored (not with a pi-H3
+    adapter). False reads the file, None (or "app setting") follows H3cApp's
+    own setting."""
     gguf_int8_stream = gguf_int8_stream_choice(gguf_int8_stream)
     if output not in ("video", "latent"):
         raise H3cAppError(f"output must be video or latent, not {output!r}", "invalid_params")

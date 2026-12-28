@@ -31,7 +31,8 @@ final class GGUFInt8StreamAPITests: XCTestCase {
         // No model here, so no transformer can.
         let noModel = try validate(model, ["gguf_int8_stream": true, "compute_mode": "attentionCache"])
         XCTAssertEqual(noModel["status"] as? Int, 400)
-        XCTAssertTrue((noModel["error"] as? String ?? "").contains("FL2VA transformer is not a Q4_K or Q8_0 GGUF"),
+        XCTAssertTrue((noModel["error"] as? String ?? "").contains(
+                          "FL2VA transformer is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors"),
                       "\(noModel)")
 
         // false and omitted are always taken: the cache file is read.
@@ -118,6 +119,7 @@ final class GGUFInt8StreamAPITests: XCTestCase {
         let params = try XCTUnwrap(external["params"] as? [String: Any])
         let stream = try XCTUnwrap(params["gguf_int8_stream"] as? [String: Any])
         XCTAssertEqual(stream["available"] as? Bool, false)
+        XCTAssertTrue(stream["source"] is NSNull)
         XCTAssertEqual(stream["values"] as? [Bool], [true, false])
         XCTAssertFalse((external["refused_params"] as? [String] ?? []).contains("gguf_int8_stream"))
     }
@@ -130,7 +132,24 @@ final class GGUFInt8StreamAPITests: XCTestCase {
         XCTAssertNotNil(stream["setting"] as? Bool)
         XCTAssertEqual(stream["fl2va"] as? Bool, false)
         XCTAssertEqual(stream["ref2va"] as? Bool, false)
-        XCTAssertEqual(stream["needs"] as? [String], ["compute_mode attentionCache", "dit_layers 50"])
+        XCTAssertTrue(stream["fl2va_source"] is NSNull)
+        XCTAssertTrue(stream["ref2va_source"] is NSNull)
+        XCTAssertEqual(stream["needs"] as? [String],
+                       ["compute_mode attentionCache", "dit_layers 50", "no LoRA with comfy_int8"])
         XCTAssertEqual(stream["experimental"] as? Bool, true)
+    }
+
+    /// A folder with no transformer is neither kind; the names the API
+    /// gives each kind.
+    func testTheSourceOfAFolderWithoutATransformer() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("int8-source-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("FL2VA/transformer"),
+                                                withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        XCTAssertNil(H3Engine.int8StreamSource(modelDirectory: folder.path, usesReferences: false))
+        XCTAssertNil(H3Engine.int8StreamSource(modelDirectory: folder.path, usesReferences: true))
+        XCTAssertFalse(H3Engine.ggufInt8StreamAvailable(modelDirectory: folder.path, usesReferences: false))
+        XCTAssertNil(GenerationViewModel().int8StreamSourceName(usesReferences: false))
     }
 }

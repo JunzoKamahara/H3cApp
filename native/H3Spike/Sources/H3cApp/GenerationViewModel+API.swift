@@ -1997,10 +1997,13 @@ extension GenerationViewModel {
             }
             if !ggufInt8StreamAvailable(usesReferences: currentUsesReferences) {
                 let transformer = currentUsesReferences ? "Ref2VA" : "FL2VA"
-                return .error(400, "\"gguf_int8_stream\": the active model's \(transformer) transformer is not a Q4_K or Q8_0 GGUF of plain MiniMax-H3, or this GPU has no int8 tensor ops")
+                return .error(400, "\"gguf_int8_stream\": the active model's \(transformer) transformer is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors of plain MiniMax-H3, or this GPU has no int8 tensor ops")
             }
             if speedSettings.ditLayers < Int32(defaultDitLayers) {
                 return .error(400, "\"gguf_int8_stream\" cannot be combined with dit_layers below \(defaultDitLayers)")
+            }
+            if int8StreamSource(usesReferences: currentUsesReferences) == .comfyInt8, !effectiveLoRAs.isEmpty {
+                return .error(400, "\"gguf_int8_stream\": the active model's ComfyUI int8 weights are used as stored, which takes no LoRA or pi-H3 adapter")
             }
         }
         // "codecopsd_correction": true adds 参照補正 (Pika-H3-Flex's Ref2VA

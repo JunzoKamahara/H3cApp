@@ -525,6 +525,9 @@ struct ResolvedResult {
     /// file (H3GenerationParams.ggufInt8Stream). Not kept in a project:
     /// false for a result read back from one.
     var ggufInt8Stream = false
+    /// That stream took a ComfyUI int8 checkpoint's values as stored
+    /// (H3Engine.Int8StreamSource.comfyInt8) rather than a GGUF's.
+    var comfyInt8Stream = false
     let seed: UInt64
     let seedWasRandom: Bool
     let loras: [ResolvedLoRA]
@@ -629,7 +632,9 @@ struct ResolvedResult {
             String(localized: "生成ステップ数: \(steps)"),
             reuseLine,
             layersLine,
-            ggufInt8Stream
+            comfyInt8Stream
+                ? String(localized: "計算方式: \(computeMode.label)・ComfyUIのint8をそのまま（キャッシュファイルなし）")
+                : ggufInt8Stream
                 ? String(localized: "計算方式: \(computeMode.label)・GGUFから直接（キャッシュファイルなし）")
                 : String(localized: "計算方式: \(computeMode.label)"),
             String(localized: "速度: \(speedMode.label)"),

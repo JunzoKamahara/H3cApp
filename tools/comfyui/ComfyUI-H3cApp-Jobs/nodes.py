@@ -97,10 +97,12 @@ class H3cAppVideoFromConditioning:
                             "latent: how much of its video is redrawn, as ComfyUI's KSampler denoise (steps are the "
                             "steps run, the last ones of steps / denoise). 1: the video from noise."}),
                 "gguf_int8_stream": (list(client.GGUF_INT8_STREAM_CHOICES), {"default": "app setting", "tooltip":
-                                     "Experimental. on: H3cApp makes the int8 weights from its model's Q4_K/Q8_0 GGUF "
-                                     "as each block is read, instead of reading its int8 cache file (the same video, "
-                                     "no cache file needed, about 1-2% slower). off: the cache file. app setting: as "
-                                     "H3cApp's advanced settings say."}),
+                                     "Experimental. on: H3cApp takes the int8 weights from its model's own file "
+                                     "instead of reading its int8 cache file (no cache file needed): made from a "
+                                     "Q4_K/Q8_0 GGUF as each block is read (the same video, about 1-2% slower), or a "
+                                     "ComfyUI int8 safetensors model's values as stored (details differ, about 5-8% "
+                                     "slower, no pi-H3 adapter). off: the cache file. app setting: as H3cApp's "
+                                     "advanced settings say."}),
             },
         }
 

@@ -533,22 +533,38 @@ final class GenerationViewModel: ObservableObject {
     /// Whether this job runs the Ref2VA transformer (reference images).
     var currentUsesReferences: Bool { creationMethod == .image && imageInputMode == .referenceImage }
 
-    /// What H3Engine.ggufInt8StreamAvailable said for the active model's
-    /// FL2VA/Ref2VA transformer, by model directory: it reads the GGUF's
-    /// tensor table, and the form asks on every redraw. Emptied when an
-    /// engine is installed.
-    private var ggufInt8StreamAvailability: [String: Bool] = [:]
+    /// What H3Engine.int8StreamSource said for the active model's
+    /// FL2VA/Ref2VA transformer, by model directory: it reads the tensor
+    /// tables, and the form asks on every redraw. Emptied when an engine is
+    /// installed.
+    private var ggufInt8StreamAvailability: [String: H3Engine.Int8StreamSource?] = [:]
 
-    /// Whether the active model can make its int8 blocks from its own GGUF
-    /// while streaming (AppPreferences.useGGUFInt8Stream): a plain H3 model
-    /// whose transformer is a Q4_K/Q8_0 GGUF, on a GPU with int8 tensor ops.
-    func ggufInt8StreamAvailable(usesReferences: Bool) -> Bool {
-        guard supportsInt8Cache, modelFamily.can(.attentionCache), !modelDirectory.isEmpty else { return false }
+    /// Where the active model's int8 blocks can come from without a cache
+    /// file (AppPreferences.useGGUFInt8Stream), on a GPU with int8 tensor
+    /// ops: a plain H3 model whose transformer is a Q4_K/Q8_0 GGUF, or a
+    /// ComfyUI int8 (ConvRot) safetensors; nil when neither.
+    func int8StreamSource(usesReferences: Bool) -> H3Engine.Int8StreamSource? {
+        guard supportsInt8Cache, modelFamily.can(.attentionCache), !modelDirectory.isEmpty else { return nil }
         let key = "\(modelDirectory)|\(usesReferences)"
         if let known = ggufInt8StreamAvailability[key] { return known }
-        let available = H3Engine.ggufInt8StreamAvailable(modelDirectory: modelDirectory, usesReferences: usesReferences)
-        ggufInt8StreamAvailability[key] = available
-        return available
+        let source = H3Engine.int8StreamSource(modelDirectory: modelDirectory, usesReferences: usesReferences)
+        ggufInt8StreamAvailability[key] = source
+        return source
+    }
+
+    /// The API's name for int8StreamSource: "gguf", "comfy_int8" or nil.
+    func int8StreamSourceName(usesReferences: Bool) -> String? {
+        switch int8StreamSource(usesReferences: usesReferences) {
+        case .gguf?: return "gguf"
+        case .comfyInt8?: return "comfy_int8"
+        case nil: return nil
+        }
+    }
+
+    /// Whether the active model can stream its int8 blocks with no cache
+    /// file one way or the other (int8StreamSource).
+    func ggufInt8StreamAvailable(usesReferences: Bool) -> Bool {
+        int8StreamSource(usesReferences: usesReferences) != nil
     }
 
     /// The API's answer for the form (POST /api/generate, /api/validate,
@@ -1479,7 +1495,10 @@ final class GenerationViewModel: ObservableObject {
             }
             if currentUsesGGUFInt8Stream {
                 if speedSettings.ditLayers < Int32(defaultDitLayers) {
-                    return String(localized: "GGUFから直接int8を作る方式は、層の省略と併用できません。詳細設定で層数を50に戻すか、「GGUFから直接int8を作る」をオフにしてください")
+                    return String(localized: "キャッシュファイルなしでint8を使う方式は、層の省略と併用できません。詳細設定で層数を50に戻すか、「キャッシュファイルなしでint8を使う」をオフにしてください")
+                }
+                if int8StreamSource(usesReferences: currentUsesReferences) == .comfyInt8, !effectiveLoRAs.isEmpty {
+                    return String(localized: "ComfyUIのint8をそのまま使う方式は、追加モデル（LoRA・pi-H3）と併用できません。追加モデルをオフにするか、詳細設定の「キャッシュファイルなしでint8を使う」をオフにしてください")
                 }
             } else if attentionCacheMissing {
                 return String(localized: "int8キャッシュが見つかりません。詳細設定の「計算方式」から作成するか、SSDストリーミングに切り替えてください")
@@ -2077,6 +2096,8 @@ final class GenerationViewModel: ObservableObject {
             ccvAttentionDirectCalls: result.ccvAttentionDirectCalls,
             solTau: request.params.solTau,
             ggufInt8Stream: request.params.ggufInt8Stream,
+            comfyInt8Stream: request.params.ggufInt8Stream
+                && int8StreamSource(usesReferences: !request.params.references.isEmpty) == .comfyInt8,
             seed: result.seed,
             seedWasRandom: seedWasRandom,
             loras: request.loras,

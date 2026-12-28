@@ -220,7 +220,10 @@ typedef struct {
      * attention cache will stream the DiT blocks, -1 when the transformer
      * will stay resident, 2 when, with ssd_streaming, the blocks will be
      * made in int8 from the GGUF as they stream (H3_GGUF_INT8_STREAM=fused),
-     * 0: as H3_ATTENTION_CACHE and H3_GGUF_INT8_STREAM say now. h3_generate
+     * 3 when, with ssd_streaming, a ComfyUI int8 checkpoint's int8 values
+     * will stream as stored (H3_COMFY_INT8_STREAM=1), 0: as
+     * H3_ATTENTION_CACHE, H3_GGUF_INT8_STREAM and H3_COMFY_INT8_STREAM say
+     * now. h3_generate
      * ignores both. */
     int plan_text_prefetch_depth;
     int plan_attention_cache;
@@ -879,6 +882,13 @@ int h3_adaln_curve_in_dir(const char *transformer_dir);
  * its int8 blocks while streaming, with no attention cache file. Reads
  * the file's tensor table only. */
 int h3_gguf_int8_stream_available(const char *model_dir, int ref2va);
+
+/* 1 when that transformer is a safetensors DiT in ComfyUI's int8 form whose
+ * four dense linears in every block are int8 (ConvRot groups of up to 256
+ * columns, a power of 4): H3_COMFY_INT8_STREAM can stream those int8
+ * values as stored, with no attention cache file. Reads the tensor tables
+ * and the comfy_quant records only. */
+int h3_comfy_int8_stream_available(const char *model_dir, int ref2va);
 
 /* What a GGUF file holds, from its tensor table alone (h3_gguf_inspect) -
  * for an importer to sort files into a model's parts. */

@@ -505,8 +505,20 @@ extension GenerationViewModel {
             }
             if !ggufInt8StreamAvailable(usesReferences: false) {
                 return .failure(HTTPRefusal(.error(400, "params: \"gguf_int8_stream\": the active model's FL2VA transformer "
-                                                   + "is not a Q4_K or Q8_0 GGUF", code: "unsupported_param")))
+                                                   + "is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors",
+                                                   code: "unsupported_param")))
             }
+        }
+        // A ComfyUI int8 checkpoint streamed as stored takes no adapter
+        // (h3_dit_setup.c refuses it): said here, before the job starts.
+        if adapter != nil, computeMode == .attentionCache,
+           usesGGUFInt8Stream(usesReferences: false, choice: streamChoice),
+           int8StreamSource(usesReferences: false) == .comfyInt8 {
+            return .failure(HTTPRefusal(.error(spec.ggufInt8Stream == true ? 400 : 409,
+                                               "the active model's ComfyUI int8 weights streamed without a cache file "
+                                               + "(gguf_int8_stream) take no pi-H3 adapter; send \"gguf_int8_stream\": false "
+                                               + "(its int8 cache file) or no \"loras\"",
+                                               code: "unsupported_combination")))
         }
         if computeMode == .attentionCache, !usesGGUFInt8Stream(usesReferences: false, choice: streamChoice),
            !FileManager.default.fileExists(atPath: cachePath) {
@@ -718,15 +730,18 @@ extension GenerationViewModel {
                           "adapters": externalPiH3AdapterNames,
                           "is": "[] or [\"<a pi-H3 adapter's name in GET /api/loras>\"]: its entry's strength and sampling, "
                               + "every step whole; steps default to the adapter's own (2 or 4)"] as [String: Any],
-                // int8 made from the active model's GGUF in place of its
+                // int8 from the active model's own file in place of its
                 // int8 cache file; omitted: the app's setting (詳細設定).
                 "gguf_int8_stream": ["values": [true, false], "default": "the app's setting",
                                      "setting": preferences.useGGUFInt8Stream,
                                      "available": ggufInt8StreamAvailable(usesReferences: false),
+                                     "source": int8StreamSourceName(usesReferences: false) as Any? ?? NSNull(),
                                      "experimental": true,
-                                     "is": "true: each DiT block's int8 weights are made on the GPU from the model's "
-                                         + "Q4_K/Q8_0 GGUF as it streams in (the same values as the int8 cache file, "
-                                         + "no file needed); false: the cache file"] as [String: Any],
+                                     "is": "true: no int8 cache file - each DiT block's int8 weights are made on the GPU "
+                                         + "from the model's Q4_K/Q8_0 GGUF as it streams in (source \"gguf\": the same "
+                                         + "values as the cache file), or a ComfyUI int8 (ConvRot) safetensors' int8 values "
+                                         + "are used as stored (source \"comfy_int8\": not the cache's values, no pi-H3 "
+                                         + "adapter); false: the cache file"] as [String: Any],
                 // Phase 2: stop at the latents (no -x2 size, no pi-H3
                 // adapter with a pixel head).
                 "output": ["values": ["video", "latent"], "default": "video",

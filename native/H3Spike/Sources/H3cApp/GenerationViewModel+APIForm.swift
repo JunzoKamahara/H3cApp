@@ -328,14 +328,17 @@ extension GenerationViewModel {
                       "custom_size": ["max_pixels": customMaxPixels,
                                       "side": [Int(SizeProfile.customCanvasSideRange.lowerBound),
                                                Int(SizeProfile.customCanvasSideRange.upperBound)]],
-                      // "gguf_int8_stream": int8 made from the active
-                      // model's GGUF in place of its int8 cache file - the
-                      // app's setting (詳細設定), and which transformer can.
+                      // "gguf_int8_stream": int8 from the active model's
+                      // own file in place of its int8 cache file - the
+                      // app's setting (詳細設定), which transformer can
+                      // and how ("gguf", "comfy_int8" or null).
                       "gguf_int8_stream": [
                         "setting": preferences.useGGUFInt8Stream,
                         "fl2va": ggufInt8StreamAvailable(usesReferences: false),
                         "ref2va": ggufInt8StreamAvailable(usesReferences: true),
-                        "needs": ["compute_mode attentionCache", "dit_layers 50"],
+                        "fl2va_source": int8StreamSourceName(usesReferences: false) as Any? ?? NSNull(),
+                        "ref2va_source": int8StreamSourceName(usesReferences: true) as Any? ?? NSNull(),
+                        "needs": ["compute_mode attentionCache", "dit_layers 50", "no LoRA with comfy_int8"],
                         "experimental": true] as [String: Any]],
             "video_model": videoModel,
             "image_model": imageModel,

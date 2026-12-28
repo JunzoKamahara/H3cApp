@@ -120,6 +120,45 @@ int h3_gguf_int8_stream_available(const char *model_dir, int ref2va) {
     return available;
 }
 
+/* As h3_dit_comfy_direct_available and h3_dit_prepare_comfy_block judge
+ * the loaded blocks, from the tensor tables alone. */
+int h3_comfy_int8_stream_available(const char *model_dir, int ref2va) {
+    const char *part = ref2va ? "Ref2VA/transformer" : "FL2VA/transformer";
+    if (!model_dir || h3_dir_has_gguf(model_dir, part)) return 0;
+    char *path = h3_path(model_dir, part);
+    char detail[512];
+    h3_weight_store *store = path ?
+        h3_weight_store_open(path, detail, sizeof(detail)) : NULL;
+    free(path);
+    enum { HIDDEN = 5376, INNER = 7168, FFN = 14336 };
+    static const struct {
+        const char *name;
+        uint64_t rows, columns;
+    } linears[] = {
+        {"attn.qkv_proj.weight", INNER * 3, HIDDEN},
+        {"attn.out_proj.weight", HIDDEN, INNER},
+        {"mlp.fc1.weight", FFN * 2, HIDDEN},
+        {"mlp.fc2.weight", HIDDEN, FFN},
+    };
+    int ok = store != NULL;
+    for (unsigned block = 0; ok && block < H3_DIT_BLOCKS; block++)
+        for (unsigned linear = 0; ok && linear < 4; linear++) {
+            char name[96];
+            snprintf(name, sizeof(name), "blocks.%u.%s", block,
+                     linears[linear].name);
+            const h3_st_tensor *tensor = h3_weight_find(store, name, NULL);
+            uint32_t group = 0, power = 4;
+            ok = tensor && tensor->ndim == 2 &&
+                 tensor->shape[0] == linears[linear].rows &&
+                 tensor->shape[1] == linears[linear].columns &&
+                 h3_weight_comfy_int8_group(store, tensor, &group);
+            while (ok && power < group) power *= 4;
+            ok = ok && (!group || (group <= 256 && power == group));
+        }
+    h3_weight_store_free(store);
+    return ok;
+}
+
 int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
                        const h3_params *params, h3_plan *plan) {
     return h3_plan_generation_adjusted(ctx, prompt, params, NULL, plan);
@@ -495,8 +534,25 @@ counted_rows:;
         !params->use_slower_bf16_mlp && !params->use_slower_bf16_qkv &&
         !params->use_slower_bf16_attention_output ?
         h3_gguf_int8_stream_bytes(ctx, ref2va, !strcmp(gguf_int8, "fused")) : 0;
-    /* The DiT's blocks stream in int8: the attention cache or that stream. */
-    int int8_blocks = cached || gguf_int8_bytes;
+    /* H3_COMFY_INT8_STREAM=1 with SSD streaming: a ComfyUI int8
+     * checkpoint's int8 values stream through the same two slots as the
+     * attention cache's, with its scales resident (0.01 GiB) - the cache's
+     * DiT stage, measured equal. plan_attention_cache 3 asks for it
+     * whatever the environment says. Where h3_dit_setup.c would refuse it
+     * (also with a LoRA), counted as SSD streaming. */
+    const char *comfy_asked = h3_option("H3_COMFY_INT8_STREAM");
+    int comfy_int8 =
+        (params->plan_attention_cache == 3 ||
+         (!params->plan_attention_cache && comfy_asked &&
+          !strcmp(comfy_asked, "1"))) &&
+        params->ssd_streaming && !cached && !gguf_int8_bytes &&
+        !hyperflow_resident && !params->lora_count &&
+        h3_device(ctx)->apple_gpu_family >= 10 &&
+        !params->use_slower_bf16_mlp && !params->use_slower_bf16_qkv &&
+        !params->use_slower_bf16_attention_output &&
+        h3_comfy_int8_stream_available(ctx->model_dir, ref2va);
+    /* The DiT's blocks stream in int8: the attention cache or a stream. */
+    int int8_blocks = cached || gguf_int8_bytes || comfy_int8;
     uint64_t resident = params->ssd_streaming || cached ? 0 :
         hyperflow_resident ? hyperflow_resident :
         h3_device(ctx)->apple_gpu_family >= 10 ? 18ull << 30 : 37ull << 30;
@@ -549,7 +605,7 @@ counted_rows:;
     }
     h3_plan_input input = {
         h3_device(ctx)->physical_memory,
-        params->ssd_streaming && !gguf_int8_bytes,
+        params->ssd_streaming && !gguf_int8_bytes && !comfy_int8,
         h3_plan_full_sdpa(ctx), prefetch_depth,
         resident + lora_bytes + gguf_int8_bytes,
         text_tokens, vision_tokens, layout.seq_len,
@@ -557,7 +613,7 @@ counted_rows:;
         visuals, visual_count,
         /* As h3_dit_setup.c picks the int8 kernels. */
         h3_device(ctx)->apple_gpu_family >= 10 &&
-            (!params->ssd_streaming || gguf_int8_bytes) &&
+            (!params->ssd_streaming || gguf_int8_bytes || comfy_int8) &&
             !hyperflow_resident && !params->use_slower_bf16_mlp &&
             !params->use_slower_bf16_qkv &&
             !params->use_slower_bf16_attention_output,

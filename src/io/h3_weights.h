@@ -71,6 +71,11 @@ int h3_weight_comfy_int8_scales(const h3_weight_store *store, h3_gpu *gpu,
                                 uint64_t row_begin, uint64_t row_count,
                                 uint32_t *group, h3_gpu_tensor **scales,
                                 char *error, size_t error_size);
+/* Such a weight's ConvRot group size (0: not rotated) from its comfy_quant
+ * record alone, without reading its scales; 0 when the record is missing
+ * or not understood. */
+int h3_weight_comfy_int8_group(const h3_weight_store *store,
+                               const h3_st_tensor *tensor, uint32_t *group);
 /* Restores a ComfyUI int8 weight (h3_weight_is_comfy_int8) into a host
  * BF16 buffer of its rows x columns values, with the arithmetic of
  * h3_weight_load_bf16 - for a caller that fills its own GPU tensor (the

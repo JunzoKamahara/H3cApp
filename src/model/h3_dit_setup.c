@@ -1462,6 +1462,60 @@ static h3_dit *load_dit(const char *weight_directory,
         use_slower_unfused_int8_inputs = 1;
         use_slower_row_major_attention_output = 1;
     }
+    /* Experimental: a video checkpoint in ComfyUI's int8 (ConvRot) form
+     * streamed the way the still-image path above streams one - its int8
+     * values as stored, scales resident, each linear's input rotated - in
+     * place of an attention cache file. Not the cache's values (those are
+     * requantized per row from the restored weights), so not its latents.
+     * Asked for together with SSD streaming; what it cannot serve is
+     * refused here rather than quietly run another way. */
+    const char *comfy_int8 = h3_option("H3_COMFY_INT8_STREAM");
+    if (comfy_int8 && *comfy_int8 && strcmp(comfy_int8, "off") &&
+        strcmp(comfy_int8, "0")) {
+        const char *refusal = NULL;
+        const char *cache_file = h3_option("H3_ATTENTION_CACHE");
+        const char *cache_dir = h3_option("H3_ATTENTION_CACHE_DIR");
+        const char *gguf_asked = h3_option("H3_GGUF_INT8_STREAM");
+        if (strcmp(comfy_int8, "1"))
+            refusal = " takes 1 or 0";
+        else if (still || dit->hyperflow ||
+                 !(dit->family->info.capabilities & H3_CAN_ATTENTION_CACHE))
+            refusal = " runs plain MiniMax H3 video checkpoints only";
+        else if (gguf_asked && *gguf_asked && strcmp(gguf_asked, "off") &&
+                 strcmp(gguf_asked, "0"))
+            refusal = " and H3_GGUF_INT8_STREAM are two ways of the same "
+                      "thing: ask for one";
+        else if (!dit->ssd_streaming)
+            refusal = " is asked for together with SSD streaming";
+        else if ((cache_file && *cache_file) || (cache_dir && *cache_dir))
+            refusal = " replaces the attention cache: unset "
+                      "H3_ATTENTION_CACHE and H3_ATTENTION_CACHE_DIR";
+        else if (dit->active_block_count != H3_DIT_BLOCKS)
+            refusal = " runs all 50 blocks (no layer skipping)";
+        /* The int8 values are used as stored: a LoRA (pi-H3 and Pika
+         * included) has no rotated int8 slot to be added to. */
+        else if (lora_count)
+            refusal = " does not apply LoRAs or pi-H3 adapters";
+        else if (!dit->fused_mlp || use_slower_bf16_mlp ||
+                 use_slower_bf16_qkv || use_slower_bf16_attention_output)
+            refusal = " needs the int8 QKV, attention-output and MLP paths "
+                      "(no --use-slower-bf16-*)";
+        else if (dit->sequence < 128 || !h3_gpu_has_int8_mlp(dit->gpu))
+            refusal = " needs the int8 kernels (an M5-class GPU) and a "
+                      "sequence of 128 rows or more";
+        else if (!h3_dit_comfy_direct_available(dit))
+            refusal = " needs a safetensors transformer whose block linears "
+                      "are all ComfyUI int8 (int8_tensorwise)";
+        if (refusal) {
+            h3_dit_fail(error, error_size, "H3_COMFY_INT8_STREAM%s", refusal);
+            goto failed;
+        }
+        dit->comfy_direct = 1;
+        dit->ssd_streaming = 0;
+        dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
+        use_slower_unfused_int8_inputs = 1;
+        use_slower_row_major_attention_output = 1;
+    }
     /* Experimental: the int8 blocks made on the GPU from the GGUF's own
      * raw blocks as they stream in, in place of an attention cache file
      * (h3_gguf_int8.h; docs/perf/GGUF_INT8_STREAM.ja.md). Asked for
