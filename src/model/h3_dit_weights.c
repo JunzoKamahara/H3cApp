@@ -1241,6 +1241,22 @@ void h3_dit_free_gguf_int8(h3_dit *dit) {
     dit->gguf_int8_matrices = NULL;
 }
 
+/* As the block's command puts the adapter's projections in the slot's
+ * place (h3_dit_block.c): OUT always, FC1 and FC2 with the MLP streamed.
+ * H3_GGUF_INT8_* and H3_COMFY_* name the four projections in one order. */
+int h3_dit_gguf_int8_replaced(const h3_dit *dit, unsigned layer,
+                              unsigned linear) {
+    _Static_assert((int)H3_GGUF_INT8_OUT == (int)H3_COMFY_OUT &&
+                   (int)H3_GGUF_INT8_FC1 == (int)H3_COMFY_FC1 &&
+                   (int)H3_GGUF_INT8_FC2 == (int)H3_COMFY_FC2,
+                   "one order for the four projections");
+    if (!dit->overlay_int8 || layer >= H3_DIT_BLOCKS ||
+        linear == H3_GGUF_INT8_QKV || linear >= H3_GGUF_INT8_MATRICES)
+        return 0;
+    if (linear != H3_GGUF_INT8_OUT && !dit->mlp_stream) return 0;
+    return dit->overlay_int8[layer][linear] != NULL;
+}
+
 /* One reader thread's share of a block's raw payloads: a byte range of one
  * matrix, so that several requests are outstanding (as read_comfy_layer). */
 typedef struct {
@@ -1282,7 +1298,11 @@ static int read_gguf_int8_layer(h3_dit_attention_job *job) {
         snprintf(job->error, sizeof(job->error), "invalid GGUF block read");
         return 0;
     }
-    for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++)
+    unsigned char *skipped = job->dit->gguf_int8_raw_skipped[job->slot];
+    for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+        skipped[linear] = (unsigned char)h3_dit_gguf_int8_replaced(
+            job->dit, job->layer, linear);
+        if (skipped[linear]) continue;
         for (unsigned piece = 0; piece < comfy_pieces[linear]; piece++) {
             reads[count] = (gguf_int8_read){.job = job, .linear = linear,
                                             .piece = piece,
@@ -1295,6 +1315,7 @@ static int read_gguf_int8_layer(h3_dit_attention_job *job) {
                 read_gguf_int8_piece_thread(&reads[count]);
             count++;
         }
+    }
     for (unsigned index = 0; index < count; index++) {
         if (started_thread[index]) pthread_join(threads[index], NULL);
         if (!reads[index].ok) {
@@ -1306,7 +1327,9 @@ static int read_gguf_int8_layer(h3_dit_attention_job *job) {
     }
     for (unsigned linear = 0; job->ok && linear < H3_GGUF_INT8_MATRICES;
          linear++)
-        job->bytes += job->dit->gguf_int8_matrices[job->layer][linear].bytes;
+        if (!skipped[linear])
+            job->bytes +=
+                job->dit->gguf_int8_matrices[job->layer][linear].bytes;
     job->seconds = h3_dit_stream_now() - started;
     return job->ok;
 }

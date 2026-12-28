@@ -1198,15 +1198,32 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                     h3_gpu_tensor *scales[H3_GGUF_INT8_MATRICES] = {
                         slot->qkv_scales, slot->out_scales,
                         slot->fc1_scales, slot->fc2_scales};
+                    const unsigned char *skipped =
+                        dit->gguf_int8_raw_skipped[dit->attn_ready_slot];
                     for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES;
-                         linear++)
+                         linear++) {
+                        /* A pi-H3 adapter's projection takes this one's
+                         * place below: it was not read, nor converted. */
+                        if (skipped[linear]) {
+                            if (!h3_dit_gguf_int8_replaced(dit, block,
+                                                           linear)) {
+                                h3_dit_fail(error, error_size,
+                                     "blocks.%u.%s was not read for the "
+                                     "GGUF int8 stream", block,
+                                     h3_gguf_int8_name(linear));
+                                return 0;
+                            }
+                            dit->gguf_int8_replaced++;
+                            continue;
+                        }
                         OP(h3_gguf_int8_encode(
                                dit->gpu, &dit->gguf_int8_matrices[block][linear],
                                dit->gguf_int8_raw[dit->attn_ready_slot][linear],
                                dit->gguf_int8_work, values[linear],
                                scales[linear]),
                            "GGUF int8 conversion");
-                    dit->gguf_int8_converted += H3_GGUF_INT8_MATRICES;
+                        dit->gguf_int8_converted++;
+                    }
                     dit->gguf_int8_blocks++;
                     dit->gguf_int8_ready_unused = 0;
                 }

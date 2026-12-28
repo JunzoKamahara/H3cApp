@@ -1420,16 +1420,20 @@ void h3_dit_free(h3_dit *dit) {
         if (dit->gguf_int8_ready_unused && dit->gguf_int8_matrices &&
             dit->attn_ready_layer < H3_DIT_BLOCKS)
             for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++)
-                unused += dit->gguf_int8_matrices[dit->attn_ready_layer][linear]
-                              .bytes;
+                if (dit->attn_ready_slot > 1 ||
+                    !dit->gguf_int8_raw_skipped[dit->attn_ready_slot][linear])
+                    unused += dit->gguf_int8_matrices[dit->attn_ready_layer]
+                                  [linear].bytes;
         fprintf(stderr,
                 "h3: weight_source=gguf_int8_two_stage blocks_converted=%llu "
-                "matrices_converted=%llu raw_read=%.3fGiB prime_read=%.3fGiB "
+                "matrices_converted=%llu matrices_replaced=%llu "
+                "raw_read=%.3fGiB prime_read=%.3fGiB "
                 "wrap_prefetches=%llu wrap_read=%.3fGiB unused_read=%.3fGiB "
                 "read_seconds=%.3f unhidden_wait=%.3fs h3ac_read_bytes=0 "
                 "h3ac_write_bytes=0\n",
                 (unsigned long long)dit->gguf_int8_blocks,
                 (unsigned long long)dit->gguf_int8_converted,
+                (unsigned long long)dit->gguf_int8_replaced,
                 (double)dit->attn_stream_bytes / gib,
                 (double)dit->gguf_int8_prime_bytes / gib,
                 (unsigned long long)dit->gguf_int8_wraps,

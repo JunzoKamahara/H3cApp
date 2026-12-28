@@ -395,8 +395,13 @@ struct h3_dit {
     int gguf_int8;
     h3_gguf_int8_matrix (*gguf_int8_matrices)[H3_GGUF_INT8_MATRICES];
     h3_gpu_tensor *gguf_int8_raw[2][H3_GGUF_INT8_MATRICES];
+    /* The projections each raw slot's block left unread: a pi-H3
+     * adapter's replaced ones (h3_dit_gguf_int8_replaced), which are never
+     * converted either. Written by the reader of that slot only. */
+    unsigned char gguf_int8_raw_skipped[2][H3_GGUF_INT8_MATRICES];
     h3_gpu_tensor *gguf_int8_work;
     uint64_t gguf_int8_converted;     /* matrices */
+    uint64_t gguf_int8_replaced;      /* matrices the adapter's took over */
     uint64_t gguf_int8_blocks;        /* blocks converted */
     /* Of attn_stream_bytes: the first block, read at load; the reads that
      * wrapped from the last block to the first (each full computation's
@@ -590,6 +595,11 @@ int h3_dit_prepare_comfy_block(h3_dit *dit, unsigned layer, char *error,
 void h3_dit_free_comfy_blocks(h3_dit *dit);
 /* pi-H3 (dit->overlay): the adapter's OUT/FC1/FC2 for the int8 slots. */
 int h3_dit_prepare_overlay_blocks(h3_dit *dit, char *error, size_t error_size);
+/* Whether a pi-H3 adapter's projection takes the place of blocks.<layer>'s
+ * GGUF projection (H3_GGUF_INT8_*) in the int8 slot: the GGUF int8 stream
+ * then neither reads nor converts it. */
+int h3_dit_gguf_int8_replaced(const h3_dit *dit, unsigned layer,
+                              unsigned linear);
 void h3_dit_free_overlay(h3_dit *dit);
 const h3_weight_store *h3_dit_store_of(const h3_dit *dit, const char *name);
 void *h3_dit_read_attention_layer_thread(void *opaque);
