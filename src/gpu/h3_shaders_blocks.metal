@@ -570,21 +570,71 @@ kernel void h3_gate_adaln_quantize_int8_scalar(
 /* The full H3 width is a multiple of four. Load every row stream as four
  * adjacent BF16 values so each pass issues a quarter as many memory
  * instructions while retaining the same BF16 rounding boundaries. */
-kernel void h3_gate_adaln_quantize_int8(
-                         device const ushort *residual [[buffer(0)]],
-                         device const ushort *branch [[buffer(1)]],
-                         device const ushort *gate_modulation [[buffer(2)]],
-                         device const uint *row_map [[buffer(3)]],
-                         device const ushort *weight [[buffer(4)]],
-                         device const ushort *norm_modulation [[buffer(5)]],
-                         device ushort *gated_residual [[buffer(6)]],
-                         device int8_t *quantized [[buffer(7)]],
-                         device float *quantized_scales [[buffer(8)]],
-                         constant h3_gate_adaln_args &args [[buffer(9)]],
-                         uint tid [[thread_index_in_threadgroup]],
-                         ushort simdgroup [[simdgroup_index_in_threadgroup]],
-                         ushort lane [[thread_index_in_simdgroup]],
-                         uint row [[threadgroup_position_in_grid]]) {
+// The ConvRot butterflies (h3_hadamard_rows_bf16's arithmetic), for the
+// kernels that rotate in registers.
+inline void h3_rotate_butterfly(thread float &a, thread float &b,
+                                thread float &c, thread float &d) {
+    float t = 0.5f * (a + b + c + d);
+    float na = t - d, nb = t - c, nc = t - b, nd = t - a;
+    a = na; b = nb; c = nc; d = nd;
+}
+
+// One run of 256 columns rotated by a half simdgroup, a lane starting with
+// the 16 neighbouring values half_lane * 16 + j. Strides 1 and 4 are done in
+// the lane; for strides 16 and 64 (group >= 64) the values are transposed
+// through `exchange` (272 floats for this half simdgroup: rows of 16 padded
+// to 17, so neither the stores nor the loads conflict), after which the lane
+// holds the values half_lane + 16 m and does both in place. The butterflies
+// and their order are h3_hadamard_rows_bf16's, so the results are its bits.
+// Returns whether the lane's values are in the transposed order.
+inline bool h3_rotate_run256(thread float *v, uint group, uint half_lane,
+                             threadgroup float *exchange) {
+    if (group >= 4) {
+        #pragma clang loop unroll(full)
+        for (uint b = 0; b < 16; b += 4)
+            h3_rotate_butterfly(v[b], v[b + 1], v[b + 2], v[b + 3]);
+    }
+    if (group >= 16) {
+        #pragma clang loop unroll(full)
+        for (uint i = 0; i < 4; i++)
+            h3_rotate_butterfly(v[i], v[i + 4], v[i + 8], v[i + 12]);
+    }
+    if (group < 64) return false;
+    #pragma clang loop unroll(full)
+    for (uint j = 0; j < 16; j++) exchange[half_lane * 17 + j] = v[j];
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    #pragma clang loop unroll(full)
+    for (uint m = 0; m < 16; m++) v[m] = exchange[half_lane + 17 * m];
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    #pragma clang loop unroll(full)
+    for (uint b = 0; b < 16; b += 4)
+        h3_rotate_butterfly(v[b], v[b + 1], v[b + 2], v[b + 3]);
+    if (group >= 256) {
+        #pragma clang loop unroll(full)
+        for (uint i = 0; i < 4; i++)
+            h3_rotate_butterfly(v[i], v[i + 4], v[i + 8], v[i + 12]);
+    }
+    return true;
+}
+
+template <bool ROTATE>
+inline void h3_gate_adaln_quantize_int8_body(
+                         device const ushort *residual,
+                         device const ushort *branch,
+                         device const ushort *gate_modulation,
+                         device const uint *row_map,
+                         device const ushort *weight,
+                         device const ushort *norm_modulation,
+                         device ushort *gated_residual,
+                         device int8_t *quantized,
+                         device float *quantized_scales,
+                         constant h3_gate_adaln_args &args,
+                         uint rotation,
+                         threadgroup float *reductions,
+                         threadgroup ushort4 *gated_values,
+                         threadgroup float *max_scratch,
+                         threadgroup float *exchange,
+                         uint tid, ushort simdgroup, ushort lane, uint row) {
     constexpr uint VECTOR_WIDTH = 5376 / 4;
     if (row >= args.rows) {
         device char4 *quantized4 =
@@ -595,9 +645,6 @@ kernel void h3_gate_adaln_quantize_int8(
         if (tid == 0) quantized_scales[row] = 1.0f;
         return;
     }
-    threadgroup float reductions[256];
-    threadgroup ushort4 gated_values[VECTOR_WIDTH];
-    threadgroup float max_scratch[8];
     uint base = row_map[row] * args.slots * args.width;
     uint vector_base = row * VECTOR_WIDTH;
     uint modulation_base = base / 4;
@@ -664,10 +711,44 @@ kernel void h3_gate_adaln_quantize_int8(
             h3_bf16x4_to_f32(shift_bits);
         ushort4 value = h3_f32x4_to_bf16(value_float);
         gated_values[vector] = value;
-        float4 rounded = h3_bf16x4_to_f32(value);
-        local_max = max(local_max,
-            max(max(fabs(rounded.x), fabs(rounded.y)),
-                max(fabs(rounded.z), fabs(rounded.w))));
+        if (!ROTATE) {
+            float4 rounded = h3_bf16x4_to_f32(value);
+            local_max = max(local_max,
+                max(max(fabs(rounded.x), fabs(rounded.y)),
+                    max(fabs(rounded.z), fabs(rounded.w))));
+        }
+    }
+    if (ROTATE) {
+        /* ConvRot: the rounded AdaLN row rotated by groups of `rotation`
+         * columns (as h3_rotate_quantize_bf16_int8 does it), rounded again,
+         * in place - each half simdgroup one run of 256 columns. */
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        threadgroup ushort *row_values =
+            reinterpret_cast<threadgroup ushort *>(gated_values);
+        uint half_lane = lane & 15u, half_index = lane >> 4;
+        constexpr uint CHUNKS = 5376 / 256;
+        #pragma clang loop unroll(full)
+        for (uint pass = 0; pass < 2; pass++) {
+            uint chunk = pass * 16 + simdgroup * 2 + half_index;
+            bool valid = chunk < CHUNKS;
+            threadgroup ushort *at = row_values + chunk * 256 + half_lane * 16;
+            float v[16];
+            #pragma clang loop unroll(full)
+            for (uint j = 0; j < 16; j++)
+                v[j] = valid ? h3_bf16_to_f32(at[j]) : 0.0f;
+            bool transposed = h3_rotate_run256(v, rotation, half_lane,
+                exchange + (simdgroup * 2 + half_index) * 272);
+            if (valid) {
+                threadgroup ushort *run = row_values + chunk * 256;
+                #pragma clang loop unroll(full)
+                for (uint j = 0; j < 16; j++) {
+                    ushort rounded = h3_f32_to_bf16(v[j]);
+                    run[transposed ? half_lane + 16 * j : half_lane * 16 + j] = rounded;
+                    local_max = max(local_max, fabs(h3_bf16_to_f32(rounded)));
+                }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     float max_abs = h3_int8_reduce_max(
         local_max, max_scratch, simdgroup, lane);
@@ -682,6 +763,59 @@ kernel void h3_gate_adaln_quantize_int8(
         quantized4[vector_base + vector] =
             char4(clamp(value, int4(-127), int4(127)));
     }
+}
+
+kernel void h3_gate_adaln_quantize_int8(
+                         device const ushort *residual [[buffer(0)]],
+                         device const ushort *branch [[buffer(1)]],
+                         device const ushort *gate_modulation [[buffer(2)]],
+                         device const uint *row_map [[buffer(3)]],
+                         device const ushort *weight [[buffer(4)]],
+                         device const ushort *norm_modulation [[buffer(5)]],
+                         device ushort *gated_residual [[buffer(6)]],
+                         device int8_t *quantized [[buffer(7)]],
+                         device float *quantized_scales [[buffer(8)]],
+                         constant h3_gate_adaln_args &args [[buffer(9)]],
+                         uint tid [[thread_index_in_threadgroup]],
+                         ushort simdgroup [[simdgroup_index_in_threadgroup]],
+                         ushort lane [[thread_index_in_simdgroup]],
+                         uint row [[threadgroup_position_in_grid]]) {
+    threadgroup float reductions[256];
+    threadgroup ushort4 gated_values[5376 / 4];
+    threadgroup float max_scratch[8];
+    h3_gate_adaln_quantize_int8_body<false>(residual, branch, gate_modulation,
+        row_map, weight, norm_modulation, gated_residual, quantized,
+        quantized_scales, args, 0, reductions, gated_values, max_scratch,
+        nullptr, tid, simdgroup, lane, row);
+}
+
+/* The same with the ConvRot rotation of an int8 weight taken as stored
+ * between the AdaLN and the quantizer: the bytes of h3_gate_adaln_bf16_
+ * exact_simd followed by h3_rotate_quantize_bf16_int8. */
+kernel void h3_gate_adaln_rotate_quantize_int8(
+                         device const ushort *residual [[buffer(0)]],
+                         device const ushort *branch [[buffer(1)]],
+                         device const ushort *gate_modulation [[buffer(2)]],
+                         device const uint *row_map [[buffer(3)]],
+                         device const ushort *weight [[buffer(4)]],
+                         device const ushort *norm_modulation [[buffer(5)]],
+                         device ushort *gated_residual [[buffer(6)]],
+                         device int8_t *quantized [[buffer(7)]],
+                         device float *quantized_scales [[buffer(8)]],
+                         constant h3_gate_adaln_args &args [[buffer(9)]],
+                         constant uint &rotation [[buffer(10)]],
+                         uint tid [[thread_index_in_threadgroup]],
+                         ushort simdgroup [[simdgroup_index_in_threadgroup]],
+                         ushort lane [[thread_index_in_simdgroup]],
+                         uint row [[threadgroup_position_in_grid]]) {
+    threadgroup float reductions[256];
+    threadgroup ushort4 gated_values[5376 / 4];
+    threadgroup float max_scratch[8];
+    threadgroup float exchange[16 * 272];
+    h3_gate_adaln_quantize_int8_body<true>(residual, branch, gate_modulation,
+        row_map, weight, norm_modulation, gated_residual, quantized,
+        quantized_scales, args, rotation, reductions, gated_values,
+        max_scratch, exchange, tid, simdgroup, lane, row);
 }
 
 kernel void h3_qkv_rope_bf16(device const ushort *qkv [[buffer(0)]],
@@ -1941,6 +2075,132 @@ kernel void h3_hadamard_rows_bf16(device ushort *values [[buffer(0)]],
         }
     }
     for (uint i = 0; i < args.group; i++) row[i] = h3_f32_to_bf16(v[i]);
+}
+
+// h3_hadamard_rows_bf16 followed by the int8 row (or 1,024-column group)
+// quantizer, in one pass and with the same arithmetic: the rotated values
+// are rounded to BF16 as that kernel stores them, then quantized as
+// h3_quantize_bf16_int8_rows / _groups do - so the int8 values and scales
+// are bit-identical, without writing the rotated activation and reading it
+// back. One threadgroup (8 simdgroups) does one row; each half simdgroup
+// rotates one run of 256 columns (h3_rotate_run256).
+// head_major: the input is the attention heads' [column / 128][rows][128].
+
+struct h3_rotate_quant_args {
+    uint rows;
+    uint columns;      // a multiple of 256, at most 16384
+    uint group;        // the rotation: 4, 16, 64 or 256 columns
+    uint scale_group;  // 0: one scale per row; else columns per scale
+    float clip;        // per-row scales only
+    uint head_major;
+};
+
+kernel void h3_rotate_quantize_bf16_int8(
+        device const ushort *input [[buffer(0)]],
+        device char4 *output [[buffer(1)]],
+        device float *scales [[buffer(2)]],
+        constant h3_rotate_quant_args &args [[buffer(3)]],
+        uint tid [[thread_index_in_threadgroup]],
+        ushort simdgroup [[simdgroup_index_in_threadgroup]],
+        ushort lane [[thread_index_in_simdgroup]],
+        uint row [[threadgroup_position_in_grid]]) {
+    constexpr uint PASSES = 4;
+    uint chunks = args.columns / 256;
+    uint scale_groups = args.scale_group ? args.columns / args.scale_group : 1;
+    uint vectors = args.columns / 4;
+    if (row >= args.rows) {
+        for (uint v = tid; v < vectors; v += 256)
+            output[ulong(row) * vectors + v] = char4(0);
+        if (tid < scale_groups) scales[row * scale_groups + tid] = 1.0f;
+        return;
+    }
+    threadgroup float chunk_max[64];
+    threadgroup float inverses[64];
+    uint half_lane = lane & 15u;
+    uint half_index = lane >> 4;
+    threadgroup float exchange[16 * 272];
+    bool transposed = false;
+    ushort keep[PASSES][16];
+    #pragma clang loop unroll(full)
+    for (uint pass = 0; pass < PASSES; pass++) {
+        if (pass * 16 >= chunks) break;
+        uint chunk = pass * 16 + simdgroup * 2 + half_index;
+        bool valid = chunk < chunks;
+        uint column = chunk * 256 + half_lane * 16;
+        float v[16];
+        if (valid) {
+            ulong at = args.head_major ?
+                (ulong(column >> 7) * args.rows + row) * 128 + (column & 127u) :
+                ulong(row) * args.columns + column;
+            device const ushort4 *source =
+                reinterpret_cast<device const ushort4 *>(input + at);
+            #pragma clang loop unroll(full)
+            for (uint q = 0; q < 4; q++) {
+                float4 f = h3_bf16x4_to_f32(source[q]);
+                v[4 * q] = f.x; v[4 * q + 1] = f.y;
+                v[4 * q + 2] = f.z; v[4 * q + 3] = f.w;
+            }
+        } else {
+            #pragma clang loop unroll(full)
+            for (uint j = 0; j < 16; j++) v[j] = 0.0f;
+        }
+        transposed = h3_rotate_run256(v, args.group, half_lane,
+            exchange + (simdgroup * 2 + half_index) * 272);
+        float largest = 0.0f;
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < 16; j++) {
+            ushort rounded = h3_f32_to_bf16(v[j]);
+            keep[pass][j] = rounded;
+            largest = max(largest, fabs(h3_bf16_to_f32(rounded)));
+        }
+        largest = max(largest, simd_shuffle_xor(largest, ushort(8)));
+        largest = max(largest, simd_shuffle_xor(largest, ushort(4)));
+        largest = max(largest, simd_shuffle_xor(largest, ushort(2)));
+        largest = max(largest, simd_shuffle_xor(largest, ushort(1)));
+        if (valid && half_lane == 0) chunk_max[chunk] = largest;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < scale_groups) {
+        uint per = args.scale_group ? args.scale_group / 256 : chunks;
+        float largest = 0.0f;
+        for (uint c = tid * per; c < tid * per + per; c++)
+            largest = max(largest, chunk_max[c]);
+        float clipped = args.scale_group ? largest : largest * args.clip;
+        scales[row * scale_groups + tid] =
+            clipped > 0.0f ? clipped / 127.0f : 1.0f / 127.0f;
+        inverses[tid] = clipped > 0.0f ? 127.0f / clipped : 127.0f;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    #pragma clang loop unroll(full)
+    for (uint pass = 0; pass < PASSES; pass++) {
+        if (pass * 16 >= chunks) break;
+        uint chunk = pass * 16 + simdgroup * 2 + half_index;
+        if (chunk >= chunks) continue;
+        uint column = chunk * 256 + half_lane * 16;
+        float inverse = inverses[args.scale_group ? column / args.scale_group : 0];
+        if (transposed) {
+            /* The lane holds columns chunk * 256 + half_lane + 16 m, all in
+             * one scale group (groups are runs of 256 or more). */
+            device char *destination = reinterpret_cast<device char *>(output) +
+                ulong(row) * args.columns + chunk * 256 + half_lane;
+            #pragma clang loop unroll(full)
+            for (uint m = 0; m < 16; m++) {
+                int quantized = int(rint(h3_bf16_to_f32(keep[pass][m]) * inverse));
+                destination[16 * m] = char(clamp(quantized, -127, 127));
+            }
+            continue;
+        }
+        device char4 *destination = output + (ulong(row) * args.columns + column) / 4;
+        #pragma clang loop unroll(full)
+        for (uint q = 0; q < 4; q++) {
+            float4 f = float4(h3_bf16_to_f32(keep[pass][4 * q]),
+                              h3_bf16_to_f32(keep[pass][4 * q + 1]),
+                              h3_bf16_to_f32(keep[pass][4 * q + 2]),
+                              h3_bf16_to_f32(keep[pass][4 * q + 3]));
+            int4 quantized = int4(rint(f * inverse));
+            destination[q] = char4(clamp(quantized, int4(-127), int4(127)));
+        }
+    }
 }
 
 // --- Block-quantized weights (GGUF/ggml layouts, see h3_quant.c) ---------

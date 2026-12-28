@@ -100,8 +100,8 @@ class H3cAppVideoFromConditioning:
                                      "Experimental. on: H3cApp takes the int8 weights from its model's own file "
                                      "instead of reading its int8 cache file (no cache file needed): made from a "
                                      "Q4_K/Q8_0 GGUF as each block is read (the same video, about 1-2% slower), or a "
-                                     "ComfyUI int8 safetensors model's values as stored (details differ, about 5-8% "
-                                     "slower, no pi-H3 adapter). off: the cache file. app setting: as H3cApp's "
+                                     "ComfyUI int8 safetensors model's values as stored (details differ, about as "
+                                     "fast as the cache, no pi-H3 adapter). off: the cache file. app setting: as H3cApp's "
                                      "advanced settings say."}),
             },
         }

@@ -720,6 +720,178 @@ static void write_safetensors_meta(const char *path, const char *metadata,
     free(json);
 }
 
+/* h3_gpu_rotate_quantize_bf16_int8 gives the bits of the rotation kernel
+ * followed by the int8 quantizers, for each rotation group, per-row and
+ * 1,024-column scales, and the attention heads' layout. */
+static void test_rotate_quantize(h3_gpu *gpu) {
+    if (!gpu) return;
+    enum { ROWS = 130, PADDED = 256 };
+    static const struct { uint32_t columns, scale_group; int head_major; } shapes[] = {
+        {5376, 0, 0}, {7168, 0, 1}, {7168, 0, 0}, {14336, 1024, 0}, {14336, 0, 0},
+    };
+    static const uint32_t groups[] = {4, 16, 64, 256};
+    for (size_t s = 0; s < sizeof(shapes) / sizeof(shapes[0]); s++) {
+        uint32_t columns = shapes[s].columns, scale_group = shapes[s].scale_group;
+        uint32_t scale_groups = scale_group ? columns / scale_group : 1;
+        size_t count = (size_t)ROWS * columns, padded = (size_t)PADDED * columns;
+        uint16_t *rows16 = malloc(count * sizeof(*rows16));
+        uint16_t *source16 = malloc(count * sizeof(*source16));
+        uint16_t *rotated16 = malloc(count * sizeof(*rotated16));
+        int8_t *got = malloc(padded);
+        float *got_scales = malloc((size_t)PADDED * scale_groups * sizeof(float));
+        CHECK(rows16 && source16 && rotated16 && got && got_scales);
+        for (size_t i = 0; i < count; i++) {
+            /* Rows of quite different sizes, a few large values. */
+            float value = lcg_float() * (float)(1 + (i / columns) % 7) *
+                          ((i % 977) == 0 ? 40.0f : 1.0f);
+            uint32_t bits;
+            memcpy(&bits, &value, sizeof(bits));
+            rows16[i] = (uint16_t)(bits >> 16);
+        }
+        for (uint32_t r = 0; r < ROWS; r++)
+            for (uint32_t c = 0; c < columns; c++)
+                source16[shapes[s].head_major ?
+                    ((size_t)(c / 128) * ROWS + r) * 128 + c % 128 :
+                    (size_t)r * columns + c] = rows16[(size_t)r * columns + c];
+        for (size_t g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
+            uint32_t group = groups[g];
+            h3_gpu_tensor *reference = h3_gpu_tensor_from_bf16(gpu, rows16, count);
+            h3_gpu_tensor *source = h3_gpu_tensor_from_bf16(gpu, source16, count);
+            h3_gpu_tensor *output = h3_gpu_tensor_new_i8(gpu, padded);
+            h3_gpu_tensor *scales = h3_gpu_tensor_new_f32(gpu, (size_t)PADDED * scale_groups);
+            CHECK(reference && source && output && scales && h3_gpu_begin(gpu));
+            CHECK(h3_gpu_hadamard_rows_bf16(gpu, reference, ROWS, columns, group));
+            CHECK(h3_gpu_rotate_quantize_bf16_int8(gpu, output, scales, source, ROWS, PADDED,
+                                                   columns, group, scale_group,
+                                                   shapes[s].head_major, 1.0f));
+            CHECK(h3_gpu_submit(gpu));
+            CHECK(h3_gpu_tensor_read_bf16(reference, rotated16, count));
+            CHECK(h3_gpu_tensor_read_i8(output, got, padded));
+            CHECK(h3_gpu_tensor_read_f32(scales, got_scales, (size_t)PADDED * scale_groups));
+            /* The quantizers' arithmetic on the rotated BF16 values. */
+            size_t wrong = 0;
+            uint32_t span = scale_group ? scale_group : columns;
+            for (uint32_t r = 0; r < PADDED; r++)
+                for (uint32_t q = 0; q < scale_groups; q++) {
+                    float largest = 0.0f;
+                    for (uint32_t c = q * span; r < ROWS && c < (q + 1) * span; c++)
+                        largest = fmaxf(largest, fabsf(bf16_value(rotated16[(size_t)r * columns + c])));
+                    float scale = r >= ROWS ? 1.0f :
+                        largest > 0.0f ? largest / 127.0f : 1.0f / 127.0f;
+                    float inverse = largest > 0.0f ? 127.0f / largest : 127.0f;
+                    if (got_scales[(size_t)r * scale_groups + q] != scale) wrong++;
+                    for (uint32_t c = q * span; c < (q + 1) * span; c++) {
+                        int want = 0;
+                        if (r < ROWS) {
+                            want = (int)rintf(bf16_value(rotated16[(size_t)r * columns + c]) * inverse);
+                            want = want < -127 ? -127 : want > 127 ? 127 : want;
+                        }
+                        if (got[(size_t)r * columns + c] != want) wrong++;
+                    }
+                }
+            if (wrong)
+                printf("rotate+quantize columns %u group %u scales %u head-major %d: %zu wrong\n",
+                       columns, group, scale_group, shapes[s].head_major, wrong);
+            CHECK(wrong == 0);
+            /* The input is left as it was. */
+            CHECK(h3_gpu_tensor_read_bf16(source, rotated16, count));
+            CHECK(memcmp(rotated16, source16, count * sizeof(*rotated16)) == 0);
+            h3_gpu_tensor_free(reference);
+            h3_gpu_tensor_free(source);
+            h3_gpu_tensor_free(output);
+            h3_gpu_tensor_free(scales);
+        }
+        free(rows16);
+        free(source16);
+        free(rotated16);
+        free(got);
+        free(got_scales);
+    }
+    /* The rotating fused AdaLN quantizer against the AdaLN, then the above. */
+    {
+        enum { WIDTH = 5376, SLOTS = 6, MAPS = 3 };
+        size_t count = (size_t)ROWS * WIDTH, padded = (size_t)PADDED * WIDTH;
+        size_t modulation_count = (size_t)MAPS * SLOTS * WIDTH;
+        uint16_t *residual16 = malloc(count * 2), *branch16 = malloc(count * 2);
+        uint16_t *norm16 = malloc(WIDTH * 2), *modulation16 = malloc(modulation_count * 2);
+        uint16_t *gated_a = malloc(count * 2), *gated_b = malloc(count * 2);
+        int8_t *want = malloc(padded), *have = malloc(padded);
+        float *want_scales = malloc(PADDED * sizeof(float)), *have_scales = malloc(PADDED * sizeof(float));
+        uint32_t map[ROWS];
+        CHECK(residual16 && branch16 && norm16 && modulation16 && gated_a && gated_b &&
+              want && have && want_scales && have_scales);
+        uint16_t *arrays[] = {residual16, branch16, norm16, modulation16};
+        size_t counts[] = {count, count, WIDTH, modulation_count};
+        for (int a = 0; a < 4; a++)
+            for (size_t i = 0; i < counts[a]; i++) {
+                float value = lcg_float() * (a == 2 ? 1.5f : a == 3 ? 0.4f : 2.0f);
+                uint32_t bits;
+                memcpy(&bits, &value, sizeof(bits));
+                arrays[a][i] = (uint16_t)(bits >> 16);
+            }
+        for (uint32_t r = 0; r < ROWS; r++) map[r] = r % MAPS;
+        for (size_t g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
+            h3_gpu_tensor *residual = h3_gpu_tensor_from_bf16(gpu, residual16, count);
+            h3_gpu_tensor *branch = h3_gpu_tensor_from_bf16(gpu, branch16, count);
+            h3_gpu_tensor *norm = h3_gpu_tensor_from_bf16(gpu, norm16, WIDTH);
+            h3_gpu_tensor *modulation = h3_gpu_tensor_from_bf16(gpu, modulation16, modulation_count);
+            h3_gpu_tensor *row_map = h3_gpu_tensor_from_u32(gpu, map, ROWS);
+            h3_gpu_tensor *gated_ref = h3_gpu_tensor_new_bf16(gpu, count);
+            h3_gpu_tensor *adaln = h3_gpu_tensor_new_bf16(gpu, count);
+            h3_gpu_tensor *gated = h3_gpu_tensor_new_bf16(gpu, count);
+            h3_gpu_tensor *q_ref = h3_gpu_tensor_new_i8(gpu, padded);
+            h3_gpu_tensor *q = h3_gpu_tensor_new_i8(gpu, padded);
+            h3_gpu_tensor *s_ref = h3_gpu_tensor_new_f32(gpu, PADDED);
+            h3_gpu_tensor *s_got = h3_gpu_tensor_new_f32(gpu, PADDED);
+            CHECK(residual && branch && norm && modulation && row_map && gated_ref && adaln &&
+                  gated && q_ref && q && s_ref && s_got && h3_gpu_begin(gpu));
+            CHECK(h3_gpu_gate_adaln_bf16(gpu, gated_ref, adaln, residual, branch, norm,
+                                         modulation, modulation, row_map, ROWS, WIDTH, SLOTS,
+                                         2, 3, 4, 1e-5f));
+            CHECK(h3_gpu_rotate_quantize_bf16_int8(gpu, q_ref, s_ref, adaln, ROWS, PADDED,
+                                                   WIDTH, groups[g], 0, 0, 1.0f));
+            CHECK(h3_gpu_gate_adaln_rotate_quantize_int8(gpu, gated, q, s_got, residual, branch,
+                                                         norm, modulation, modulation, row_map,
+                                                         ROWS, PADDED, WIDTH, SLOTS, 2, 3, 4,
+                                                         1e-5f, groups[g]));
+            CHECK(h3_gpu_submit(gpu));
+            CHECK(h3_gpu_tensor_read_bf16(gated_ref, gated_a, count));
+            CHECK(h3_gpu_tensor_read_bf16(gated, gated_b, count));
+            CHECK(h3_gpu_tensor_read_i8(q_ref, want, padded));
+            CHECK(h3_gpu_tensor_read_i8(q, have, padded));
+            CHECK(h3_gpu_tensor_read_f32(s_ref, want_scales, PADDED));
+            CHECK(h3_gpu_tensor_read_f32(s_got, have_scales, PADDED));
+            int same = memcmp(gated_a, gated_b, count * 2) == 0 &&
+                       memcmp(want, have, padded) == 0 &&
+                       memcmp(want_scales, have_scales, PADDED * sizeof(float)) == 0;
+            if (!same) printf("fused AdaLN rotate+quantize group %u differs\n", groups[g]);
+            CHECK(same);
+            h3_gpu_tensor *all[] = {residual, branch, norm, modulation, row_map, gated_ref,
+                                    adaln, gated, q_ref, q, s_ref, s_got};
+            for (size_t t = 0; t < sizeof(all) / sizeof(all[0]); t++) h3_gpu_tensor_free(all[t]);
+        }
+        free(residual16); free(branch16); free(norm16); free(modulation16);
+        free(gated_a); free(gated_b); free(want); free(have);
+        free(want_scales); free(have_scales);
+    }
+    /* What it cannot do it refuses. */
+    h3_gpu_tensor *small = h3_gpu_tensor_new_bf16(gpu, 256 * 384);
+    h3_gpu_tensor *small_out = h3_gpu_tensor_new_i8(gpu, 256 * 384);
+    h3_gpu_tensor *small_scales = h3_gpu_tensor_new_f32(gpu, 256 * 2);
+    CHECK(small && small_out && small_scales && h3_gpu_begin(gpu));
+    CHECK(!h3_gpu_rotate_quantize_bf16_int8(gpu, small_out, small_scales, small, 128, 128,
+                                            384, 64, 0, 0, 1.0f));
+    CHECK(!h3_gpu_rotate_quantize_bf16_int8(gpu, small_out, small_scales, small, 128, 128,
+                                            256, 8, 0, 0, 1.0f));
+    CHECK(!h3_gpu_rotate_quantize_bf16_int8(gpu, small_out, small_scales, small, 128, 64,
+                                            256, 64, 0, 0, 1.0f));
+    CHECK(h3_gpu_submit(gpu));
+    h3_gpu_tensor_free(small);
+    h3_gpu_tensor_free(small_out);
+    h3_gpu_tensor_free(small_scales);
+    printf("rotate+quantize: matches the rotation and the int8 quantizers bit for bit\n");
+}
+
 static void test_comfy_quant_metadata(void) {
     static const char metadata[] =
         "{\"format_version\": \"1.0\", \"layers\": {"
@@ -929,6 +1101,7 @@ int main(void) {
     if (!gpu) fprintf(stderr, "skip: no Metal device (%s)\n", error);
     test_gguf(gpu);
     test_comfy_int8(gpu);
+    test_rotate_quantize(gpu);
     test_comfy_quant_metadata();
     test_third_party_dit(gpu);
     if (gpu) {

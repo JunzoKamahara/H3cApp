@@ -244,6 +244,22 @@ int h3_gpu_comfy_int8_expand(h3_gpu *gpu, h3_gpu_tensor *output,
  * restored at all. */
 int h3_gpu_hadamard_rows_bf16(h3_gpu *gpu, h3_gpu_tensor *values,
                               uint32_t rows, uint32_t columns, uint32_t group);
+/* h3_gpu_hadamard_rows_bf16 and the int8 quantizer of an int8 linear's
+ * input in one pass, bit-identical to the two: `input` (rows x columns
+ * BF16, or with head_major the attention heads' [columns / 128][rows][128])
+ * is rotated by groups of `group` columns, rounded to BF16 and quantized
+ * into `output` (padded_rows x columns int8; rows past `rows` are zero with
+ * scale 1). scale_group 0 gives one scale per row (clipped by `clip`, as
+ * h3_gpu_quantize_bf16_int8_rows), otherwise one per scale_group columns
+ * (as h3_gpu_quantize_bf16_int8_groups). `input` is not changed. columns:
+ * a multiple of 256 up to 16384; group: 4, 16, 64 or 256. */
+int h3_gpu_rotate_quantize_bf16_int8(h3_gpu *gpu, h3_gpu_tensor *output,
+                                     h3_gpu_tensor *scales,
+                                     const h3_gpu_tensor *input,
+                                     uint32_t rows, uint32_t padded_rows,
+                                     uint32_t columns, uint32_t group,
+                                     uint32_t scale_group, int head_major,
+                                     float clip);
 int h3_gpu_cast_bf16_to_f32(h3_gpu *gpu, h3_gpu_tensor *output,
                             const h3_gpu_tensor *input, uint32_t elements);
 /* output[r, c] = F32(input[r, c]) + bias[c]; the epilogue for int8 linears
@@ -601,6 +617,16 @@ int h3_gpu_linear_int8_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                             int use_slower_uncached_int8_scales);
 /* Consume SDPA's native [head,row,dimension] BF16 layout without a full
  * BF16 transpose, gathering directly into the projection's row-major int8. */
+/* h3_gpu_linear_int8_bf16 for an input that is already quantized into
+ * quantized_input / input_scales (for example by
+ * h3_gpu_rotate_quantize_bf16_int8). */
+int h3_gpu_linear_int8_prequantized_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
+                            h3_gpu_tensor *quantized_input,
+                            h3_gpu_tensor *input_scales,
+                            const h3_gpu_tensor *weight,
+                            const h3_gpu_tensor *weight_scales,
+                            uint32_t rows, uint32_t input_dim,
+                            uint32_t output_dim);
 int h3_gpu_linear_int8_head_major_bf16(
                             h3_gpu *gpu, h3_gpu_tensor *output,
                             h3_gpu_tensor *quantized_input,
@@ -627,10 +653,12 @@ int h3_gpu_mlp_int8_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                          int use_slower_dynamic_fc1_k,
                          int use_int8_row_fc2,
                          int input_is_quantized);
-/* The same for ConvRot-rotated int8 weights taken as stored: `input` (not
- * yet quantized; it is rotated in place) and the activation between the
- * two linears are rotated by groups of fc1_group / fc2_group columns before
- * they are quantized (h3_gpu_hadamard_rows_bf16). */
+/* The same for ConvRot-rotated int8 weights taken as stored: `input` and
+ * the activation between the two linears are rotated by groups of
+ * fc1_group / fc2_group columns before they are quantized (in one pass,
+ * h3_gpu_rotate_quantize_bf16_int8; H3_COMFY_UNFUSED_ROTATION=1 rotates
+ * `input` in place first). input_is_quantized: the rotated input is in
+ * quantized_activation / activation_scales already. */
 int h3_gpu_mlp_int8_rotated_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                          h3_gpu_tensor *activated,
                          h3_gpu_tensor *quantized_activation,
@@ -645,7 +673,8 @@ int h3_gpu_mlp_int8_rotated_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                          uint32_t fc2_group,
                          int use_slower_grouped_quantizer,
                          int use_slower_dynamic_fc1_k,
-                         int use_int8_row_fc2);
+                         int use_int8_row_fc2,
+                         int input_is_quantized);
 int h3_gpu_silu_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
                      const h3_gpu_tensor *input, uint32_t elements);
 int h3_gpu_rms_norm_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
@@ -717,6 +746,23 @@ int h3_gpu_gate_adaln_bf16(
                      uint32_t width, uint32_t slots, uint32_t gate_slot,
                      uint32_t shift_slot, uint32_t scale_slot,
                      float epsilon);
+/* h3_gpu_gate_adaln_quantize_int8 with the ConvRot rotation (groups of
+ * `rotation` columns: 4, 16, 64 or 256; width 5376) between the AdaLN and
+ * the quantizer, for an int8 weight taken as stored: the bytes of
+ * h3_gpu_gate_adaln_bf16 followed by h3_gpu_rotate_quantize_bf16_int8. */
+int h3_gpu_gate_adaln_rotate_quantize_int8(
+                     h3_gpu *gpu, h3_gpu_tensor *gated_residual,
+                     h3_gpu_tensor *quantized_output,
+                     h3_gpu_tensor *quantized_scales,
+                     const h3_gpu_tensor *residual,
+                     const h3_gpu_tensor *branch,
+                     const h3_gpu_tensor *norm_weight,
+                     const h3_gpu_tensor *gate_modulation,
+                     const h3_gpu_tensor *norm_modulation,
+                     const h3_gpu_tensor *row_map, uint32_t rows,
+                     uint32_t padded_rows, uint32_t width, uint32_t slots,
+                     uint32_t gate_slot, uint32_t shift_slot,
+                     uint32_t scale_slot, float epsilon, uint32_t rotation);
 int h3_gpu_gate_adaln_quantize_int8(
                      h3_gpu *gpu, h3_gpu_tensor *gated_residual,
                      h3_gpu_tensor *quantized_output,

@@ -113,7 +113,7 @@ python3 "$S" generate --wait \
   from the model's own file instead of reading its int8 cache file, so no
   cache file is needed: made from a Q4_K/Q8_0 GGUF (the same video, about
   1-2% slower), or a ComfyUI int8 safetensors model's values as stored
-  (details differ, about 5-8% slower, no LoRA or pi-H3); `off` reads the
+  (details differ, about as fast as the cache, no LoRA or pi-H3); `off` reads the
   file; left out, the app's setting. Only in the `attentionCache` compute mode
   with all 50 layers and a transformer that can (`video.gguf_int8_stream` in
   `capabilities`); otherwise `400` with the reason. `generate-conditioning`

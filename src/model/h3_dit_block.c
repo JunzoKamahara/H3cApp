@@ -545,7 +545,16 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
          * weight is not rotated). */
         uint32_t qkv_group = dit->comfy_direct ?
             dit->comfy_blocks[index].group[H3_COMFY_QKV] & 0x7fffffffu : 0;
-        if (qkv_group)
+        int qkv_input_quantized = attention_input_quantized;
+        if (qkv_group && !attention_input_quantized &&
+            !h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            OP(h3_gpu_rotate_quantize_bf16_int8(dit->gpu,
+                dit->int8_activation, dit->int8_activation_scales,
+                dit->mod_attention, rows, (rows + 127u) & ~127u, HIDDEN,
+                qkv_group, 0, 0, 1.0f),
+               "DiT QKV input rotation and int8 quantization");
+            qkv_input_quantized = 1;
+        } else if (qkv_group)
             OP(h3_gpu_hadamard_rows_bf16(dit->gpu, dit->mod_attention, rows,
                 HIDDEN, qkv_group), "DiT QKV input rotation");
         OP(h3_gpu_grouped_qkv_linear_rope_int8(
@@ -554,7 +563,7 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             dit->mod_attention, weight->qkv_int8, weight->qkv_scales,
             weight->q_norm, weight->k_norm, rope_cos, rope_sin,
             rows, HIDDEN, HEADS, HEAD_DIM, ROPE_HALF, 1e-5f,
-            attention_input_quantized,
+            qkv_input_quantized,
             dit->use_slower_unfused_qkv_rope,
             dit->use_slower_scalar_qkv_rms,
             dit->use_slower_uncached_int8_scales),
@@ -676,15 +685,28 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             weight->rank[H3_HF_OUT], HIDDEN),
            "HyperFlow attention output up");
     } else if (int8_attention_output) {
-        if (head_major_attention_output)
+        uint32_t out_group = dit->comfy_direct ?
+            dit->comfy_blocks[index].group[H3_COMFY_OUT] : 0;
+        if (out_group && !h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            /* ConvRot: rotate and quantize in one pass, from the heads'
+             * layout as attention wrote it. */
+            OP(h3_gpu_rotate_quantize_bf16_int8(dit->gpu,
+                dit->int8_activation, dit->int8_activation_scales,
+                dit->attention_heads, rows, (rows + 127u) & ~127u, INNER,
+                out_group, 0, head_major_attention_output, 1.0f),
+               "DiT attention output input rotation and int8 quantization");
+            OP(h3_gpu_linear_int8_prequantized_bf16(
+                dit->gpu, dit->attention_output, dit->int8_activation,
+                dit->int8_activation_scales, weight->out_int8,
+                weight->out_scales, rows, INNER, HIDDEN),
+               "DiT int8 attention output");
+        } else if (head_major_attention_output)
             OP(h3_gpu_linear_int8_head_major_bf16(
                 dit->gpu, dit->attention_output, dit->int8_activation,
                 dit->int8_activation_scales, dit->attention_heads,
                 weight->out_int8, weight->out_scales, rows, HEADS, HEAD_DIM,
                 HIDDEN), "DiT head-major int8 attention output");
         else {
-            uint32_t out_group = dit->comfy_direct ?
-                dit->comfy_blocks[index].group[H3_COMFY_OUT] : 0;
             if (out_group)
                 OP(h3_gpu_hadamard_rows_bf16(dit->gpu, dit->attention_heads,
                     rows, INNER, out_group),
@@ -708,7 +730,18 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
         !dit->use_slower_unfused_int8_inputs &&
         !h3_option("H3_DISABLE_FUSED_INT8_MLP_INPUT") &&
         !h3_option("H3_INT8_MLP_STAGE");
-    if (fused_int8_mlp_input) {
+    uint32_t fc1_rotation = dit->comfy_direct ?
+        dit->comfy_blocks[index].group[H3_COMFY_FC1] : 0;
+    if (fused_int8_mlp_input && fc1_rotation) {
+        uint32_t padded_rows = (rows + 127u) & ~127u;
+        OP(h3_gpu_gate_adaln_rotate_quantize_int8(
+            dit->gpu, dit->hidden, dit->int8_activation,
+            dit->int8_activation_scales, dit->hidden,
+            dit->attention_output, weight->norm2, modulation, modulation,
+            row_map, rows, padded_rows, HIDDEN, SLOTS, 2, 3, 4, 1e-5f,
+            fc1_rotation),
+           "DiT fused attention gate, MLP AdaLN, rotation and int8 quantization");
+    } else if (fused_int8_mlp_input) {
         uint32_t padded_rows = (rows + 127u) & ~127u;
         OP(h3_gpu_gate_adaln_quantize_int8(
             dit->gpu, dit->hidden, dit->int8_activation,
@@ -792,7 +825,8 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             dit->comfy_blocks[index].group[H3_COMFY_FC1],
             dit->comfy_blocks[index].group[H3_COMFY_FC2],
             dit->use_slower_grouped_quantizer,
-            dit->use_slower_dynamic_fc1_k, dit->use_int8_row_fc2),
+            dit->use_slower_dynamic_fc1_k, dit->use_int8_row_fc2,
+            fused_int8_mlp_input),
            "DiT int8 MLP on rotated inputs");
     } else if (dit->int8_mlp &&
         (!h3_option("H3_DISABLE_INT8_MLP") ||
@@ -836,7 +870,19 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             !dit->use_slower_unfused_int8_inputs &&
             !h3_option("H3_DISABLE_INT8_QKV") &&
             !h3_option("H3_DISABLE_FUSED_INT8_QKV_INPUT");
-        if (fuse_int8_qkv_input) {
+        uint32_t qkv_rotation = dit->comfy_direct ?
+            dit->comfy_blocks[next_index].group[H3_COMFY_QKV] & 0x7fffffffu : 0;
+        if (fuse_int8_qkv_input && qkv_rotation) {
+            uint32_t padded_rows = (rows + 127u) & ~127u;
+            OP(h3_gpu_gate_adaln_rotate_quantize_int8(
+                dit->gpu, dit->hidden, dit->int8_activation,
+                dit->int8_activation_scales, dit->hidden, mlp_output,
+                next_weight->norm1, modulation, next_modulation, row_map,
+                rows, padded_rows, HIDDEN, SLOTS, 5, 0, 1, 1e-5f,
+                qkv_rotation),
+               "DiT fused MLP gate, next attention AdaLN, rotation and int8 quantization");
+            *next_attention_input_quantized = 1;
+        } else if (fuse_int8_qkv_input) {
             uint32_t padded_rows = (rows + 127u) & ~127u;
             OP(h3_gpu_gate_adaln_quantize_int8(
                 dit->gpu, dit->hidden, dit->int8_activation,

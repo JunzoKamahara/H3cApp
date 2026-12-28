@@ -41,6 +41,8 @@ static const h3_option_info options[] = {
      "CodecOPSD check: recompute and write back the reference rows without adding the LoRA's deltas (should match no LoRA up to the recomputation's rounding)."},
     {"H3_COMFY_INT8_STREAM", "dit-int8", "1|0",
      "Experimental: with SSD streaming, run a video DiT in ComfyUI's int8 (ConvRot) form from its int8 values as stored, inputs rotated, instead of an attention cache file. The app sets it per job."},
+    {"H3_COMFY_UNFUSED_ROTATION", "dit-int8", "set",
+     "ComfyUI int8 taken as stored: the separate rotation kernel before each int8 quantizer, on a row-major attention output (the slower path, for comparison)."},
     {"H3_CPU_SAMPLER", "sampler", "0|1",
      "Run the denoising step on the CPU instead of the GPU."},
     {"H3_DEBUG_GPU_MEMORY", "debug", "set",

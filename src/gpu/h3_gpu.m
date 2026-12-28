@@ -356,6 +356,7 @@ h3_gpu *h3_gpu_create(const char *shader_source_path,
             @"h3_cast_bf16_to_f32",
             @"h3_dequantize", @"h3_gguf_int8_fused", @"h3_comfy_int8_expand",
             @"h3_hadamard_rows_bf16",
+            @"h3_rotate_quantize_bf16_int8",
             @"h3_cast_bf16_to_f32_bias",
             @"h3_cast_bf16_to_f16_qkv", @"h3_cast_f16_to_bf16_flat",
             @"h3_lora_add_rows_bf16", @"h3_lora_add_int8",
@@ -446,6 +447,7 @@ h3_gpu *h3_gpu_create(const char *shader_source_path,
             [names addObject:@"h3_linear_int8_split_k_nax_r128"];
             [names addObject:@"h3_linear_sum_partials_bf16"];
             [names addObject:@"h3_gate_adaln_quantize_int8"];
+            [names addObject:@"h3_gate_adaln_rotate_quantize_int8"];
             [names addObject:@"h3_gate_adaln_quantize_int8_scalar"];
             [names addObject:@"h3_linear_int8_grouped_nax_r128x64"];
             [names addObject:

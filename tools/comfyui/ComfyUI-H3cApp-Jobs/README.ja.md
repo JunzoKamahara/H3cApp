@@ -32,7 +32,7 @@ ComfyUIで作った文章条件から、同じMacの [H3cApp](https://github.com
 | `timeout_seconds` | これを過ぎるとジョブを中止します。 |
 | `copy_video` | `auto`：H3cAppがほかの機械で動いているときに、MP4をComfyUIの `output/H3cApp` にダウンロードします（下記）。 |
 | `pi_h3_adapter` | 空なら通常のMiniMax H3。H3cAppに登録したpi-H3のアダプタの名前を入れると、その強さで使います。`steps` はアダプタのステップ数（2か4）にします。 |
-| `gguf_int8_stream` | 試験的。`app setting`（既定）：H3cAppの詳細設定に従います。`on`：int8キャッシュのファイルを読む代わりに、モデルのファイルからint8をとります。キャッシュファイルは要りません。GGUF（Q4_K・Q8_0）からは、ブロックを読むたびにint8を作ります（動画は同じで、1〜2%ほど遅くなります）。ComfyUI形式のint8（ConvRot）のsafetensorsは、int8の値をそのまま使います（同じシードでも細部が変わり、5〜8%ほど遅くなります。pi-H3とは併用できません）。計算方式がint8キャッシュでないMacや、どちらの形式でもないモデルでは断られます。`off`：キャッシュファイルを読みます。 |
+| `gguf_int8_stream` | 試験的。`app setting`（既定）：H3cAppの詳細設定に従います。`on`：int8キャッシュのファイルを読む代わりに、モデルのファイルからint8をとります。キャッシュファイルは要りません。GGUF（Q4_K・Q8_0）からは、ブロックを読むたびにint8を作ります（動画は同じで、1〜2%ほど遅くなります）。ComfyUI形式のint8（ConvRot）のsafetensorsは、int8の値をそのまま使います（同じシードでも細部が変わります。速さはキャッシュとほぼ同じです。pi-H3とは併用できません）。計算方式がint8キャッシュでないMacや、どちらの形式でもないモデルでは断られます。`off`：キャッシュファイルを読みます。 |
 
 出力は `video_path`（H3cAppで開いているプロジェクトに保存されたMP4）と `job_id` です。
 ComfyUIはこれをノードの上に表示しないので、例のワークフローのように `video_path` をComfyUIの「Preview as Text」（`PreviewAny`）につないでください。

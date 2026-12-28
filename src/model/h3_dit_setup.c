@@ -1456,11 +1456,15 @@ static h3_dit *load_dit(const char *weight_directory,
         dit->comfy_direct = 1;
         dit->ssd_streaming = 0;
         dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
-        /* The rotation goes between each AdaLN and its quantizer, and
-         * across the features of a row: neither the fused inputs nor the
-         * head-major attention output leave room for it. */
-        use_slower_unfused_int8_inputs = 1;
-        use_slower_row_major_attention_output = 1;
+        /* The rotation goes between each AdaLN and its quantizer, inside
+         * the fused AdaLN quantizer, and the attention output's is one
+         * pass that reads the head-major layout
+         * (H3_COMFY_UNFUSED_ROTATION=1: the separate rotation kernel, the
+         * unfused inputs and a row-major attention output). */
+        if (h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            use_slower_unfused_int8_inputs = 1;
+            use_slower_row_major_attention_output = 1;
+        }
     }
     /* Experimental: a video checkpoint in ComfyUI's int8 (ConvRot) form
      * streamed the way the still-image path above streams one - its int8
@@ -1513,8 +1517,10 @@ static h3_dit *load_dit(const char *weight_directory,
         dit->comfy_direct = 1;
         dit->ssd_streaming = 0;
         dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
-        use_slower_unfused_int8_inputs = 1;
-        use_slower_row_major_attention_output = 1;
+        if (h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            use_slower_unfused_int8_inputs = 1;
+            use_slower_row_major_attention_output = 1;
+        }
     }
     /* Experimental: the int8 blocks made on the GPU from the GGUF's own
      * raw blocks as they stream in, in place of an attention cache file

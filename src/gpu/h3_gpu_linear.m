@@ -801,7 +801,15 @@ static int h3_gpu_linear_int8_bf16_layout(
         !h3_gpu_require_bf16(gpu, output, (size_t)rows * output_dim,
                              @"int8 linear output") ||
         !h3_gpu_require_command(gpu)) return 0;
-    if (headMajorInput) {
+    if (!input) {
+        /* Already quantized by the caller (h3_gpu_linear_int8_prequantized_bf16). */
+        if (!h3_gpu_require_i8(gpu, quantized_input,
+                               (size_t)padded_rows * input_dim,
+                               @"prequantized int8 linear input") ||
+            !h3_gpu_require_f32(gpu, input_scales, padded_rows,
+                                @"prequantized int8 linear scales"))
+            return 0;
+    } else if (headMajorInput) {
         if (use_slower_uncached_int8_scales || heads * headDim != input_dim ||
             !h3_gpu_quantize_bf16_int8_head_major_rows(
                 opaque, quantized_input, input_scales, input, rows,
@@ -884,6 +892,19 @@ int h3_gpu_linear_int8_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
         use_slower_uncached_int8_scales, NO, 0, 0);
 }
 
+int h3_gpu_linear_int8_prequantized_bf16(
+                            h3_gpu *opaque, h3_gpu_tensor *output,
+                            h3_gpu_tensor *quantized_input,
+                            h3_gpu_tensor *input_scales,
+                            const h3_gpu_tensor *weight,
+                            const h3_gpu_tensor *weight_scales,
+                            uint32_t rows, uint32_t input_dim,
+                            uint32_t output_dim) {
+    return h3_gpu_linear_int8_bf16_layout(
+        opaque, output, quantized_input, input_scales, NULL, weight,
+        weight_scales, rows, input_dim, output_dim, 0, NO, 0, 0);
+}
+
 int h3_gpu_linear_int8_head_major_bf16(
                             h3_gpu *opaque, h3_gpu_tensor *output,
                             h3_gpu_tensor *quantized_input,
@@ -958,15 +979,42 @@ int h3_gpu_mlp_int8_rotated_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
                          uint32_t fc2_group,
                          int use_slower_grouped_quantizer,
                          int use_slower_dynamic_fc1_k,
-                         int use_int8_row_fc2) {
-    if (fc1_group &&
+                         int use_int8_row_fc2,
+                         int input_is_quantized) {
+    /* The fused rotation + quantization (one pass, bit-identical);
+     * H3_COMFY_UNFUSED_ROTATION=1 keeps the separate rotation kernel. */
+    BOOL fused = h3_option("H3_COMFY_UNFUSED_ROTATION") == NULL &&
+        h3_option("H3_INT8_MLP_STAGE") == NULL &&
+        input_dim % 256 == 0 && input_dim <= 16384 &&
+        hidden_dim % 256 == 0 && hidden_dim <= 16384;
+    if (input_is_quantized) {
+        /* Rotated and quantized already (h3_gpu_gate_adaln_rotate_quantize_int8). */
+        if (!fused) {
+            h3_gpu_set_error(GPU(opaque),
+                @"a prequantized rotated MLP input needs the fused int8 path");
+            return 0;
+        }
+    } else if (fused && fc1_group) {
+        float clip = 1.0f;
+        const char *clip_value = h3_option("H3_INT8_ACTIVATION_CLIP");
+        if (clip_value) {
+            float parsed = strtof(clip_value, NULL);
+            if (parsed >= 0.1f && parsed <= 1.0f) clip = parsed;
+        }
+        if (!h3_gpu_rotate_quantize_bf16_int8(
+                opaque, quantized_activation, activation_scales, input, rows,
+                (rows + 127u) & ~127u, input_dim, fc1_group, 0, 0, clip))
+            return 0;
+    } else if (fc1_group &&
         !h3_gpu_hadamard_rows_bf16(opaque, input, rows, input_dim, fc1_group))
         return 0;
     return h3_gpu_mlp_int8_body(opaque, output, activated,
         quantized_activation, activation_scales, input, fc1_weight,
         fc1_scales, fc2_weight, fc2_scales, NULL, NULL, rows, input_dim,
         hidden_dim, output_dim, use_slower_grouped_quantizer,
-        use_slower_dynamic_fc1_k, use_int8_row_fc2, 0, fc2_group);
+        use_slower_dynamic_fc1_k, use_int8_row_fc2,
+        input_is_quantized || (fused && fc1_group),
+        fused ? fc2_group | 0x80000000u : fc2_group);
 }
 
 static int h3_gpu_mlp_int8_body(h3_gpu *opaque, h3_gpu_tensor *output,
@@ -1130,15 +1178,24 @@ static int h3_gpu_mlp_int8_body(h3_gpu *opaque, h3_gpu_tensor *output,
         gpu.stats = stats;
     }
 
-    if (int8_fc2 && fc2_group &&
+    /* The high bit of fc2_group asks for the rotation fused with the
+     * quantization (h3_gpu_mlp_int8_rotated_bf16). */
+    BOOL fused_fc2_rotation = (fc2_group & 0x80000000u) != 0;
+    fc2_group &= 0x7fffffffu;
+    if (int8_fc2 && fc2_group && fused_fc2_rotation) {
+        if (!h3_gpu_rotate_quantize_bf16_int8(
+                opaque, quantized_activation, activation_scales, activated,
+                rows, padded_rows, hidden_dim, fc2_group,
+                grouped_fc2 ? 1024 : 0, 0, activation_clip)) return 0;
+    } else if (int8_fc2 && fc2_group &&
         !h3_gpu_hadamard_rows_bf16(opaque, activated, rows, hidden_dim,
                                    fc2_group)) return 0;
-    if (int8_fc2 && grouped_fc2 &&
+    if (int8_fc2 && grouped_fc2 && !(fc2_group && fused_fc2_rotation) &&
         !h3_gpu_quantize_bf16_int8_groups(
             opaque, quantized_activation, activation_scales, activated, rows,
             padded_rows, hidden_dim, 1024,
             use_slower_grouped_quantizer)) return 0;
-    if (int8_fc2 && !grouped_fc2 &&
+    if (int8_fc2 && !grouped_fc2 && !(fc2_group && fused_fc2_rotation) &&
         !h3_gpu_quantize_bf16_int8_rows(
             opaque, quantized_activation, activation_scales, activated, rows,
             padded_rows, hidden_dim, activation_clip,
