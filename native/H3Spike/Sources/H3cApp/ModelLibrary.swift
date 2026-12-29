@@ -831,16 +831,6 @@ final class ModelLibrary: ObservableObject {
         }
     }
 
-    /// Reads these entries' headers now, on the calling thread, where they
-    /// are not in yet: the API answers a body (202, 400, 409) only after
-    /// the checks that need them - the file check and dense AdaLN - have
-    /// run, where the window waits for loadLoRAInfo. Headers only.
-    func readLoRAInfoNow(for entries: [LoRAEntry]) {
-        for entry in entries where loraInfoCache[entry.path] == nil {
-            loraInfoCache[entry.path] = Result { try H3LoRAInfo.inspect(path: entry.path) }
-        }
-    }
-
     /// Forgets failed reads, so a file that was put back (or a permission
     /// granted since) is picked up. Called when モデル管理 opens.
     func retryFailedLoRAInfo() {
@@ -849,12 +839,10 @@ final class ModelLibrary: ObservableObject {
         }
     }
 
-    /// Diagnostic: H3_DEBUG_LORA_INFO_DELAY_MS holds back this background
-    /// read of a LoRA's header, so a check can find the header not in yet
-    /// (readLoRAInfoNow does not wait for it). Never set by the app.
+    /// Diagnostic delay for the shared header read, including API waiters.
     private static let loraInfoDelayNanoseconds: UInt64 = {
         guard let text = ProcessInfo.processInfo.environment["H3_DEBUG_LORA_INFO_DELAY_MS"],
-              let milliseconds = UInt64(text) else { return 0 }
+              let milliseconds = UInt64(text), milliseconds <= UInt64.max / 1_000_000 else { return 0 }
         return milliseconds * 1_000_000
     }()
 

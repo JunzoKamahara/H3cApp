@@ -65,6 +65,10 @@ extension GenerationViewModel {
         if let refusal = ProtectedPaths.refusal(for: request, protecting: uploadStore.protectedFolders) {
             return refusal
         }
+        if request.method == "POST", ["/api/validate", "/api/draft", "/api/generate"].contains(request.path),
+           let refusal = await prepareLoRAHeaders(request) {
+            return refusal
+        }
         switch (request.method, request.path) {
         case ("GET", "/api/status"):
             return replacingUploadPaths(in: statusResponse())
@@ -1507,19 +1511,81 @@ extension GenerationViewModel {
         // job (202) keeps what the body set.
         let saved = snapshotGenerateForm()
         let response = startVideoGenerate(json, count: count)
-        // A refused body may have read LoRA headers (readPendingLoRAHeaders):
-        // they stay read, which changes nothing in the form.
         if response.status != 202 { restoreGenerateForm(saved) }
         return response
     }
 
-    /// Reads the headers of the LoRAs that are on, where they are not in
-    /// yet, before an API body is answered: the file check and dense AdaLN
-    /// (validationMessage) need them, and a body taken (202) while they were
-    /// still being read could be refused only after it was answered.
-    func readPendingLoRAHeaders() {
-        guard modelFamily.can(.lora) else { return }
-        library.readLoRAInfoNow(for: library.enabledLoRAs)
+    /// Parse once per pass using the same names for preflight and the form.
+    private typealias RequestedLoRA = (name: String, strength: Any?, sampler: Any?, audioShift: Any?)
+
+    private func requestedLoRAs(in json: [String: Any]) -> [RequestedLoRA]? {
+        var requested: [RequestedLoRA] = []
+        if let list = json["loras"] as? [Any] {
+            for item in list {
+                if let name = item as? String {
+                    requested.append((name, nil, nil, nil))
+                } else if let object = item as? [String: Any], let name = object["name"] as? String {
+                    requested.append((name, object["strength"], object["sampler"], object["audio_shift"]))
+                } else {
+                    return nil
+                }
+            }
+        } else if let loraName = json["lora_name"] as? String, !loraName.isEmpty {
+            requested.append((loraName, json["lora_scale"], nil, nil))
+        }
+        return requested
+    }
+
+    /// Join the background reader before changing the form or acquiring uploads.
+    /// The synchronous handlers below recheck the stack before accepting it.
+    private func prepareLoRAHeaders(_ request: HTTPRequest) async -> HTTPResponse? {
+        guard modelFamily.can(.lora),
+              let json = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
+              (json["kind"] as? String ?? "video") == "video" else { return nil }
+        let generate = request.path == "/api/generate"
+        if generate, earlierJobResponse(json) != nil { return nil } // Normal retry path.
+        if isGenerating && request.path != "/api/validate" { return nil }
+        let fromForm = generate && (json["from_form"] as? Bool == true)
+        let entries: [LoRAEntry]
+        if fromForm {
+            entries = library.enabledLoRAs
+        } else {
+            guard let requested = requestedLoRAs(in: json), requested.count <= maxStackedLoRAs else { return nil }
+            entries = requested.compactMap { item in library.loras.first { $0.name == item.name } }
+            guard entries.count == requested.count else { return nil } // Usual 400 for an unknown adapter.
+        }
+        let pending = entries.filter { library.isLoRAInfoPending($0) }
+        guard !pending.isEmpty else { return nil }
+        let openID = project?.openID
+        let modelID = library.activeModelID
+        let engineID = engine.map { ObjectIdentifier($0) }
+        let revision = formRevision
+        let choice = ggufInt8StreamChoice
+        await library.loadLoRAInfo(for: pending)
+        if generate, earlierJobResponse(json) != nil { return nil }
+        if Task.isCancelled || (AppWork.shared.isClosingForUpdate && request.path != "/api/validate") {
+            return .error(503, "the request was interrupted while checking the LoRAs")
+        }
+        guard project?.openID == openID, library.activeModelID == modelID,
+              engine.map({ ObjectIdentifier($0) }) == engineID, revision == formRevision,
+              choice == ggufInt8StreamChoice else {
+            let reason = "the project, model or form changed while checking the LoRAs"
+            if request.path == "/api/validate" {
+                return .json(200, ["valid": false, "status": 409, "error": reason, "form_revision": formRevision])
+            }
+            return .error(409, reason)
+        }
+        return nil
+    }
+
+    /// The selection might have changed during an upload. Never inspect a
+    /// file on the main actor, or accept a job with an unknown header: a
+    /// generate is refused here once its body is in the form (the body's
+    /// own 400s first), and validate and draft list it as a problem.
+    func pendingLoRARefusal() -> HTTPResponse? {
+        guard modelFamily.can(.lora),
+              library.enabledLoRAs.contains(where: { library.isLoRAInfoPending($0) }) else { return nil }
+        return .error(409, "a selected LoRA header is still being read", code: "lora_info_pending")
     }
 
     /// The rest of handleGenerateRequest for a video body: sets the form
@@ -1548,7 +1614,7 @@ extension GenerationViewModel {
                 guard extra.isEmpty else {
                     return .error(400, "\"from_form\" can't be combined with \(extra.sorted().joined(separator: ", "))")
                 }
-                readPendingLoRAHeaders()
+                if let refusal = pendingLoRARefusal() { return refusal }
                 guard canGenerate else {
                     return .error(409, validationMessage ?? "a generation is already running")
                 }
@@ -1561,7 +1627,7 @@ extension GenerationViewModel {
         }
         var override = SamplingOverride()
         if let failure = applyVideoGenerateBody(json, override: &override) { return failure }
-        readPendingLoRAHeaders()
+        if let refusal = pendingLoRARefusal() { return refusal }
         guard canGenerate else {
             return .error(409, validationMessage ?? "a generation is already running")
         }
@@ -1927,19 +1993,8 @@ extension GenerationViewModel {
         // adapter's own alpha/rank scale; omitted keeps the entry's own.
         // "sampler" ("auto", "euler", "renoise") and "audio_shift" (0 =
         // auto) set the entry's own step rule and audio shift, like モデル管理.
-        var requested: [(name: String, strength: Any?, sampler: Any?, audioShift: Any?)] = []
-        if let list = json["loras"] as? [Any] {
-            for item in list {
-                if let name = item as? String {
-                    requested.append((name, nil, nil, nil))
-                } else if let object = item as? [String: Any], let name = object["name"] as? String {
-                    requested.append((name, object["strength"], object["sampler"], object["audio_shift"]))
-                } else {
-                    return .error(400, "each \"loras\" item must be a name or {\"name\", \"strength\"}")
-                }
-            }
-        } else if let loraName = json["lora_name"] as? String, !loraName.isEmpty {
-            requested.append((loraName, json["lora_scale"], nil, nil))
+        guard let requested = requestedLoRAs(in: json) else {
+            return .error(400, "each \"loras\" item must be a name or {\"name\", \"strength\"}")
         }
         if requested.count > maxStackedLoRAs {
             return .error(400, "at most \(maxStackedLoRAs) LoRAs can be stacked")

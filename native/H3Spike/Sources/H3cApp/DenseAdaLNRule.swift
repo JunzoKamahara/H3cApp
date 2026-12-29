@@ -26,7 +26,7 @@ enum DenseAdaLNRule {
 
 extension GenerationViewModel {
     /// The LoRA that is on and adds dense AdaLN factors (read from its
-    /// header; nil until that is in - the API reads it first, readLoRAInfoNow
+    /// header; nil until that is in - the API waits in prepareLoRAHeaders
     /// - and for pi-H3 or a strength of 0, DenseAdaLNRule.addsDenseAdaLN).
     var denseAdaLNAdapter: LoRAEntry? {
         guard modelFamily.can(.lora) else { return nil }

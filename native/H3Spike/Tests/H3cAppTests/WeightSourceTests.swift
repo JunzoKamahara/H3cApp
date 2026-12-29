@@ -135,6 +135,29 @@ final class WeightSourceTests: XCTestCase {
         XCTAssertEqual(problem([job(false, .comfyWithAdapters)]), WeightSourceProblem.comfyWithAdapters.apiMessage)
     }
 
+    func testMixedChainUsesTheSettingAndRejectsAnExplicitStreamRequest() throws {
+        var ref = request(source: nil, cache: true)
+        ref.usesReferences = true
+        let fl = request(source: .gguf, cache: false)
+        let inputs = [ref, fl, fl, fl]
+        let jobs = inputs.map { WeightSourceRule.Job(usesReferences: $0.usesReferences,
+                                                     decision: WeightSourceRule.decide($0)) }
+        XCTAssertTrue(jobs.allSatisfy { $0.decision.problem == nil })
+        let sources = jobs.map { $0.decision.source.rawValue }
+        XCTAssertEqual(sources, ["attentionCache", "ggufInt8", "ggufInt8", "ggufInt8"])
+        var joined = record()
+        joined.weightSource = WeightSource.joinedRecordName(sources.map { Optional($0) })
+        joined.clipWeightSources = sources
+        let saved = try roundTrip(joined)
+        XCTAssertEqual(saved.weightSource, "mixed")
+        XCTAssertEqual(saved.clipWeightSources, sources)
+        // The explicit true override requires support on each used transformer.
+        let refusal = WeightSourceRule.streamRequestProblem(jobs: jobs, available: { !$0 }, defaultLayers: 50)
+        XCTAssertTrue(refusal?.contains("Ref2VA") == true)
+        ref.cacheExists = false
+        XCTAssertEqual(WeightSourceRule.decide(ref).problem, .cacheMissing)
+    }
+
     func testEachChainClipRunsTheTransformerOfItsOwnImages() {
         let model = GenerationViewModel()
         let picture = H3ReferenceInput(path: "/a.png")

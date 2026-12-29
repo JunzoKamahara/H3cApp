@@ -207,8 +207,8 @@ extension GenerationViewModel {
         // What POST /api/generate would check next, and the form's own
         // checks (validationMessage: the prompt, the inputs, the text
         // encoder, a continuation, custom clips, LoRA files, pi-H3 steps...).
-        readPendingLoRAHeaders()
         var problems: [String] = []
+        if let pending = pendingLoRARefusal() { problems.append(Self.message(of: pending)) }
         if engineState != .ready { problems.append("the engine is not ready") }
         if isGenerating { problems.append("a generation is running") }
         if let message = validationMessage { problems.append(message) }

@@ -32,7 +32,8 @@ static void corners(FILE *file, int elements, uint16_t first, uint16_t last) {
     CHECK(fwrite(&last, 2, 1, file) == 1);
 }
 
-static void fixture(int r, int k, int final_width, float alpha, const char *extra) {
+static void write_fixture(const char *file_path, int r, int k, int final_width,
+                          float alpha, const char *extra) {
     int a = 2 * r * k, b = a + 2 * D * r, c = b + 4;
     int d = c + 2 * r * K, e = d + 2 * final_width * r;
     char header[2048];
@@ -53,7 +54,7 @@ static void fixture(int r, int k, int final_width, float alpha, const char *extr
     CHECK(len > 0 && (size_t)len + 8 < sizeof(header));
     while (len % 8) header[len++] = ' ';
     uint64_t length = (uint64_t)len;
-    FILE *file = fopen(path, "wb");
+    FILE *file = fopen(file_path, "wb");
     CHECK(file && fwrite(&length, 8, 1, file) == 1);
     CHECK(fwrite(header, 1, length, file) == length);
     corners(file, r * k, 0x3f80, 0x4000);           /* 1, 2 */
@@ -66,9 +67,53 @@ static void fixture(int r, int k, int final_width, float alpha, const char *extr
     CHECK(!fclose(file));
 }
 
+static void fixture(int r, int k, int final_width, float alpha, const char *extra) {
+    write_fixture(path, r, k, final_width, alpha, extra);
+}
+
 static h3_lora_set *load(h3_gpu *gpu, const h3_lora *list, size_t count) {
     error[0] = 0;
     return h3_lora_set_load(gpu, list, count, error, sizeof(error));
+}
+
+/* Different ranks and scales make it visible which entry contributed. */
+static char second_path[] = "/tmp/h3-dense-second.XXXXXX";
+static void remove_second(void) { unlink(second_path); }
+
+static void two_dense_adapters(h3_gpu *gpu) {
+    int fd = mkstemp(second_path);
+    CHECK(fd >= 0 && !close(fd) && !atexit(remove_second));
+    fixture(33, K, F, 33, "norm_out.linear.alpha");
+    write_fixture(second_path, 16, K, F, 128, "norm_out.linear.alpha");
+    const float strengths[][2] = {{0, 1}, {1, 0}, {0, 0}, {0, -0.5f}, {-0.5f, 1}, {1, 1}};
+    const char *off[] = {NULL, "", "0", "1"};
+    float x[K] = {1};
+    x[K-1] = 2;
+    for (size_t m = 0; m < sizeof(off)/sizeof(*off); m++) {
+        if (off[m]) CHECK(!setenv("H3_LORA_NO_ADALN", off[m], 1));
+        else CHECK(!unsetenv("H3_LORA_NO_ADALN"));
+        for (size_t i = 0; i < sizeof(strengths)/sizeof(*strengths); i++) {
+            float a = strengths[i][0], b = strengths[i][1];
+            h3_lora list[] = {{path, a}, {second_path, b}};
+            h3_lora_set *set = load(gpu, list, 2);
+            int active = (m != 3) && (a != 0 || b != 0);
+            CHECK(set && h3_lora_set_has_dense(set) == active);
+            for (unsigned slot = 49; slot <= 50; slot++) {
+                float *y = NULL;
+                CHECK(h3_lora_dense_delta(set, slot, x, 1, &y, error, sizeof(error)));
+                if (!active) { CHECK(!y); continue; }
+                int width = slot == 49 ? D : F;
+                float scale = a + (slot == 49 ? 8 : 1) * b;
+                CHECK(y && y[0] == scale * (slot == 49 ? 2 : 4));
+                CHECK(y[width-1] == -4 * scale);
+                for (int j = 1; j < width-1; j++) CHECK(y[j] == 0);
+                free(y);
+            }
+            h3_lora_set_free(set);
+        }
+    }
+    CHECK(!unsetenv("H3_LORA_NO_ADALN"));
+    puts("PASS two synthetic Dense AdaLN files, 24 cases");
 }
 
 /* Sparse fixture with an independent marker per block. Include the same
@@ -401,6 +446,7 @@ int main(int argc, char **argv) {
     CHECK(gpu);
     if (argc != 3) all_slots(gpu, 0);
     all_slots(gpu, 50);
+    two_dense_adapters(gpu);
     factor_test(gpu, 16);
     factor_test(gpu, 33); /* B crosses two tile boundaries. */
     h3_lora lora = {path, 0.5f};

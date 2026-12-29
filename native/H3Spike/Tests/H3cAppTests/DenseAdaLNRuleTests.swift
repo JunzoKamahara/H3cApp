@@ -6,7 +6,8 @@ import XCTest
 final class DenseAdaLNRuleTests: XCTestCase {
     private var saved: [String: Any] = [:]
     private var root: URL!
-    private static let keys = ["H3ModelLibrary.models", "H3ModelLibrary.activeModelID", "H3ModelLibrary.loras"]
+    private static let keys = ["H3ModelLibrary.models", "H3ModelLibrary.activeModelID", "H3ModelLibrary.loras",
+                               "H3ModelLibrary.lorasStepsMigrated", "H3ModelLibrary.lorasStackMigrated"]
 
     override func setUp() async throws {
         for key in Self.keys {
@@ -61,19 +62,25 @@ final class DenseAdaLNRuleTests: XCTestCase {
     /// to validate and generate, never found only after a 202. Without a
     /// model the engine is not ready, so this checks the read itself.
     @MainActor
-    func testTheAPIReadsALoRAsHeaderBeforeItAnswers() throws {
+    func testTheAPIReadsALoRAsHeaderBeforeItAnswers() async throws {
         let path = root.appendingPathComponent("broken.safetensors").path
         try Data("not a safetensors file".utf8).write(to: URL(fileURLWithPath: path))
-        for endpoint in ["/api/validate", "/api/generate"] {
+        let cases: [(String, [String: Any])] = [
+            ("/api/validate", ["prompt": "a", "loras": ["broken"]]),
+            ("/api/draft", ["prompt": "a", "lora_name": "broken"]),
+            ("/api/generate", ["prompt": "a", "loras": [["name": "broken", "strength": 1]]]),
+            ("/api/generate", ["from_form": true])
+        ]
+        for (endpoint, json) in cases {
             let model = GenerationViewModel()
             let id = model.library.addLoRA(path: path, name: "broken")
             let entry = try XCTUnwrap(model.library.loras.first { $0.id == id })
             XCTAssertTrue(model.library.isLoRAInfoPending(entry), endpoint)
-            let body = try JSONSerialization.data(withJSONObject: ["prompt": "a", "loras": ["broken"]])
+            if json["from_form"] != nil { model.library.setEnabledLoRAs([id]) }
+            let body = try JSONSerialization.data(withJSONObject: json)
             let request = HTTPRequest(method: "POST", path: endpoint, query: [:], headers: [:], body: body)
-            let response = endpoint == "/api/validate"
-                ? model.handleValidateOrDraft(request, draft: false) : model.handleGenerateRequest(request)
-            XCTAssertNotEqual(response.status, 202, endpoint)
+            let response = await model.handleAPIRequest(request)
+            XCTAssertEqual(response.status, endpoint == "/api/generate" ? 409 : 200, endpoint)
             XCTAssertFalse(model.library.isLoRAInfoPending(entry), endpoint)
             guard case .failure? = model.library.loraInfo(for: entry) else {
                 return XCTFail("\(endpoint): the broken header should read as a failure")
