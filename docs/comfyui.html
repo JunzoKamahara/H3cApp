@@ -90,7 +90,7 @@
     <section class="section section-narrow" id="need" aria-labelledby="need-title">
       <h2 id="need-title">必要なもの</h2>
       <ul>
-        <li><strong>H3cApp v0.15.0以降</strong>と、通常のMiniMax H3の動画モデル（公式のBF16か、GGUFの量子化モデル）。H3cApp Text Encodeを使うときは、そのモデルにテキストエンコーダ（Qwen3-VL-32B）が入っていること。</li>
+        <li><strong>H3cApp v0.15.0以降</strong>（ノード0.8.0の <code>gguf_int8_stream</code> を <code>on</code>・<code>off</code> で使うにはv0.15.1以降）と、通常のMiniMax H3の動画モデル（公式のBF16か、GGUFの量子化モデル）。H3cApp Text Encodeを使うときは、そのモデルにテキストエンコーダ（Qwen3-VL-32B）が入っていること。</li>
         <li><strong>ComfyUI</strong>。Mac Studio（M4 Max・128GB）のComfyUI 0.49.0（フロントエンド 1.61.21）で確かめました。ノードはPythonの標準ライブラリだけで動き、追加のパッケージは要りません（潜在を扱うノードは、ComfyUIに入っているtorchを使います）。</li>
         <li>ComfyUIとH3cAppは、同じMacで動かすのがいちばん簡単です。LinuxなどほかのマシンのComfyUIから、MacのH3cAppを使うこともできます（<a href="#remote">ほかの機械のComfyUIから使う</a>）。</li>
       </ul>
@@ -99,8 +99,8 @@
     <section class="section section-narrow" id="install" aria-labelledby="install-title">
       <h2 id="install-title">ノードを入れる</h2>
       <ol class="steps">
-        <li><strong>ノードを取ってきます。</strong><a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>にある <code>ComfyUI-H3cApp-Jobs-0.7.1.zip</code> をダウンロードして展開します。ノードのファイルは、リポジトリの <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs"><code>tools/comfyui/ComfyUI-H3cApp-Jobs</code></a> にもあります。</li>
-        <li><strong>ComfyUIの <code>custom_nodes</code> に置きます。</strong><code>ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/</code> になるように置きます。リポジトリから入れるときは、たとえば次のようにします。
+        <li><strong>ノードを取ってきます。</strong><a href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.1/ComfyUI-H3cApp-Jobs-0.8.0.zip"><code>ComfyUI-H3cApp-Jobs-0.8.0.zip</code></a> をダウンロードして展開します（<a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.1">v0.15.1のリリースページ</a>の<strong>Assets</strong>にもあります）。ノードのファイルは、リポジトリの <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs"><code>tools/comfyui/ComfyUI-H3cApp-Jobs</code></a> にもあります。</li>
+        <li><strong>ComfyUIの <code>custom_nodes</code> に置きます。</strong><code>ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/</code> になるように置きます。前の版が入っているときは、先にそのフォルダを <code>custom_nodes</code> の外へ移してから置きます。リポジトリから入れるときは、たとえば次のようにします。
           <pre><code>git clone --depth 1 https://github.com/JunzoKamahara/H3cApp.git
 cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre></li>
         <li><strong>ComfyUIを起動し直します。</strong>ノードを追加する画面で「H3cApp」と入れると、5つのノードが出ます。ノードの上には「H3cApp-Jobs」の印が付きます。</li>

@@ -148,7 +148,7 @@
     <section class="section section-narrow" id="mac" aria-labelledby="mac-title">
       <h2 id="mac-title">お使いのMacによる違い</h2>
       <ul>
-        <li><strong>M5でメモリ24GB以上</strong>：いちばん速く使えます。モデルごとに約19GBの「int8キャッシュ」を作ると速くなるので、その分のディスクの空きも見込んでください。</li>
+        <li><strong>M5でメモリ24GB以上</strong>：いちばん速く使えます。モデルごとに約19GBの「int8キャッシュ」を作ると速くなるので、その分のディスクの空きも見込んでください。GGUF（Q4_K・Q8_0）とComfyUI形式のint8のモデルは、v0.15.1から<a href="gguf.html#nocache">キャッシュを作らずに使う試験的な設定</a>も選べます。</li>
         <li><strong>M1〜M4</strong>：計算方式「常駐」か「省メモリ（SSDストリーミング）」で使えます。M5より時間がかかります。SSDから読む量を減らしたいときは、HyperFlowが1ステップの読み込みを約8割にします。</li>
         <li><strong>メモリ16GB以下</strong>：動作を確かめていません。</li>
       </ul>

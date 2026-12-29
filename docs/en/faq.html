@@ -83,7 +83,7 @@
         <li><strong>Size</strong>: larger sizes take longer. Try Small or Medium first.</li>
         <li><strong>Length</strong>: time grows faster than the length (at 512×512 with standard settings, 5 s took about 6 minutes and 15 s about 30 minutes in one measurement).</li>
         <li><strong>Reference files</strong>: generation with reference images, videos and audio tends to take longer, and large reference videos slow the whole generation down a lot.</li>
-        <li><strong>Compute mode</strong>: on an M5-class Mac, check that “Fast (int8 cache)” is selected. “Low memory (SSD streaming)” needs less memory but takes longer.</li>
+        <li><strong>Compute mode</strong>: on an M5-class Mac, check that “Fast (int8 cache)” is selected. “Low memory (SSD streaming)” needs less memory but takes longer. With the experimental “Use int8 without a cache file” on, a GGUF model runs about 0.4–1.9% slower (<a href="gguf.html#nocache">details</a>).</li>
         <li><strong>Free memory</strong>: quit other apps before generating. Running out of memory and swapping slows things down a lot.</li>
       </ol>
       <p>“Size” on the Basics tab of “<span class="ui">Advanced Settings</span>” shows a rough time estimate for the current settings, with a warning when it would take more than an hour.</p>

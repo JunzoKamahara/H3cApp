@@ -67,7 +67,7 @@
           <strong>Macの条件を確認します。</strong>Appleメニューの「このMacについて」で、チップが「Apple M…」であること、macOSが15（Sequoia）以降であることを確かめます。Intel Mac、macOS 14以前では使えません。
         </li>
         <li>
-          <strong>DMGをダウンロードします。</strong><a href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.0/H3cApp-0.15.0.dmg">最新版のDMG</a>（<code>H3cApp-0.15.0.dmg</code>、約29.4MB。版によって数字が変わります）をクリックすると、ダウンロードが始まります。<a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>からも選べます。「Source code」と書かれたファイルは開発者向けで、インストールには使いません。
+          <strong>DMGをダウンロードします。</strong><a href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.1/H3cApp-0.15.1.dmg">最新版のDMG</a>（<code>H3cApp-0.15.1.dmg</code>、約29.5MB。版によって数字が変わります）をクリックすると、ダウンロードが始まります。<a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">最新版のリリースページ</a>の<strong>Assets</strong>からも選べます。「Source code」と書かれたファイルは開発者向けで、インストールには使いません。
         </li>
         <li>
           <strong>DMGを開きます。</strong>ダウンロードしたDMGファイルをダブルクリックすると、H3cAppのアイコンが入ったウィンドウが開きます。
@@ -175,7 +175,7 @@
             <tr>
               <th scope="row">M5クラスのGPU</th>
               <td>高速（int8キャッシュ）<br><span class="small muted">最初から選ばれています</span></td>
-              <td>初回だけ「<span class="ui">キャッシュを作成…</span>」でキャッシュを作ります（約19.3GB、内蔵ディスクの <code>~/Library/Application Support/H3cApp/cache</code> に保存）。作成前に生成しようとすると「int8キャッシュが見つかりません」と表示されます。</td>
+              <td>初回だけ「<span class="ui">キャッシュを作成…</span>」でキャッシュを作ります（約19.3GB、内蔵ディスクの <code>~/Library/Application Support/H3cApp/cache</code> に保存）。作成前に生成しようとすると「int8キャッシュが見つかりません」と表示されます。v0.15.1から、GGUF（Q4_K・Q8_0）とComfyUI形式のint8のモデルは、詳細設定の試験的なスイッチでキャッシュを作らずにも使えます（既定はオフ。<a href="gguf.html#nocache">説明</a>）。</td>
             </tr>
             <tr>
               <th scope="row">M5以外のApple Silicon</th>

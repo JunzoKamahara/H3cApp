@@ -71,6 +71,7 @@
         <li><strong>状態とプロジェクト</strong>：アプリの状態、選んでいるモデル、LoRAの一覧、開いているプロジェクトとその動画を調べ、プロジェクトを開けます。</li>
         <li><strong>ファイルのやり取り</strong>：参照に使う画像をアップロードし、できた動画や静止画をダウンロードできます（ほかの機械から使うため）。</li>
         <li><strong>段階ごとの処理</strong>（v0.15.0から）：プロンプトを文章の条件にエンコードする、ほかで作った条件から生成する、潜在で止める、潜在を復号する、動画や画像を潜在にエンコードする。<a href="comfyui.html">ComfyUIのカスタムノード</a>はこれを使います。</li>
+        <li id="nocache"><strong>キャッシュファイルなしのint8</strong>（v0.15.1から、試験的）：生成・検査・下書きの本文の <code>"gguf_int8_stream"</code> で、ジョブごとにオン・オフを指定できます。省略するとアプリの設定に従い、<code>true</code> を明示したときに使うTransformerが対応していなければ <code>400</code> で断ります。つなげて生成で省略し、アプリの設定がオンのときは、対応しないクリップだけ従来のキャッシュを使い、そのキャッシュがなければ <code>409</code> です。<code>GET /api/capabilities</code> の <code>video.gguf_int8_stream</code> で対応を、<code>GET /api/project</code> の動画の <code>weight_source</code>（<code>ggufInt8</code>・<code>comfyInt8</code>・<code>attentionCache</code> など）で使った方式を確かめられます。詳しくは<a href="gguf.html#nocache">GGUFのページ</a>と<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md">APIの説明</a>。</li>
         <li><strong>エンジンが保持しているもの</strong>（v0.15.0から）：次の生成のために残しているものを調べ、解放できます。</li>
       </ul>
       <p>APIは、アプリが開いている1つの生成の枠を、ウィンドウと分け合って使います。生成は一度に1件で、ウィンドウで生成しているあいだにAPIから送ると「実行中」（<code>409</code>）が返ります。</p>

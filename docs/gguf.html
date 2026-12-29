@@ -57,6 +57,7 @@
           <li><a href="#source">配布元を変える</a></li>
           <li><a href="#import">手元のGGUFを取り込む</a></li>
           <li><a href="#after">取り込んだあと</a></li>
+          <li><a href="#nocache">キャッシュファイルなしでint8を使う</a></li>
           <li><a href="#formats">配布元と対応している形式</a></li>
           <li><a href="#checked">動作を確かめた組み合わせ</a></li>
           <li><a href="#hyperflow">HyperFlow H3 Flash（試験的）</a></li>
@@ -138,9 +139,23 @@
       <h2 id="after-title">取り込んだあと</h2>
       <ul>
         <li>モデル管理の「ⓘ」で、モデルの中身（各部品の形式・大きさ、AdaLNの形、層の数、キャッシュの有無、取り込みの記録）と、このモデルでできることを確かめられます。</li>
-        <li>M5で速く生成したいときは、詳細設定の「<span class="ui">速さ</span>」タブにある「<span class="ui">キャッシュを作成…</span>」でint8キャッシュ（約19GB）を作ります。GGUFのモデルでも作れます。</li>
+        <li>M5で速く生成したいときは、詳細設定の「<span class="ui">速さ</span>」タブにある「<span class="ui">キャッシュを作成…</span>」でint8キャッシュ（約19GB）を作ります。GGUFのモデルでも作れます。v0.15.1からは、作らずに試す<a href="#nocache">試験的なスイッチ</a>もあります。</li>
         <li>M1〜M4ではSSDストリーミングで動きます。GGUFの重みは量子化されたまま読み込んでGPUで展開するので、読み込む量が減ります。</li>
         <li>v0.6.1から、Ref2VAなしで取り込んだモデルには、あとからRef2VAを加えられます。モデル管理の「…」→「<span class="ui">Ref2VAを追加…</span>」で、Ref2VAのDiT（GGUF）をHugging Faceからダウンロードするか、手元のファイルを選びます。文章の部分・VAE・設定はそのモデルのFL2VAから複製するので、増えるのはDiTの分だけです。</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="nocache" aria-labelledby="nocache-title">
+      <h2 id="nocache-title">キャッシュファイルなしでint8を使う（試験的）</h2>
+      <p>v0.15.1から、M5でint8キャッシュを作らずに「高速（int8キャッシュ）」の計算方式で生成できる試験的なスイッチがあります。既定はオフで、オンにしない限りこれまでと同じ動作です。</p>
+      <ul>
+        <li><strong>対象</strong>：Tensor演算ユニットを持つGPU（M5以降）のMacと、通常のMiniMax H3の動画モデル（50層のまま。層を省くと使えません）。DiTがGGUF（Q4_K・Q8_0）か、ComfyUI形式のint8（ConvRot）のsafetensorsのときに使えます。HyperFlow H3 Flashはもともとint8キャッシュを使いません。</li>
+        <li><strong>操作</strong>：詳細設定の「<span class="ui">速さ</span>」タブで、計算方式を「<span class="ui">高速（int8キャッシュ）</span>」にすると、その下に「<span class="ui">キャッシュファイルなしでint8を使う（試験的）</span>」が出ます。モデルのFL2VA・Ref2VAのどちらのTransformerも対応していないときは出ません。オフに戻すと、これまでどおりキャッシュを読みます。</li>
+        <li><strong>容量</strong>：対応するint8キャッシュ1つにつき、約19.3GBの追加の保存容量が要らなくなります（FL2VAとRef2VAのキャッシュは別々です）。メモリやモデル全体の大きさが減るわけではありません。作ってあるキャッシュは自動では消えません。オフに戻して使うときは、従来のキャッシュが要ります。</li>
+        <li><strong>GGUFから</strong>：ブロックを読むたびにGPUでint8を作ります。M5（24GB）で確かめた条件（Q4_KのFL2VA・Ref2VA、Q8_0のFL2VA）では、キャッシュを使うときと潜在が一致しました。全体の時間は約0.4〜1.9%長くなり（Q8_0の1.9%は1回の測定）、メモリは約0.35〜0.7GB増えます。速くなるわけではありません。対応するLoRA・pi-H3と併用できます。参照補正（CodecOPSD）とは併用できません。</li>
+        <li><strong>ComfyUI形式のint8から</strong>：int8の値をそのまま使います。キャッシュとは量子化のしかたが違うので、同じシードでも細部が変わります。時間とメモリはキャッシュとほぼ同じです。LoRA・pi-H3・Open-H3再生成とは併用できません。</li>
+        <li><strong>制作設定ガイド</strong>：ガイドの準備は、これまでどおりM5でint8キャッシュを作ります。キャッシュなしで試すのは、このスイッチを手で選んだときだけです。</li>
+        <li><strong>API</strong>：<code>POST /api/generate</code>・<code>/api/validate</code>・<code>/api/draft</code> の <code>"gguf_int8_stream"</code> でジョブごとに指定できます（<a href="api.html#nocache">APIの使い方</a>）。</li>
       </ul>
     </section>
 

@@ -4,6 +4,35 @@ The numbers and UI names the GitHub Pages site (`docs/`) relies on, with
 where each came from. Update this file first when a new release changes any
 of them, then the pages (see `website-maintenance.md`).
 
+## v0.15.1 (build 59), the release these pages now describe
+
+- Tag `v0.15.1` on 285b1e9 (version commit; main 5048dc4 plus the version and
+  docs). Published 2026-12-30 02:05 JST (GitHub Release
+  `publishedAt` 2026-12-29T17:05:07Z); the pages' dates use the JST date.
+- `H3cApp-0.15.1.dmg`: 30,985,368 bytes (written as about 29.5 MB, MiB),
+  SHA-256 66364d52606321990cfc044a5593500d4ebf750e5a104c77bc1d75be79ef330b;
+  notarized, `verify_dmg.sh` PASS. `ComfyUI-H3cApp-Jobs-0.8.0.zip`: 45,939
+  bytes, SHA-256 b33bdf00d865280029943b0613c0cb5966df63d8ddcedd231d77a051ca062f6c,
+  18 files, 5 UI + 5 API example workflows.
+- New, experimental, off by default: 詳細設定 > 速さ > 高速（int8キャッシュ）>
+  「キャッシュファイルなしでint8を使う（試験的）」 (en: Advanced Settings >
+  Performance > Fast (int8 cache) > "Use int8 without a cache file
+  (experimental)"); API `gguf_int8_stream`; node input `gguf_int8_stream`
+  (`app setting` / `on` / `off`). Shown only on M5-class GPUs for plain
+  MiniMax H3 video models whose DiT is GGUF Q4_K/Q8_0 or ComfyUI int8
+  (ConvRot); refused with skipped layers (needs all 50). Saves about 19.3 GB per int8 cache it replaces (FL2VA and
+  Ref2VA separate); caches already built are kept.
+- Measured on the 24 GB M5 (docs/perf/GGUF_INT8_STREAM.ja.md, 2026-12-28):
+  GGUF latents = H3AC in Q4_K FL2VA/Ref2VA and Q8_0 FL2VA; whole run +0.4 to
+  +1.9 % (Q8_0 N +1.9 % one run); memory +0.35 to 0.7 GB (UI text). ComfyUI
+  int8: details differ, time about the cache's; no LoRA, pi-H3 or Open-H3.
+  GGUF: LoRA and pi-H3 allowed, CodecOPSD correction refused.
+- Release-build check 2026-12-29 (a copy of the release app on the
+  M5): Q4_K off/on latents byte-identical, comfyInt8 video then a still,
+  Open-H3 + comfy 409, dense AdaLN strength 1 refused / 0 runs, duplicate
+  request ID one job. Not checked: the nodes in ComfyUI's screen, Q8_0 Ref2VA.
+- Earlier entries below are the records of their own time.
+
 - Checked: 2026-10-14
 - Version described: **v0.5.0** (latest release; published 2026-10-16).
   v0.5.0 added つなげて生成 (length menu: 1-15 s in one generation, つないで15秒,

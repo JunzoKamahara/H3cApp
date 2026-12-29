@@ -79,7 +79,7 @@
           <thead><tr><th scope="col"></th><th scope="col">最初・最後の画像</th><th scope="col">参照画像・動画・音声</th></tr></thead>
           <tbody>
             <tr><th scope="row">何をするか</th><td>指定した画像から動き始める動画をつくります。最後の画像も指定すると、そこで終わるようにつながります。</td><td>画像・動画・音声の特徴（人物、雰囲気、音など）を参考にして新しい動画をつくります。最初のフレームが参照画像と同じになるとは限りません。</td></tr>
-            <tr><th scope="row">必要なモデル</th><td>FL2VA（最初にダウンロードするもの）</td><td>Ref2VA（<a href="getting-started.html#models">あとから追加</a>）。M5クラスで「高速（int8キャッシュ）」を使うなら、Ref2VA用のキャッシュも作ります。</td></tr>
+            <tr><th scope="row">必要なモデル</th><td>FL2VA（最初にダウンロードするもの）</td><td>Ref2VA（<a href="getting-started.html#models">あとから追加</a>）。M5クラスで「高速（int8キャッシュ）」を使うなら、Ref2VA用のキャッシュも作ります。（GGUFとComfyUI形式のint8のモデルでは、v0.15.1から<a href="gguf.html#nocache">キャッシュなしで試す設定</a>もあります）</td></tr>
             <tr><th scope="row">指定のしかた</th><td>「<span class="ui">最初の画像</span>」で画像を選び、必要なら「<span class="ui">最後の画像も指定…</span>」</td><td>「<span class="ui">ファイルを選ぶ…</span>」で追加。追加した順に1つ目、2つ目…として扱われます。順番を変えたいときは、取り除いてから追加し直します。</td></tr>
             <tr><th scope="row">注意</th><td>画像は生成する画面の形に合わせて中央を切り抜きます。</td><td>音声だけを参照にはできません。画像か動画と組み合わせてください。大きな参照動画は時間が長くなります。参照動画の音も参考にするときは、その動画の「<span class="ui">音も使う</span>」をオンにします（v0.14.4から。初めはオフ）。</td></tr>
           </tbody>

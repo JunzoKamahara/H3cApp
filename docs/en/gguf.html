@@ -57,6 +57,7 @@
           <li><a href="#source">Changing the source</a></li>
           <li><a href="#import">Importing GGUF files you have</a></li>
           <li><a href="#after">After importing</a></li>
+          <li><a href="#nocache">Using int8 without a cache file</a></li>
           <li><a href="#formats">Sources and supported formats</a></li>
           <li><a href="#checked">Combinations checked</a></li>
           <li><a href="#hyperflow">HyperFlow H3 Flash (experimental)</a></li>
@@ -138,9 +139,23 @@
       <h2 id="after-title">After importing</h2>
       <ul>
         <li>Model Manager's info button shows what the model holds (each part's format and size, AdaLN form, layers, caches, the import record) and what it can do.</li>
-        <li>For the int8-cache compute mode on an M5, build the int8 cache (about 19 GB) with “<span class="ui">Build Cache…</span>” on the Performance tab of Advanced Settings; GGUF models can have one too.</li>
+        <li>For the int8-cache compute mode on an M5, build the int8 cache (about 19 GB) with “<span class="ui">Build Cache…</span>” on the Performance tab of Advanced Settings; GGUF models can have one too. From v0.15.1 an <a href="#nocache">experimental switch</a> runs without it.</li>
         <li>M1–M4 run with SSD streaming; GGUF weights are read still quantized and expanded on the GPU, so less is read.</li>
         <li>From v0.6.1, a model imported without Ref2VA can get it later: Model Manager's “…” → “<span class="ui">Add Ref2VA…</span>” downloads a Ref2VA DiT GGUF from Hugging Face or takes a file you have. The text encoder, VAEs and configs are cloned from the model's FL2VA, so only the DiT takes space.</li>
+      </ul>
+    </section>
+
+    <section class="section section-narrow" id="nocache" aria-labelledby="nocache-title">
+      <h2 id="nocache-title">Using int8 without a cache file (experimental)</h2>
+      <p>From v0.15.1, an experimental switch lets an M5 generate with the “Fast (int8 cache)” compute mode without building the int8 cache. It is off by default; until it is turned on, nothing changes.</p>
+      <ul>
+        <li><strong>What it covers</strong>: Macs whose GPU has Tensor units (M5 and later) and plain MiniMax H3 video models at their 50 layers (not with skipped layers), whose DiT is a GGUF (Q4_K, Q8_0) or a ComfyUI int8 (ConvRot) safetensors file. HyperFlow H3 Flash never uses the int8 cache.</li>
+        <li><strong>Where</strong>: in Advanced Settings, <span class="ui">Performance</span> tab, choose the compute mode “<span class="ui">Fast (int8 cache)</span>”; “<span class="ui">Use int8 without a cache file (experimental)</span>” appears under it. It does not appear when neither the model’s FL2VA nor its Ref2VA transformer supports it. Turned off, the cache is read as before.</li>
+        <li><strong>Disk space</strong>: each int8 cache it replaces is about 19.3 GB of extra storage you no longer need (FL2VA and Ref2VA have separate caches). It does not reduce memory or the model’s own size. Caches already built are not deleted. Turned off, the usual cache is needed again.</li>
+        <li><strong>From a GGUF</strong>: the int8 weights are made on the GPU as each block is read. In the conditions checked on an M5 (24 GB) — Q4_K FL2VA and Ref2VA, Q8_0 FL2VA — the latents matched the cache’s. The whole run takes about 0.4–1.9% longer (Q8_0’s 1.9% is a single run) and uses about 0.35–0.7 GB more memory; it is not a speed-up. It works with supported LoRAs and pi-H3, but not with reference correction (CodecOPSD).</li>
+        <li><strong>From ComfyUI int8</strong>: the int8 values are used as stored. Their quantization differs from the cache’s, so details change with the same seed; time and memory are about the cache’s. No LoRA, pi-H3 or Open-H3 regeneration.</li>
+        <li><strong>Creation Setup Guide</strong>: the guide still builds the int8 cache on an M5. Running without it is only for when you pick this switch yourself.</li>
+        <li><strong>API</strong>: <code>"gguf_int8_stream"</code> on <code>POST /api/generate</code>, <code>/api/validate</code> and <code>/api/draft</code> sets it per job (<a href="api.html#nocache">Using the API</a>).</li>
       </ul>
     </section>
 

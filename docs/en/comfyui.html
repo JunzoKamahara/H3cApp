@@ -90,7 +90,7 @@
     <section class="section section-narrow" id="need" aria-labelledby="need-title">
       <h2 id="need-title">What you need</h2>
       <ul>
-        <li><strong>H3cApp v0.15.0 or later</strong> with a plain MiniMax H3 video model (the official BF16 one or a GGUF quantization). For H3cApp Text Encode, the model must include its text encoder (Qwen3-VL-32B).</li>
+        <li><strong>H3cApp v0.15.0 or later</strong> (v0.15.1 or later to set the 0.8.0 nodes’ <code>gguf_int8_stream</code> to <code>on</code> or <code>off</code>) with a plain MiniMax H3 video model (the official BF16 one or a GGUF quantization). For H3cApp Text Encode, the model must include its text encoder (Qwen3-VL-32B).</li>
         <li><strong>ComfyUI</strong>. Checked with ComfyUI 0.49.0 (frontend 1.61.21) on a Mac Studio (M4 Max, 128 GB). The nodes use only Python's standard library and need no extra packages (the latent nodes use the torch that comes with ComfyUI).</li>
         <li>Running ComfyUI and H3cApp on the same Mac is the simplest. ComfyUI on another machine, such as Linux, can also use H3cApp on a Mac (<a href="#remote">ComfyUI on another machine</a>).</li>
       </ul>
@@ -99,8 +99,8 @@
     <section class="section section-narrow" id="install" aria-labelledby="install-title">
       <h2 id="install-title">Installing the nodes</h2>
       <ol class="steps">
-        <li><strong>Get the nodes.</strong> Download <code>ComfyUI-H3cApp-Jobs-0.7.1.zip</code> from <strong>Assets</strong> on the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a> and unzip it. The node's files are also in the repository at <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs"><code>tools/comfyui/ComfyUI-H3cApp-Jobs</code></a>.</li>
-        <li><strong>Put them in ComfyUI's <code>custom_nodes</code>.</strong> The result should be <code>ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/</code>. From the repository, for example:
+        <li><strong>Get the nodes.</strong> Download <a href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.1/ComfyUI-H3cApp-Jobs-0.8.0.zip"><code>ComfyUI-H3cApp-Jobs-0.8.0.zip</code></a> and unzip it (it is also under <strong>Assets</strong> on the <a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.1">v0.15.1 release page</a>). The node's files are also in the repository at <a href="https://github.com/JunzoKamahara/H3cApp/tree/main/tools/comfyui/ComfyUI-H3cApp-Jobs"><code>tools/comfyui/ComfyUI-H3cApp-Jobs</code></a>.</li>
+        <li><strong>Put them in ComfyUI's <code>custom_nodes</code>.</strong> The result should be <code>ComfyUI/custom_nodes/ComfyUI-H3cApp-Jobs/</code>. If an earlier version is there, move its folder out of <code>custom_nodes</code> first. From the repository, for example:
           <pre><code>git clone --depth 1 https://github.com/JunzoKamahara/H3cApp.git
 cp -R H3cApp/tools/comfyui/ComfyUI-H3cApp-Jobs ComfyUI/custom_nodes/</code></pre></li>
         <li><strong>Restart ComfyUI.</strong> Type “H3cApp” where you add nodes and the five nodes come up. They carry an “H3cApp-Jobs” badge.</li>

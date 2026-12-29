@@ -148,7 +148,7 @@
     <section class="section section-narrow" id="mac" aria-labelledby="mac-title">
       <h2 id="mac-title">Differences between Macs</h2>
       <ul>
-        <li><strong>M5 with 24 GB or more</strong>: the fastest. An “int8 cache” of about 19 GB per model makes it faster, so leave disk space for it too.</li>
+        <li><strong>M5 with 24 GB or more</strong>: the fastest. An “int8 cache” of about 19 GB per model makes it faster, so leave disk space for it too. From v0.15.1, GGUF (Q4_K, Q8_0) and ComfyUI int8 models can also <a href="gguf.html#nocache">run without the cache</a> as an experimental setting.</li>
         <li><strong>M1–M4</strong>: work with the compute modes “Resident” and “Low memory (SSD streaming)”, more slowly than an M5. To read less from the SSD, HyperFlow reads about 80% as much per step.</li>
         <li><strong>16 GB of memory or less</strong>: not tested.</li>
       </ul>

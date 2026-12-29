@@ -215,6 +215,8 @@
       </div>
       <ul>
         <li><strong>キャッシュの作成</strong>：「高速（int8キャッシュ）」を選んでキャッシュがまだないと、「<span class="ui">int8キャッシュがまだありません。</span>」と表示されます。「<span class="ui">キャッシュを作成…</span>」を押すと、アプリの中で作成できます。</li>
+        <li><strong>キャッシュファイルなしでint8を使う（試験的、v0.15.1から）</strong>：「高速（int8キャッシュ）」の下に出るスイッチです（既定はオフ）。M5クラスで、通常のMiniMax H3の動画モデルのDiTがGGUF（Q4_K・Q8_0）かComfyUI形式のint8（ConvRot）のときだけ出ます。層の省略とは併用できません（層数は50のまま）。オンにすると、対応するint8キャッシュ1つにつき約19.3GBの追加の保存容量が要りません（FL2VAとRef2VAは別々。作ってあるキャッシュは自動では消えません）。GGUFからは、確かめた条件でキャッシュと同じ結果になり、時間は約0.4〜1.9%長くなります。ComfyUI形式のint8は同じシードでも細部が変わり、LoRA・pi-H3・Open-H3再生成と併用できません。オフに戻すと、これまでどおりキャッシュを使います（ないときは作成が要ります）。詳しくは<a href="gguf.html#nocache">GGUFのページ</a>。</li>
+        <li><strong>Dense AdaLN LoRA（v0.15.1から）</strong>：AdaLNも補正するLoRA（8ステップのTurbo v1.2など）を軽量版（pruned）のモデルで使うには、同じモデルのtime embedderが要ります（環境変数 <code>H3_TIME_EMBEDDER</code> で指定してアプリを起動します。<code>tools/extract_time_embedder.py</code> で取り出せます）。ないときは、生成を始める前に理由を表示します。強さ0なら、そのまま使えます。</li>
         <li><strong>赤字の注意</strong>：常駐を選んでいてこのMacのメモリが少ない場合（M5以降で32GB未満、それ以外で64GB未満）や、SSDストリーミングで大きなサイズ・10秒以上を選んだ場合は、スワップで非常に遅くなるおそれがあると表示されます。</li>
       </ul>
       <p class="small muted">「高速（int8キャッシュ）」は、M5クラスのGPUでないと選べません。</p>

@@ -108,7 +108,7 @@
         </table>
       </div>
       <ul>
-        <li><strong>Differences between Macs</strong>: on an M5 Mac the video model runs in int8, and Easy Start and Speed First use Sol-Attn (fast) for the attention. On an M5 with less than 32 GB of memory, an int8 cache for speed (about 19.3 GB each) is made on the internal disk. On M1 to M4 Macs the attention is Standard, and with less than 64 GB of memory the model is streamed from the SSD (these combinations are untested).</li>
+        <li><strong>Differences between Macs</strong>: on an M5 Mac the video model runs in int8, and Easy Start and Speed First use Sol-Attn (fast) for the attention. On an M5 with less than 32 GB of memory, an int8 cache for speed (about 19.3 GB each) is made on the internal disk (the guide still makes it; running without it is only for when you pick the <a href="gguf.html#nocache">experimental switch</a> in Advanced Settings yourself). On M1 to M4 Macs the attention is Standard, and with less than 64 GB of memory the model is streamed from the SSD (these combinations are untested).</li>
         <li><strong>Space for Quality</strong>: the encoder is cut down to the layers used when it is imported, which needs about 27 GB more on top of the download.</li>
         <li>For the values of each setting see <a href="settings.html">Advanced and general settings</a>; for how the models differ, <a href="choose-model.html">Which model to choose</a>.</li>
       </ul>

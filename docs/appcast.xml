@@ -6,6 +6,31 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.15.1</title>
+<pubDate>Tue, 29 Dec 2026 20:54:45 +0900</pubDate>
+<sparkle:version>59</sparkle:version>
+<sparkle:shortVersionString>0.15.1</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.15.1</h2>
+<ul>
+<li>M5クラスのMacで、対応する動画モデルを約19.3 GBの追加キャッシュなしで使えます。詳細設定の「速さ」で「高速（int8キャッシュ）」を選び、「キャッシュファイルなしでint8を使う（試験的）」をオンにします。初期設定はオフです。</li>
+<li>GGUFのQ4_K・Q8_0と、ComfyUI形式のint8（ConvRot）に対応します。ConvRotでは同じシードでも細部が変わることがあり、LoRAと併用できません。</li>
+<li>動画用のDense AdaLN LoRAに対応しました。軽量版では同じモデルのtime embedderが必要です。APIでLoRAの情報を待つ間も画面を操作できます。</li>
+<li>ComfyUIで新しい設定を使うには、リリースに添付したH3cApp Jobs 0.8.0を別途導入してください。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.1">リリースノートと配布ファイル</a>・<a href="https://junzokamahara.github.io/H3cApp/settings.html#compute">計算方式</a>・<a href="https://junzokamahara.github.io/H3cApp/comfyui.html#install">ノードの導入</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.15.1</h2>
+<ul>
+<li>On M5-class Macs, supported video models can run without an extra cache file of about 19.3 GB. In Advanced Settings → Performance, choose Fast (int8 cache) and turn on “Use int8 without a cache file (experimental)”. This option is off by default.</li>
+<li>Supports Q4_K and Q8_0 GGUF and ComfyUI int8 (ConvRot) models. ConvRot can change fine details at the same seed and cannot be combined with LoRAs in this mode.</li>
+<li>Added Dense AdaLN LoRA support for video. Pruned models need the matching time embedder. The window stays responsive while the API waits for LoRA headers.</li>
+<li>To control this setting in ComfyUI, install the separate H3cApp Jobs 0.8.0 download attached to the release.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.1">Release notes and downloads</a> · <a href="https://junzokamahara.github.io/H3cApp/en/settings.html#compute">Compute modes</a> · <a href="https://junzokamahara.github.io/H3cApp/en/comfyui.html#install">Install the nodes</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.1/H3cApp-0.15.1.dmg" length="30985368" type="application/x-apple-diskimage" sparkle:edSignature="nvyCF90rUHpG4qgPqGWxA31PcpmE0V0JB+ou1mgnE3XVRHUX7DDU0447m9vWNfI0PTW+c5c8scJafdAPeBYtDw=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.15.0</title>
 <pubDate>Sun, 27 Dec 2026 07:25:12 +0900</pubDate>
 <sparkle:version>58</sparkle:version>
@@ -185,6 +210,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: eq1tfpL/3w3pdCMwcvgf0E/+vRLvBV84av9qRWAh5KNOXQg84V9P0ZRZkLMYrg3IlQka0z3016KrjbVe5Pc0Cg==
-length: 19079
+edSignature: n+1FZcNA0VhdbXrXhy2ino6C2ehqUzZ3DoqrfRwu6sZwZEVRAeURDunnqfRqQGc+rZd3TrhhKA0SoLwX5sf3AQ==
+length: 21994
 -->
