@@ -91,6 +91,20 @@ struct OpenH3Plan: Equatable {
     }
 }
 
+/// Keep the reason typed until the caller chooses a UI message or an HTTP response.
+enum OpenH3Refusal {
+    case input(String)
+    case model(String)
+    case weights(WeightSourceProblem)
+
+    var message: String {
+        switch self {
+        case .input(let reason), .model(let reason): return reason
+        case .weights(let problem): return problem.message
+        }
+    }
+}
+
 extension GenerationViewModel {
     /// The size Open-H3 starts from for `video`, which its factor applies
     /// to: the latent's own pixel size, the canvas the clip was generated
@@ -107,25 +121,24 @@ extension GenerationViewModel {
     /// video keeps only its last clip's), the H3 model loaded, and a size
     /// below the canvas.
     func openH3Reason(for video: ProjectVideo, factor: UpscaleFactor) -> String? {
+        openH3Refusal(for: video, factor: factor)?.message
+    }
+
+    func openH3Refusal(for video: ProjectVideo, factor: UpscaleFactor) -> OpenH3Refusal? {
         guard let record = video.record else {
-            return String(localized: "Open-H3 再生成は、このアプリで生成した動画（記録と潜在ファイルのあるもの）にだけ使えます。")
-        }
-        // It runs the plain H3 transformer with its two LoRAs and its own
-        // sigmas, none of which HyperFlow H3 Flash accepts.
-        if isHyperFlow {
-            return String(localized: "Open-H3 再生成は通常のMiniMax-H3モデルで動きます。モデル管理で通常のモデルに切り替えると使えます。")
+            return .input(String(localized: "Open-H3 再生成は、このアプリで生成した動画（記録と潜在ファイルのあるもの）にだけ使えます。"))
         }
         guard record.upscaledFrom == nil || continuationLatent(of: video) != nil else {
-            return String(localized: "拡大した動画は、その元の動画から再生成してください。")
+            return .input(String(localized: "拡大した動画は、その元の動画から再生成してください。"))
         }
         guard let latentURL = continuationLatent(of: video) else {
-            return String(localized: "この動画の潜在ファイル（.h3lt）がありません。Open-H3 再生成は、生成したときの潜在を描き直すので、潜在のない動画には使えません。")
+            return .input(String(localized: "この動画の潜在ファイル（.h3lt）がありません。Open-H3 再生成は、生成したときの潜在を描き直すので、潜在のない動画には使えません。"))
         }
         guard let info = try? H3LatentFileInfo.read(path: latentURL.path) else {
-            return String(localized: "潜在ファイルを読めませんでした。")
+            return .input(String(localized: "潜在ファイルを読めませんでした。"))
         }
         if info.frames != record.actualFrameCount {
-            return String(localized: "潜在ファイルの長さ（\(info.frames)フレーム）が動画（\(record.actualFrameCount)フレーム）と違います。つないだ動画は、つなぐ前の各クリップを再生成してください。")
+            return .input(String(localized: "潜在ファイルの長さ（\(info.frames)フレーム）が動画（\(record.actualFrameCount)フレーム）と違います。つないだ動画は、つなぐ前の各クリップを再生成してください。"))
         }
         // The factor applies to the latent's own size, the canvas the clip
         // was generated on: a ×2 size's video is twice its latent, and the
@@ -133,14 +146,19 @@ extension GenerationViewModel {
         // (1920×1088 from 960×544), so it can be redrawn up to 1344×768.
         let base = (width: info.pixelWidth, height: info.pixelHeight)
         guard OpenH3Plan.plan(width: base.width, height: base.height, factor: factor) != nil else {
-            return String(localized: "この動画の生成時の大きさ（\("\(base.width)×\(base.height)")）は、Open-H3の上限（1344×768ピクセル）までもう大きくできません。")
+            return .input(String(localized: "この動画の生成時の大きさ（\("\(base.width)×\(base.height)")）は、Open-H3の上限（1344×768ピクセル）までもう大きくできません。"))
+        }
+        // It runs the plain H3 transformer with its two LoRAs and its own
+        // sigmas, none of which HyperFlow H3 Flash accepts.
+        if isHyperFlow {
+            return .model(String(localized: "Open-H3 再生成は通常のMiniMax-H3モデルで動きます。モデル管理で通常のモデルに切り替えると使えます。"))
         }
         guard engine != nil, case .ready = engineState else {
-            return String(localized: "H3のモデルが読み込まれていません。Open-H3 再生成はH3本体で描き直します。")
+            return .model(String(localized: "H3のモデルが読み込まれていません。Open-H3 再生成はH3本体で描き直します。"))
         }
         // Where its weights come from, with the refiner and Turbo it always
         // adds, whatever LoRAs the form has (WeightSourceRule).
-        if let problem = openH3WeightSource().problem { return problem.message }
+        if let problem = openH3WeightSource().problem { return .weights(problem) }
         return nil
     }
 

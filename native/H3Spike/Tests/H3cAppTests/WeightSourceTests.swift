@@ -88,6 +88,53 @@ final class WeightSourceTests: XCTestCase {
                        ? .attentionCache : model.effectiveComputeMode == .resident ? .resident : .ssdBF16)
     }
 
+    func testOpenH3SeparatesVideoErrorsFromStateConflicts() throws {
+        let model = GenerationViewModel()
+        let video = ProjectVideo(url: URL(fileURLWithPath: "/missing.mp4"), record: nil)
+        let missing = try XCTUnwrap(model.openH3Refusal(for: video, factor: .two))
+        XCTAssertEqual(missing.apiResponse.status, 400)
+        XCTAssertEqual(model.openH3Reason(for: video, factor: .two), missing.message)
+        XCTAssertEqual(OpenH3Refusal.model("not ready").apiResponse.status, 409)
+
+        let cases: [(WeightSourceRequest, String)] = [
+            (request(source: .comfyInt8, adapters: 2, openH3: true), "unsupported_combination"),
+            (request(stream: false, adapters: 2, openH3: true, cache: false), "attention_cache_missing")
+        ]
+        for (input, code) in cases {
+            let problem = try XCTUnwrap(WeightSourceRule.decide(input).problem)
+            let reply = OpenH3Refusal.weights(problem).apiResponse
+            XCTAssertEqual(reply.status, 409)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: String])
+            XCTAssertEqual(body["code"], code)
+            XCTAssertEqual(body["error"], problem.message)
+        }
+        XCTAssertNil(WeightSourceRule.decide(request(stream: false, source: .comfyInt8,
+                                                    adapters: 2, openH3: true, cache: true)).problem)
+    }
+
+    /// "gguf_int8_stream": true asks only the transformers a run's jobs
+    /// use: a chain whose clips all run FL2VA is not refused for Ref2VA.
+    func testTheStreamRequestAsksOnlyTheTransformersTheRunUses() {
+        func job(_ references: Bool, _ problem: WeightSourceProblem? = nil) -> WeightSourceRule.Job {
+            WeightSourceRule.Job(usesReferences: references,
+                                 decision: WeightSourceDecision(source: .ggufInt8, problem: problem))
+        }
+        let fl2vaOnly: (Bool) -> Bool = { !$0 }
+        func problem(_ jobs: [WeightSourceRule.Job], _ available: @escaping (Bool) -> Bool = fl2vaOnly) -> String? {
+            WeightSourceRule.streamRequestProblem(jobs: jobs, available: available, defaultLayers: 50)
+        }
+        XCTAssertNil(problem([job(false), job(false), job(false), job(false)]))
+        XCTAssertTrue(problem([job(true), job(false), job(false), job(false)])?.contains("Ref2VA transformer") == true)
+        XCTAssertTrue(problem([job(true), job(false)], { $0 })?.contains("FL2VA transformer") == true)
+        XCTAssertNil(problem([job(true), job(false)], { _ in true }))
+        // A clip on the cache file it does not need is no reason; a layer
+        // skip or an adapter is, from whichever clip.
+        XCTAssertNil(problem([job(false), job(false, .cacheMissing)]))
+        XCTAssertEqual(problem([job(false), job(false, .streamWithLayerSkip)]),
+                       "\"gguf_int8_stream\" cannot be combined with dit_layers below 50")
+        XCTAssertEqual(problem([job(false, .comfyWithAdapters)]), WeightSourceProblem.comfyWithAdapters.apiMessage)
+    }
+
     func testEachChainClipRunsTheTransformerOfItsOwnImages() {
         let model = GenerationViewModel()
         let picture = H3ReferenceInput(path: "/a.png")
@@ -146,22 +193,24 @@ final class WeightSourceTests: XCTestCase {
         let loras = model.library.loras
         for before in [nil, true, false] as [Bool?] {
             model.ggufInt8StreamOverride = before
+            func assertFormAsBefore(_ what: String) {
+                XCTAssertEqual(model.ggufInt8StreamOverride, before, what)
+                XCTAssertEqual(model.prompt, "the window's prompt", what)
+                XCTAssertEqual(model.computeMode, computeMode, what)
+                XCTAssertEqual(model.library.loras, loras, what)
+                XCTAssertEqual(model.preferences.useGGUFInt8Stream, setting, what)
+                XCTAssertEqual(model.ggufInt8StreamChoice, before ?? setting, what)
+            }
             // 400 after the stream's answer was set from the body.
             let bad = try generate(model, ["prompt": "a", "gguf_int8_stream": !(before ?? false),
                                            "compute_mode": "ssdStreaming", "speed_mode": "bogus"])
             XCTAssertEqual(bad.status, 400, "\(String(describing: before))")
+            assertFormAsBefore("after the 400, \(String(describing: before))")
             // 409 (no model here) after the whole body went into the form.
             let busy = try generate(model, ["prompt": "b", "gguf_int8_stream": false,
                                             "compute_mode": "attentionCache"])
             XCTAssertEqual(busy.status, 409, "\(String(describing: before))")
-            for _ in [bad, busy] {
-                XCTAssertEqual(model.ggufInt8StreamOverride, before)
-                XCTAssertEqual(model.prompt, "the window's prompt")
-                XCTAssertEqual(model.computeMode, computeMode)
-                XCTAssertEqual(model.library.loras, loras)
-                XCTAssertEqual(model.preferences.useGGUFInt8Stream, setting)
-                XCTAssertEqual(model.ggufInt8StreamChoice, before ?? setting)
-            }
+            assertFormAsBefore("after the 409, \(String(describing: before))")
             // "from_form" then runs what the window shows (refused here
             // without a model, and the form still as it was).
             XCTAssertEqual(try generate(model, ["from_form": true]).status, 409)

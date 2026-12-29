@@ -141,6 +141,35 @@ enum WeightSourceRule {
         }
         return decision
     }
+
+    /// One job of a run for streamRequestProblem: the transformer it runs
+    /// (Ref2VA or FL2VA) and its decision.
+    struct Job: Equatable {
+        var usesReferences: Bool
+        var decision: WeightSourceDecision
+    }
+
+    /// Why an API body's "gguf_int8_stream": true is refused (a 400), from
+    /// the jobs the run has - every clip of つなげて生成, in order, else the
+    /// one job: a transformer one of them runs that cannot stream
+    /// (`available`), else the first job's problem other than the cache
+    /// file it does not need. A transformer no job runs is never asked.
+    static func streamRequestProblem(jobs: [Job], available: (Bool) -> Bool,
+                                     defaultLayers: Int) -> String? {
+        for usesReferences in [false, true] where jobs.contains(where: { $0.usesReferences == usesReferences }) {
+            if !available(usesReferences) {
+                let transformer = usesReferences ? "Ref2VA" : "FL2VA"
+                return "\"gguf_int8_stream\": the active model's \(transformer) transformer is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors of plain MiniMax-H3, or this GPU has no int8 tensor ops"
+            }
+        }
+        for job in jobs {
+            guard let problem = job.decision.problem, problem != .cacheMissing else { continue }
+            return problem == .streamWithLayerSkip
+                ? "\"gguf_int8_stream\" cannot be combined with dit_layers below \(defaultLayers)"
+                : problem.apiMessage
+        }
+        return nil
+    }
 }
 
 extension GenerationViewModel {
@@ -159,6 +188,19 @@ extension GenerationViewModel {
             adapterCount: adapterCount, openH3: openH3, codecopsdCorrection: codecopsdCorrection,
             cachePath: cachePath,
             cacheExists: cachePath.map { FileManager.default.fileExists(atPath: $0) } ?? false))
+    }
+
+    /// The jobs of the form's run as it is now: every clip's for つなげて
+    /// 生成 (chainWeightSources), else the one job.
+    var currentWeightSourceJobs: [WeightSourceRule.Job] {
+        guard isChained else {
+            return [WeightSourceRule.Job(usesReferences: currentUsesReferences, decision: currentWeightSource)]
+        }
+        let plans = chainClipImagePlans()
+        let references = chainClipsUseReferences(plans, formReferences: effectiveReferenceImages)
+        return zip(references, chainWeightSources(plans)).map {
+            WeightSourceRule.Job(usesReferences: $0, decision: $1)
+        }
     }
 
     /// The form's job as it is now (the first clip's, for a chain).

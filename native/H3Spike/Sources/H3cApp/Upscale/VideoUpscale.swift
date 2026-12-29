@@ -851,6 +851,9 @@ extension GenerationViewModel {
         let started = Date()
         do {
             var regeneratedFrom: WeightSource?
+            // Open-H3 redraws it on the model loaded now, which may not be
+            // the one that made the original.
+            let regeneratingModel = upscaler.regeneratesFromLatent ? loadedModelRecord : nil
             if upscaler.regeneratesFromLatent {
                 regeneratedFrom = try await runOpenH3Regeneration(video, to: destination, factor: factor,
                                                                   strength: strength).weightSource
@@ -863,6 +866,7 @@ extension GenerationViewModel {
                 if let regeneratedFrom {
                     record.weightSource = regeneratedFrom.rawValue
                     record.clipWeightSources = nil
+                    record.model = regeneratingModel
                 }
                 record.upscaleFactor = factor.rawValue
                 record.video = name
@@ -961,10 +965,12 @@ extension GenerationViewModel {
         var made: String?
         do {
             if let regenerated, var record = regenerated.record {
+                let regeneratingModel = loadedModelRecord
                 let size = try await runOpenH3Regeneration(regenerated, to: destination, factor: factor, strength: strength)
                 made = "\(size.width)×\(size.height)"
                 record.weightSource = size.weightSource.rawValue
                 record.clipWeightSources = nil
+                record.model = regeneratingModel
                 record.upscaleFactor = factor.rawValue
                 record.video = destination.lastPathComponent
                 record.completedAt = Date()

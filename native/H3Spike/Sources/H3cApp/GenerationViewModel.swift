@@ -1681,7 +1681,16 @@ final class GenerationViewModel: ObservableObject {
                 self.isGenerating = false
                 self.isCancelling = false
                 self.phase = ""
-                if cancelled { self.samplingOverride = nil } else { self.startGenerating(count: count) }
+                if cancelled {
+                    self.samplingOverride = nil
+                } else if let message = self.validationMessage {
+                    // The headers refused it (a file, dense AdaLN): said,
+                    // not dropped without a word.
+                    self.samplingOverride = nil
+                    self.errorMessage = message
+                } else {
+                    self.startGenerating(count: count)
+                }
             }
             return
         }

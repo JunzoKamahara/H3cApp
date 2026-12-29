@@ -831,6 +831,16 @@ final class ModelLibrary: ObservableObject {
         }
     }
 
+    /// Reads these entries' headers now, on the calling thread, where they
+    /// are not in yet: the API answers a body (202, 400, 409) only after
+    /// the checks that need them - the file check and dense AdaLN - have
+    /// run, where the window waits for loadLoRAInfo. Headers only.
+    func readLoRAInfoNow(for entries: [LoRAEntry]) {
+        for entry in entries where loraInfoCache[entry.path] == nil {
+            loraInfoCache[entry.path] = Result { try H3LoRAInfo.inspect(path: entry.path) }
+        }
+    }
+
     /// Forgets failed reads, so a file that was put back (or a permission
     /// granted since) is picked up. Called when モデル管理 opens.
     func retryFailedLoRAInfo() {

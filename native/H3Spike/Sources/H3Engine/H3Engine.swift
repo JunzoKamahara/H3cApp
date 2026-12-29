@@ -1191,6 +1191,13 @@ public final class H3Engine: @unchecked Sendable {
         return value
     }
 
+    /// Whether H3_LORA_NO_ADALN turns the LoRAs' AdaLN factors off, as
+    /// h3_lora.c reads it: set, not empty and not "0".
+    public static var loraAdaLNDisabled: Bool {
+        guard let value = ProcessInfo.processInfo.environment["H3_LORA_NO_ADALN"] else { return false }
+        return !value.isEmpty && value != "0"
+    }
+
     public static func ggufInt8StreamAvailable(modelDirectory: String, usesReferences: Bool) -> Bool {
         int8StreamSource(modelDirectory: modelDirectory, usesReferences: usesReferences) != nil
     }

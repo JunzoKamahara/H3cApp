@@ -239,7 +239,8 @@ struct ProjectVideoRecord: Codable {
     /// settings to put back.
     var decodedLatents: LatentsRecord? = nil
     /// The model that made it (the active one when it started, or for a
-    /// decoded video the one whose VAEs decoded it). Absent in videos made
+    /// decoded video the one whose VAEs decoded it, for an Open-H3 copy the
+    /// one that redrew it). Absent in videos made
     /// before this was recorded and in one brought in from a file.
     var model: GenerationModelRecord? = nil
     /// Where the DiT's weights came from, as the job decided it

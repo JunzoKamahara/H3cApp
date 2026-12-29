@@ -25,6 +25,16 @@ let h3APIPort: UInt16 = ProcessInfo.processInfo.environment["H3_API_PORT"]
 /// every request must send it as `Authorization: Bearer <token>`.
 let h3APITokenPath = h3AppSupportDirectory + "/api-token"
 
+extension OpenH3Refusal {
+    var apiResponse: HTTPResponse {
+        switch self {
+        case .input(let reason): return .error(400, reason)
+        case .model(let reason): return .error(409, reason)
+        case .weights(let problem): return .error(409, problem.message, code: problem.apiCode)
+        }
+    }
+}
+
 extension GenerationViewModel {
     /// The 400 for a "scale" this video can't take with this upscaler.
     private func upscaleScaleError(_ name: String, _ factor: UpscaleFactor, _ choices: UpscaleChoices) -> String {
@@ -1357,9 +1367,6 @@ extension GenerationViewModel {
                 upscaler = chosen
             }
             if let reason = upscaleBlockedReason(upscaler) { return .error(409, reason) }
-            if upscaler.regeneratesFromLatent, let reason = openH3Reason(for: video, factor: factor) {
-                return .error(400, reason)
-            }
             var strength = OpenH3Strength.standard
             if let raw = json["strength"] {
                 let names = OpenH3Strength.allCases.map(\.rawValue).joined(separator: ", ")
@@ -1378,6 +1385,9 @@ extension GenerationViewModel {
                 guard choices.allows(factor) else {
                     return .error(400, upscaleScaleError(video.url.lastPathComponent, factor, choices))
                 }
+            }
+            if upscaler.regeneratesFromLatent, let refusal = openH3Refusal(for: video, factor: factor) {
+                return refusal.apiResponse
             }
             Task { await upscaleProjectVideo(video, as: name, upscaler: upscaler, factor: factor, strength: strength) }
             return .json(202, ["ok": true, "video": name])
@@ -1497,8 +1507,19 @@ extension GenerationViewModel {
         // job (202) keeps what the body set.
         let saved = snapshotGenerateForm()
         let response = startVideoGenerate(json, count: count)
+        // A refused body may have read LoRA headers (readPendingLoRAHeaders):
+        // they stay read, which changes nothing in the form.
         if response.status != 202 { restoreGenerateForm(saved) }
         return response
+    }
+
+    /// Reads the headers of the LoRAs that are on, where they are not in
+    /// yet, before an API body is answered: the file check and dense AdaLN
+    /// (validationMessage) need them, and a body taken (202) while they were
+    /// still being read could be refused only after it was answered.
+    func readPendingLoRAHeaders() {
+        guard modelFamily.can(.lora) else { return }
+        library.readLoRAInfoNow(for: library.enabledLoRAs)
     }
 
     /// The rest of handleGenerateRequest for a video body: sets the form
@@ -1527,6 +1548,7 @@ extension GenerationViewModel {
                 guard extra.isEmpty else {
                     return .error(400, "\"from_form\" can't be combined with \(extra.sorted().joined(separator: ", "))")
                 }
+                readPendingLoRAHeaders()
                 guard canGenerate else {
                     return .error(409, validationMessage ?? "a generation is already running")
                 }
@@ -1539,6 +1561,7 @@ extension GenerationViewModel {
         }
         var override = SamplingOverride()
         if let failure = applyVideoGenerateBody(json, override: &override) { return failure }
+        readPendingLoRAHeaders()
         guard canGenerate else {
             return .error(409, validationMessage ?? "a generation is already running")
         }
@@ -2036,19 +2059,17 @@ extension GenerationViewModel {
         // "gguf_int8_stream": true, once the inputs (which transformer),
         // the compute mode, the layers, the adapters and 参照補正 are in the
         // form: what WeightSourceRule refuses it for is a 400 (the int8
-        // cache file it does not need is no reason).
+        // cache file it does not need is no reason). For つなげて生成, the
+        // transformers its clips run (references in the first clip only:
+        // Ref2VA, then FL2VA), never one no clip runs.
         if ggufInt8StreamOverride == true {
             if effectiveComputeMode != .attentionCache {
                 return .error(400, "\"gguf_int8_stream\" needs compute_mode attentionCache")
             }
-            if !ggufInt8StreamAvailable(usesReferences: currentUsesReferences) {
-                let transformer = currentUsesReferences ? "Ref2VA" : "FL2VA"
-                return .error(400, "\"gguf_int8_stream\": the active model's \(transformer) transformer is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors of plain MiniMax-H3, or this GPU has no int8 tensor ops")
-            }
-            if let problem = currentWeightSource.problem, problem != .cacheMissing {
-                return .error(400, problem == .streamWithLayerSkip
-                              ? "\"gguf_int8_stream\" cannot be combined with dit_layers below \(defaultDitLayers)"
-                              : problem.apiMessage)
+            if let message = WeightSourceRule.streamRequestProblem(
+                jobs: currentWeightSourceJobs, available: { self.ggufInt8StreamAvailable(usesReferences: $0) },
+                defaultLayers: defaultDitLayers) {
+                return .error(400, message)
             }
         }
         return nil
