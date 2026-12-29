@@ -115,6 +115,10 @@ typedef struct {
      * whatever the file stores them as (int8, or F16 in the diffusers
      * layout). */
     uint64_t replaced_values;
+    /* AdaLN factors on the dense time embedding (adaln_blocks counts curve
+     * factors too), final modulation included. A curve-form ("pruned")
+     * checkpoint takes them only with H3_TIME_EMBEDDER. */
+    int dense_adaln;
 } h3_lora_info;
 
 enum {

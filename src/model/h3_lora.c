@@ -465,6 +465,7 @@ static int check_adaln(adapter_index *ad, h3_lora_info *info,
         if (!dense) continue;
         ad->dense_count++;
         if (info) {
+            info->dense_adaln++;
             if (!info->rank_min || (int)r < info->rank_min) info->rank_min = (int)r;
             if ((int)r > info->rank_max) info->rank_max = (int)r;
             continue;

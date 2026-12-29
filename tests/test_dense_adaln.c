@@ -118,6 +118,7 @@ static void all_slots(h3_gpu *gpu, unsigned first) {
     h3_lora_info info;
     CHECK(h3_lora_inspect(path, &info, error, sizeof(error)));
     CHECK(info.adaln_blocks == (int)(50-first) && !info.pi_h3 && !info.unsupported);
+    CHECK(info.dense_adaln == (int)(51-first));
     h3_lora adapter = {path, 0.5f};
     h3_lora_set *set = load(gpu, &adapter, 1);
     CHECK(set && h3_lora_set_has_adaln(set));
@@ -272,7 +273,7 @@ static void turbo_test(h3_gpu *gpu, h3_weight_store *weights, h3_adaln_curve *cu
                        const char *adapter_path) {
     h3_lora_info info;
     CHECK(h3_lora_inspect(adapter_path, &info, error, sizeof(error)));
-    CHECK(info.adaln_blocks == 50 && !info.pi_h3);
+    CHECK(info.adaln_blocks == 50 && info.dense_adaln == 51 && !info.pi_h3);
     h3_lora adapter = {adapter_path, 1};
     h3_lora_set *set = load(gpu, &adapter, 1);
     CHECK(set && h3_lora_set_has_dense(set) && !h3_lora_set_has_curve(set));

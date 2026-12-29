@@ -230,6 +230,10 @@ public struct H3LoRAInfo: Sendable, Equatable {
     /// last evaluation instead of the video VAE decoder.
     public enum PiH3: Sendable, Equatable { case none, latent, pixels }
     public let piH3: PiH3
+    /// AdaLN factors on the dense time embedding (issue #13's 8-step
+    /// Turbo): a curve-form ("pruned") checkpoint takes them only with
+    /// H3_TIME_EMBEDDER (h3_lora_info.dense_adaln).
+    public let denseAdaLN: Bool
 
     /// Reads only the safetensors header - cheap enough to call from the UI.
     public static func inspect(path: String) throws -> H3LoRAInfo {
@@ -247,7 +251,8 @@ public struct H3LoRAInfo: Sendable, Equatable {
             recommendsRenoise: info.sampler == Int32(H3_SAMPLER_RENOISE),
             recommendedAudioShift: info.audio_sigma_shift > 0 ? Double(info.audio_sigma_shift) : nil,
             piH3: info.pi_h3 == Int32(H3_PI_H3_PIXELS) ? .pixels :
-                  info.pi_h3 == Int32(H3_PI_H3_LATENT) ? .latent : .none)
+                  info.pi_h3 == Int32(H3_PI_H3_LATENT) ? .latent : .none,
+            denseAdaLN: info.dense_adaln > 0)
     }
 }
 
@@ -1170,6 +1175,21 @@ public final class H3Engine: @unchecked Sendable {
         "H3_GGUF_INT8_STREAM", "H3_COMFY_INT8_STREAM", "H3_ATTENTION_CACHE",
         "H3_ATTENTION_CACHE_DIR", "H3_INT8_STREAM_MLP",
     ]
+
+    /// Whether the transformer the inputs use is curve-form ("pruned": no
+    /// time_embedder), so a dense AdaLN LoRA needs H3_TIME_EMBEDDER.
+    /// Reads safetensors/GGUF headers only.
+    public static func transformerIsCurveForm(modelDirectory: String, usesReferences: Bool) -> Bool {
+        let directory = modelDirectory + (usesReferences ? "/Ref2VA/transformer" : "/FL2VA/transformer")
+        return h3_adaln_curve_in_dir(directory) != 0
+    }
+
+    /// The time embedder a pruned model's dense AdaLN LoRA reads, as the
+    /// engine finds it (H3_TIME_EMBEDDER in the app's environment).
+    public static var timeEmbedderOption: String? {
+        guard let value = ProcessInfo.processInfo.environment["H3_TIME_EMBEDDER"], !value.isEmpty else { return nil }
+        return value
+    }
 
     public static func ggufInt8StreamAvailable(modelDirectory: String, usesReferences: Bool) -> Bool {
         int8StreamSource(modelDirectory: modelDirectory, usesReferences: usesReferences) != nil

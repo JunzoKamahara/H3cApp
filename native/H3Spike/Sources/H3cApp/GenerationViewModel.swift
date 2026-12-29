@@ -538,6 +538,16 @@ final class GenerationViewModel: ObservableObject {
     /// tables, and the form asks on every redraw. Emptied when an engine is
     /// installed.
     private var ggufInt8StreamAvailability: [String: H3Engine.Int8StreamSource?] = [:]
+    /// transformerIsCurveForm per model folder and transformer.
+    private var curveFormTransformers: [String: Bool] = [:]
+    func transformerIsCurveForm(usesReferences: Bool) -> Bool {
+        guard !modelDirectory.isEmpty else { return false }
+        let key = "\(modelDirectory)|\(usesReferences)"
+        if let known = curveFormTransformers[key] { return known }
+        let curve = H3Engine.transformerIsCurveForm(modelDirectory: modelDirectory, usesReferences: usesReferences)
+        curveFormTransformers[key] = curve
+        return curve
+    }
 
     /// Where the active model's int8 blocks can come from without a cache
     /// file (AppPreferences.useGGUFInt8Stream), on a GPU with int8 tensor
@@ -1230,6 +1240,7 @@ final class GenerationViewModel: ObservableObject {
         self.engine = engine
         // The folder may hold other files than when it was last asked about.
         ggufInt8StreamAvailability = [:]
+        curveFormTransformers = [:]
         adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
         if let device = engine.device {
             deviceLine = "\(device.name) · \(device.architecture)"
@@ -1497,6 +1508,7 @@ final class GenerationViewModel: ObservableObject {
             return problem
         }
         if let pikaFlexProblem { return pikaFlexProblem }
+        if let denseAdaLNProblem { return denseAdaLNProblem }
         if let codecopsdCorrectionProblem { return codecopsdCorrectionProblem }
         // Where the weights come from, by the rule every path uses
         // (WeightSourceRule); for つなげて生成, every clip's, before the
