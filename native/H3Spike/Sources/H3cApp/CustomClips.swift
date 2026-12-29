@@ -113,35 +113,12 @@ extension GenerationViewModel {
     /// reference switches). Lip sync carries on from clip to clip, a clip
     /// starting past the end of its audio going without it.
     func chainClipPlans() -> [ChainClipPlan] {
-        var plans: [ChainClipPlan]
+        var plans = chainClipImagePlans()
         var audio: [ChainClipSpec.Audio] = []
         var audioFiles: [(path: String?, offset: Double)] = []
         if usesCustomClips {
-            plans = customClips.enumerated().map { index, clip in
-                var plan = ChainClipPlan(frames: clip.frames, text: clip.prompt, continues: index > 0 && !clip.startsFresh)
-                if index > 0 {
-                    switch clip.images {
-                    case .same: plan.images = .form
-                    case .references:
-                        let inputs = clip.referenceInputs
-                        plan.images = inputs.isEmpty ? .none : .references(inputs)
-                    case .frames:
-                        plan.images = clip.firstFrame == nil && clip.lastFrame == nil
-                            ? .none : .frames(first: clip.firstFrame, last: clip.lastFrame)
-                    }
-                }
-                return plan
-            }
             audio = customClips.map(\.audio)
             audioFiles = customClips.map { ($0.audioPath, max(0, $0.audioOffset)) }
-        } else {
-            plans = currentChainPlan.enumerated().map { index, frames in
-                var plan = ChainClipPlan(frames: frames,
-                                         text: index < clipPrompts.count ? clipPrompts[index] : nil,
-                                         continues: index > 0)
-                if !chainClipUsesReferences(clipReferences, index: index) { plan.images = .none }
-                return plan
-            }
         }
         var lengths: [String: Double?] = [:]
         func length(_ path: String) -> Double? {
@@ -166,6 +143,39 @@ extension GenerationViewModel {
             if let current, length(current.path).map({ current.offset < $0 - 0.1 }) ?? true {
                 plans[index].audioPath = current.path
                 plans[index].audioOffset = current.offset
+            }
+        }
+        return plans
+    }
+
+    /// chainClipPlans without the lip sync: each clip's length, text,
+    /// images and whether it continues. Reads no files, so the form can ask
+    /// on every redraw (chainWeightSourceProblem).
+    func chainClipImagePlans() -> [ChainClipPlan] {
+        let plans: [ChainClipPlan]
+        if usesCustomClips {
+            plans = customClips.enumerated().map { index, clip in
+                var plan = ChainClipPlan(frames: clip.frames, text: clip.prompt, continues: index > 0 && !clip.startsFresh)
+                if index > 0 {
+                    switch clip.images {
+                    case .same: plan.images = .form
+                    case .references:
+                        let inputs = clip.referenceInputs
+                        plan.images = inputs.isEmpty ? .none : .references(inputs)
+                    case .frames:
+                        plan.images = clip.firstFrame == nil && clip.lastFrame == nil
+                            ? .none : .frames(first: clip.firstFrame, last: clip.lastFrame)
+                    }
+                }
+                return plan
+            }
+        } else {
+            plans = currentChainPlan.enumerated().map { index, frames in
+                var plan = ChainClipPlan(frames: frames,
+                                         text: index < clipPrompts.count ? clipPrompts[index] : nil,
+                                         continues: index > 0)
+                if !chainClipUsesReferences(clipReferences, index: index) { plan.images = .none }
+                return plan
             }
         }
         return plans

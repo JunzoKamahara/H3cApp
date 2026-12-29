@@ -16,7 +16,9 @@
  * projection's weight on the GPU when the block is loaded (resident
  * weights) or every time it is streamed in (int8 attention cache, SSD
  * streaming). Stacked adapters are concatenated along the rank, so N
- * adapters cost one matmul per row group, not N. */
+ * adapters cost one matmul per row group, not N. Dense AdaLN uses a
+ * separate path during schedule creation, streaming B in row ranges
+ * and evaluating the low-rank product only for the requested times. */
 
 #include "h3.h"
 #include "h3_gpu.h"
@@ -37,11 +39,8 @@ enum {
 
 enum { H3_LORA_QKV = 0, H3_LORA_OUT = 1, H3_LORA_FC1 = 2, H3_LORA_FC2 = 3,
        H3_LORA_PROJECTIONS = 4,
-       /* Not a block projection: the curve-form AdaLN projection
-        * (blocks.N.adaln_proj.linear, [96768, k] on the k-dim curve), which
-        * LMS Sharp's "curve branches" patch. Kept outside the projection
-        * arrays; see h3_lora_set_adaln_delta. */
-       H3_LORA_ADALN = 4 };
+       /* Schedule projections live outside the backbone arrays. */
+       H3_LORA_ADALN = 4, H3_LORA_FINAL_ADALN = 5 };
 
 /* Which rows of the projection a tensor's lora_B covers, in its own file's
  * layout: the whole projection, one of the diffusers to_q/to_k/to_v parts,
@@ -68,16 +67,16 @@ typedef enum {
 } h3_lora_style;
 
 typedef struct {
-    int refiner;          /* 0: DiT blocks, 1: token refiner */
+    int refiner;          /* 0: DiT (including final), 1: token refiner */
     int block;
-    int projection;       /* H3_LORA_QKV .. H3_LORA_FC2 */
+    int projection;       /* block or schedule projection */
     h3_lora_part part;
     h3_lora_role role;
     h3_lora_style style;
 } h3_lora_key;
 
 /* Classifies one adapter tensor name. Returns 1 for a factor or alpha of a
- * supported block projection, 0 for anything else. */
+ * supported block or AdaLN projection, 0 for anything else. */
 int h3_lora_parse_key(const char *name, h3_lora_key *key);
 
 /* Engine row that row `row` of a projection row group lands on. QKV has
@@ -91,7 +90,7 @@ uint32_t h3_lora_rows(int projection);
 
 typedef struct h3_lora_set h3_lora_set;
 
-/* Reads and normalizes every adapter and uploads its factors to `gpu`.
+/* Upload backbone factors and index dense AdaLN factors for streaming.
  * Returns NULL with `error` set on unreadable or shape-incompatible files. */
 h3_lora_set *h3_lora_set_load(h3_gpu *gpu, const h3_lora *loras,
                               size_t count, char *error, size_t error_size);
@@ -125,5 +124,14 @@ int h3_lora_set_apply_int8(h3_lora_set *set, h3_gpu *gpu, int refiner,
 const float *h3_lora_set_adaln_delta(const h3_lora_set *set, unsigned block,
                                      uint32_t *rank);
 int h3_lora_set_has_adaln(const h3_lora_set *set);
+int h3_lora_set_has_dense(const h3_lora_set *set);
+int h3_lora_set_has_curve(const h3_lora_set *set);
+/* Generate one row-major [time_rows, outputs] F32 correction on the host.
+ * target = 0..49 or H3_LORA_DIT_BLOCKS for final modulation. On success
+ * *out is NULL for an untouched projection, otherwise owned by the caller. */
+int h3_lora_dense_delta(const h3_lora_set *set, unsigned target,
+                        const float *silu, uint32_t time_rows, float **out,
+                        char *error, size_t error_size);
+void h3_lora_release_dense(h3_lora_set *set);
 
 #endif

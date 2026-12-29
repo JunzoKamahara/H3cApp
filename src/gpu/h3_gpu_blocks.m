@@ -270,6 +270,53 @@ int h3_gpu_dequantize(h3_gpu *opaque, h3_gpu_tensor *output,
         });
 }
 
+int h3_gpu_gguf_int8_fused(h3_gpu *opaque, h3_gpu_tensor *output,
+                           h3_gpu_tensor *scales, const h3_gpu_tensor *raw,
+                           const h3_gpu_tensor *maxima, uint32_t quant,
+                           uint32_t blocks, uint32_t block_elements,
+                           uint32_t block_bytes, uint32_t columns,
+                           uint32_t qkv_inner, uint32_t qkv_head_dim) {
+    H3GPU *gpu = GPU(opaque);
+    /* Q4_K (11) and Q8_0 (8), as h3_quant_type numbers them. */
+    int q4_k = quant == 11 && block_elements == 256 && block_bytes == 144;
+    int q8_0 = quant == 8 && block_elements == 32 && block_bytes == 34;
+    size_t values = (size_t)blocks * block_elements;
+    size_t rows = columns ? values / columns : 0;
+    if ((!q4_k && !q8_0) || !columns || columns % block_elements ||
+        values % columns || values > UINT32_MAX) {
+        h3_gpu_set_error(gpu, @"invalid fused GGUF int8 conversion");
+        return 0;
+    }
+    if (!h3_gpu_require_elements(gpu, raw, (size_t)blocks * block_bytes,
+                                 @"fused int8 input") ||
+        TENSOR(raw).dtype != H3_GPU_I8 ||
+        !h3_gpu_require_i8(gpu, output, values, @"fused int8 output") ||
+        !h3_gpu_require_f32(gpu, scales, rows, @"fused int8 scales") ||
+        !h3_gpu_require_f32(gpu, maxima, rows, @"fused int8 row maxima"))
+        return 0;
+    if (qkv_inner && (!qkv_head_dim || qkv_inner % qkv_head_dim ||
+                      values != (size_t)3 * qkv_inner * columns)) {
+        h3_gpu_set_error(gpu, @"invalid QKV row reorder");
+        return 0;
+    }
+    struct {
+        struct {
+            uint32_t quant, blocks, out_f32, block_elements;
+            uint32_t columns, qkv_inner, qkv_head_dim;
+        } q;
+        uint32_t groups;
+    } args = {{quant, blocks, 0, block_elements, columns, qkv_inner,
+               qkv_head_dim}, blocks * (q4_k ? 8u : 1u)};
+    return h3_gpu_dispatch_1d(gpu, @"h3_gguf_int8_fused", args.groups,
+        ^(id<MTLComputeCommandEncoder> encoder) {
+            [encoder setBuffer:TENSOR(raw).buffer offset:0 atIndex:0];
+            [encoder setBuffer:TENSOR(output).buffer offset:0 atIndex:1];
+            [encoder setBuffer:TENSOR(scales).buffer offset:0 atIndex:2];
+            [encoder setBuffer:TENSOR(maxima).buffer offset:0 atIndex:3];
+            [encoder setBytes:&args length:sizeof(args) atIndex:4];
+        });
+}
+
 int h3_gpu_hadamard_rows_bf16(h3_gpu *opaque, h3_gpu_tensor *values,
                               uint32_t rows, uint32_t columns, uint32_t group) {
     H3GPU *gpu = GPU(opaque);
@@ -289,6 +336,59 @@ int h3_gpu_hadamard_rows_bf16(h3_gpu *opaque, h3_gpu_tensor *values,
             [encoder setBuffer:TENSOR(values).buffer offset:0 atIndex:0];
             [encoder setBytes:&args length:sizeof(args) atIndex:1];
         });
+}
+
+int h3_gpu_rotate_quantize_bf16_int8(h3_gpu *opaque, h3_gpu_tensor *output,
+                                     h3_gpu_tensor *scales,
+                                     const h3_gpu_tensor *input,
+                                     uint32_t rows, uint32_t padded_rows,
+                                     uint32_t columns, uint32_t group,
+                                     uint32_t scale_group, int head_major,
+                                     float clip) {
+    H3GPU *gpu = GPU(opaque);
+    uint32_t scale_groups = scale_group ? columns / scale_group : 1;
+    if (!gpu || !rows || padded_rows < rows || !columns || columns % 256 ||
+        columns > 16384 ||
+        (group != 4 && group != 16 && group != 64 && group != 256) ||
+        (scale_group && (scale_group % 256 || columns % scale_group)) ||
+        scale_groups > 64 ||
+        !h3_gpu_require_bf16(gpu, input, (size_t)rows * columns,
+                             @"rotated int8 input") ||
+        !h3_gpu_require_i8(gpu, output, (size_t)padded_rows * columns,
+                           @"rotated int8 output") ||
+        !h3_gpu_require_f32(gpu, scales, (size_t)padded_rows * scale_groups,
+                            @"rotated int8 scales") ||
+        !h3_gpu_require_command(gpu)) {
+        if (gpu) h3_gpu_set_error(gpu, @"invalid ConvRot rotation and int8 quantization");
+        return 0;
+    }
+    id<MTLComputePipelineState> pipeline =
+        h3_gpu_pipeline(gpu, @"h3_rotate_quantize_bf16_int8");
+    if (!pipeline || pipeline.maxTotalThreadsPerThreadgroup < 256) {
+        h3_gpu_set_error(gpu, @"device cannot dispatch the ConvRot int8 quantizer");
+        return 0;
+    }
+    struct {
+        uint32_t rows, columns, group, scale_group;
+        float clip;
+        uint32_t head_major;
+    } args = {rows, columns, group, scale_group, clip, head_major ? 1u : 0u};
+    @autoreleasepool {
+        id<MTLComputeCommandEncoder> encoder =
+            [gpu.command computeCommandEncoder];
+        [encoder setComputePipelineState:pipeline];
+        [encoder setBuffer:TENSOR(input).buffer offset:0 atIndex:0];
+        [encoder setBuffer:TENSOR(output).buffer offset:0 atIndex:1];
+        [encoder setBuffer:TENSOR(scales).buffer offset:0 atIndex:2];
+        [encoder setBytes:&args length:sizeof(args) atIndex:3];
+        [encoder dispatchThreadgroups:MTLSizeMake(padded_rows, 1, 1)
+                 threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encoder endEncoding];
+    }
+    h3_gpu_stats stats = gpu.stats;
+    stats.direct_dispatches++;
+    gpu.stats = stats;
+    return 1;
 }
 
 int h3_gpu_comfy_int8_expand(h3_gpu *opaque, h3_gpu_tensor *output,
@@ -1075,7 +1175,7 @@ int h3_gpu_gate_adaln_bf16(
     return 1;
 }
 
-int h3_gpu_gate_adaln_quantize_int8(
+static int h3_gpu_gate_adaln_quantize_int8_rotation(
                      h3_gpu *opaque, h3_gpu_tensor *gated_residual,
                      h3_gpu_tensor *quantized_output,
                      h3_gpu_tensor *quantized_scales,
@@ -1087,12 +1187,19 @@ int h3_gpu_gate_adaln_quantize_int8(
                      const h3_gpu_tensor *row_map, uint32_t rows,
                      uint32_t padded_rows, uint32_t width, uint32_t slots,
                      uint32_t gate_slot, uint32_t shift_slot,
-                     uint32_t scale_slot, float epsilon) {
+                     uint32_t scale_slot, float epsilon,
+                     uint32_t rotation) {
     H3GPU *gpu = GPU(opaque);
     size_t elements = (size_t)rows * width;
     size_t padded_elements = (size_t)padded_rows * width;
+    if (rotation && rotation != 4 && rotation != 16 && rotation != 64 &&
+        rotation != 256) {
+        h3_gpu_set_error(gpu, @"invalid ConvRot rotation for the fused AdaLN");
+        return 0;
+    }
     if (!gpu.tensorOpsEnabled || !rows || padded_rows < rows || !width ||
-        width > 5376 || gate_slot >= slots || shift_slot >= slots ||
+        width > 5376 || (rotation && width != 5376) ||
+        gate_slot >= slots || shift_slot >= slots ||
         scale_slot >= slots || elements > UINT32_MAX ||
         !h3_gpu_require_bf16(gpu, residual, elements,
                              @"fused int8 gate AdaLN residual") ||
@@ -1121,7 +1228,9 @@ int h3_gpu_gate_adaln_quantize_int8(
     gate_adaln_args args = {
         rows, width, slots, gate_slot, shift_slot, scale_slot, epsilon
     };
-    NSString *pipeline_name = width == 5376 &&
+    NSString *pipeline_name = rotation ?
+        @"h3_gate_adaln_rotate_quantize_int8" :
+        width == 5376 &&
         h3_option("H3_DISABLE_VECTOR_GATE_ADALN") == NULL ?
         @"h3_gate_adaln_quantize_int8" :
         @"h3_gate_adaln_quantize_int8_scalar";
@@ -1146,6 +1255,8 @@ int h3_gpu_gate_adaln_quantize_int8(
         [encoder setBuffer:TENSOR(quantized_output).buffer offset:0 atIndex:7];
         [encoder setBuffer:TENSOR(quantized_scales).buffer offset:0 atIndex:8];
         [encoder setBytes:&args length:sizeof(args) atIndex:9];
+        if (rotation)
+            [encoder setBytes:&rotation length:sizeof(rotation) atIndex:10];
         [encoder dispatchThreadgroups:MTLSizeMake(padded_rows, 1, 1)
                  threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
         [encoder endEncoding];
@@ -1154,6 +1265,44 @@ int h3_gpu_gate_adaln_quantize_int8(
     stats.direct_dispatches++;
     gpu.stats = stats;
     return 1;
+}
+
+int h3_gpu_gate_adaln_quantize_int8(
+                     h3_gpu *opaque, h3_gpu_tensor *gated_residual,
+                     h3_gpu_tensor *quantized_output,
+                     h3_gpu_tensor *quantized_scales,
+                     const h3_gpu_tensor *residual,
+                     const h3_gpu_tensor *branch,
+                     const h3_gpu_tensor *norm_weight,
+                     const h3_gpu_tensor *gate_modulation,
+                     const h3_gpu_tensor *norm_modulation,
+                     const h3_gpu_tensor *row_map, uint32_t rows,
+                     uint32_t padded_rows, uint32_t width, uint32_t slots,
+                     uint32_t gate_slot, uint32_t shift_slot,
+                     uint32_t scale_slot, float epsilon) {
+    return h3_gpu_gate_adaln_quantize_int8_rotation(opaque, gated_residual,
+        quantized_output, quantized_scales, residual, branch, norm_weight,
+        gate_modulation, norm_modulation, row_map, rows, padded_rows, width,
+        slots, gate_slot, shift_slot, scale_slot, epsilon, 0);
+}
+
+int h3_gpu_gate_adaln_rotate_quantize_int8(
+                     h3_gpu *opaque, h3_gpu_tensor *gated_residual,
+                     h3_gpu_tensor *quantized_output,
+                     h3_gpu_tensor *quantized_scales,
+                     const h3_gpu_tensor *residual,
+                     const h3_gpu_tensor *branch,
+                     const h3_gpu_tensor *norm_weight,
+                     const h3_gpu_tensor *gate_modulation,
+                     const h3_gpu_tensor *norm_modulation,
+                     const h3_gpu_tensor *row_map, uint32_t rows,
+                     uint32_t padded_rows, uint32_t width, uint32_t slots,
+                     uint32_t gate_slot, uint32_t shift_slot,
+                     uint32_t scale_slot, float epsilon, uint32_t rotation) {
+    return h3_gpu_gate_adaln_quantize_int8_rotation(opaque, gated_residual,
+        quantized_output, quantized_scales, residual, branch, norm_weight,
+        gate_modulation, norm_modulation, row_map, rows, padded_rows, width,
+        slots, gate_slot, shift_slot, scale_slot, epsilon, rotation);
 }
 
 static int h3_gpu_qkv_rope_bf16_layout(h3_gpu *opaque, h3_gpu_tensor *query,

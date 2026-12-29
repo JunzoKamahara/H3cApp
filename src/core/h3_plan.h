@@ -25,7 +25,8 @@ typedef struct {
     int text_prefetch_depth;   /* Qwen layers read ahead (H3_QWEN_PREFETCH_DEPTH) */
     /* DiT weights held for the whole denoise beyond what SSD streaming and
      * the int8 attention cache keep (both stream blocks): the resident
-     * mode's whole transformer, and LoRA factors. */
+     * mode's whole transformer, LoRA factors, and what the GGUF int8
+     * stream's buffers take beyond the cache's two slots. */
     uint64_t dit_resident_bytes;
     size_t text_tokens;
     size_t vision_tokens;
@@ -35,7 +36,8 @@ typedef struct {
     const h3_plan_visual *visuals;
     size_t visual_count;
     /* The DiT's dense linears run in int8 (a GPU with tensor units, and
-     * neither SSD streaming nor a HyperFlow checkpoint): fewer and smaller
+     * neither SSD streaming - unless the GGUF int8 stream takes it over -
+     * nor a HyperFlow checkpoint): fewer and smaller
      * activation buffers per token. */
     int dit_int8;
     /* The video VAE decoder's block linears run in int8 (a GPU with tensor

@@ -108,6 +108,33 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(video["reference_paths"], ["/b.png"])
         self.assertEqual(image["references"], ["/b.png", "/c.png"])
 
+    def test_gguf_int8_stream_flag_overrides_the_json(self):
+        self.http.side_effect = [response({"job_id": n}, 202) for n in "jkl"] + [response({"valid": True})]
+        self.assertEqual(self.invoke("generate", "--gguf-int8-stream", "on", body={"prompt": "test"}), 0)
+        self.assertEqual(self.invoke("generate", "--gguf-int8-stream", "off",
+                                     body={"prompt": "test", "gguf_int8_stream": True}), 0)
+        self.assertEqual(self.invoke("generate", body={"prompt": "test"}), 0)
+        self.assertEqual(self.invoke("validate", "--gguf-int8-stream", "on", body={"prompt": "test"}), 0)
+        sent = [b.get("gguf_int8_stream") for b in self.posted()]
+        self.assertEqual(sent, [True, False, None, True])
+        self.assertNotIn("gguf_int8_stream", self.posted()[2])
+        self.assertEqual(self.invoke("generate", "--gguf-int8-stream", "yes", body={"prompt": "test"}), 2)
+
+    def test_generate_conditioning_sends_gguf_int8_stream_only_when_given(self):
+        caps = {"external_conditioning": {"available": True}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rows.safetensors"
+            path.write_bytes(b"SAFETENSORS")
+            for flag, sent in ((["--gguf-int8-stream", "on"], True), (["--gguf-int8-stream", "off"], False), ([], None)):
+                self.http.reset_mock()
+                self.http.side_effect = [response(caps), response({"job_id": "j", "state": "running"}, 202)]
+                self.assertEqual(self.invoke("generate-conditioning", str(path), *flag, "--client-request-id", "c"), 0)
+                body = self.http.call_args_list[1].args[0].data
+                params = json.loads(body.split(b"application/json\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
+                self.assertEqual(params.get("gguf_int8_stream", None), sent, flag)
+                if sent is None:
+                    self.assertNotIn("gguf_int8_stream", params)
+
     def test_upload_sends_one_picture_part(self):
         reply = {"upload_id": "u1", "ref": "upload:u1"}
         self.http.side_effect = [response(reply, 201)]

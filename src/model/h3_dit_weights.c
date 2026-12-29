@@ -1134,8 +1134,239 @@ static int read_comfy_layer(h3_dit_attention_job *job) {
     return job->ok;
 }
 
+/* --- H3_GGUF_INT8_STREAM: the int8 slot from a GGUF's own blocks -------- */
+
+/* Every active block's four projections, described once: where each raw
+ * payload is and how it decodes. Refuses (saying why) a block this path
+ * cannot convert, and any format but the two it was checked on. */
+int h3_dit_gguf_int8_available(h3_dit *dit, char *error, size_t error_size) {
+    h3_gguf_int8_matrix (*matrices)[H3_GGUF_INT8_MATRICES] =
+        calloc(H3_DIT_BLOCKS, sizeof(*matrices));
+    if (!matrices) {
+        h3_dit_fail(error, error_size, "out of memory describing GGUF blocks");
+        return 0;
+    }
+    unsigned counts[2] = {0, 0};
+    for (unsigned layer = 0; layer < H3_DIT_BLOCKS; layer++) {
+        if (!dit->block_active[layer]) continue;
+        for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+            h3_gguf_int8_matrix *matrix = &matrices[layer][linear];
+            if (!h3_gguf_int8_describe(dit->weights, layer, linear, matrix,
+                                       error, error_size)) {
+                free(matrices);
+                return 0;
+            }
+            if (matrix->quant != H3_QUANT_Q4_K &&
+                matrix->quant != H3_QUANT_Q8_0) {
+                h3_dit_fail(error, error_size, "blocks.%u.%s is %s: "
+                     "H3_GGUF_INT8_STREAM takes Q4_K and Q8_0 blocks only",
+                     layer, h3_gguf_int8_name(linear),
+                     h3_quant_name(matrix->quant));
+                free(matrices);
+                return 0;
+            }
+            if (linear == H3_GGUF_INT8_QKV && matrix->qkv_inner &&
+                (matrix->qkv_inner != INNER ||
+                 matrix->qkv_head_dim != HEAD_DIM)) {
+                h3_dit_fail(error, error_size,
+                     "blocks.%u: unexpected QKV layout", layer);
+                free(matrices);
+                return 0;
+            }
+            counts[matrix->quant == H3_QUANT_Q8_0]++;
+        }
+    }
+    free(dit->gguf_int8_matrices);
+    dit->gguf_int8_matrices = matrices;
+    fprintf(stderr, "h3: GGUF int8 stream: %u matrices (Q4_K %u, Q8_0 %u)\n",
+            counts[0] + counts[1], counts[0], counts[1]);
+    return 1;
+}
+
+/* Two raw slots (each matrix as large as its largest payload), the shared
+ * BF16 work area and one int8 slot. */
+int h3_dit_allocate_gguf_int8(h3_dit *dit, char *error, size_t error_size) {
+    uint64_t largest[H3_GGUF_INT8_MATRICES] = {0};
+    size_t work = 0;
+    for (unsigned layer = 0; layer < H3_DIT_BLOCKS; layer++) {
+        if (!dit->block_active[layer]) continue;
+        for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+            const h3_gguf_int8_matrix *matrix =
+                &dit->gguf_int8_matrices[layer][linear];
+            if (matrix->bytes > largest[linear]) largest[linear] = matrix->bytes;
+            size_t values = (size_t)matrix->rows * matrix->columns;
+            if (values > work) work = values;
+        }
+    }
+    int ok = work > 0;
+    uint64_t raw_bytes = 0;
+    for (unsigned slot = 0; ok && slot < 2; slot++)
+        for (unsigned linear = 0; ok && linear < H3_GGUF_INT8_MATRICES;
+             linear++) {
+            dit->gguf_int8_raw[slot][linear] = h3_gpu_tensor_new_i8(
+                dit->gpu, (size_t)largest[linear]);
+            ok = dit->gguf_int8_raw[slot][linear] != NULL;
+            raw_bytes += largest[linear];
+        }
+    if (ok) {
+        dit->gguf_int8_work = h3_gpu_tensor_new_bf16(dit->gpu, work);
+        ok = dit->gguf_int8_work != NULL;
+    }
+    if (!ok) {
+        h3_dit_fail(error, error_size, "cannot allocate the GGUF int8 "
+             "buffers: %s", h3_gpu_error(dit->gpu));
+        return 0;
+    }
+    if (!h3_dit_allocate_attention_slot(dit, &dit->attention_slots[0], error,
+                                        error_size)) return 0;
+    /* =fused: one F32 per row of every converted matrix (11.62 MiB for 50
+     * blocks), kept with the DiT. */
+    uint64_t maxima_bytes = 0;
+    for (unsigned layer = 0; dit->gguf_int8_fused && layer < H3_DIT_BLOCKS;
+         layer++) {
+        if (!dit->block_active[layer]) continue;
+        for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+            const h3_gguf_int8_matrix *matrix =
+                &dit->gguf_int8_matrices[layer][linear];
+            dit->gguf_int8_maxima_state[layer][linear] =
+                H3_GGUF_INT8_MAXIMA_NONE;
+            if (!h3_gguf_int8_fusable(matrix)) continue;
+            dit->gguf_int8_maxima[layer][linear] =
+                h3_gpu_tensor_new_f32(dit->gpu, matrix->rows);
+            if (!dit->gguf_int8_maxima[layer][linear]) {
+                h3_dit_fail(error, error_size, "cannot allocate the GGUF "
+                     "int8 row maxima: %s", h3_gpu_error(dit->gpu));
+                return 0;
+            }
+            maxima_bytes += (uint64_t)matrix->rows * sizeof(float);
+        }
+    }
+    double mib = 1024.0 * 1024.0;
+    uint64_t int8_bytes =
+        (uint64_t)INNER * 3 * HIDDEN + (uint64_t)HIDDEN * INNER +
+        (uint64_t)FFN * 2 * HIDDEN + (uint64_t)HIDDEN * FFN +
+        ((uint64_t)INNER * 3 + HIDDEN + (uint64_t)FFN * 2 + HIDDEN) *
+            sizeof(float);
+    fprintf(stderr, "h3: weight_source=gguf_int8_%s: raw 2 x %.2f MiB, "
+            "BF16 work %.2f MiB, int8 + scales 1 x %.2f MiB, row maxima "
+            "%.2f MiB, no attention cache\n",
+            dit->gguf_int8_fused ? "fused" : "two_stage",
+            (double)raw_bytes / 2.0 / mib, (double)work * 2.0 / mib,
+            (double)int8_bytes / mib, (double)maxima_bytes / mib);
+    return 1;
+}
+
+void h3_dit_free_gguf_int8(h3_dit *dit) {
+    for (unsigned slot = 0; slot < 2; slot++)
+        for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++)
+            h3_dit_free_tensor(&dit->gguf_int8_raw[slot][linear]);
+    h3_dit_free_tensor(&dit->gguf_int8_work);
+    for (unsigned layer = 0; layer < H3_DIT_BLOCKS; layer++)
+        for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+            h3_dit_free_tensor(&dit->gguf_int8_maxima[layer][linear]);
+            dit->gguf_int8_maxima_state[layer][linear] =
+                H3_GGUF_INT8_MAXIMA_NONE;
+        }
+    free(dit->gguf_int8_matrices);
+    dit->gguf_int8_matrices = NULL;
+}
+
+/* As the block's command puts the adapter's projections in the slot's
+ * place (h3_dit_block.c): OUT always, FC1 and FC2 with the MLP streamed.
+ * H3_GGUF_INT8_* and H3_COMFY_* name the four projections in one order. */
+int h3_dit_gguf_int8_replaced(const h3_dit *dit, unsigned layer,
+                              unsigned linear) {
+    _Static_assert((int)H3_GGUF_INT8_OUT == (int)H3_COMFY_OUT &&
+                   (int)H3_GGUF_INT8_FC1 == (int)H3_COMFY_FC1 &&
+                   (int)H3_GGUF_INT8_FC2 == (int)H3_COMFY_FC2,
+                   "one order for the four projections");
+    if (!dit->overlay_int8 || layer >= H3_DIT_BLOCKS ||
+        linear == H3_GGUF_INT8_QKV || linear >= H3_GGUF_INT8_MATRICES)
+        return 0;
+    if (linear != H3_GGUF_INT8_OUT && !dit->mlp_stream) return 0;
+    return dit->overlay_int8[layer][linear] != NULL;
+}
+
+/* One reader thread's share of a block's raw payloads: a byte range of one
+ * matrix, so that several requests are outstanding (as read_comfy_layer). */
+typedef struct {
+    h3_dit_attention_job *job;
+    unsigned linear;
+    unsigned piece;
+    unsigned pieces;
+    int ok;
+    char error[512];
+} gguf_int8_read;
+
+static void *read_gguf_int8_piece_thread(void *opaque) {
+    gguf_int8_read *read = opaque;
+    h3_dit *dit = read->job->dit;
+    const h3_gguf_int8_matrix *matrix =
+        &dit->gguf_int8_matrices[read->job->layer][read->linear];
+    uint64_t first = matrix->bytes * read->piece / read->pieces;
+    uint64_t last = matrix->bytes * (read->piece + 1) / read->pieces;
+    size_t offset = (size_t)first;
+    size_t count = (size_t)(last - first);
+    uint64_t file_offset = matrix->file_offset + first;
+    read->ok = h3_gpu_tensor_stream_file_runs_i8(
+        dit->gguf_int8_raw[read->job->slot][read->linear], matrix->path, 1,
+        &offset, &file_offset, &count, read->error, sizeof(read->error));
+    return NULL;
+}
+
+static int read_gguf_int8_layer(h3_dit_attention_job *job) {
+    double started = h3_dit_stream_now();
+    gguf_int8_read reads[COMFY_READERS];
+    pthread_t threads[COMFY_READERS];
+    int started_thread[COMFY_READERS] = {0};
+    unsigned count = 0;
+    job->ok = job->layer < H3_DIT_BLOCKS && job->slot < 2 &&
+              job->dit->block_active[job->layer];
+    job->bytes = 0;
+    job->error[0] = '\0';
+    if (!job->ok) {
+        snprintf(job->error, sizeof(job->error), "invalid GGUF block read");
+        return 0;
+    }
+    unsigned char *skipped = job->dit->gguf_int8_raw_skipped[job->slot];
+    for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++) {
+        skipped[linear] = (unsigned char)h3_dit_gguf_int8_replaced(
+            job->dit, job->layer, linear);
+        if (skipped[linear]) continue;
+        for (unsigned piece = 0; piece < comfy_pieces[linear]; piece++) {
+            reads[count] = (gguf_int8_read){.job = job, .linear = linear,
+                                            .piece = piece,
+                                            .pieces = comfy_pieces[linear]};
+            if (pthread_create(&threads[count], NULL,
+                               read_gguf_int8_piece_thread,
+                               &reads[count]) == 0)
+                started_thread[count] = 1;
+            else
+                read_gguf_int8_piece_thread(&reads[count]);
+            count++;
+        }
+    }
+    for (unsigned index = 0; index < count; index++) {
+        if (started_thread[index]) pthread_join(threads[index], NULL);
+        if (!reads[index].ok) {
+            job->ok = 0;
+            if (!job->error[0])
+                snprintf(job->error, sizeof(job->error), "%s",
+                         reads[index].error);
+        }
+    }
+    for (unsigned linear = 0; job->ok && linear < H3_GGUF_INT8_MATRICES;
+         linear++)
+        if (!skipped[linear])
+            job->bytes +=
+                job->dit->gguf_int8_matrices[job->layer][linear].bytes;
+    job->seconds = h3_dit_stream_now() - started;
+    return job->ok;
+}
+
 int h3_dit_read_attention_layer(h3_dit_attention_job *job) {
     if (job->dit->comfy_direct) return read_comfy_layer(job);
+    if (job->dit->gguf_int8) return read_gguf_int8_layer(job);
     h3_dit_attention_slot *slot = &job->dit->attention_slots[job->slot];
     const char *path = job->dit->attention_cache_path;
     h3_attention_cache_offsets off;

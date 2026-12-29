@@ -56,6 +56,12 @@ int h3_dit_set_codec_lora(h3_dit *dit, h3_codec_lora *lora,
                     "reduction, HyperFlow or ccv attention, on the video model");
         return 0;
     }
+    if (dit->gguf_int8) {
+        h3_codec_lora_free(lora);
+        h3_dit_fail(error, error_size, "CodecOPSD LoRA does not run with "
+                    "H3_GGUF_INT8_STREAM yet");
+        return 0;
+    }
     for (uint32_t i = 0; i < count; i++)
         if (rows[i] >= dit->sequence || (i && rows[i] <= rows[i - 1])) {
             h3_codec_lora_free(lora);

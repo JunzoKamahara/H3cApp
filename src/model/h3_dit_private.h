@@ -11,6 +11,7 @@
 #include "h3_lora.h"
 #include "h3_codec_lora.h"
 #include "h3_quant.h"
+#include "h3_gguf_int8.h"
 #include "h3_weights.h"
 #include <errno.h>
 #include <limits.h>
@@ -381,6 +382,44 @@ struct h3_dit {
      * mlp_stream are on, attention_cache_path is NULL. */
     int comfy_direct;
     h3_dit_comfy_block *comfy_blocks;
+    /* H3_GGUF_INT8_STREAM=two_stage (experimental): the int8 slot filled
+     * from the GGUF checkpoint's own blocks instead of an attention cache.
+     * The reader thread puts a block's raw payloads into gguf_int8_raw[slot]
+     * (the slots alternate); at the start of the block's command the GPU
+     * decodes each into the one shared BF16 work area and quantizes it into
+     * attention_slots[0] the way the cache is built (h3_gguf_int8.h), so
+     * the values are the cache's, bit for bit. One int8 slot is enough:
+     * every streamed block's command completes (h3_gpu_submit) before the
+     * next one is encoded. attention_stream and mlp_stream are on,
+     * attention_cache_path is NULL; attention_slots[1] stays empty.
+     * =fused: a matrix's first conversion also keeps each row's largest
+     * |value| (gguf_int8_maxima); once the command that made them has
+     * completed (gguf_int8_maxima_state READY), later visits go from the
+     * raw blocks straight to int8 (h3_gguf_int8_encode_fused), without the
+     * work area. The maxima stay with the DiT, as its blocks do. */
+    int gguf_int8;
+    int gguf_int8_fused;
+    h3_gpu_tensor *gguf_int8_maxima[H3_DIT_BLOCKS][H3_GGUF_INT8_MATRICES];
+    unsigned char gguf_int8_maxima_state[H3_DIT_BLOCKS][H3_GGUF_INT8_MATRICES];
+    uint64_t gguf_int8_fused_count;   /* matrices converted in one pass */
+    h3_gguf_int8_matrix (*gguf_int8_matrices)[H3_GGUF_INT8_MATRICES];
+    h3_gpu_tensor *gguf_int8_raw[2][H3_GGUF_INT8_MATRICES];
+    /* The projections each raw slot's block left unread: a pi-H3
+     * adapter's replaced ones (h3_dit_gguf_int8_replaced), which are never
+     * converted either. Written by the reader of that slot only. */
+    unsigned char gguf_int8_raw_skipped[2][H3_GGUF_INT8_MATRICES];
+    h3_gpu_tensor *gguf_int8_work;
+    uint64_t gguf_int8_converted;     /* matrices */
+    uint64_t gguf_int8_replaced;      /* matrices the adapter's took over */
+    uint64_t gguf_int8_blocks;        /* blocks converted */
+    /* Of attn_stream_bytes: the first block, read at load; the reads that
+     * wrapped from the last block to the first (each full computation's
+     * end); whether the ready raw slot is still to be converted (read
+     * for nothing if the DiT is released now). */
+    uint64_t gguf_int8_prime_bytes;
+    uint64_t gguf_int8_wraps;
+    uint64_t gguf_int8_wrap_bytes;
+    int gguf_int8_ready_unused;
     unsigned attn_ready_layer;
     unsigned attn_ready_slot;
     uint64_t attn_stream_bytes;
@@ -553,6 +592,9 @@ int h3_dit_allocate_attention_slot(h3_dit *dit, h3_dit_attention_slot *slot,
                                    char *error, size_t error_size);
 void h3_dit_free_attention_slot(h3_dit_attention_slot *slot);
 int h3_dit_read_attention_layer(h3_dit_attention_job *job);
+int h3_dit_gguf_int8_available(h3_dit *dit, char *error, size_t error_size);
+int h3_dit_allocate_gguf_int8(h3_dit *dit, char *error, size_t error_size);
+void h3_dit_free_gguf_int8(h3_dit *dit);
 /* comfy_direct: whether every active block's four dense linears are
  * ComfyUI int8 weights the int8 kernels can take as stored; describing one
  * block's (after its norms are loaded); releasing them all. */
@@ -562,6 +604,15 @@ int h3_dit_prepare_comfy_block(h3_dit *dit, unsigned layer, char *error,
 void h3_dit_free_comfy_blocks(h3_dit *dit);
 /* pi-H3 (dit->overlay): the adapter's OUT/FC1/FC2 for the int8 slots. */
 int h3_dit_prepare_overlay_blocks(h3_dit *dit, char *error, size_t error_size);
+/* Whether a pi-H3 adapter's projection takes the place of blocks.<layer>'s
+ * GGUF projection (H3_GGUF_INT8_*) in the int8 slot: the GGUF int8 stream
+ * then neither reads nor converts it. */
+int h3_dit_gguf_int8_replaced(const h3_dit *dit, unsigned layer,
+                              unsigned linear);
+/* gguf_int8_maxima_state: none yet, made by a command not yet known to have
+ * completed, or ready for the fused pass. */
+enum { H3_GGUF_INT8_MAXIMA_NONE, H3_GGUF_INT8_MAXIMA_PENDING,
+       H3_GGUF_INT8_MAXIMA_READY };
 void h3_dit_free_overlay(h3_dit *dit);
 const h3_weight_store *h3_dit_store_of(const h3_dit *dit, const char *name);
 void *h3_dit_read_attention_layer_thread(void *opaque);

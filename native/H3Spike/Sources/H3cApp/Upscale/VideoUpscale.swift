@@ -850,12 +850,24 @@ extension GenerationViewModel {
         let destination = project.url.appendingPathComponent(name)
         let started = Date()
         do {
+            var regeneratedFrom: WeightSource?
+            // Open-H3 redraws it on the model loaded now, which may not be
+            // the one that made the original.
+            let regeneratingModel = upscaler.regeneratesFromLatent ? loadedModelRecord : nil
             if upscaler.regeneratesFromLatent {
-                _ = try await runOpenH3Regeneration(video, to: destination, factor: factor, strength: strength)
+                regeneratedFrom = try await runOpenH3Regeneration(video, to: destination, factor: factor,
+                                                                  strength: strength).weightSource
             } else {
                 try await runUpscale(video.url, to: destination, upscaler: upscaler, factor: factor)
             }
             if var record = video.record {
+                // Open-H3 redrew it: its own run's source, not the
+                // original's. An upscaler keeps the original's.
+                if let regeneratedFrom {
+                    record.weightSource = regeneratedFrom.rawValue
+                    record.clipWeightSources = nil
+                    record.model = regeneratingModel
+                }
                 record.upscaleFactor = factor.rawValue
                 record.video = name
                 record.completedAt = Date()
@@ -953,8 +965,12 @@ extension GenerationViewModel {
         var made: String?
         do {
             if let regenerated, var record = regenerated.record {
+                let regeneratingModel = loadedModelRecord
                 let size = try await runOpenH3Regeneration(regenerated, to: destination, factor: factor, strength: strength)
                 made = "\(size.width)×\(size.height)"
+                record.weightSource = size.weightSource.rawValue
+                record.clipWeightSources = nil
+                record.model = regeneratingModel
                 record.upscaleFactor = factor.rawValue
                 record.video = destination.lastPathComponent
                 record.completedAt = Date()

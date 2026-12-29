@@ -103,6 +103,9 @@ struct ExternalVideoSpec: Equatable {
     /// "denoise" (P2-4), with a "latent" part: how much of its video is
     /// redrawn, as ComfyUI's KSampler denoise. nil: 1.
     var denoise: Double?
+    /// "gguf_int8_stream": int8 made from the GGUF in place of the int8
+    /// cache file (true) or the file (false). nil: the app's setting.
+    var ggufInt8Stream: Bool?
 
     /// The preset sizes as "<shape>-<tier>[-x2]" (each also has an older
     /// name where it had one, such as "square" for square-medium).
@@ -112,7 +115,7 @@ struct ExternalVideoSpec: Equatable {
 
     /// Every key the params may have.
     static let keys: Set<String> = ["kind", "client_request_id", "count", "seconds", "size_profile", "steps", "seed", "loras",
-                                    "output", "denoise"]
+                                    "output", "denoise", "gguf_int8_stream"]
 
     /// Keys of a JSON generation that are not taken here, and why.
     static let refusedKeys: [String: String] = {
@@ -228,6 +231,12 @@ struct ExternalVideoSpec: Equatable {
             }
             spec.denoise = number.doubleValue
         }
+        if let value = json["gguf_int8_stream"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return refuse("\"gguf_int8_stream\" must be true or false")
+            }
+            spec.ggufInt8Stream = number.boolValue
+        }
         if let value = json["seed"] {
             guard let seed = externalUInt64(value) else {
                 return refuse("\"seed\" must be an integer from 0 to \(UInt64.max), as a number or a decimal string")
@@ -250,6 +259,7 @@ struct ExternalVideoSpec: Equatable {
         // Without an adapter or latent output the fields stay as they were
         // (earlier jobs still match their resent requests).
         if latentOutput { fields.append("output=latent") }
+        if let ggufInt8Stream { fields.append("gguf_int8_stream=\(ggufInt8Stream)") }
         if let adapter {
             fields += ["lora=\(adapter.name)", "lora_path=\(adapter.path)", "lora_strength=\(adapter.strength)",
                        "renoise=\(adapter.renoise)", "audio_shift=\(adapter.audioShift)"]
@@ -484,10 +494,44 @@ extension GenerationViewModel {
             return .failure(HTTPRefusal(.error(400, "params: \(what) is larger than this Mac allows (\(maxPixels) pixels)",
                                                code: "too_large")))
         }
-        let cachePath = attentionCachePath(usesReferences: false)
-        if computeMode == .attentionCache, !FileManager.default.fileExists(atPath: cachePath) {
+        // The request's "gguf_int8_stream", else the app's setting: this
+        // request does not read the form.
+        let streamChoice = spec.ggufInt8Stream ?? preferences.useGGUFInt8Stream
+        if spec.ggufInt8Stream == true {
+            if computeMode != .attentionCache {
+                return .failure(HTTPRefusal(.error(400, "params: \"gguf_int8_stream\" needs the int8 cache compute mode, "
+                                                   + "which this Mac does not use", code: "unsupported_param")))
+            }
+            if !ggufInt8StreamAvailable(usesReferences: false) {
+                return .failure(HTTPRefusal(.error(400, "params: \"gguf_int8_stream\": the active model's FL2VA transformer "
+                                                   + "is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors",
+                                                   code: "unsupported_param")))
+            }
+        }
+        // Where its weights come from, by the rule the form uses
+        // (WeightSourceRule): every layer, at most one pi-H3 adapter, no
+        // 参照補正. Said here, before the job starts.
+        let weightSource = weightSourceDecision(mode: computeMode, usesReferences: false,
+                                                streamChoice: streamChoice,
+                                                adapterCount: adapter == nil ? 0 : 1,
+                                                allLayers: true, codecopsdCorrection: false)
+        switch weightSource.problem {
+        case .comfyWithAdapters?:
+            // A ComfyUI int8 checkpoint streamed as stored takes no
+            // adapter (h3_dit_setup.c refuses it).
+            return .failure(HTTPRefusal(.error(spec.ggufInt8Stream == true ? 400 : 409,
+                                               "the active model's ComfyUI int8 weights streamed without a cache file "
+                                               + "(gguf_int8_stream) take no pi-H3 adapter; send \"gguf_int8_stream\": false "
+                                               + "(its int8 cache file) or no \"loras\"",
+                                               code: "unsupported_combination")))
+        case .cacheMissing?:
             return .failure(HTTPRefusal(.error(409, "the int8 cache of the active model is missing; build it in H3cApp first",
                                                code: "attention_cache_missing")))
+        case let problem?:
+            return .failure(HTTPRefusal(.error(spec.ggufInt8Stream == true ? 400 : 409, problem.apiMessage,
+                                               code: problem.apiCode)))
+        case nil:
+            break
         }
         let frames = initial?.frames ?? Int(h3AlignedFrameCount(seconds: Double(spec.seconds)))
         let seconds = initial.map { max(1, Int((Double($0.frames) / 24).rounded())) } ?? spec.seconds
@@ -504,8 +548,7 @@ extension GenerationViewModel {
         params.frames = Int32(frames)
         params.steps = Int32(steps)
         params.denoiseReuse = Int32(reuse)
-        params.ssdStreaming = computeMode == .ssdStreaming
-        params.attentionCachePath = computeMode == .attentionCache ? cachePath : nil
+        weightSource.apply(to: &params)
         params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { modelCacheDirectory(path: $0.path, id: $0.id) } : nil
@@ -586,7 +629,8 @@ extension GenerationViewModel {
             draft: draft,
             externalConditioning: ExternalConditioningRecord(rows, initial: initial, denoise: spec.denoise),
             latentOutput: spec.latentOutput,
-            initialLatentFile: initialLatentFile))
+            initialLatentFile: initialLatentFile,
+            model: loadedModelRecord))
     }
 
     /// The job's video, once it is saved (in the project, or the preview's
@@ -694,6 +738,18 @@ extension GenerationViewModel {
                           "adapters": externalPiH3AdapterNames,
                           "is": "[] or [\"<a pi-H3 adapter's name in GET /api/loras>\"]: its entry's strength and sampling, "
                               + "every step whole; steps default to the adapter's own (2 or 4)"] as [String: Any],
+                // int8 from the active model's own file in place of its
+                // int8 cache file; omitted: the app's setting (詳細設定).
+                "gguf_int8_stream": ["values": [true, false], "default": "the app's setting",
+                                     "setting": preferences.useGGUFInt8Stream,
+                                     "available": ggufInt8StreamAvailable(usesReferences: false),
+                                     "source": int8StreamSourceName(usesReferences: false) as Any? ?? NSNull(),
+                                     "experimental": true,
+                                     "is": "true: no int8 cache file - each DiT block's int8 weights are made on the GPU "
+                                         + "from the model's Q4_K/Q8_0 GGUF as it streams in (source \"gguf\": the same "
+                                         + "values as the cache file), or a ComfyUI int8 (ConvRot) safetensors' int8 values "
+                                         + "are used as stored (source \"comfy_int8\": not the cache's values, no pi-H3 "
+                                         + "adapter); false: the cache file"] as [String: Any],
                 // Phase 2: stop at the latents (no -x2 size, no pi-H3
                 // adapter with a pixel head).
                 "output": ["values": ["video", "latent"], "default": "video",
@@ -716,7 +772,7 @@ extension GenerationViewModel {
             "refused_params": ExternalVideoSpec.refusedKeys.keys.sorted(),
             // The settings the params do not name: as a JSON generation
             // that leaves them out.
-            "fixed": ["compute_mode": "the API's default", "dit_layers": "all", "attention": "standard",
+            "fixed": ["compute_mode": "the API's default (its int8 cache file or gguf_int8_stream)", "dit_layers": "all", "attention": "standard",
                       "text_encoder": "none (the conditioning replaces it)"],
             "result": ["job": "GET /api/jobs/{job_id}", "states": ["running", "completed", "failed", "cancelled"],
                        "outputs": "outputs[].path: the MP4 in the project open in H3cApp (or a temporary folder)",

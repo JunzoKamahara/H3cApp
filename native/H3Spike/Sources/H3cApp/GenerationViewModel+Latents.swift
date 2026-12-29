@@ -274,7 +274,8 @@ extension GenerationViewModel {
             video: url.lastPathComponent, completedAt: completedAt, seed: "", seedWasRandom: false,
             generationSeconds: completedAt.timeIntervalSince(startedAt), actualFrameCount: result.frames, fps: result.fps,
             effectiveDenoiseReuse: 1, ccvAttentionCalls: 0, ccvAttentionDirectCalls: 0, deviceLine: deviceLine,
-            appVersion: Self.appVersion, draft: draft, decodedLatents: LatentsRecord(latents))
+            appVersion: Self.appVersion, draft: draft, decodedLatents: LatentsRecord(latents),
+            model: loadedModelRecord)
         GenerationMetadata.tag(url, record: record)
         guard let projectURL else { return url }
         guard let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,

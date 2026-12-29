@@ -26,6 +26,7 @@ struct GenerateFormSnapshot {
     let clipReferences: [Bool]
     let customClips: [ChainClipSpec]
     let computeMode: ComputeMode
+    let ggufInt8StreamOverride: Bool?
     let speedMode: SpeedMode
     let denoiseReuse: Int
     let ditLayers: Int
@@ -60,7 +61,8 @@ extension GenerationViewModel {
             generationKind: generationKind, frameLatentsOverride: frameLatentsOverride, prompt: prompt,
             sizeProfile: sizeProfile, chained: chained, chainCustom: chainCustom, seconds: seconds,
             chainClipLength: chainClipLength, clipPrompts: clipPrompts, clipReferences: clipReferences,
-            customClips: customClips, computeMode: computeMode, speedMode: speedMode,
+            customClips: customClips, computeMode: computeMode,
+            ggufInt8StreamOverride: ggufInt8StreamOverride, speedMode: speedMode,
             denoiseReuse: denoiseReuse, ditLayers: ditLayers, ditLayerOrder: ditLayerOrder,
             fastAttention: fastAttention, textEncoder: textEncoder,
             compressReferences: compressReferences, compressPikaReferences: compressPikaReferences,
@@ -91,6 +93,7 @@ extension GenerationViewModel {
         clipReferences = saved.clipReferences
         customClips = saved.customClips
         computeMode = saved.computeMode
+        ggufInt8StreamOverride = saved.ggufInt8StreamOverride
         speedMode = saved.speedMode
         denoiseReuse = saved.denoiseReuse
         ditLayers = saved.ditLayers
@@ -205,6 +208,7 @@ extension GenerationViewModel {
         // checks (validationMessage: the prompt, the inputs, the text
         // encoder, a continuation, custom clips, LoRA files, pi-H3 steps...).
         var problems: [String] = []
+        if let pending = pendingLoRARefusal() { problems.append(Self.message(of: pending)) }
         if engineState != .ready { problems.append("the engine is not ready") }
         if isGenerating { problems.append("a generation is running") }
         if let message = validationMessage { problems.append(message) }
@@ -324,7 +328,20 @@ extension GenerationViewModel {
                       // and the sides.
                       "custom_size": ["max_pixels": customMaxPixels,
                                       "side": [Int(SizeProfile.customCanvasSideRange.lowerBound),
-                                               Int(SizeProfile.customCanvasSideRange.upperBound)]]],
+                                               Int(SizeProfile.customCanvasSideRange.upperBound)]],
+                      // "gguf_int8_stream": int8 from the active model's
+                      // own file in place of its int8 cache file - the
+                      // app's setting (詳細設定), which transformer can
+                      // and how ("gguf", "comfy_int8" or null).
+                      "gguf_int8_stream": [
+                        "setting": preferences.useGGUFInt8Stream,
+                        "fl2va": ggufInt8StreamAvailable(usesReferences: false),
+                        "ref2va": ggufInt8StreamAvailable(usesReferences: true),
+                        "fl2va_source": int8StreamSourceName(usesReferences: false) as Any? ?? NSNull(),
+                        "ref2va_source": int8StreamSourceName(usesReferences: true) as Any? ?? NSNull(),
+                        "needs": ["compute_mode attentionCache", "dit_layers 50", "no LoRA with comfy_int8",
+                                  "no Open-H3 with comfy_int8", "no codecopsd_correction with gguf"],
+                        "experimental": true] as [String: Any]],
             "video_model": videoModel,
             "image_model": imageModel,
             "text_encoders": encoders,

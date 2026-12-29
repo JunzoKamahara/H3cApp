@@ -91,7 +91,8 @@
     "",
     3600,
     "",
-    1.0
+    1.0,
+    "app setting"
    ],
    "title": "First take (seed 1919)"
   },
@@ -150,7 +151,8 @@
     3600,
     "auto",
     "",
-    0.6
+    0.6,
+    "app setting"
    ]
   },
   {

@@ -530,6 +530,106 @@ final class GenerationViewModel: ObservableObject {
         !FileManager.default.fileExists(atPath: currentAttentionCachePath)
     }
 
+    /// Whether this job runs the Ref2VA transformer (reference images).
+    var currentUsesReferences: Bool { creationMethod == .image && imageInputMode == .referenceImage }
+
+    /// What H3Engine.int8StreamSource said for the active model's
+    /// FL2VA/Ref2VA transformer, by model directory: it reads the tensor
+    /// tables, and the form asks on every redraw. Emptied when an engine is
+    /// installed.
+    private var ggufInt8StreamAvailability: [String: H3Engine.Int8StreamSource?] = [:]
+    /// transformerIsCurveForm per model folder and transformer.
+    private var curveFormTransformers: [String: Bool] = [:]
+    func transformerIsCurveForm(usesReferences: Bool) -> Bool {
+        guard !modelDirectory.isEmpty else { return false }
+        let key = "\(modelDirectory)|\(usesReferences)"
+        if let known = curveFormTransformers[key] { return known }
+        let curve = H3Engine.transformerIsCurveForm(modelDirectory: modelDirectory, usesReferences: usesReferences)
+        curveFormTransformers[key] = curve
+        return curve
+    }
+
+    /// Where the active model's int8 blocks can come from without a cache
+    /// file (AppPreferences.useGGUFInt8Stream), on a GPU with int8 tensor
+    /// ops: a plain H3 model whose transformer is a Q4_K/Q8_0 GGUF, or a
+    /// ComfyUI int8 (ConvRot) safetensors; nil when neither.
+    func int8StreamSource(usesReferences: Bool) -> H3Engine.Int8StreamSource? {
+        guard supportsInt8Cache, modelFamily.can(.attentionCache), !modelDirectory.isEmpty else { return nil }
+        let key = "\(modelDirectory)|\(usesReferences)"
+        if let known = ggufInt8StreamAvailability[key] { return known }
+        let source = H3Engine.int8StreamSource(modelDirectory: modelDirectory, usesReferences: usesReferences)
+        ggufInt8StreamAvailability[key] = source
+        return source
+    }
+
+    /// The API's name for int8StreamSource: "gguf", "comfy_int8" or nil.
+    func int8StreamSourceName(usesReferences: Bool) -> String? {
+        switch int8StreamSource(usesReferences: usesReferences) {
+        case .gguf?: return "gguf"
+        case .comfyInt8?: return "comfy_int8"
+        case nil: return nil
+        }
+    }
+
+    /// Whether the active model can stream its int8 blocks with no cache
+    /// file one way or the other (int8StreamSource).
+    func ggufInt8StreamAvailable(usesReferences: Bool) -> Bool {
+        int8StreamSource(usesReferences: usesReferences) != nil
+    }
+
+    /// The API's answer for the form (POST /api/generate, /api/validate,
+    /// /api/draft "gguf_int8_stream"), over the setting; nil: the setting.
+    /// Set from each such body, as compute_mode is; 詳細設定's switch
+    /// clears it.
+    var ggufInt8StreamOverride: Bool?
+
+    /// Whether the form asks for int8 made from the GGUF.
+    var ggufInt8StreamChoice: Bool { ggufInt8StreamOverride ?? preferences.useGGUFInt8Stream }
+
+    /// Whether a job on the int8 cache choice makes its int8 blocks from
+    /// the GGUF instead of reading the cache file: `choice` (the form's
+    /// when nil) where the model allows it.
+    func usesGGUFInt8Stream(usesReferences: Bool, choice: Bool? = nil) -> Bool {
+        (choice ?? ggufInt8StreamChoice) && ggufInt8StreamAvailable(usesReferences: usesReferences)
+    }
+
+    /// The same for the form as it is now.
+    var currentUsesGGUFInt8Stream: Bool {
+        effectiveComputeMode == .attentionCache && usesGGUFInt8Stream(usesReferences: currentUsesReferences)
+    }
+
+    /// 詳細設定's switch for AppPreferences.useGGUFInt8Stream: through the
+    /// view model, so the form (its plan and messages) redraws with it. It
+    /// shows what the form asks for (an API body's answer included) and
+    /// sets the setting.
+    var useGGUFInt8Stream: Bool {
+        get { ggufInt8StreamChoice }
+        set {
+            objectWillChange.send()
+            ggufInt8StreamOverride = nil
+            preferences.useGGUFInt8Stream = newValue
+        }
+    }
+
+    /// Where the DiT's weights come from for `mode` (WeightSourceRule):
+    /// the SSD streaming, the int8 cache file, or - on the int8 cache
+    /// choice, where the setting asks and the model allows - int8 without
+    /// a cache file. `streamChoice`: whether to ask for that, when not the
+    /// form's; the job's own adapters, layers and 参照補正 decide whether
+    /// it can run. Returns the decision, whose problem the caller reports.
+    @discardableResult
+    func applyComputeMode(_ mode: ComputeMode, usesReferences: Bool, streamChoice: Bool? = nil,
+                          adapterCount: Int, allLayers: Bool, codecopsdCorrection: Bool,
+                          openH3: Bool = false,
+                          to params: inout H3GenerationParams) -> WeightSourceDecision {
+        let decision = weightSourceDecision(mode: mode, usesReferences: usesReferences,
+                                            streamChoice: streamChoice, adapterCount: adapterCount,
+                                            allLayers: allLayers, codecopsdCorrection: codecopsdCorrection,
+                                            openH3: openH3)
+        decision.apply(to: &params)
+        return decision
+    }
+
     /// What a generation started now would actually request.
     var useFastAttention: Bool { fastAttention && !solAttention && fastAttentionAvailable }
     var useSolAttention: Bool { solAttention && fastAttentionAvailable }
@@ -696,7 +796,7 @@ final class GenerationViewModel: ObservableObject {
         }
         // The engine too: another model has its own tokenizer.
         return (["\(ObjectIdentifier(engine).hashValue)", prompt, "\(params.width)x\(params.height)", "\(params.renderWidth)x\(params.renderHeight)",
-                 "\(params.frames)", "\(params.ssdStreaming)", params.attentionCachePath ?? "",
+                 "\(params.frames)", "\(params.ssdStreaming)", "\(params.ggufInt8Stream)", params.attentionCachePath ?? "",
                  params.continueLatentPath ?? "",
                  "\(params.continueFrames)", "\(params.codecopsd)", correctionKey] + inputs + referenceKeys).joined(separator: "\n")
     }
@@ -726,8 +826,10 @@ final class GenerationViewModel: ObservableObject {
         }
         params.loras = effectiveLoRAs.map { H3LoRAInput(path: $0.path, strength: $0.strength) }
         params.pikaFlex = samplingSettings.pikaFlex
-        params.ssdStreaming = effectiveComputeMode == .ssdStreaming
-        params.attentionCachePath = effectiveComputeMode == .attentionCache ? currentAttentionCachePath : nil
+        applyComputeMode(effectiveComputeMode, usesReferences: currentUsesReferences,
+                         adapterCount: params.loras.count,
+                         allLayers: speedSettings.ditLayers >= Int32(defaultDitLayers),
+                         codecopsdCorrection: useCodecOPSDCorrection, to: &params)
         params.continueLatentPath = continuation?.latentURL.path
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
         params.codecopsd = useCodecOPSD
@@ -1126,8 +1228,19 @@ final class GenerationViewModel: ObservableObject {
         }
     }
 
+    /// The model the engine has loaded, for the records of what it makes.
+    var loadedModelRecord: GenerationModelRecord? {
+        guard engine != nil, !modelDirectory.isEmpty else { return nil }
+        let entry = library.models.first { $0.path == modelDirectory }
+        return GenerationModelRecord(name: entry?.name ?? URL(fileURLWithPath: modelDirectory).lastPathComponent,
+                                     id: entry?.id.uuidString, path: modelDirectory, family: modelFamily)
+    }
+
     private func install(_ engine: H3Engine, modelDirectory modelDir: String) {
         self.engine = engine
+        // The folder may hold other files than when it was last asked about.
+        ggufInt8StreamAvailability = [:]
+        curveFormTransformers = [:]
         adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
         if let device = engine.device {
             deviceLine = "\(device.name) · \(device.architecture)"
@@ -1395,14 +1508,15 @@ final class GenerationViewModel: ObservableObject {
             return problem
         }
         if let pikaFlexProblem { return pikaFlexProblem }
+        if let denseAdaLNProblem { return denseAdaLNProblem }
         if let codecopsdCorrectionProblem { return codecopsdCorrectionProblem }
-        if effectiveComputeMode == .attentionCache {
-            if !supportsInt8Cache {
-                return String(localized: "このGPUではint8キャッシュを使えません。詳細設定の「計算方式」でSSDストリーミングを選んでください")
-            }
-            if attentionCacheMissing {
-                return String(localized: "int8キャッシュが見つかりません。詳細設定の「計算方式」から作成するか、SSDストリーミングに切り替えてください")
-            }
+        // Where the weights come from, by the rule every path uses
+        // (WeightSourceRule); for つなげて生成, every clip's, before the
+        // first starts.
+        if isChained {
+            if let chainWeightSourceProblem { return chainWeightSourceProblem }
+        } else if let problem = currentWeightSource.problem {
+            return problem.message
         }
         return nil
     }
@@ -1519,6 +1633,8 @@ final class GenerationViewModel: ObservableObject {
         /// The latents it regenerates from (P2-4), written for the engine;
         /// removed when the generation ends.
         var initialLatentFile: URL? = nil
+        /// The model it runs on (ProjectVideoRecord.model).
+        var model: GenerationModelRecord? = nil
     }
 
     private struct BatchState {
@@ -1565,7 +1681,16 @@ final class GenerationViewModel: ObservableObject {
                 self.isGenerating = false
                 self.isCancelling = false
                 self.phase = ""
-                if cancelled { self.samplingOverride = nil } else { self.startGenerating(count: count) }
+                if cancelled {
+                    self.samplingOverride = nil
+                } else if let message = self.validationMessage {
+                    // The headers refused it (a file, dense AdaLN): said,
+                    // not dropped without a word.
+                    self.samplingOverride = nil
+                    self.errorMessage = message
+                } else {
+                    self.startGenerating(count: count)
+                }
             }
             return
         }
@@ -1592,6 +1717,14 @@ final class GenerationViewModel: ObservableObject {
         if isChained, let project {
             let run = ChainRun(plans: chainClipPlans(), projectURL: project.url,
                                fixedSeed: seedFixed ? UInt64(seedText) : nil, request: request)
+            // Every clip's source now, from the same settings as the
+            // request; validationMessage has said none of them is refused.
+            run.weightSources = chainWeightSources(run.clipPlans)
+            if let refused = run.weightSources.firstIndex(where: { $0.problem != nil }) {
+                errorMessage = chainWeightSourceProblem
+                    ?? String(localized: "\(refused + 1)本目を生成できません")
+                return
+            }
             chainRun = run
             total = run.plan.count
         }
@@ -1661,13 +1794,15 @@ final class GenerationViewModel: ObservableObject {
         }
         params.references = effectiveReferences
         let computeMode = effectiveComputeMode
-        params.ssdStreaming = computeMode == .ssdStreaming
-        params.attentionCachePath = computeMode == .attentionCache ? currentAttentionCachePath : nil
+        let loras = effectiveLoRAs
+        applyComputeMode(computeMode, usesReferences: currentUsesReferences,
+                         adapterCount: loras.count,
+                         allLayers: speedSettings.ditLayers >= Int32(defaultDitLayers),
+                         codecopsdCorrection: useCodecOPSDCorrection, to: &params)
         params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         // HyperFlow's AdaLN is its own two-time projection (no curve file).
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { attentionCacheDirectory(for: $0) } : nil
-        let loras = effectiveLoRAs
         params.loras = loras.map { H3LoRAInput(path: $0.path, strength: $0.strength) }
         let speed = speedSettings
         params.ditLayers = speed.ditLayers
@@ -1785,7 +1920,8 @@ final class GenerationViewModel: ObservableObject {
             projectURL: project?.url,
             draft: draft,
             soundLateness: lateness,
-            enlargeAfter: continuation?.enlargement)
+            enlargeAfter: continuation?.enlargement,
+            model: loadedModelRecord)
     }
 
     private func runBatchItem(index: Int) {
@@ -1794,12 +1930,14 @@ final class GenerationViewModel: ObservableObject {
         let fixedSeed = index == 1 ? batch.firstSeed : nil
         var seed = fixedSeed ?? UInt64.random(in: UInt64.min ... UInt64.max)
         var seedWasRandom = fixedSeed == nil
+        var missingFile: String?
         if let chain = chainRun {
             // A chain's clips: the base seed and the next ones after it, so
             // pinning the base seed makes the same chain again.
             request = chainClipRequest(chain, index: index - 1)
             seed = chain.baseSeed &+ UInt64(index - 1)
             seedWasRandom = chain.seedWasRandom
+            missingFile = chainClipMissingFile(request, index: index - 1)
         }
         batchProgress = batch.total > 1
             ? BatchProgress(index: index, total: batch.total, chained: chainRun != nil) : nil
@@ -1835,6 +1973,9 @@ final class GenerationViewModel: ObservableObject {
             var succeeded = false
             var cancelled = false
             do {
+                // A clip whose file went away: the chain stops here, with
+                // the reason, and joins what it made (below).
+                if let missingFile { throw ChainClipFileMissing(message: missingFile) }
                 for try await event in engine.generate(prompt: request.prompt, outputPath: outputPath, params: params) {
                     switch event {
                     case .progress(let phase, let completed, let total):
@@ -1946,7 +2087,11 @@ final class GenerationViewModel: ObservableObject {
             latentSoundLateness: request.soundLateness,
             sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)),
             codecopsdRun: result.codecopsd?.recordingCorrection,
-            externalConditioning: request.externalConditioning)
+            externalConditioning: request.externalConditioning,
+            model: request.model,
+            // What this job ran (WeightSourceRule's decision in its params),
+            // not the form or the setting as they are now.
+            weightSource: request.params.decidedWeightSource?.rawValue)
         GenerationMetadata.tag(url, record: record)
         if let projectURL = request.projectURL {
             if let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,
@@ -1992,6 +2137,7 @@ final class GenerationViewModel: ObservableObject {
             ccvAttentionCalls: result.ccvAttentionCalls,
             ccvAttentionDirectCalls: result.ccvAttentionDirectCalls,
             solTau: request.params.solTau,
+            weightSource: record.weightSource,
             seed: result.seed,
             seedWasRandom: seedWasRandom,
             loras: request.loras,
@@ -2032,6 +2178,7 @@ final class GenerationViewModel: ObservableObject {
         // spec's Japanese error copy (section 8) - anything unrecognized
         // falls through to the generic message with the real detail kept
         // alongside it rather than guessing at a specific cause.
+        if let missing = error as? ChainClipFileMissing { return missing.message }
         let raw = error.localizedDescription
         if raw.contains("out of memory") || raw.contains("insufficient memory") {
             return String(localized: "この設定ではメモリが足りませんでした。もっと小さいサイズや短い長さをお試しください。（詳細: \(raw)）")

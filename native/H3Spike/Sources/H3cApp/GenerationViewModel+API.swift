@@ -25,6 +25,16 @@ let h3APIPort: UInt16 = ProcessInfo.processInfo.environment["H3_API_PORT"]
 /// every request must send it as `Authorization: Bearer <token>`.
 let h3APITokenPath = h3AppSupportDirectory + "/api-token"
 
+extension OpenH3Refusal {
+    var apiResponse: HTTPResponse {
+        switch self {
+        case .input(let reason): return .error(400, reason)
+        case .model(let reason): return .error(409, reason)
+        case .weights(let problem): return .error(409, problem.message, code: problem.apiCode)
+        }
+    }
+}
+
 extension GenerationViewModel {
     /// The 400 for a "scale" this video can't take with this upscaler.
     private func upscaleScaleError(_ name: String, _ factor: UpscaleFactor, _ choices: UpscaleChoices) -> String {
@@ -53,6 +63,10 @@ extension GenerationViewModel {
         // and query, every field and list, whatever the endpoint
         // (ProtectedPaths.swift): uploads are "upload:<id>".
         if let refusal = ProtectedPaths.refusal(for: request, protecting: uploadStore.protectedFolders) {
+            return refusal
+        }
+        if request.method == "POST", ["/api/validate", "/api/draft", "/api/generate"].contains(request.path),
+           let refusal = await prepareLoRAHeaders(request) {
             return refusal
         }
         switch (request.method, request.path) {
@@ -873,6 +887,14 @@ extension GenerationViewModel {
                         .map { URL(fileURLWithPath: $0).lastPathComponent as Any } ?? NSNull()
                     // The project image its first frame is (an image's "asset_id").
                     if let source = record.sourceImage { item["source_image"] = source }
+                    // The model that made it: its name and id in GET /api/models.
+                    if let model = record.model {
+                        item["model"] = ["name": model.name, "id": model.id as Any? ?? NSNull()]
+                    }
+                    // Where its DiT weights came from, as the job decided it
+                    // ("mixed" with each clip's in order for a joined video).
+                    if let source = record.weightSource { item["weight_source"] = source }
+                    if let clips = record.clipWeightSources { item["clip_weight_sources"] = clips }
                     // 参照を圧縮: the DiT rows before and after, per reference.
                     if let run = record.codecopsdRun {
                         item["codecopsd"] = run.apiItem
@@ -1349,9 +1371,6 @@ extension GenerationViewModel {
                 upscaler = chosen
             }
             if let reason = upscaleBlockedReason(upscaler) { return .error(409, reason) }
-            if upscaler.regeneratesFromLatent, let reason = openH3Reason(for: video, factor: factor) {
-                return .error(400, reason)
-            }
             var strength = OpenH3Strength.standard
             if let raw = json["strength"] {
                 let names = OpenH3Strength.allCases.map(\.rawValue).joined(separator: ", ")
@@ -1370,6 +1389,9 @@ extension GenerationViewModel {
                 guard choices.allows(factor) else {
                     return .error(400, upscaleScaleError(video.url.lastPathComponent, factor, choices))
                 }
+            }
+            if upscaler.regeneratesFromLatent, let refusal = openH3Refusal(for: video, factor: factor) {
+                return refusal.apiResponse
             }
             Task { await upscaleProjectVideo(video, as: name, upscaler: upscaler, factor: factor, strength: strength) }
             return .json(202, ["ok": true, "video": name])
@@ -1482,6 +1504,93 @@ extension GenerationViewModel {
             return .error(400, "\"kind\" must be \"video\" or \"image\"")
         }
         guard !isGenerating else { return .error(409, "a generation is already running") }
+        // A body refused from here on (a 400 or a 409) leaves the form as it
+        // was before it - the window's switches, the stream answer
+        // (ggufInt8StreamOverride) and the LoRAs included - so the next
+        // "from_form" or click runs what the window showed. Only an accepted
+        // job (202) keeps what the body set.
+        let saved = snapshotGenerateForm()
+        let response = startVideoGenerate(json, count: count)
+        if response.status != 202 { restoreGenerateForm(saved) }
+        return response
+    }
+
+    /// Parse once per pass using the same names for preflight and the form.
+    private typealias RequestedLoRA = (name: String, strength: Any?, sampler: Any?, audioShift: Any?)
+
+    private func requestedLoRAs(in json: [String: Any]) -> [RequestedLoRA]? {
+        var requested: [RequestedLoRA] = []
+        if let list = json["loras"] as? [Any] {
+            for item in list {
+                if let name = item as? String {
+                    requested.append((name, nil, nil, nil))
+                } else if let object = item as? [String: Any], let name = object["name"] as? String {
+                    requested.append((name, object["strength"], object["sampler"], object["audio_shift"]))
+                } else {
+                    return nil
+                }
+            }
+        } else if let loraName = json["lora_name"] as? String, !loraName.isEmpty {
+            requested.append((loraName, json["lora_scale"], nil, nil))
+        }
+        return requested
+    }
+
+    /// Join the background reader before changing the form or acquiring uploads.
+    /// The synchronous handlers below recheck the stack before accepting it.
+    private func prepareLoRAHeaders(_ request: HTTPRequest) async -> HTTPResponse? {
+        guard modelFamily.can(.lora),
+              let json = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
+              (json["kind"] as? String ?? "video") == "video" else { return nil }
+        let generate = request.path == "/api/generate"
+        if generate, earlierJobResponse(json) != nil { return nil } // Normal retry path.
+        if isGenerating && request.path != "/api/validate" { return nil }
+        let fromForm = generate && (json["from_form"] as? Bool == true)
+        let entries: [LoRAEntry]
+        if fromForm {
+            entries = library.enabledLoRAs
+        } else {
+            guard let requested = requestedLoRAs(in: json), requested.count <= maxStackedLoRAs else { return nil }
+            entries = requested.compactMap { item in library.loras.first { $0.name == item.name } }
+            guard entries.count == requested.count else { return nil } // Usual 400 for an unknown adapter.
+        }
+        let pending = entries.filter { library.isLoRAInfoPending($0) }
+        guard !pending.isEmpty else { return nil }
+        let openID = project?.openID
+        let modelID = library.activeModelID
+        let engineID = engine.map { ObjectIdentifier($0) }
+        let revision = formRevision
+        let choice = ggufInt8StreamChoice
+        await library.loadLoRAInfo(for: pending)
+        if generate, earlierJobResponse(json) != nil { return nil }
+        if Task.isCancelled || (AppWork.shared.isClosingForUpdate && request.path != "/api/validate") {
+            return .error(503, "the request was interrupted while checking the LoRAs")
+        }
+        guard project?.openID == openID, library.activeModelID == modelID,
+              engine.map({ ObjectIdentifier($0) }) == engineID, revision == formRevision,
+              choice == ggufInt8StreamChoice else {
+            let reason = "the project, model or form changed while checking the LoRAs"
+            if request.path == "/api/validate" {
+                return .json(200, ["valid": false, "status": 409, "error": reason, "form_revision": formRevision])
+            }
+            return .error(409, reason)
+        }
+        return nil
+    }
+
+    /// The selection might have changed during an upload. Never inspect a
+    /// file on the main actor, or accept a job with an unknown header: a
+    /// generate is refused here once its body is in the form (the body's
+    /// own 400s first), and validate and draft list it as a problem.
+    func pendingLoRARefusal() -> HTTPResponse? {
+        guard modelFamily.can(.lora),
+              library.enabledLoRAs.contains(where: { library.isLoRAInfoPending($0) }) else { return nil }
+        return .error(409, "a selected LoRA header is still being read", code: "lora_info_pending")
+    }
+
+    /// The rest of handleGenerateRequest for a video body: sets the form
+    /// from it (or keeps the form for "from_form") and starts the job.
+    private func startVideoGenerate(_ json: [String: Any], count: Int) -> HTTPResponse {
         // This request makes a video, whatever the window's composer shows.
         generationKind = .video
         // "frame_latents": false encodes the first/last frame images even
@@ -1505,6 +1614,7 @@ extension GenerationViewModel {
                 guard extra.isEmpty else {
                     return .error(400, "\"from_form\" can't be combined with \(extra.sorted().joined(separator: ", "))")
                 }
+                if let refusal = pendingLoRARefusal() { return refusal }
                 guard canGenerate else {
                     return .error(409, validationMessage ?? "a generation is already running")
                 }
@@ -1517,6 +1627,7 @@ extension GenerationViewModel {
         }
         var override = SamplingOverride()
         if let failure = applyVideoGenerateBody(json, override: &override) { return failure }
+        if let refusal = pendingLoRARefusal() { return refusal }
         guard canGenerate else {
             return .error(409, validationMessage ?? "a generation is already running")
         }
@@ -1684,6 +1795,17 @@ extension GenerationViewModel {
             computeMode = mode
         } else {
             computeMode = defaultComputeMode
+        }
+        // "gguf_int8_stream": true makes the int8 weights from the model's
+        // GGUF instead of reading the int8 cache file, false reads the
+        // file; omitted follows the app's setting (詳細設定). Checked
+        // against the inputs and layers at the end.
+        ggufInt8StreamOverride = nil
+        if let value = json["gguf_int8_stream"] {
+            guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                return .error(400, "\"gguf_int8_stream\" must be true or false")
+            }
+            ggufInt8StreamOverride = number.boolValue
         }
 
         if let speedRaw = json["speed_mode"] as? String {
@@ -1871,19 +1993,8 @@ extension GenerationViewModel {
         // adapter's own alpha/rank scale; omitted keeps the entry's own.
         // "sampler" ("auto", "euler", "renoise") and "audio_shift" (0 =
         // auto) set the entry's own step rule and audio shift, like モデル管理.
-        var requested: [(name: String, strength: Any?, sampler: Any?, audioShift: Any?)] = []
-        if let list = json["loras"] as? [Any] {
-            for item in list {
-                if let name = item as? String {
-                    requested.append((name, nil, nil, nil))
-                } else if let object = item as? [String: Any], let name = object["name"] as? String {
-                    requested.append((name, object["strength"], object["sampler"], object["audio_shift"]))
-                } else {
-                    return .error(400, "each \"loras\" item must be a name or {\"name\", \"strength\"}")
-                }
-            }
-        } else if let loraName = json["lora_name"] as? String, !loraName.isEmpty {
-            requested.append((loraName, json["lora_scale"], nil, nil))
+        guard let requested = requestedLoRAs(in: json) else {
+            return .error(400, "each \"loras\" item must be a name or {\"name\", \"strength\"}")
         }
         if requested.count > maxStackedLoRAs {
             return .error(400, "at most \(maxStackedLoRAs) LoRAs can be stacked")
@@ -1998,6 +2109,22 @@ extension GenerationViewModel {
                 if let problem = CodecOPSDCorrection.shared.state.apiProblem {
                     return .error(409, "\"codecopsd_correction\": \(problem)")
                 }
+            }
+        }
+        // "gguf_int8_stream": true, once the inputs (which transformer),
+        // the compute mode, the layers, the adapters and 参照補正 are in the
+        // form: what WeightSourceRule refuses it for is a 400 (the int8
+        // cache file it does not need is no reason). For つなげて生成, the
+        // transformers its clips run (references in the first clip only:
+        // Ref2VA, then FL2VA), never one no clip runs.
+        if ggufInt8StreamOverride == true {
+            if effectiveComputeMode != .attentionCache {
+                return .error(400, "\"gguf_int8_stream\" needs compute_mode attentionCache")
+            }
+            if let message = WeightSourceRule.streamRequestProblem(
+                jobs: currentWeightSourceJobs, available: { self.ggufInt8StreamAvailable(usesReferences: $0) },
+                defaultLayers: defaultDitLayers) {
+                return .error(400, message)
             }
         }
         return nil

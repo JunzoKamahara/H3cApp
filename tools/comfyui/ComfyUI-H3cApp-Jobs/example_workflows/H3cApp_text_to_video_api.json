@@ -27,7 +27,8 @@
    "seconds": 2,
    "size_profile": "landscape-medium",
    "steps": 8,
-   "seed": 1919
+   "seed": 1919,
+   "gguf_int8_stream": "app setting"
   }
  },
  "4": {

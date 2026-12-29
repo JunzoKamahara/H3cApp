@@ -74,8 +74,8 @@ typedef struct {
 } h3_lora;
 
 /* What h3_lora_inspect found in an adapter file. Tensors outside the DiT
- * block and token-refiner projections (e.g. adaln_proj, final_layer,
- * proj_out) are counted in `unsupported` and ignored. */
+ * block, token-refiner and supported AdaLN projections are counted
+ * in `unsupported`. */
 typedef struct {
     int blocks;          /* DiT blocks (of 50) with at least one projection */
     int refiner_blocks;  /* token-refiner blocks (of 2) touched */
@@ -91,9 +91,9 @@ typedef struct {
      * re-noise rule, audio_sigma_shift is 0 when not given. */
     int sampler;
     float audio_sigma_shift;
-    /* DiT blocks whose AdaLN projection the adapter also patches (LMS
-     * Sharp's "curve branches": factors on the 8-dim curve input of a
-     * curve-form checkpoint). Applied only with such a checkpoint. */
+    /* DiT blocks with AdaLN factors (excludes final modulation).
+     * Dense factors need the original time embedder. Curve factors
+     * require a curve of matching width. */
     int adaln_blocks;
     /* A pi-H3 adapter (Lakonik/pi-H3, its single-file ComfyUI layout): the
      * LoRA factors of a 2- or 4-step student plus tensors that replace the
@@ -115,6 +115,10 @@ typedef struct {
      * whatever the file stores them as (int8, or F16 in the diffusers
      * layout). */
     uint64_t replaced_values;
+    /* AdaLN factors on the dense time embedding (adaln_blocks counts curve
+     * factors too), final modulation included. A curve-form ("pruned")
+     * checkpoint takes them only with H3_TIME_EMBEDDER. */
+    int dense_adaln;
 } h3_lora_info;
 
 enum {
@@ -218,7 +222,12 @@ typedef struct {
      * the Qwen layers read ahead (0: as H3_QWEN_PREFETCH_DEPTH says now, else
      * 3 on M5 and 2 elsewhere). plan_attention_cache: 1 when the int8
      * attention cache will stream the DiT blocks, -1 when the transformer
-     * will stay resident, 0: as H3_ATTENTION_CACHE says now. h3_generate
+     * will stay resident, 2 when, with ssd_streaming, the blocks will be
+     * made in int8 from the GGUF as they stream (H3_GGUF_INT8_STREAM=fused),
+     * 3 when, with ssd_streaming, a ComfyUI int8 checkpoint's int8 values
+     * will stream as stored (H3_COMFY_INT8_STREAM=1), 0: as
+     * H3_ATTENTION_CACHE, H3_GGUF_INT8_STREAM and H3_COMFY_INT8_STREAM say
+     * now. h3_generate
      * ignores both. */
     int plan_text_prefetch_depth;
     int plan_attention_cache;
@@ -871,6 +880,19 @@ int h3_adaln_curve_matches(const char *curve_path, const char *transformer_dir);
  * derived checkpoint such as unsloth's GGUFs): the engine reads the curve
  * from it, and no separate curve file can be built for it. */
 int h3_adaln_curve_in_dir(const char *transformer_dir);
+
+/* 1 when the model's FL2VA (ref2va 0) or Ref2VA (1) transformer is a GGUF
+ * whose block linears are all Q4_K or Q8_0: H3_GGUF_INT8_STREAM can make
+ * its int8 blocks while streaming, with no attention cache file. Reads
+ * the file's tensor table only. */
+int h3_gguf_int8_stream_available(const char *model_dir, int ref2va);
+
+/* 1 when that transformer is a safetensors DiT in ComfyUI's int8 form whose
+ * four dense linears in every block are int8 (ConvRot groups of up to 256
+ * columns, a power of 4): H3_COMFY_INT8_STREAM can stream those int8
+ * values as stored, with no attention cache file. Reads the tensor tables
+ * and the comfy_quant records only. */
+int h3_comfy_int8_stream_available(const char *model_dir, int ref2va);
 
 /* What a GGUF file holds, from its tensor table alone (h3_gguf_inspect) -
  * for an importer to sort files into a model's parts. */

@@ -708,10 +708,12 @@ static int load_core(h3_dit *dit, h3_dit_progress progress, void *opaque,
         dit->stream_read_seconds += job.seconds;
     }
     if (dit->attention_stream) {
-        if (!h3_dit_allocate_attention_slot(dit, &dit->attention_slots[0],
-                                     error, error_size) ||
-            !h3_dit_allocate_attention_slot(dit, &dit->attention_slots[1],
-                                     error, error_size)) return 0;
+        if (dit->gguf_int8) {
+            if (!h3_dit_allocate_gguf_int8(dit, error, error_size)) return 0;
+        } else if (!h3_dit_allocate_attention_slot(dit, &dit->attention_slots[0],
+                                            error, error_size) ||
+                   !h3_dit_allocate_attention_slot(dit, &dit->attention_slots[1],
+                                            error, error_size)) return 0;
         unsigned first = h3_dit_first_active_block(dit);
         if (first == H3_DIT_BLOCKS) {
             h3_dit_fail(error, error_size,
@@ -730,6 +732,10 @@ static int load_core(h3_dit *dit, h3_dit_progress progress, void *opaque,
         dit->attn_ready_slot = 0;
         dit->attn_stream_bytes += job.bytes;
         dit->attn_stream_read_seconds += job.seconds;
+        if (dit->gguf_int8) {
+            dit->gguf_int8_prime_bytes = job.bytes;
+            dit->gguf_int8_ready_unused = 1;
+        }
     }
     dit->video_patch_w = h3_dit_f2(dit, "video_patch_proj.weight", HIDDEN,
                             VIDEO_PATCH, error, error_size);
@@ -1424,6 +1430,22 @@ static h3_dit *load_dit(const char *weight_directory,
                 dit->overlay_pixels ? " with the pixel head" : "",
                 loras[index].path);
     }
+    /* A curve-form ("pruned") checkpoint has no time_embedder; a dense
+     * AdaLN LoRA's input then comes from H3_TIME_EMBEDDER (the same
+     * model's full checkpoint, or a file with just its time_embedder). */
+    const char *time_embedder_path = h3_option("H3_TIME_EMBEDDER");
+    int external_time = time_embedder_path && *time_embedder_path;
+    if (h3_lora_set_has_dense(dit->loras) &&
+        (dit->hyperflow || still || dit->overlay ||
+         (h3_adaln_curve_in_store(dit->weights) && !external_time))) {
+        h3_dit_fail(error, error_size,
+                    h3_adaln_curve_in_store(dit->weights) && !dit->overlay ?
+                    "dense AdaLN LoRA on a pruned model needs H3_TIME_EMBEDDER "
+                    "(the same model's full checkpoint or its time_embedder)" :
+                    "dense AdaLN LoRA requires a MiniMax H3 video model "
+                    "(pi-H3 and HyperFlow unsupported)");
+        goto failed;
+    }
     dit->nax_mlp = dit->fused_mlp && h3_gpu_has_nax_mlp(dit->gpu);
     dit->int8_mlp = !dit->ssd_streaming && dit->fused_mlp &&
                     !use_slower_bf16_mlp &&
@@ -1450,15 +1472,125 @@ static h3_dit *load_dit(const char *weight_directory,
         dit->comfy_direct = 1;
         dit->ssd_streaming = 0;
         dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
-        /* The rotation goes between each AdaLN and its quantizer, and
-         * across the features of a row: neither the fused inputs nor the
-         * head-major attention output leave room for it. */
-        use_slower_unfused_int8_inputs = 1;
-        use_slower_row_major_attention_output = 1;
+        /* The rotation goes between each AdaLN and its quantizer, inside
+         * the fused AdaLN quantizer, and the attention output's is one
+         * pass that reads the head-major layout
+         * (H3_COMFY_UNFUSED_ROTATION=1: the separate rotation kernel, the
+         * unfused inputs and a row-major attention output). */
+        if (h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            use_slower_unfused_int8_inputs = 1;
+            use_slower_row_major_attention_output = 1;
+        }
     }
-    const char *attention_cache_path = dit->comfy_direct ? NULL :
+    /* Experimental: a video checkpoint in ComfyUI's int8 (ConvRot) form
+     * streamed the way the still-image path above streams one - its int8
+     * values as stored, scales resident, each linear's input rotated - in
+     * place of an attention cache file. Not the cache's values (those are
+     * requantized per row from the restored weights), so not its latents.
+     * Asked for together with SSD streaming; what it cannot serve is
+     * refused here rather than quietly run another way. */
+    const char *comfy_int8 = h3_option("H3_COMFY_INT8_STREAM");
+    if (comfy_int8 && *comfy_int8 && strcmp(comfy_int8, "off") &&
+        strcmp(comfy_int8, "0")) {
+        const char *refusal = NULL;
+        const char *cache_file = h3_option("H3_ATTENTION_CACHE");
+        const char *cache_dir = h3_option("H3_ATTENTION_CACHE_DIR");
+        const char *gguf_asked = h3_option("H3_GGUF_INT8_STREAM");
+        if (strcmp(comfy_int8, "1"))
+            refusal = " takes 1 or 0";
+        else if (still || dit->hyperflow ||
+                 !(dit->family->info.capabilities & H3_CAN_ATTENTION_CACHE))
+            refusal = " runs plain MiniMax H3 video checkpoints only";
+        else if (gguf_asked && *gguf_asked && strcmp(gguf_asked, "off") &&
+                 strcmp(gguf_asked, "0"))
+            refusal = " and H3_GGUF_INT8_STREAM are two ways of the same "
+                      "thing: ask for one";
+        else if (!dit->ssd_streaming)
+            refusal = " is asked for together with SSD streaming";
+        else if ((cache_file && *cache_file) || (cache_dir && *cache_dir))
+            refusal = " replaces the attention cache: unset "
+                      "H3_ATTENTION_CACHE and H3_ATTENTION_CACHE_DIR";
+        else if (dit->active_block_count != H3_DIT_BLOCKS)
+            refusal = " runs all 50 blocks (no layer skipping)";
+        /* The int8 values are used as stored: a LoRA (pi-H3 and Pika
+         * included) has no rotated int8 slot to be added to. */
+        else if (lora_count)
+            refusal = " does not apply LoRAs or pi-H3 adapters";
+        else if (!dit->fused_mlp || use_slower_bf16_mlp ||
+                 use_slower_bf16_qkv || use_slower_bf16_attention_output)
+            refusal = " needs the int8 QKV, attention-output and MLP paths "
+                      "(no --use-slower-bf16-*)";
+        else if (dit->sequence < 128 || !h3_gpu_has_int8_mlp(dit->gpu))
+            refusal = " needs the int8 kernels (an M5-class GPU) and a "
+                      "sequence of 128 rows or more";
+        else if (!h3_dit_comfy_direct_available(dit))
+            refusal = " needs a safetensors transformer whose block linears "
+                      "are all ComfyUI int8 (int8_tensorwise)";
+        if (refusal) {
+            h3_dit_fail(error, error_size, "H3_COMFY_INT8_STREAM%s", refusal);
+            goto failed;
+        }
+        dit->comfy_direct = 1;
+        dit->ssd_streaming = 0;
+        dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
+        if (h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            use_slower_unfused_int8_inputs = 1;
+            use_slower_row_major_attention_output = 1;
+        }
+    }
+    /* Experimental: the int8 blocks made on the GPU from the GGUF's own
+     * raw blocks as they stream in, in place of an attention cache file
+     * (h3_gguf_int8.h; docs/perf/GGUF_INT8_STREAM.ja.md). Asked for
+     * together with SSD streaming; everything it cannot serve is refused
+     * here rather than quietly run another way. */
+    const char *gguf_int8 = h3_option("H3_GGUF_INT8_STREAM");
+    if (gguf_int8 && *gguf_int8 && strcmp(gguf_int8, "off") &&
+        strcmp(gguf_int8, "0")) {
+        const char *refusal = NULL;
+        const char *cache_file = h3_option("H3_ATTENTION_CACHE");
+        const char *cache_dir = h3_option("H3_ATTENTION_CACHE_DIR");
+        if (strcmp(gguf_int8, "two_stage") && strcmp(gguf_int8, "fused"))
+            refusal = " takes two_stage, fused or off";
+        /* Ahead of the SSD test: a still image's int8 direct path above
+         * has already taken ssd_streaming over. */
+        else if (still || dit->hyperflow ||
+                 !(dit->family->info.capabilities & H3_CAN_ATTENTION_CACHE))
+            refusal = " runs plain MiniMax H3 video checkpoints only";
+        else if (!dit->ssd_streaming)
+            refusal = " is asked for together with SSD streaming";
+        else if ((cache_file && *cache_file) || (cache_dir && *cache_dir))
+            refusal = " replaces the attention cache: unset "
+                      "H3_ATTENTION_CACHE and H3_ATTENTION_CACHE_DIR";
+        else if (dit->active_block_count != H3_DIT_BLOCKS)
+            refusal = " runs all 50 blocks (no layer skipping)";
+        /* LoRA and pi-H3 are fine: patch_streamed_int8 applies a LoRA to
+         * each freshly converted slot, and a pi-H3 adapter's replaced
+         * projections take the slot's place after it, as they do for a
+         * block read from H3AC (h3_dit_prepare_overlay_blocks). */
+        else if (!dit->fused_mlp || use_slower_bf16_mlp ||
+                 use_slower_bf16_qkv || use_slower_bf16_attention_output)
+            refusal = " needs the int8 QKV, attention-output and MLP paths "
+                      "(no --use-slower-bf16-*)";
+        else if (dit->sequence < 128 || !h3_gpu_has_int8_mlp(dit->gpu))
+            refusal = " needs the int8 kernels (an M5-class GPU) and a "
+                      "sequence of 128 rows or more";
+        if (refusal) {
+            h3_dit_fail(error, error_size, "H3_GGUF_INT8_STREAM%s", refusal);
+            goto failed;
+        }
+        if (!h3_dit_gguf_int8_available(dit, error, error_size)) goto failed;
+        dit->gguf_int8 = 1;
+        dit->gguf_int8_fused = !strcmp(gguf_int8, "fused");
+        dit->ssd_streaming = 0;
+        dit->int8_mlp = dit->int8_qkv = dit->int8_attention_out = 1;
+        dit->attention_stream = 1;
+        dit->mlp_stream = 1;
+    }
+    const char *attention_cache_path =
+        dit->comfy_direct || dit->gguf_int8 ? NULL :
         h3_option("H3_ATTENTION_CACHE");
-    const char *attention_cache_dir = dit->comfy_direct ? NULL :
+    const char *attention_cache_dir =
+        dit->comfy_direct || dit->gguf_int8 ? NULL :
         h3_option("H3_ATTENTION_CACHE_DIR");
     h3_cache_model_kind model_kind = h3_dit_detect_model_kind(weight_directory);
     char *selected_cache_path = NULL;
@@ -1656,7 +1788,7 @@ static h3_dit *load_dit(const char *weight_directory,
         h3_adaln_curve_fingerprint(curve, curve_id);
         memcpy(model + 16, curve_id, 16);
     }
-    /* LoRA AdaLN curve branches change the schedule, so it is neither
+    /* Any AdaLN adapter changes the schedule, so it is neither
      * taken from nor stored in the prepared cache then. */
     int adaln_patched = h3_lora_set_has_adaln(dit->loras) || dit->overlay;
     if (dit->overlay && (!curve || h3_adaln_curve_rank(curve) != 8)) {
@@ -1665,7 +1797,13 @@ static h3_dit *load_dit(const char *weight_directory,
         h3_adaln_curve_free(curve);
         goto failed;
     }
-    if (adaln_patched && !curve)
+    if (!curve && h3_lora_set_has_curve(dit->loras) &&
+        h3_lora_set_has_dense(dit->loras)) {
+        h3_dit_fail(error, error_size,
+                    "mixing curve and dense AdaLN LoRAs needs a matching external curve");
+        goto failed;
+    }
+    if (h3_lora_set_has_curve(dit->loras) && !curve)
         fprintf(stderr, "h3: warning: a LoRA's AdaLN curve branches need a "
                         "curve-form checkpoint; ignored\n");
     if (!adaln_patched && prep && prep->keep_adaln && prep->adaln &&
@@ -1691,14 +1829,31 @@ static h3_dit *load_dit(const char *weight_directory,
             fprintf(stderr, "h3: AdaLN from curve %s (rank %u, grid %u)\n",
                     curve_path, h3_adaln_curve_rank(curve),
                     h3_adaln_curve_grid(curve));
-            dit->schedule = h3_dit_schedule_precompute_curve(
-                dit->loras, dit->overlay, curve, dit->gpu, sigmas,
+            h3_weight_store *time_store = NULL;
+            if (external_time && h3_lora_set_has_dense(dit->loras)) {
+                struct stat time_status;
+                time_store = stat(time_embedder_path, &time_status) == 0 &&
+                    S_ISDIR(time_status.st_mode) ?
+                    h3_weight_store_open(time_embedder_path, error, error_size) :
+                    h3_weight_store_open_file(time_embedder_path, error,
+                                              error_size);
+                if (!time_store) {
+                    h3_adaln_curve_free(curve);
+                    goto failed;
+                }
+                fprintf(stderr, "h3: dense AdaLN LoRA input from time_embedder "
+                        "in %s\n", time_embedder_path);
+            }
+            dit->schedule = h3_dit_schedule_precompute_curve_with_weights(
+                time_store ? time_store : dit->weights, dit->loras,
+                dit->overlay, curve, dit->gpu, sigmas,
                 visual_condition,
                 audio_condition,
                 schedule_report, &schedule_state, error, error_size);
+            h3_weight_store_free(time_store);
         } else {
-            dit->schedule = h3_dit_schedule_precompute(
-                dit->weights, dit->gpu, sigmas, visual_condition,
+            dit->schedule = h3_dit_schedule_precompute_with_lora(
+                dit->loras, dit->weights, dit->gpu, sigmas, visual_condition,
                 audio_condition, schedule_report, &schedule_state,
                 error, error_size);
         }
@@ -1718,6 +1873,7 @@ static h3_dit *load_dit(const char *weight_directory,
             }
         }
     }
+    h3_lora_release_dense(dit->loras);
     if (dit->schedule && dit->overlay_pixels &&
         !prepare_pixel_modulation(dit, curve, sigmas, error, error_size)) {
         h3_adaln_curve_free(curve);

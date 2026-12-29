@@ -44,6 +44,12 @@ void h3_gpu_register_kernels(const char *const *names, size_t count, int needs_t
  * querying it via -supportsFamily: reflects the real capability and, unlike
  * a name match, keeps working for future chips in the same GPU family. */
 BOOL h3_device_has_tensor_ops(id<MTLDevice> device) {
+#ifdef H3_TENSOR_OPS_ANY_METAL4
+    /* `make TENSOR_OPS_ANY=1` only: these kernels also run, slowly, on the
+     * Metal 4 GPUs before the M5's, which is enough to check their numbers. */
+    if (@available(macOS 26.0, *))
+        if ([device supportsFamily:MTLGPUFamilyMetal4]) return YES;
+#endif
     return device && [device supportsFamily:MTLGPUFamilyApple10];
 }
 
@@ -348,8 +354,9 @@ h3_gpu *h3_gpu_create(const char *shader_source_path,
             @"h3_linear_f32_tiled_bf16_map",
             @"h3_cast_f32_to_bf16",
             @"h3_cast_bf16_to_f32",
-            @"h3_dequantize", @"h3_comfy_int8_expand",
+            @"h3_dequantize", @"h3_gguf_int8_fused", @"h3_comfy_int8_expand",
             @"h3_hadamard_rows_bf16",
+            @"h3_rotate_quantize_bf16_int8",
             @"h3_cast_bf16_to_f32_bias",
             @"h3_cast_bf16_to_f16_qkv", @"h3_cast_f16_to_bf16_flat",
             @"h3_lora_add_rows_bf16", @"h3_lora_add_int8",
@@ -399,6 +406,7 @@ h3_gpu *h3_gpu_create(const char *shader_source_path,
             [names addObject:@"h3_fc1_swiglu_bf16_nax_r128_morton4"];
             [names addObject:@"h3_quantize_bf16_int8_rows"];
             [names addObject:@"h3_quantize_bf16_int8_rows_scalar"];
+            [names addObject:@"h3_quantize_bf16_int8_rows_scalar_maxima"];
             [names addObject:
                 @"h3_quantize_bf16_int8_head_major_to_rows_cached"];
             [names addObject:@"h3_quantize_bf16_int8_groups"];
@@ -439,6 +447,7 @@ h3_gpu *h3_gpu_create(const char *shader_source_path,
             [names addObject:@"h3_linear_int8_split_k_nax_r128"];
             [names addObject:@"h3_linear_sum_partials_bf16"];
             [names addObject:@"h3_gate_adaln_quantize_int8"];
+            [names addObject:@"h3_gate_adaln_rotate_quantize_int8"];
             [names addObject:@"h3_gate_adaln_quantize_int8_scalar"];
             [names addObject:@"h3_linear_int8_grouped_nax_r128x64"];
             [names addObject:

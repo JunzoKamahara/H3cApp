@@ -94,6 +94,18 @@ final class AppPreferences: ObservableObject {
     /// than one run differs from the next - and the first frame comes out
     /// no closer to the image than when the image is encoded. No control
     /// in the app sets it; the API's "frame_latents" does per request.
+    /// The int8 cache choice makes each DiT block's int8 weights on the GPU
+    /// from the model's own GGUF (Q4_K/Q8_0) as it streams in, instead of
+    /// reading the ~19 GB cache file: the same values, no file to build
+    /// (H3GenerationParams.ggufInt8Stream; docs/perf/GGUF_INT8_STREAM.ja.md -
+    /// about 0.4-1.9% slower on a 24 GB M5). Only for a model the engine can
+    /// stream that way (GenerationViewModel.ggufInt8StreamAvailable); any
+    /// other model keeps using its cache. Experimental, off unless turned
+    /// on; not part of a draft.
+    @Published var useGGUFInt8Stream: Bool =
+        UserDefaults.standard.object(forKey: "h3c-app.useGGUFInt8Stream") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(useGGUFInt8Stream, forKey: "h3c-app.useGGUFInt8Stream") }
+    }
     @Published var useImageLatents: Bool =
         UserDefaults.standard.object(forKey: "h3c-app.useImageLatents") as? Bool ?? false {
         didSet { UserDefaults.standard.set(useImageLatents, forKey: "h3c-app.useImageLatents") }

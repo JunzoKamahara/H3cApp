@@ -109,6 +109,17 @@ python3 "$S" generate --wait \
   JSON, otherwise a new UUID. After a lost reply, check `jobs` first. If
   retrying, use the same ID and body so the app can return the recorded job
   (`"duplicate": true`). A new ID can start a second generation.
+- `--gguf-int8-stream on` (experimental) has the app take the int8 weights
+  from the model's own file instead of reading its int8 cache file, so no
+  cache file is needed: made from a Q4_K/Q8_0 GGUF (the same video, about
+  1-2% slower), or a ComfyUI int8 safetensors model's values as stored
+  (details differ, about as fast as the cache, no LoRA or pi-H3); `off` reads the
+  file; left out, the app's setting. Only in the `attentionCache` compute mode
+  with all 50 layers and a transformer that can (`video.gguf_int8_stream` in
+  `capabilities`); otherwise `400` with the reason (also for the GGUF kind
+  with `codecopsd_correction`). A joined generation checks every clip before
+  the first starts: a clip that would need a missing cache file is a `409`
+  naming the clip. `generate-conditioning` takes it too.
 - For more fields (references, first/last frames, LoRAs, joined clips, speed
   settings…) write the whole body as JSON and pass `--json body.json`; flags
   given as well override it. Field names and ranges are in `docs/API.md`. A

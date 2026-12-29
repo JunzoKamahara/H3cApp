@@ -1,5 +1,8 @@
 /* h3_plan_generation: what a generation will need, worked out the way h3_generate will (token counts, reference geometry, memory per stage) without loading weights. The arithmetic is in h3_plan.c. Split out of h3.c. */
 #include "h3_private.h"
+#include "h3_dit_schedule.h"
+#include "h3_gguf_int8.h"
+
 #include <sys/stat.h>
 /* Whether h3_gpu.m will run dense attention as one MPSGraph call (its
  * policy: Apple10 GPUs on macOS 26 or later, unless H3_SDPA_MODE says). */
@@ -51,6 +54,109 @@ static uint64_t h3_hyperflow_resident_bytes(const h3_ctx *ctx, int ref2va) {
         }
     }
     return bytes;
+}
+
+/* What H3_GGUF_INT8_STREAM's buffers take beyond the two int8 slots the
+ * attention cache streams through, the way h3_dit_allocate_gguf_int8 sizes
+ * them: two raw slots (each projection as large as its largest payload),
+ * the shared BF16 work area and one int8 slot in place of two; with
+ * =fused also the row maxima (11.62 MiB). 340 MiB for a Q4_K checkpoint,
+ * 707 for a Q8_0 one, the DiT stage's measured growth over the cache
+ * (docs/perf/GGUF_INT8_STREAM.ja.md). 0 where the transformer is not a GGUF whose
+ * blocks it can convert: h3_dit_setup.c refuses it then. */
+static uint64_t h3_gguf_int8_stream_scan(const char *model_dir, int ref2va,
+                                         int fused, int *available) {
+    *available = 0;
+    const char *part = ref2va ? "Ref2VA/transformer" : "FL2VA/transformer";
+    if (!model_dir || !h3_dir_has_gguf(model_dir, part)) return 0;
+    char *path = h3_path(model_dir, part);
+    char detail[512];
+    h3_weight_store *store = path ?
+        h3_weight_store_open(path, detail, sizeof(detail)) : NULL;
+    free(path);
+    uint64_t largest[H3_GGUF_INT8_MATRICES] = {0};
+    uint64_t work = 0, maxima = 0;
+    int ok = store != NULL;
+    for (unsigned block = 0; ok && block < H3_DIT_BLOCKS; block++)
+        for (unsigned linear = 0; ok && linear < H3_GGUF_INT8_MATRICES;
+             linear++) {
+            h3_gguf_int8_matrix matrix;
+            ok = h3_gguf_int8_describe(store, block, linear, &matrix, detail,
+                                       sizeof(detail)) &&
+                 (matrix.quant == H3_QUANT_Q4_K ||
+                  matrix.quant == H3_QUANT_Q8_0);
+            if (!ok) break;
+            if (matrix.bytes > largest[linear]) largest[linear] = matrix.bytes;
+            uint64_t values = (uint64_t)matrix.rows * matrix.columns;
+            if (values > work) work = values;
+            if (fused) maxima += (uint64_t)matrix.rows * sizeof(float);
+        }
+    h3_weight_store_free(store);
+    if (!ok) return 0;
+    *available = 1;
+    enum { HIDDEN = 5376, INNER = 7168, FFN = 14336 };
+    uint64_t raw = 0;
+    for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++)
+        raw += largest[linear];
+    uint64_t slot = (uint64_t)INNER * 3 * HIDDEN + (uint64_t)HIDDEN * INNER +
+        (uint64_t)FFN * 2 * HIDDEN + (uint64_t)HIDDEN * FFN +
+        ((uint64_t)INNER * 3 + HIDDEN + (uint64_t)FFN * 2 + HIDDEN) *
+            sizeof(float);
+    uint64_t bytes = 2 * raw + 2 * work + maxima;
+    return bytes > slot ? bytes - slot : 0;
+}
+
+static uint64_t h3_gguf_int8_stream_bytes(const h3_ctx *ctx, int ref2va,
+                                          int fused) {
+    int available;
+    uint64_t bytes = h3_gguf_int8_stream_scan(ctx->model_dir, ref2va, fused,
+                                              &available);
+    return available ? (bytes ? bytes : 1) : 0;
+}
+
+int h3_gguf_int8_stream_available(const char *model_dir, int ref2va) {
+    int available;
+    h3_gguf_int8_stream_scan(model_dir, ref2va, 1, &available);
+    return available;
+}
+
+/* As h3_dit_comfy_direct_available and h3_dit_prepare_comfy_block judge
+ * the loaded blocks, from the tensor tables alone. */
+int h3_comfy_int8_stream_available(const char *model_dir, int ref2va) {
+    const char *part = ref2va ? "Ref2VA/transformer" : "FL2VA/transformer";
+    if (!model_dir || h3_dir_has_gguf(model_dir, part)) return 0;
+    char *path = h3_path(model_dir, part);
+    char detail[512];
+    h3_weight_store *store = path ?
+        h3_weight_store_open(path, detail, sizeof(detail)) : NULL;
+    free(path);
+    enum { HIDDEN = 5376, INNER = 7168, FFN = 14336 };
+    static const struct {
+        const char *name;
+        uint64_t rows, columns;
+    } linears[] = {
+        {"attn.qkv_proj.weight", INNER * 3, HIDDEN},
+        {"attn.out_proj.weight", HIDDEN, INNER},
+        {"mlp.fc1.weight", FFN * 2, HIDDEN},
+        {"mlp.fc2.weight", HIDDEN, FFN},
+    };
+    int ok = store != NULL;
+    for (unsigned block = 0; ok && block < H3_DIT_BLOCKS; block++)
+        for (unsigned linear = 0; ok && linear < 4; linear++) {
+            char name[96];
+            snprintf(name, sizeof(name), "blocks.%u.%s", block,
+                     linears[linear].name);
+            const h3_st_tensor *tensor = h3_weight_find(store, name, NULL);
+            uint32_t group = 0, power = 4;
+            ok = tensor && tensor->ndim == 2 &&
+                 tensor->shape[0] == linears[linear].rows &&
+                 tensor->shape[1] == linears[linear].columns &&
+                 h3_weight_comfy_int8_group(store, tensor, &group);
+            while (ok && power < group) power *= 4;
+            ok = ok && (!group || (group <= 256 && power == group));
+        }
+    h3_weight_store_free(store);
+    return ok;
 }
 
 int h3_plan_generation(const h3_ctx *ctx, const char *prompt,
@@ -403,7 +509,7 @@ counted_rows:;
      * elsewhere (~37 GiB). */
     const char *cache = h3_option("H3_ATTENTION_CACHE");
     int cached = params->plan_attention_cache ?
-        params->plan_attention_cache > 0 : (cache && *cache);
+        params->plan_attention_cache == 1 : (cache && *cache);
     uint64_t hyperflow_resident = h3_hyperflow_resident_bytes(ctx, ref2va);
     /* HyperFlow never uses the attention cache (h3_dit.c ignores it). */
     if (hyperflow_resident && params->sampler == H3_SAMPLER_PIKA_FLEX) {
@@ -411,6 +517,42 @@ counted_rows:;
         goto done;
     }
     if (hyperflow_resident) cached = 0;
+    /* H3_GGUF_INT8_STREAM=two_stage or fused with SSD streaming
+     * (h3_dit_setup.c): the blocks stream in int8 as with the attention
+     * cache, made on the GPU from the GGUF's own blocks, in buffers of
+     * their own. Where h3_dit_setup.c would refuse it, counted as SSD
+     * streaming. plan_attention_cache 2 asks for =fused whatever the
+     * environment says now; 1 and -1, for neither. */
+    const char *gguf_int8 = params->plan_attention_cache == 2 ? "fused" :
+        params->plan_attention_cache ? NULL :
+        h3_option("H3_GGUF_INT8_STREAM");
+    uint64_t gguf_int8_bytes =
+        gguf_int8 && (!strcmp(gguf_int8, "two_stage") ||
+                      !strcmp(gguf_int8, "fused")) &&
+        params->ssd_streaming && !cached && !hyperflow_resident &&
+        h3_device(ctx)->apple_gpu_family >= 10 &&
+        !params->use_slower_bf16_mlp && !params->use_slower_bf16_qkv &&
+        !params->use_slower_bf16_attention_output ?
+        h3_gguf_int8_stream_bytes(ctx, ref2va, !strcmp(gguf_int8, "fused")) : 0;
+    /* H3_COMFY_INT8_STREAM=1 with SSD streaming: a ComfyUI int8
+     * checkpoint's int8 values stream through the same two slots as the
+     * attention cache's, with its scales resident (0.01 GiB) - the cache's
+     * DiT stage, measured equal. plan_attention_cache 3 asks for it
+     * whatever the environment says. Where h3_dit_setup.c would refuse it
+     * (also with a LoRA), counted as SSD streaming. */
+    const char *comfy_asked = h3_option("H3_COMFY_INT8_STREAM");
+    int comfy_int8 =
+        (params->plan_attention_cache == 3 ||
+         (!params->plan_attention_cache && comfy_asked &&
+          !strcmp(comfy_asked, "1"))) &&
+        params->ssd_streaming && !cached && !gguf_int8_bytes &&
+        !hyperflow_resident && !params->lora_count &&
+        h3_device(ctx)->apple_gpu_family >= 10 &&
+        !params->use_slower_bf16_mlp && !params->use_slower_bf16_qkv &&
+        !params->use_slower_bf16_attention_output &&
+        h3_comfy_int8_stream_available(ctx->model_dir, ref2va);
+    /* The DiT's blocks stream in int8: the attention cache or a stream. */
+    int int8_blocks = cached || gguf_int8_bytes || comfy_int8;
     uint64_t resident = params->ssd_streaming || cached ? 0 :
         hyperflow_resident ? hyperflow_resident :
         h3_device(ctx)->apple_gpu_family >= 10 ? 18ull << 30 : 37ull << 30;
@@ -439,8 +581,9 @@ counted_rows:;
      * adapter's 2.04 GiB file only 0.44 GiB is that: 0.60 GiB is the pixel
      * head, read after the DiT (its stage has it), and 1.00 GiB the last
      * blocks' projections, which take the checkpoint's place - beside the
-     * streamed blocks, resident in int8, with the attention cache; streamed
-     * themselves with SSD streaming; among the resident blocks otherwise. */
+     * streamed blocks, resident in int8, with the attention cache or the
+     * GGUF int8 stream; streamed themselves with SSD streaming; among the
+     * resident blocks otherwise. */
     uint64_t lora_bytes = 0;
     for (size_t index = 0; index < params->lora_count; index++) {
         const char *path = params->loras[index].path;
@@ -452,7 +595,7 @@ counted_rows:;
             uint64_t apart = lora_info.pixel_head_bytes +
                              lora_info.replaced_bytes;
             factors = apart < factors ? factors - apart : 0;
-            if (cached) lora_bytes += lora_info.replaced_values;
+            if (int8_blocks) lora_bytes += lora_info.replaced_values;
             if (lora_info.pi_h3 == H3_PI_H3_PIXELS &&
                 !(head_off && *head_off && strcmp(head_off, "0")))
                 pixel_head_tokens =
@@ -461,13 +604,16 @@ counted_rows:;
         lora_bytes += (uint64_t)((double)factors * 1.3);
     }
     h3_plan_input input = {
-        h3_device(ctx)->physical_memory, params->ssd_streaming,
-        h3_plan_full_sdpa(ctx), prefetch_depth, resident + lora_bytes,
+        h3_device(ctx)->physical_memory,
+        params->ssd_streaming && !gguf_int8_bytes && !comfy_int8,
+        h3_plan_full_sdpa(ctx), prefetch_depth,
+        resident + lora_bytes + gguf_int8_bytes,
         text_tokens, vision_tokens, layout.seq_len,
         generated_rows, reference_rows,
         visuals, visual_count,
         /* As h3_dit_setup.c picks the int8 kernels. */
-        h3_device(ctx)->apple_gpu_family >= 10 && !params->ssd_streaming &&
+        h3_device(ctx)->apple_gpu_family >= 10 &&
+            (!params->ssd_streaming || gguf_int8_bytes || comfy_int8) &&
             !hyperflow_resident && !params->use_slower_bf16_mlp &&
             !params->use_slower_bf16_qkv &&
             !params->use_slower_bf16_attention_output,

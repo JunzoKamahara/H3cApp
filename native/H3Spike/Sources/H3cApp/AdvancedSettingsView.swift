@@ -216,7 +216,10 @@ struct AdvancedSettingsView: View {
                     .foregroundStyle(palette.textSecondary)
             }
             if viewModel.supportsInt8Cache && viewModel.computeMode == .attentionCache && viewModel.modelFamily.can(.attentionCache) {
-                attentionCacheBuildSection
+                ggufInt8StreamSection
+                if !viewModel.currentUsesGGUFInt8Stream {
+                    attentionCacheBuildSection
+                }
             }
             if viewModel.isHeavySsdStreamingConfig {
                 Text("最大解像度・長い秒数・SSDストリーミングの組み合わせは、メモリ不足でスワップが発生し非常に遅くなることがあります（数時間かかる場合も）。解像度か秒数を下げることをおすすめします。")
@@ -316,6 +319,33 @@ struct AdvancedSettingsView: View {
             return String(localized: "ステップ間でTransformerの計算結果を使い回します（5秒・20ステップのDiT部分で約2.7倍速）。画質は保たれますが、同じシードでも構図は標準と変わります。")
         case .fastest:
             return String(localized: "高速に加えて、一部のトークンをまとめて計算します（5秒・20ステップのDiT部分で約2.9倍速）。細部がわずかに甘くなることがあります。")
+        }
+    }
+
+    /// The int8 cache choice's experimental switch to int8 taken from the
+    /// model's own file, a GGUF or a ComfyUI int8 safetensors
+    /// (AppPreferences.useGGUFInt8Stream). Shown for a model that can
+    /// (either transformer), so the switch stays put when the form changes
+    /// between FL2VA and Ref2VA.
+    @ViewBuilder
+    private var ggufInt8StreamSection: some View {
+        let source = viewModel.int8StreamSource(usesReferences: viewModel.currentUsesReferences)
+        let here = source != nil
+        if here || viewModel.ggufInt8StreamAvailable(usesReferences: !viewModel.currentUsesReferences) {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("キャッシュファイルなしでint8を使う（試験的）", isOn: $viewModel.useGGUFInt8Stream)
+                    .font(.caption)
+                Text(source == .comfyInt8
+                     ? "キャッシュファイルを作らず、モデルのComfyUI形式のint8（safetensors）を、ブロックを読むたびにそのまま使います。キャッシュとは量子化のしかたが違うため、同じシードでも細部が変わります。時間とメモリは、M5でキャッシュを使うときとほぼ同じです。層の省略と、追加モデル（LoRA・pi-H3）とは併用できません。"
+                     : here
+                     ? "キャッシュファイルを作らず、モデルのGGUF（Q4_K・Q8_0）から、ブロックを読むたびにGPUでint8を作ります。キャッシュと同じ値で計算するので、映像と音声はキャッシュを使うときと同じになります。時間はM5で約0.4〜1.9%長くなり、メモリは約0.35〜0.7GB増えます。層の省略とは併用できません。"
+                     : (viewModel.currentUsesReferences
+                        ? "このモデルの参照画像用（Ref2VA）のTransformerは対応していないため、参照画像の生成ではint8キャッシュを使います。"
+                        : "このモデルの、文章や最初・最後の画像から作る生成用（FL2VA）のTransformerは対応していないため、この生成ではint8キャッシュを使います。"))
+                    .font(.caption)
+                    .foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

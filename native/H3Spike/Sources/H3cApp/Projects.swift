@@ -238,6 +238,54 @@ struct ProjectVideoRecord: Codable {
     /// Phase 2): what they were (never the latents). Its draft holds no
     /// settings to put back.
     var decodedLatents: LatentsRecord? = nil
+    /// The model that made it (the active one when it started, or for a
+    /// decoded video the one whose VAEs decoded it, for an Open-H3 copy the
+    /// one that redrew it). Absent in videos made
+    /// before this was recorded and in one brought in from a file.
+    var model: GenerationModelRecord? = nil
+    /// Where the DiT's weights came from, as the job decided it
+    /// (WeightSource's raw value: "resident", "ssdBF16", "attentionCache",
+    /// "ggufInt8", "comfyInt8"); "mixed" for a joined video whose clips
+    /// differ. Read as text, so a name a later version adds does not stop
+    /// the record from loading. Absent: not known (made before this was
+    /// recorded), or no DiT ran (decoded from latents, brought in).
+    var weightSource: String? = nil
+    /// A joined video: each clip's weightSource, in the order joined.
+    var clipWeightSources: [String]? = nil
+}
+
+/// Which registered model a video came from: its name and id in Model
+/// Management, the folder's name (never its path), and for an imported
+/// model the files its parts came from.
+struct GenerationModelRecord: Codable, Equatable {
+    struct Part: Codable, Equatable {
+        /// ModelImportManifest.Part.role: "dit", "ref2va", "textEncoder".
+        var role: String
+        /// The file it came from (its name only) and its kind, e.g. "Q8_0".
+        var source: String
+        var type: String
+    }
+    var name: String
+    var id: String?
+    var folder: String
+    /// H3ModelFamily: "h3" or "hyperflow".
+    var family: String
+    /// An imported model: the model its other files came from, and its parts.
+    var baseModel: String? = nil
+    var parts: [Part]? = nil
+
+    init(name: String, id: String?, path: String, family: H3ModelFamily) {
+        self.name = name
+        self.id = id
+        folder = URL(fileURLWithPath: path).lastPathComponent
+        self.family = family.rawValue
+        if let manifest = ModelImportManifest.load(modelPath: path) {
+            baseModel = manifest.baseModel
+            parts = manifest.parts.filter { $0.role != "vision" }.map {
+                Part(role: $0.role, source: URL(fileURLWithPath: $0.source).lastPathComponent, type: $0.type)
+            }
+        }
+    }
 }
 
 struct OpenProject: Equatable {
@@ -1694,6 +1742,8 @@ extension ResolvedResult {
             ccvAttentionCalls: record.ccvAttentionCalls,
             ccvAttentionDirectCalls: record.ccvAttentionDirectCalls,
             solTau: draft.solTau,
+            weightSource: record.weightSource,
+            clipWeightSources: record.clipWeightSources,
             seed: UInt64(record.seed) ?? 0,
             seedWasRandom: record.seedWasRandom,
             loras: draft.loras.map {

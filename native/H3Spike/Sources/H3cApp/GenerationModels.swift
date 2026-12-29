@@ -521,6 +521,11 @@ struct ResolvedResult {
     let ccvAttentionDirectCalls: Int
     /// Sol-Attn requested, and its threshold (nil: not requested).
     var solTau: Double? = nil
+    /// Where the DiT's weights came from (ProjectVideoRecord.weightSource,
+    /// the job's own decision): nil when the record does not say.
+    var weightSource: String? = nil
+    /// A joined video: each clip's, in order.
+    var clipWeightSources: [String]? = nil
     let seed: UInt64
     let seedWasRandom: Bool
     let loras: [ResolvedLoRA]
@@ -594,6 +599,36 @@ struct ResolvedResult {
         return fastAttention ? path : path + String(localized: "（診断用の環境変数による）")
     }
 
+    /// 計算方式 as it ran: by the recorded weight source, never guessed
+    /// from the settings of today or of another model. A record that does
+    /// not say keeps its compute mode's label, with a note where that mode
+    /// had more than one way to run.
+    var computeModeLine: String {
+        guard let weightSource else {
+            return computeMode == .attentionCache
+                ? String(localized: "計算方式: \(computeMode.label)（重みの読み方は記録されていません）")
+                : String(localized: "計算方式: \(computeMode.label)")
+        }
+        if weightSource == WeightSource.mixedRecordName {
+            let names = (clipWeightSources ?? []).map {
+                WeightSource(rawValue: $0)?.shortLabel
+                    ?? ($0 == WeightSource.unknownRecordName ? String(localized: "不明") : $0)
+            }
+            return String(localized: "計算方式: クリップごとに異なる（\(names.joined(separator: "、"))）")
+        }
+        switch WeightSource(rawValue: weightSource) {
+        case .resident?: return String(localized: "計算方式: \(ComputeMode.resident.label)")
+        case .ssdBF16?: return String(localized: "計算方式: \(ComputeMode.ssdStreaming.label)")
+        case .attentionCache?: return String(localized: "計算方式: \(ComputeMode.attentionCache.label)")
+        case .ggufInt8?:
+            return String(localized: "計算方式: \(ComputeMode.attentionCache.label)・GGUFから直接（キャッシュファイルなし）")
+        case .comfyInt8?:
+            return String(localized: "計算方式: \(ComputeMode.attentionCache.label)・ComfyUIのint8をそのまま（キャッシュファイルなし）")
+        case nil:
+            return String(localized: "計算方式: \(computeMode.label)（重みの読み方: \(weightSource)）")
+        }
+    }
+
     var settingsSummaryText: String {
         let method = imageInputMode.map { String(localized: "\(creationMethod.label)（\($0.label)）") }
             ?? creationMethod.label
@@ -625,7 +660,7 @@ struct ResolvedResult {
             String(localized: "生成ステップ数: \(steps)"),
             reuseLine,
             layersLine,
-            String(localized: "計算方式: \(computeMode.label)"),
+            computeModeLine,
             String(localized: "速度: \(speedMode.label)"),
             String(localized: "注意の計算: \(attentionSummary)"),
             String(localized: "生成時間: \(formatElapsed(generationSeconds))"),

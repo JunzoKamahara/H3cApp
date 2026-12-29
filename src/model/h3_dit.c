@@ -1409,6 +1409,41 @@ void h3_dit_free(h3_dit *dit) {
     h3_dit_free_attention_slot(&dit->attention_slots[0]);
     h3_dit_free_attention_slot(&dit->attention_slots[1]);
     h3_dit_free_comfy_blocks(dit);
+    if (dit->gguf_int8) {
+        /* Always, so a run's log says where the int8 weights came from.
+         * raw_read counts every block read: the first one at load
+         * (prime_read), the ones that wrapped from the last block to the
+         * first (wrap_read) and, if the ready one was never converted, the
+         * bytes read for nothing (unused_read). */
+        const double gib = 1024.0 * 1024.0 * 1024.0;
+        uint64_t unused = 0;
+        if (dit->gguf_int8_ready_unused && dit->gguf_int8_matrices &&
+            dit->attn_ready_layer < H3_DIT_BLOCKS)
+            for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES; linear++)
+                if (dit->attn_ready_slot > 1 ||
+                    !dit->gguf_int8_raw_skipped[dit->attn_ready_slot][linear])
+                    unused += dit->gguf_int8_matrices[dit->attn_ready_layer]
+                                  [linear].bytes;
+        fprintf(stderr,
+                "h3: weight_source=gguf_int8_%s blocks_converted=%llu "
+                "matrices_converted=%llu matrices_fused=%llu "
+                "matrices_replaced=%llu "
+                "raw_read=%.3fGiB prime_read=%.3fGiB "
+                "wrap_prefetches=%llu wrap_read=%.3fGiB unused_read=%.3fGiB "
+                "read_seconds=%.3f unhidden_wait=%.3fs h3ac_read_bytes=0 "
+                "h3ac_write_bytes=0\n",
+                dit->gguf_int8_fused ? "fused" : "two_stage",
+                (unsigned long long)dit->gguf_int8_blocks,
+                (unsigned long long)dit->gguf_int8_converted,
+                (unsigned long long)dit->gguf_int8_fused_count,
+                (unsigned long long)dit->gguf_int8_replaced,
+                (double)dit->attn_stream_bytes / gib,
+                (double)dit->gguf_int8_prime_bytes / gib,
+                (unsigned long long)dit->gguf_int8_wraps,
+                (double)dit->gguf_int8_wrap_bytes / gib, (double)unused / gib,
+                dit->attn_stream_read_seconds, dit->attn_stream_wait_seconds);
+    }
+    h3_dit_free_gguf_int8(dit);
     free(dit->attention_cache_path);
     h3_dit_free_tensor(&dit->final_norm);
     h3_dit_free_tensor(&dit->final_video_w); h3_dit_free_tensor(&dit->final_video_b);

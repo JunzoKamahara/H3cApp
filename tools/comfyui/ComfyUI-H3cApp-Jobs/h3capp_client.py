@@ -845,9 +845,25 @@ def _video_of(client, job, copy, can_send, output_dir, interrupted, log):
     return path, job
 
 
+GGUF_INT8_STREAM_CHOICES = ("app setting", "on", "off")
+
+
+def gguf_int8_stream_choice(value):
+    """The node's choice as the params' value: True, False or None (H3cApp's
+    own setting)."""
+    if value is None or isinstance(value, bool):
+        return value
+    choices = {"app setting": None, "on": True, "off": False}
+    if value not in choices:
+        raise H3cAppError(f"gguf_int8_stream must be one of {', '.join(GGUF_INT8_STREAM_CHOICES)}, not {value!r}",
+                          "invalid_params")
+    return choices[value]
+
+
 def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=None, client_request_id="",
         base_url=DEFAULT_URL, token="", timeout=3600, interrupted=None, progress=None, log=print,
-        copy_video="no", output_dir=None, pi_h3_adapter="", output="video", latent=None, denoise=1.0):
+        copy_video="no", output_dir=None, pi_h3_adapter="", output="video", latent=None, denoise=1.0,
+        gguf_int8_stream=None):
     """Checks, sends and waits: (MP4 path, job). The path is the file in the
     project open in H3cApp; with copy_video "yes" (or "auto" and H3cApp on
     another machine) the MP4 is downloaded into output_dir and that is the path.
@@ -860,7 +876,13 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
     from it instead of noise, as ComfyUI's KSampler with `denoise`: the size
     and length are the latent's (seconds and size_profile are not sent), its
     sound is kept, and its video is redrawn from the last steps of
-    floor(steps / denoise)."""
+    floor(steps / denoise). `gguf_int8_stream`: True makes H3cApp take the
+    int8 weights from its model's own file instead of reading its int8 cache
+    file (experimental; no file needed): made from a GGUF (the same video), or
+    a ComfyUI int8 safetensors model's values as stored (not with a pi-H3
+    adapter). False reads the file, None (or "app setting") follows H3cApp's
+    own setting."""
+    gguf_int8_stream = gguf_int8_stream_choice(gguf_int8_stream)
     if output not in ("video", "latent"):
         raise H3cAppError(f"output must be video or latent, not {output!r}", "invalid_params")
     denoise = float(denoise)
@@ -894,6 +916,8 @@ def run(conditioning, seconds=5, size_profile="square-medium", steps=20, seed=No
         params["loras"] = [adapter]
     if output == "latent":
         params["output"] = "latent"
+    if gguf_int8_stream is not None:
+        params["gguf_int8_stream"] = gguf_int8_stream
     client = H3cAppClient(base_url, token)
     if output == "latent":
         client.check_latent_output()

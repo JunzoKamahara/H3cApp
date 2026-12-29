@@ -545,7 +545,16 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
          * weight is not rotated). */
         uint32_t qkv_group = dit->comfy_direct ?
             dit->comfy_blocks[index].group[H3_COMFY_QKV] & 0x7fffffffu : 0;
-        if (qkv_group)
+        int qkv_input_quantized = attention_input_quantized;
+        if (qkv_group && !attention_input_quantized &&
+            !h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            OP(h3_gpu_rotate_quantize_bf16_int8(dit->gpu,
+                dit->int8_activation, dit->int8_activation_scales,
+                dit->mod_attention, rows, (rows + 127u) & ~127u, HIDDEN,
+                qkv_group, 0, 0, 1.0f),
+               "DiT QKV input rotation and int8 quantization");
+            qkv_input_quantized = 1;
+        } else if (qkv_group && !attention_input_quantized)
             OP(h3_gpu_hadamard_rows_bf16(dit->gpu, dit->mod_attention, rows,
                 HIDDEN, qkv_group), "DiT QKV input rotation");
         OP(h3_gpu_grouped_qkv_linear_rope_int8(
@@ -554,7 +563,7 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             dit->mod_attention, weight->qkv_int8, weight->qkv_scales,
             weight->q_norm, weight->k_norm, rope_cos, rope_sin,
             rows, HIDDEN, HEADS, HEAD_DIM, ROPE_HALF, 1e-5f,
-            attention_input_quantized,
+            qkv_input_quantized,
             dit->use_slower_unfused_qkv_rope,
             dit->use_slower_scalar_qkv_rms,
             dit->use_slower_uncached_int8_scales),
@@ -676,15 +685,28 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             weight->rank[H3_HF_OUT], HIDDEN),
            "HyperFlow attention output up");
     } else if (int8_attention_output) {
-        if (head_major_attention_output)
+        uint32_t out_group = dit->comfy_direct ?
+            dit->comfy_blocks[index].group[H3_COMFY_OUT] : 0;
+        if (out_group && !h3_option("H3_COMFY_UNFUSED_ROTATION")) {
+            /* ConvRot: rotate and quantize in one pass, from the heads'
+             * layout as attention wrote it. */
+            OP(h3_gpu_rotate_quantize_bf16_int8(dit->gpu,
+                dit->int8_activation, dit->int8_activation_scales,
+                dit->attention_heads, rows, (rows + 127u) & ~127u, INNER,
+                out_group, 0, head_major_attention_output, 1.0f),
+               "DiT attention output input rotation and int8 quantization");
+            OP(h3_gpu_linear_int8_prequantized_bf16(
+                dit->gpu, dit->attention_output, dit->int8_activation,
+                dit->int8_activation_scales, weight->out_int8,
+                weight->out_scales, rows, INNER, HIDDEN),
+               "DiT int8 attention output");
+        } else if (head_major_attention_output)
             OP(h3_gpu_linear_int8_head_major_bf16(
                 dit->gpu, dit->attention_output, dit->int8_activation,
                 dit->int8_activation_scales, dit->attention_heads,
                 weight->out_int8, weight->out_scales, rows, HEADS, HEAD_DIM,
                 HIDDEN), "DiT head-major int8 attention output");
         else {
-            uint32_t out_group = dit->comfy_direct ?
-                dit->comfy_blocks[index].group[H3_COMFY_OUT] : 0;
             if (out_group)
                 OP(h3_gpu_hadamard_rows_bf16(dit->gpu, dit->attention_heads,
                     rows, INNER, out_group),
@@ -708,7 +730,18 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
         !dit->use_slower_unfused_int8_inputs &&
         !h3_option("H3_DISABLE_FUSED_INT8_MLP_INPUT") &&
         !h3_option("H3_INT8_MLP_STAGE");
-    if (fused_int8_mlp_input) {
+    uint32_t fc1_rotation = dit->comfy_direct ?
+        dit->comfy_blocks[index].group[H3_COMFY_FC1] : 0;
+    if (fused_int8_mlp_input && fc1_rotation) {
+        uint32_t padded_rows = (rows + 127u) & ~127u;
+        OP(h3_gpu_gate_adaln_rotate_quantize_int8(
+            dit->gpu, dit->hidden, dit->int8_activation,
+            dit->int8_activation_scales, dit->hidden,
+            dit->attention_output, weight->norm2, modulation, modulation,
+            row_map, rows, padded_rows, HIDDEN, SLOTS, 2, 3, 4, 1e-5f,
+            fc1_rotation),
+           "DiT fused attention gate, MLP AdaLN, rotation and int8 quantization");
+    } else if (fused_int8_mlp_input) {
         uint32_t padded_rows = (rows + 127u) & ~127u;
         OP(h3_gpu_gate_adaln_quantize_int8(
             dit->gpu, dit->hidden, dit->int8_activation,
@@ -792,7 +825,8 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             dit->comfy_blocks[index].group[H3_COMFY_FC1],
             dit->comfy_blocks[index].group[H3_COMFY_FC2],
             dit->use_slower_grouped_quantizer,
-            dit->use_slower_dynamic_fc1_k, dit->use_int8_row_fc2),
+            dit->use_slower_dynamic_fc1_k, dit->use_int8_row_fc2,
+            fused_int8_mlp_input),
            "DiT int8 MLP on rotated inputs");
     } else if (dit->int8_mlp &&
         (!h3_option("H3_DISABLE_INT8_MLP") ||
@@ -836,7 +870,19 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             !dit->use_slower_unfused_int8_inputs &&
             !h3_option("H3_DISABLE_INT8_QKV") &&
             !h3_option("H3_DISABLE_FUSED_INT8_QKV_INPUT");
-        if (fuse_int8_qkv_input) {
+        uint32_t qkv_rotation = dit->comfy_direct ?
+            dit->comfy_blocks[next_index].group[H3_COMFY_QKV] & 0x7fffffffu : 0;
+        if (fuse_int8_qkv_input && qkv_rotation) {
+            uint32_t padded_rows = (rows + 127u) & ~127u;
+            OP(h3_gpu_gate_adaln_rotate_quantize_int8(
+                dit->gpu, dit->hidden, dit->int8_activation,
+                dit->int8_activation_scales, dit->hidden, mlp_output,
+                next_weight->norm1, modulation, next_modulation, row_map,
+                rows, padded_rows, HIDDEN, SLOTS, 5, 0, 1, 1e-5f,
+                qkv_rotation),
+               "DiT fused MLP gate, next attention AdaLN, rotation and int8 quantization");
+            *next_attention_input_quantized = 1;
+        } else if (fuse_int8_qkv_input) {
             uint32_t padded_rows = (rows + 127u) & ~127u;
             OP(h3_gpu_gate_adaln_quantize_int8(
                 dit->gpu, dit->hidden, dit->int8_activation,
@@ -1184,7 +1230,73 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                     return 0;
                 }
                 h3_dit_attention_slot *slot =
-                    &dit->attention_slots[dit->attn_ready_slot];
+                    &dit->attention_slots[dit->gguf_int8 ? 0 :
+                                          dit->attn_ready_slot];
+                if (dit->gguf_int8) {
+                    /* The ready raw slot's four payloads into the one int8
+                     * slot, ahead of the block in the same command. The
+                     * last block that read this int8 slot, and the last
+                     * conversion that read the other raw slot (which the
+                     * prefetch below fills), completed with their commands. */
+                    h3_gpu_tensor *values[H3_GGUF_INT8_MATRICES] = {
+                        slot->qkv_int8, slot->out_int8,
+                        slot->fc1_int8, slot->fc2_int8};
+                    h3_gpu_tensor *scales[H3_GGUF_INT8_MATRICES] = {
+                        slot->qkv_scales, slot->out_scales,
+                        slot->fc1_scales, slot->fc2_scales};
+                    const unsigned char *skipped =
+                        dit->gguf_int8_raw_skipped[dit->attn_ready_slot];
+                    for (unsigned linear = 0; linear < H3_GGUF_INT8_MATRICES;
+                         linear++) {
+                        /* A pi-H3 adapter's projection takes this one's
+                         * place below: it was not read, nor converted. */
+                        if (skipped[linear]) {
+                            if (!h3_dit_gguf_int8_replaced(dit, block,
+                                                           linear)) {
+                                h3_dit_fail(error, error_size,
+                                     "blocks.%u.%s was not read for the "
+                                     "GGUF int8 stream", block,
+                                     h3_gguf_int8_name(linear));
+                                return 0;
+                            }
+                            dit->gguf_int8_replaced++;
+                            continue;
+                        }
+                        const h3_gguf_int8_matrix *matrix =
+                            &dit->gguf_int8_matrices[block][linear];
+                        h3_gpu_tensor *raw =
+                            dit->gguf_int8_raw[dit->attn_ready_slot][linear];
+                        h3_gpu_tensor *maxima =
+                            dit->gguf_int8_maxima[block][linear];
+                        unsigned char *state =
+                            &dit->gguf_int8_maxima_state[block][linear];
+                        if (maxima && *state == H3_GGUF_INT8_MAXIMA_READY) {
+                            OP(h3_gguf_int8_encode_fused(
+                                   dit->gpu, matrix, raw, maxima,
+                                   values[linear], scales[linear]),
+                               "fused GGUF int8 conversion");
+                            dit->gguf_int8_fused_count++;
+                        } else if (maxima) {
+                            /* READY once this block's command completes
+                             * (after its h3_gpu_submit below). */
+                            OP(h3_gguf_int8_encode_maxima(
+                                   dit->gpu, matrix, raw,
+                                   dit->gguf_int8_work, values[linear],
+                                   scales[linear], maxima),
+                               "GGUF int8 conversion");
+                            *state = H3_GGUF_INT8_MAXIMA_PENDING;
+                        } else {
+                            OP(h3_gguf_int8_encode(
+                                   dit->gpu, matrix, raw,
+                                   dit->gguf_int8_work, values[linear],
+                                   scales[linear]),
+                               "GGUF int8 conversion");
+                        }
+                        dit->gguf_int8_converted++;
+                    }
+                    dit->gguf_int8_blocks++;
+                    dit->gguf_int8_ready_unused = 0;
+                }
                 streamed_weight = dit->blocks[block];
                 streamed_weight.qkv_int8 = slot->qkv_int8;
                 streamed_weight.qkv_scales = slot->qkv_scales;
@@ -1302,6 +1414,14 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                 int join_error = pthread_join(attn_thread, NULL);
                 dit->attn_stream_wait_seconds += h3_dit_stream_now() - wait_started;
                 if (!gpu_ok) return 0;
+                /* The command that kept this block's row maxima completed. */
+                for (unsigned linear = 0;
+                     dit->gguf_int8_fused && linear < H3_GGUF_INT8_MATRICES;
+                     linear++)
+                    if (dit->gguf_int8_maxima_state[block][linear] ==
+                        H3_GGUF_INT8_MAXIMA_PENDING)
+                        dit->gguf_int8_maxima_state[block][linear] =
+                            H3_GGUF_INT8_MAXIMA_READY;
                 if (join_error) {
                     h3_dit_fail(error, error_size,
                          "cannot join attention int8 prefetch: %s",
@@ -1318,6 +1438,13 @@ int h3_dit_encode_forward(h3_dit *dit, int step, int begin, int submit,
                 }
                 dit->attn_ready_layer = attn_job.layer;
                 dit->attn_ready_slot = attn_job.slot;
+                if (dit->gguf_int8) {
+                    dit->gguf_int8_ready_unused = 1;
+                    if (attn_job.layer <= block) {
+                        dit->gguf_int8_wraps++;
+                        dit->gguf_int8_wrap_bytes += attn_job.bytes;
+                    }
+                }
                 OP(h3_gpu_begin(dit->gpu),
                    "continue after attention-streamed DiT block");
             }

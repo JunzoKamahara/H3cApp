@@ -230,6 +230,10 @@ public struct H3LoRAInfo: Sendable, Equatable {
     /// last evaluation instead of the video VAE decoder.
     public enum PiH3: Sendable, Equatable { case none, latent, pixels }
     public let piH3: PiH3
+    /// AdaLN factors on the dense time embedding (issue #13's 8-step
+    /// Turbo): a curve-form ("pruned") checkpoint takes them only with
+    /// H3_TIME_EMBEDDER (h3_lora_info.dense_adaln).
+    public let denseAdaLN: Bool
 
     /// Reads only the safetensors header - cheap enough to call from the UI.
     public static func inspect(path: String) throws -> H3LoRAInfo {
@@ -247,7 +251,8 @@ public struct H3LoRAInfo: Sendable, Equatable {
             recommendsRenoise: info.sampler == Int32(H3_SAMPLER_RENOISE),
             recommendedAudioShift: info.audio_sigma_shift > 0 ? Double(info.audio_sigma_shift) : nil,
             piH3: info.pi_h3 == Int32(H3_PI_H3_PIXELS) ? .pixels :
-                  info.pi_h3 == Int32(H3_PI_H3_LATENT) ? .latent : .none)
+                  info.pi_h3 == Int32(H3_PI_H3_LATENT) ? .latent : .none,
+            denseAdaLN: info.dense_adaln > 0)
     }
 }
 
@@ -307,6 +312,20 @@ public struct H3GenerationParams: Sendable {
     // (and H3_INT8_STREAM_MLP) don't apply - generate() clears those
     // instead of passing along a combination the engine would ignore.
     public var ssdStreaming = false
+    // The DiT blocks' int8 weights from the model's own file, with no
+    // cache file (experimental; H3Engine.int8StreamSource says which way):
+    // H3_GGUF_INT8_STREAM=fused (docs/perf/GGUF_INT8_STREAM.ja.md) makes
+    // them on the GPU from a GGUF's Q4_K/Q8_0 blocks - the same values as
+    // the int8 attention cache; H3_COMFY_INT8_STREAM=1 streams a ComfyUI
+    // int8 (ConvRot) safetensors DiT's int8 values as stored, rotating each
+    // linear's input - not the cache's values. In place of
+    // attentionCachePath and ssdStreaming (generate() and plan() pass SSD
+    // streaming for it). Named for the first of the two.
+    public var ggufInt8Stream = false
+    // Which of the two ggufInt8Stream runs, as the caller decided it for
+    // this job (the app's WeightSourceRule). nil: the engine reads the
+    // model's transformer (H3Engine.int8StreamSource) itself.
+    public var int8StreamSource: H3Engine.Int8StreamSource?
     // What the engine keeps for the next generation beyond the conditioning
     // (H3Engine.cacheTargets): the app's 常駐 setting, on a Mac with the
     // memory for it.
@@ -1129,6 +1148,60 @@ public final class H3Engine: @unchecked Sendable {
     /// accelerators it needs.
     public static var fastAttentionAvailable: Bool { h3_fast_attention_available() != 0 }
 
+    /// Where H3GenerationParams.ggufInt8Stream takes the int8 blocks from.
+    public enum Int8StreamSource: Sendable, Equatable {
+        /// A GGUF whose block linears are all Q4_K or Q8_0.
+        case gguf
+        /// A safetensors DiT in ComfyUI's int8 (ConvRot) form. No LoRA or
+        /// pi-H3 adapter with it.
+        case comfyInt8
+    }
+
+    /// Which way H3GenerationParams.ggufInt8Stream can serve this model's
+    /// FL2VA (usesReferences false) or Ref2VA transformer, or nil. Reads the
+    /// tensor tables only. The engine refuses the stream also with layer
+    /// skipping, HyperFlow and a GPU without int8 tensor ops.
+    public static func int8StreamSource(modelDirectory: String, usesReferences: Bool) -> Int8StreamSource? {
+        let ref2va: Int32 = usesReferences ? 1 : 0
+        if h3_gguf_int8_stream_available(modelDirectory, ref2va) != 0 { return .gguf }
+        if h3_comfy_int8_stream_available(modelDirectory, ref2va) != 0 { return .comfyInt8 }
+        return nil
+    }
+
+    /// The environment variables that choose where a video job's DiT
+    /// weights come from. generate() owns them for the length of a job;
+    /// H3ImageEngine clears them for a still image.
+    public static let weightSourceVariables = [
+        "H3_GGUF_INT8_STREAM", "H3_COMFY_INT8_STREAM", "H3_ATTENTION_CACHE",
+        "H3_ATTENTION_CACHE_DIR", "H3_INT8_STREAM_MLP",
+    ]
+
+    /// Whether the transformer the inputs use is curve-form ("pruned": no
+    /// time_embedder), so a dense AdaLN LoRA needs H3_TIME_EMBEDDER.
+    /// Reads safetensors/GGUF headers only.
+    public static func transformerIsCurveForm(modelDirectory: String, usesReferences: Bool) -> Bool {
+        let directory = modelDirectory + (usesReferences ? "/Ref2VA/transformer" : "/FL2VA/transformer")
+        return h3_adaln_curve_in_dir(directory) != 0
+    }
+
+    /// The time embedder a pruned model's dense AdaLN LoRA reads, as the
+    /// engine finds it (H3_TIME_EMBEDDER in the app's environment).
+    public static var timeEmbedderOption: String? {
+        guard let value = ProcessInfo.processInfo.environment["H3_TIME_EMBEDDER"], !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// Whether H3_LORA_NO_ADALN turns the LoRAs' AdaLN factors off, as
+    /// h3_lora.c reads it: set, not empty and not "0".
+    public static var loraAdaLNDisabled: Bool {
+        guard let value = ProcessInfo.processInfo.environment["H3_LORA_NO_ADALN"] else { return false }
+        return !value.isEmpty && value != "0"
+    }
+
+    public static func ggufInt8StreamAvailable(modelDirectory: String, usesReferences: Bool) -> Bool {
+        int8StreamSource(modelDirectory: modelDirectory, usesReferences: usesReferences) != nil
+    }
+
     /// h3_plan_generation for these settings: reads only the references'
     /// sizes and lengths and the tokenizer, so it takes a fraction of a
     /// second and can run beside a generation (not on workQueue). nil when
@@ -1143,12 +1216,12 @@ public final class H3Engine: @unchecked Sendable {
         cParams.render_height = params.renderHeight
         cParams.frames = params.frames
         cParams.steps = params.steps
-        cParams.ssd_streaming = params.ssdStreaming ? 1 : 0
+        cParams.ssd_streaming = params.ssdStreaming || params.ggufInt8Stream ? 1 : 0
         // As generate() will set the environment for this job (below): the
         // plan may run before any generation has, or after one in another
         // mode.
         cParams.plan_text_prefetch_depth = getenv("H3_QWEN_PREFETCH_DEPTH") == nil ? 1 : 0
-        cParams.plan_attention_cache = params.attentionCachePath != nil ? 1 : -1
+        cParams.plan_attention_cache = params.weightSource(modelDirectory: modelDirectory).planAttentionCache
         cParams.continue_frames = params.continueFrames
         // The LoRAs' factors are counted; the step rule and what it allows
         // are checked as generate() would.
@@ -1241,22 +1314,36 @@ public final class H3Engine: @unchecked Sendable {
                     reason: "Generating video")
                 defer { ProcessInfo.processInfo.endActivity(activity) }
 
-                if params.ssdStreaming {
-                    // Exclusive with the int8 cache - see
-                    // H3GenerationParams.ssdStreaming.
-                    unsetenv("H3_ATTENTION_CACHE")
-                    unsetenv("H3_INT8_STREAM_MLP")
-                } else if let attentionCachePath = params.attentionCachePath {
-                    setenv("H3_ATTENTION_CACHE", attentionCachePath, 1)
+                // The weight source's variables for this job only: all
+                // five cleared, the source's own set, and every one put back
+                // as it was (unset, empty or a value) on every way out of
+                // this closure - finished, cancelled or failed - so nothing
+                // reaches the next job (a still image's included). The
+                // queue is serial, so no other job sees them meanwhile.
+                let weightEnvironment = H3EnvironmentSnapshot(names: Self.weightSourceVariables)
+                defer { weightEnvironment.restore() }
+                weightEnvironment.unsetAll()
+                // A transformer that is neither kind gets the GGUF
+                // stream's refusal from h3_dit_setup.c.
+                switch params.weightSource(modelDirectory: self.modelDirectory) {
+                case .comfyInt8:
+                    // In place of the cache: h3_dit_setup.c refuses the
+                    // stream next to H3_ATTENTION_CACHE.
+                    setenv("H3_COMFY_INT8_STREAM", "1", 1)
+                case .ggufInt8:
+                    setenv("H3_GGUF_INT8_STREAM", "fused", 1)
+                case .attentionCache:
+                    setenv("H3_ATTENTION_CACHE", params.attentionCachePath ?? "", 1)
                     // Same pairing gui/server.py always used with a cache:
                     // stream FC1/FC2 from it too instead of keeping ~10.8GiB
                     // of int8 MLP resident for every block, which on a 24GB
                     // machine turns into memory pressure on longer clips
                     // (and measured +10s of setup even on a short one).
                     setenv("H3_INT8_STREAM_MLP", "1", 1)
-                } else {
-                    unsetenv("H3_ATTENTION_CACHE")
-                    unsetenv("H3_INT8_STREAM_MLP")
+                case .ssdBF16, .resident:
+                    // Exclusive with the int8 cache - see
+                    // H3GenerationParams.ssdStreaming.
+                    break
                 }
                 // gui/server.py also pins the Qwen text-encoder prefetch
                 // depth to 1 (default is 3 on M5) to keep its footprint down.
@@ -1311,7 +1398,7 @@ public final class H3Engine: @unchecked Sendable {
                 cParams.denoise_reuse = params.denoiseReuse
                 cParams.core_reuse = params.coreReuse
                 cParams.token_reduction = params.tokenReduction ? 1 : 0
-                cParams.ssd_streaming = params.ssdStreaming ? 1 : 0
+                cParams.ssd_streaming = params.ssdStreaming || params.ggufInt8Stream ? 1 : 0
                 cParams.cancel_requested = UnsafePointer(cancelFlag.engineFlag)
                 cParams.fast_attention = params.fastAttention ? 1 : 0
                 cParams.sparse_attention = params.solTau == nil ? 0 : 1
