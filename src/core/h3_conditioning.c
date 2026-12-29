@@ -524,6 +524,18 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
+    /* Both restored BF16 and direct ComfyUI int8 request SSD streaming
+     * with no cache path. Only direct mode bakes the rotation layout
+     * into the DiT. Keep the previous key when it is off. */
+    const char *comfy_int8 = h3_option("H3_COMFY_INT8_STREAM");
+    if (comfy_int8 && *comfy_int8 && strcmp(comfy_int8, "off") &&
+        strcmp(comfy_int8, "0") &&
+        !h3_key_append(&key, "|comfy-int8=%s-v1|unfused-rotation=%d",
+                       comfy_int8,
+                       h3_option("H3_COMFY_UNFUSED_ROTATION") != NULL)) {
+        free(key.text);
+        return NULL;
+    }
     if (!h3_key_file(&key, "attention-cache", h3_option("H3_ATTENTION_CACHE")) ||
         !h3_key_append(&key, "|stream-mlp=%s", stream_mlp ? stream_mlp : "") ||
         !h3_key_file(&key, "adaln-curve", h3_option("H3_ADALN_CURVE"))) {

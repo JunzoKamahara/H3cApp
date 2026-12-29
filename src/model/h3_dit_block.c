@@ -554,7 +554,7 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
                 qkv_group, 0, 0, 1.0f),
                "DiT QKV input rotation and int8 quantization");
             qkv_input_quantized = 1;
-        } else if (qkv_group)
+        } else if (qkv_group && !attention_input_quantized)
             OP(h3_gpu_hadamard_rows_bf16(dit->gpu, dit->mod_attention, rows,
                 HIDDEN, qkv_group), "DiT QKV input rotation");
         OP(h3_gpu_grouped_qkv_linear_rope_int8(
