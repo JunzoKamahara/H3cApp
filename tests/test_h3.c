@@ -615,7 +615,14 @@ static void test_lora_keys_and_rows(void) {
           key.projection == H3_LORA_ADALN && key.role == H3_LORA_ROLE_B &&
           key.block == 49 && !key.refiner);
     CHECK(!h3_lora_parse_key("token_refiner.blocks.0.adaln_proj.linear.lora_A.weight", &key));
-    CHECK(!h3_lora_parse_key("final_layer.adaln_proj.linear.lora_B.weight", &key));
+    CHECK(h3_lora_parse_key("final_layer.adaln_proj.linear.lora_B.weight", &key) &&
+          key.projection == H3_LORA_FINAL_ADALN && key.role == H3_LORA_ROLE_B);
+    CHECK(h3_lora_parse_key("norm_out.linear.lora_A.default.weight", &key) &&
+          key.projection == H3_LORA_FINAL_ADALN && key.role == H3_LORA_ROLE_A);
+    CHECK(!h3_lora_parse_key("dwd_norm_out.linear.lora_B.weight", &key));
+    CHECK(!h3_lora_parse_key("norm_out.linear.lora_A.weight.extra", &key));
+    CHECK(!h3_lora_parse_key("norm_out.linear.weight", &key));
+    CHECK(!h3_lora_parse_key("final_layer.adaln_proj.linear.weight", &key));
     CHECK(!h3_lora_parse_key("proj_out.weight", &key));
     CHECK(!h3_lora_parse_key("diffusion_model.blocks.50.attn.qkv_proj.lora_A.weight", &key));
     CHECK(!h3_lora_parse_key("token_refiner.blocks.2.mlp.fc1.lora_A.weight", &key));

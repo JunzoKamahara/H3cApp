@@ -487,7 +487,7 @@ char *h3_prepared_key(const char *conditioning,
             &key,
             "%s|shape=%dx%dx%d|steps=%d|layers=%d|order=%d|reuse-core=%d|reduce=%d"
             "|row-fc2=%d|reference-rope=%d|ssd-streaming=%d"
-            "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%.6g|clean-audio=%d",
+            "|slow=%d%d%d%d%d%d%d%d%d%d|audio-shift=%a|clean-audio=%d",
             conditioning, render_width, render_height, params->frames,
             params->steps, params->dit_layers,
             params->dit_layers < H3_DEFAULT_DIT_LAYERS ? params->dit_layer_order : 0,
@@ -549,12 +549,23 @@ char *h3_prepared_key(const char *conditioning,
         free(key.text);
         return NULL;
     }
+    /* Dense AdaLN changes the prepared schedule, including on pruned
+     * models that read their time embedding from another file. */
+    const char *off = h3_option("H3_LORA_NO_ADALN");
+    const char *time_embedder = h3_option("H3_TIME_EMBEDDER");
+    if (params->lora_count &&
+        (!h3_key_append(&key, "|skip-adaln=%d", off && *off && strcmp(off, "0")) ||
+         (time_embedder && *time_embedder &&
+          !h3_key_file(&key, "time-embedder", time_embedder)))) {
+        free(key.text);
+        return NULL;
+    }
     /* Each adapter's file by path, size and mtime as well as its strength:
      * a LoRA file replaced under the same name is not reused. */
     for (size_t index = 0; index < params->lora_count; index++) {
         const h3_lora *adapter = &params->loras[index];
         if (!h3_key_file(&key, flex_grid ? "flex-adapter" : "lora", adapter->path) ||
-            !h3_key_append(&key, "@%.6g", (double)adapter->strength)) {
+            !h3_key_append(&key, "@%a", (double)adapter->strength)) {
             free(key.text);
             return NULL;
         }
@@ -562,7 +573,7 @@ char *h3_prepared_key(const char *conditioning,
     /* A custom video schedule changes the baked AdaLN values too. */
     for (int index = 0; params->video_sigmas &&
                         index < params->video_sigma_count; index++)
-        if (!h3_key_append(&key, "%s%.7g", index ? "," : "|sigmas=",
+        if (!h3_key_append(&key, "%s%a", index ? "," : "|sigmas=",
                            (double)params->video_sigmas[index])) {
             free(key.text);
             return NULL;

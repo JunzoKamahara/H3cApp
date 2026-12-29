@@ -1,8 +1,12 @@
+#define ACCELERATE_NEW_LAPACK
 #include "h3_options.h"
 #include "h3_lora.h"
 
 #include "h3_safetensors.h"
 
+#include "h3_dit_schedule.h"
+#include <Accelerate/Accelerate.h>
+#include <sys/stat.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -44,9 +48,38 @@ static int tokens_match(char **tokens, int count, int at, const char *const *wan
     return 1;
 }
 
+/* Match complete AdaLN suffixes. A full weight (pi-H3) has no role. */
+static h3_lora_role adaln_role(char **t, int n, int curve, int *unsupported) {
+    /* Leave pi-H3 replacements to the overlay classifier. For a matched
+     * module, unknown factor types (DoRA, diff_b, ...) must not disappear. */
+    *unsupported = !(n == 1 && (!strcmp(t[0], "weight") || !strcmp(t[0], "bias")));
+    if (n == 1 && !strcmp(t[0], "alpha")) return H3_LORA_ROLE_ALPHA;
+    if (n < 2 || n > 4 ||
+        (strcmp(t[0], "lora") && !(curve && !strcmp(t[0], "curve"))))
+        return 0;
+    if (n >= 3 && strcmp(t[n - 1], "weight")) return 0;
+    if (n == 4 && strcmp(t[2], "default")) return 0;
+    if (!strcmp(t[1], "a") || !strcmp(t[1], "down")) return H3_LORA_ROLE_A;
+    if (!strcmp(t[1], "b") || !strcmp(t[1], "up")) return H3_LORA_ROLE_B;
+    return 0;
+}
+
+/* Only strip established leading namespaces. Never match dwd_norm_out,
+ * refiner blocks, or nested modules by substring. */
+static int adaln_prefix(char **t, int n) {
+    if (n >= 3 && !strcmp(t[0], "base") && !strcmp(t[1], "model") &&
+        !strcmp(t[2], "model")) return 3;
+    if (n >= 3 && !strcmp(t[0], "model") && !strcmp(t[1], "diffusion") &&
+        !strcmp(t[2], "model")) return 3;
+    if (n >= 2 && ((!strcmp(t[0], "diffusion") && !strcmp(t[1], "model")) ||
+                   (!strcmp(t[0], "lora") && !strcmp(t[1], "unet")))) return 2;
+    return 0;
+}
+
 /* '_' and '.' are both separators so kohya's flattened names
  * ("lora_unet_blocks_0_attn_qkv_proj") parse like dotted ones. */
-int h3_lora_parse_key(const char *name, h3_lora_key *key) {
+static int parse_key(const char *name, h3_lora_key *key, int *unsupported) {
+    *unsupported = 0;
     if (!name || !key) return 0;
     char buffer[256];
     size_t length = strlen(name);
@@ -69,7 +102,34 @@ int h3_lora_parse_key(const char *name, h3_lora_key *key) {
             blocks_at = index;
             break;
         }
-    if (blocks_at < 0) return 0;
+    int start = adaln_prefix(tokens, count);
+    if (blocks_at < 0) {
+        static const char *const norm[] = {"norm", "out", "linear"};
+        static const char *const final[] = {"final", "layer", "adaln", "proj", "linear"};
+        int at = start;
+        if (at < count && !strcmp(tokens[at], "transformer")) at++;
+        static const char *const table[] = {"adaln", "t", "table"};
+        if (count == at + 3 && tokens_match(tokens, count, at, table, 3)) {
+            *unsupported = 1;
+            return 0;
+        }
+        static const char *const modulation[] = {
+            "final", "layer", "adaln", "modulation", "1"
+        };
+        if (tokens_match(tokens, count, at, modulation, 5)) {
+            /* Unverified modulation order. Never apply just the blocks. */
+            *unsupported = 1;
+            return 0;
+        }
+        int diffusers = tokens_match(tokens, count, at, norm, 3);
+        if (!diffusers && !tokens_match(tokens, count, at, final, 5)) return 0;
+        at += diffusers ? 3 : 5;
+        h3_lora_role role = adaln_role(tokens + at, count - at, 0, unsupported);
+        if (!role) return 0;
+        *key = (h3_lora_key){.projection = H3_LORA_FINAL_ADALN, .role = role,
+            .style = diffusers ? H3_LORA_STYLE_DIFFUSERS : H3_LORA_STYLE_NATIVE};
+        return 1;
+    }
 
     h3_lora_key result;
     memset(&result, 0, sizeof(result));
@@ -82,9 +142,14 @@ int h3_lora_parse_key(const char *name, h3_lora_key *key) {
             result.style == H3_LORA_STYLE_NATIVE)
             result.style = H3_LORA_STYLE_DIFFUSERS;
     }
-    result.block = atoi(tokens[blocks_at + 1]);
-    if (result.block < 0 || result.block >= (result.refiner ?
-            H3_LORA_REFINER_BLOCKS : H3_LORA_DIT_BLOCKS)) return 0;
+    long block_id = strtol(tokens[blocks_at + 1], NULL, 10);
+    if (block_id < 0 || block_id >= H3_LORA_DIT_BLOCKS) {
+        static const char *const projection[] = {"adaln", "proj", "linear"};
+        *unsupported = tokens_match(tokens, count, blocks_at + 2, projection, 3);
+        return 0;
+    }
+    result.block = (int)block_id;
+    if (result.refiner && result.block >= H3_LORA_REFINER_BLOCKS) return 0;
 
     static const char *const qkv[] = {"attn", "qkv", "proj"};
     static const char *const to_q[] = {"attn", "to", "q"};
@@ -132,16 +197,19 @@ int h3_lora_parse_key(const char *name, h3_lora_key *key) {
     if (result.projection == H3_LORA_ADALN && result.refiner) return 0;
 
     int suffix_at = module_at + consumed;
-    if (suffix_at < count && !strcmp(tokens[count - 1], "alpha") &&
+    if (result.projection == H3_LORA_ADALN) {
+        if (start < count && !strcmp(tokens[start], "transformer")) start++;
+        /* transformer.transformer_blocks.N in Open-H3 adapters */
+        if (start < blocks_at && !strcmp(tokens[start], "transformer")) start++;
+        if (start != blocks_at) return 0;
+        result.role = adaln_role(tokens + suffix_at, count - suffix_at, 1,
+                                 unsupported);
+    } else if (suffix_at < count && !strcmp(tokens[count - 1], "alpha") &&
         suffix_at == count - 1) {
         result.role = H3_LORA_ROLE_ALPHA;
     } else {
         for (int index = suffix_at; index + 1 < count; index++) {
-            /* NVIDIA's sharp_curve_branches file names the AdaLN curve
-             * branch factors curve_A / curve_B. */
-            if (strcmp(tokens[index], "lora") &&
-                !(result.projection == H3_LORA_ADALN &&
-                  !strcmp(tokens[index], "curve"))) continue;
+            if (strcmp(tokens[index], "lora")) continue;
             const char *which = tokens[index + 1];
             if (!strcmp(which, "a") || !strcmp(which, "down"))
                 result.role = H3_LORA_ROLE_A;
@@ -153,6 +221,11 @@ int h3_lora_parse_key(const char *name, h3_lora_key *key) {
     if (!result.role) return 0;
     *key = result;
     return 1;
+}
+
+int h3_lora_parse_key(const char *name, h3_lora_key *key) {
+    int unsupported;
+    return parse_key(name, key, &unsupported);
 }
 
 /* --- engine layout ----------------------------------------------------- */
@@ -200,12 +273,18 @@ typedef struct {
     float metadata_alpha;   /* <= 0 when the file records none */
     module_slot main[H3_LORA_DIT_BLOCKS][H3_LORA_PROJECTIONS][PARTS];
     module_slot refiner[H3_LORA_REFINER_BLOCKS][H3_LORA_PROJECTIONS][PARTS];
-    module_slot adaln[H3_LORA_DIT_BLOCKS];   /* curve-branch factors */
+    /* Slot 50 is reserved for final modulation, never a block. */
+    module_slot adaln[H3_LORA_DIT_BLOCKS + 1];
+    float dense_scale[H3_LORA_DIT_BLOCKS + 1];
+    int dense_count;
+    struct stat source;
     int unsupported;
     int style_counts[4];
 } adapter_index;
 
 static module_slot *slot_for(adapter_index *adapter, const h3_lora_key *key) {
+    if (key->projection == H3_LORA_FINAL_ADALN)
+        return &adapter->adaln[H3_LORA_DIT_BLOCKS];
     if (key->projection == H3_LORA_ADALN) return &adapter->adaln[key->block];
     return key->refiner ?
         &adapter->refiner[key->block][key->projection][key->part] :
@@ -219,7 +298,9 @@ static float metadata_alpha(const h3_st_header *header) {
         if (!text) continue;
         char *end = NULL;
         float value = strtof(text, &end);
-        if (end != text && isfinite(value) && value > 0.0f) return value;
+        if (end == text) continue;
+        while (isspace((unsigned char)*end)) end++;
+        if (!*end && isfinite(value) && value > 0.0f) return value;
     }
     return 0.0f;
 }
@@ -230,21 +311,43 @@ static int index_adapter(const char *path, adapter_index *adapter,
     memset(adapter->main, 0xff, sizeof(adapter->main));
     memset(adapter->refiner, 0xff, sizeof(adapter->refiner));
     memset(adapter->adaln, 0xff, sizeof(adapter->adaln));
+    if (stat(path, &adapter->source) != 0) {
+        fail(error, error_size, "cannot stat LoRA %s", path);
+        return 0;
+    }
     if (!h3_st_read_header(path, &adapter->header, error, error_size))
         return 0;
     adapter->has_header = 1;
     adapter->metadata_alpha = metadata_alpha(&adapter->header);
     for (size_t index = 0; index < adapter->header.tensor_count; index++) {
         h3_lora_key key;
-        if (!h3_lora_parse_key(adapter->header.tensors[index].name, &key)) {
+        const char *name = adapter->header.tensors[index].name;
+        int unsupported;
+        if (!parse_key(name, &key, &unsupported)) {
+            /* A pi-H3 overlay has complete modulation AND output heads.
+             * A converted table-only adapter cannot use that route. */
+            if (unsupported && !strcmp(name, "adaln_t_table") &&
+                ((h3_st_find(&adapter->header, "final_layer.adaln_proj.linear.weight") &&
+                  h3_st_find(&adapter->header, "final_layer.video_out.weight")) ||
+                 (h3_st_find(&adapter->header, "norm_out.linear.weight") &&
+                  h3_st_find(&adapter->header, "proj_out.weight"))))
+                unsupported = 0;
+            if (unsupported) {
+                fail(error, error_size, "%s: unsupported AdaLN tensor %s", path, name);
+                return 0;
+            }
             adapter->unsupported++;
             continue;
         }
         adapter->style_counts[key.style]++;
         module_slot *slot = slot_for(adapter, &key);
-        if (key.role == H3_LORA_ROLE_A) slot->a = (int)index;
-        else if (key.role == H3_LORA_ROLE_B) slot->b = (int)index;
-        else slot->alpha = (int)index;
+        int *field = key.role == H3_LORA_ROLE_A ? &slot->a :
+                     key.role == H3_LORA_ROLE_B ? &slot->b : &slot->alpha;
+        if (key.projection >= H3_LORA_ADALN && *field >= 0) {
+            fail(error, error_size, "%s: duplicate AdaLN tensor %s", path, name);
+            return 0;
+        }
+        *field = (int)index;
     }
     return 1;
 }
@@ -275,9 +378,9 @@ static uint16_t float_to_bf16(float value) {
 }
 
 /* Reads any 16/32-bit float tensor as F32. */
-static float *read_f32(const adapter_index *adapter, int tensor_index,
-                       char *error, size_t error_size) {
-    const h3_st_tensor *tensor = &adapter->header.tensors[tensor_index];
+static float *read_tensor_f32(const adapter_index *adapter,
+                              const h3_st_tensor *tensor,
+                              char *error, size_t error_size) {
     uint64_t elements = h3_st_tensor_elements(tensor);
     size_t item = h3_dtype_size(tensor->dtype);
     if (tensor->dtype != H3_DTYPE_F32 && tensor->dtype != H3_DTYPE_F16 &&
@@ -308,6 +411,84 @@ static float *read_f32(const adapter_index *adapter, int tensor_index,
     }
     free(raw);
     return values;
+}
+
+static float *read_f32(const adapter_index *adapter, int tensor_index,
+                       char *error, size_t error_size) {
+    return read_tensor_f32(adapter, &adapter->header.tensors[tensor_index],
+                           error, error_size);
+}
+
+#define ADALN_ROWS 96768u
+#define ADALN_MAX_RANK 64u
+#define FINAL_ROWS (2u * H3_DIT_HIDDEN)
+_Static_assert(H3_DIT_BLOCKS == H3_LORA_DIT_BLOCKS, "AdaLN block count");
+_Static_assert(ADALN_ROWS == H3_DIT_MODALITIES * H3_DIT_ADALN_SLOTS *
+               H3_DIT_HIDDEN, "AdaLN output width");
+
+static int factor_type(h3_dtype type) {
+    return type == H3_DTYPE_BF16 || type == H3_DTYPE_F16 || type == H3_DTYPE_F32;
+}
+
+/* Shared by inspect and load. No A/B payload is read here. */
+static int check_adaln(adapter_index *ad, h3_lora_info *info,
+                       char *error, size_t error_size) {
+    for (unsigned i = 0; i <= H3_LORA_DIT_BLOCKS; i++) {
+        module_slot slot = ad->adaln[i];
+        if (slot.a < 0 && slot.b < 0 && slot.alpha < 0) continue;
+        if (slot.a < 0 || slot.b < 0) {
+            fail(error, error_size, "%s: incomplete AdaLN pair at slot %u",
+                 ad->header.path, i);
+            return 0;
+        }
+        const h3_st_tensor *a = &ad->header.tensors[slot.a];
+        const h3_st_tensor *b = &ad->header.tensors[slot.b];
+        int final = i == H3_LORA_DIT_BLOCKS;
+        int dense = a->shape[1] == H3_DIT_TIME_DIM;
+        uint64_t r = a->shape[0];
+        if (!factor_type(a->dtype) || !factor_type(b->dtype) ||
+            a->ndim != 2 || b->ndim != 2 || r == 0 || r > 4096 ||
+            b->shape[0] != (final ? FINAL_ROWS : ADALN_ROWS) || b->shape[1] != r ||
+            (!dense && (final || !a->shape[1] || a->shape[1] > ADALN_MAX_RANK))) {
+            fail(error, error_size, "%s: invalid AdaLN factors %s and %s",
+                 ad->header.path, a->name, b->name);
+            return 0;
+        }
+        if (slot.alpha >= 0) {
+            const h3_st_tensor *alpha = &ad->header.tensors[slot.alpha];
+            if (!factor_type(alpha->dtype) || h3_st_tensor_elements(alpha) != 1) {
+                fail(error, error_size, "%s: invalid scalar %s", ad->header.path, alpha->name);
+                return 0;
+            }
+        }
+        if (info && !final) info->adaln_blocks++;
+        if (!dense) continue;
+        ad->dense_count++;
+        if (info) {
+            if (!info->rank_min || (int)r < info->rank_min) info->rank_min = (int)r;
+            if ((int)r > info->rank_max) info->rank_max = (int)r;
+            continue;
+        }
+        float alpha = ad->metadata_alpha;
+        if (slot.alpha >= 0) {
+            float *value = read_f32(ad, slot.alpha, error, error_size);
+            if (!value) return 0;
+            alpha = *value;
+            free(value);
+        } else if (alpha <= 0 && !h3_st_metadata(&ad->header, "alpha") &&
+                   !h3_st_metadata(&ad->header, "lora_alpha") &&
+                   !h3_st_metadata(&ad->header, "ss_network_alpha")) {
+            alpha = (float)r;
+        }
+        float scale = ad->strength * (alpha / (float)r);
+        if (!isfinite(alpha) || alpha <= 0 || !isfinite(scale)) {
+            fail(error, error_size, "%s: invalid AdaLN alpha or strength for %s",
+                 ad->header.path, a->name);
+            return 0;
+        }
+        ad->dense_scale[i] = scale;
+    }
+    return 1;
 }
 
 /* --- inspection -------------------------------------------------------- */
@@ -353,6 +534,7 @@ int h3_lora_inspect(const char *path, h3_lora_info *info, char *error,
         return 0;
     }
     if (!index_adapter(path, adapter, error, error_size)) {
+        free_adapter(adapter);
         free(adapter);
         return 0;
     }
@@ -403,9 +585,12 @@ int h3_lora_inspect(const char *path, h3_lora_info *info, char *error,
             }
         }
     }
-    for (int block = 0; block < H3_LORA_DIT_BLOCKS; block++)
-        if (adapter->adaln[block].a >= 0 && adapter->adaln[block].b >= 0)
-            info->adaln_blocks++;
+    if (!check_adaln(adapter, info, error, error_size)) {
+        free_adapter(adapter);
+        free(adapter);
+        return 0;
+    }
+    int has_dense = adapter->dense_count != 0;
     /* pi-H3: whole tensors under the checkpoint's own names (the single-file
      * ComfyUI layout) or under diffusers' (norm_out.*, proj_out.*,
      * transformer_blocks.N.ff.net.0.proj.weight, ...: h3_weights.c knows
@@ -444,7 +629,7 @@ int h3_lora_inspect(const char *path, h3_lora_info *info, char *error,
         info->pi_h3 = pixel_head ? H3_PI_H3_PIXELS : H3_PI_H3_LATENT;
     free_adapter(adapter);
     free(adapter);
-    if (!info->projections) {
+    if (!info->projections && !has_dense) {
         fail(error, error_size,
              "%s has no LoRA factors for any MiniMax-H3 block projection",
              path);
@@ -473,9 +658,10 @@ struct h3_lora_set {
     /* AdaLN curve-branch deltas, [ADALN_ROWS, adaln_rank] F32 per block. */
     float *adaln[H3_LORA_DIT_BLOCKS];
     uint32_t adaln_rank;
+    /* Own the indices, not the factors, until the schedule is complete. */
+    adapter_index *dense;
+    size_t dense_sources;
 };
-#define ADALN_ROWS 96768u   /* 3 modalities x 6 slots x 5376 (h3_dit_schedule.h) */
-#define ADALN_MAX_RANK 64u
 
 static target_factors *target_for(h3_lora_set *set, int refiner,
                                   unsigned block, int projection) {
@@ -645,6 +831,7 @@ void h3_lora_set_free(h3_lora_set *set) {
     for (int block = 0; block < H3_LORA_REFINER_BLOCKS; block++)
         for (int projection = 0; projection < H3_LORA_PROJECTIONS; projection++)
             free_target(&set->refiner[block][projection]);
+    h3_lora_release_dense(set);
     h3_gpu_tensor_free(set->delta);
     for (int block = 0; block < H3_LORA_DIT_BLOCKS; block++) free(set->adaln[block]);
     free(set);
@@ -657,10 +844,112 @@ const float *h3_lora_set_adaln_delta(const h3_lora_set *set, unsigned block,
     return set->adaln[block];
 }
 
-int h3_lora_set_has_adaln(const h3_lora_set *set) {
+int h3_lora_set_has_curve(const h3_lora_set *set) {
     if (!set) return 0;
     for (int block = 0; block < H3_LORA_DIT_BLOCKS; block++)
         if (set->adaln[block]) return 1;
+    return 0;
+}
+
+int h3_lora_set_has_dense(const h3_lora_set *set) {
+    return set && set->dense;
+}
+
+int h3_lora_set_has_adaln(const h3_lora_set *set) {
+    return h3_lora_set_has_dense(set) || h3_lora_set_has_curve(set);
+}
+
+void h3_lora_release_dense(h3_lora_set *set) {
+    if (!set) return;
+    for (size_t i = 0; i < set->dense_sources; i++) free_adapter(&set->dense[i]);
+    free(set->dense);
+    set->dense = NULL;
+    set->dense_sources = 0;
+}
+
+/* The file reader opens each tensor by path. Detect replacement or
+ * modification between indexing and the last read of each factor pair. */
+static int same_source(const adapter_index *ad) {
+    struct stat st;
+    return !stat(ad->header.path, &st) && st.st_dev == ad->source.st_dev &&
+        st.st_ino == ad->source.st_ino && st.st_size == ad->source.st_size &&
+        st.st_mtimespec.tv_sec == ad->source.st_mtimespec.tv_sec &&
+        st.st_mtimespec.tv_nsec == ad->source.st_mtimespec.tv_nsec;
+}
+
+/* No [outputs,2688] expansion. First multiply by A, then read B in
+ * bounded row ranges and accumulate in adapter order. */
+int h3_lora_dense_delta(const h3_lora_set *set, unsigned target,
+                        const float *silu, uint32_t time_rows, float **out,
+                        char *error, size_t error_size) {
+    if (!out) return 0;
+    *out = NULL;
+    if (target > H3_LORA_DIT_BLOCKS || !time_rows || time_rows > 2 * H3_MAX_STEPS + 2) {
+        fail(error, error_size, "invalid dense AdaLN projection or row count");
+        return 0;
+    }
+    if (!h3_lora_set_has_dense(set)) return 1;
+    const int d = target == H3_LORA_DIT_BLOCKS ? (int)FINAL_ROWS : (int)ADALN_ROWS;
+    const int n = (int)time_rows;
+    const size_t elements = (size_t)n * d;
+    float *sum = NULL, *hidden = NULL;
+    for (size_t i = 0; i < set->dense_sources; i++) {
+        const adapter_index *ad = &set->dense[i];
+        const float scale = ad->dense_scale[target];
+        if (!ad->has_header || scale == 0) continue;
+        if (!silu || !same_source(ad)) {
+            fail(error, error_size, "%s: missing time embedding or changed LoRA",
+                 ad->header.path);
+            goto failed;
+        }
+        module_slot slot = ad->adaln[target];
+        const h3_st_tensor *b = &ad->header.tensors[slot.b];
+        const int r = (int)b->shape[1];
+        if (!sum) sum = calloc(elements, sizeof(float));
+        hidden = malloc((size_t)n * r * sizeof(float));
+        if (!sum || !hidden) {
+            fail(error, error_size, "out of memory computing dense AdaLN");
+            goto failed;
+        }
+        float *a = read_f32(ad, slot.a, error, error_size);
+        if (!a) goto failed;
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, r, H3_DIT_TIME_DIM,
+                    1.0f, silu, H3_DIT_TIME_DIM, a, H3_DIT_TIME_DIM, 0.0f, hidden, r);
+        free(a);
+
+        const int tile = (16 * (int)ADALN_ROWS) / r;
+        const size_t stride = (size_t)r * h3_dtype_size(b->dtype);
+        for (int j = 0; j < d; j += tile) {
+            const int width = d - j < tile ? d - j : tile;
+            h3_st_tensor part = *b;
+            part.shape[0] = (uint64_t)width;
+            part.file_offset += (size_t)j * stride;
+            part.data_begin += (size_t)j * stride;
+            part.data_end = part.data_begin + (size_t)width * stride;
+            float *slice = read_tensor_f32(ad, &part, error, error_size);
+            if (!slice) goto failed;
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, width, r,
+                        scale, hidden, r, slice, r, 1.0f, sum + j, d);
+            free(slice);
+        }
+        free(hidden);
+        hidden = NULL;
+        if (!same_source(ad)) {
+            fail(error, error_size, "%s: LoRA changed during AdaLN load", ad->header.path);
+            goto failed;
+        }
+    }
+    for (size_t j = 0; sum && j < elements; j++) {
+        if (!isfinite(sum[j])) {
+            fail(error, error_size, "non-finite dense AdaLN at slot %u", target);
+            goto failed;
+        }
+    }
+    *out = sum;
+    return 1;
+failed:
+    free(hidden);
+    free(sum);
     return 0;
 }
 
@@ -674,19 +963,10 @@ static int load_adaln(h3_lora_set *set, adapter_index *adapters,
     for (size_t index = 0; index < count; index++) {
         adapter_index *adapter = &adapters[index];
         module_slot slot = adapter->adaln[block];
-        if (slot.a < 0 || slot.b < 0) continue;
+        if (slot.a < 0 || slot.b < 0 || loras[index].strength == 0) continue;
+        /* check_adaln has validated the pair and its dimensions. */
         const h3_st_tensor *a = &adapter->header.tensors[slot.a];
-        const h3_st_tensor *b = &adapter->header.tensors[slot.b];
-        if (a->ndim != 2 || b->ndim != 2 || b->shape[0] != ADALN_ROWS ||
-            b->shape[1] != a->shape[0] || a->shape[0] == 0 ||
-            a->shape[0] > 4096 || a->shape[1] == 0 ||
-            a->shape[1] > ADALN_MAX_RANK) {
-            fail(error, error_size, "%s: %s / %s are not AdaLN curve-branch "
-                 "factors ([%u, rank] / [rank, curve dim <= %u] expected)",
-                 loras[index].path, b->name, a->name, ADALN_ROWS,
-                 ADALN_MAX_RANK);
-            return 0;
-        }
+        if (a->shape[1] == H3_DIT_TIME_DIM) continue;
         uint32_t r = (uint32_t)a->shape[0], k = (uint32_t)a->shape[1];
         if (set->adaln_rank && set->adaln_rank != k) {
             fail(error, error_size, "%s: its AdaLN curve branch has a %u-dim "
@@ -755,6 +1035,7 @@ h3_lora_set *h3_lora_set_load(h3_gpu *gpu, const h3_lora *loras,
         ok = index_adapter(loras[index].path, &adapters[index], error,
                            error_size);
         adapters[index].strength = loras[index].strength;
+        if (ok) ok = check_adaln(&adapters[index], NULL, error, error_size);
         if (ok && adapters[index].unsupported)
             fprintf(stderr, "h3: LoRA %s: %d tensors outside the supported "
                     "block projections are ignored\n", loras[index].path,
@@ -801,14 +1082,26 @@ h3_lora_set *h3_lora_set_load(h3_gpu *gpu, const h3_lora *loras,
     }
     for (int block = 0; block < H3_LORA_DIT_BLOCKS && ok; block++)
         ok = load_adaln(set, adapters, loras, count, block, error, error_size);
-    if (ok && h3_lora_set_has_adaln(set)) {
+    if (ok && h3_lora_set_has_curve(set)) {
         int blocks = 0;
         for (int block = 0; block < H3_LORA_DIT_BLOCKS; block++) blocks += set->adaln[block] != NULL;
         fprintf(stderr, "h3: LoRA AdaLN curve branches on %d blocks (%u-dim curve)\n",
                 blocks, set->adaln_rank);
     }
-    for (size_t index = 0; index < count; index++) free_adapter(&adapters[index]);
-    free(adapters);
+    const char *off = h3_option("H3_LORA_NO_ADALN");
+    int disabled = off && *off && strcmp(off, "0");
+    for (size_t index = 0; index < count; index++) {
+        if (ok && !disabled && adapters[index].dense_count && adapters[index].strength != 0) {
+            set->dense = adapters;
+            set->dense_sources = count;
+            fprintf(stderr, "h3: dense AdaLN LoRA: %d blocks, final=%d\n",
+                    adapters[index].dense_count - (adapters[index].adaln[H3_LORA_DIT_BLOCKS].a >= 0),
+                    adapters[index].adaln[H3_LORA_DIT_BLOCKS].a >= 0);
+        } else {
+            free_adapter(&adapters[index]);
+        }
+    }
+    if (!set->dense) free(adapters);
     if (ok && set->delta_elements) {
         set->delta = h3_gpu_tensor_new_bf16(gpu, set->delta_elements);
         if (!set->delta) {
