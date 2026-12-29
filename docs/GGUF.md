@@ -14,6 +14,7 @@ importing GGUF files you already have, and how it works and what to watch for.
 - [Way 1: the download wizard (recommended)](#way-1-the-download-wizard-recommended)
 - [Way 2: importing GGUF files you have](#way-2-importing-gguf-files-you-have)
 - [After importing](#after-importing)
+- [Using int8 without a cache file (experimental)](#using-int8-without-a-cache-file-experimental)
 - [Sources and supported formats](#sources-and-supported-formats)
 - [Combinations checked](#combinations-checked)
 - [HyperFlow H3 Flash](#hyperflow-h3-flash)
@@ -120,7 +121,9 @@ With GGUF files already on disk, use Model Manager's "Import GGUF…".
 - Model Manager's info button shows what the model holds (each part's format
   and size, AdaLN form, layers, caches, the import record) and what it can do.
 - For the fast M5 mode, build the int8 cache (about 19 GB) with
-  "Build Cache…" in Advanced Settings; GGUF models can have one too. M1–M4 run
+  "Build Cache…" in Advanced Settings; GGUF models can have one too. From
+  v0.15.1 an [experimental switch](#using-int8-without-a-cache-file-experimental)
+  runs without it. M1–M4 run
   with SSD streaming, which reads GGUF weights still quantized and expands them
   on the GPU, so less is read.
 - A GGUF DiT with curve-form AdaLN carries the conditioning approximation
@@ -129,6 +132,33 @@ With GGUF files already on disk, use Model Manager's "Import GGUF…".
   "Add Ref2VA…" downloads a Ref2VA DiT GGUF from Hugging Face or takes a file
   you have. The text encoder, VAEs and configs are cloned from the model's
   FL2VA, so only the DiT takes space.
+
+## Using int8 without a cache file (experimental)
+
+From v0.15.1, an experimental switch lets an M5 generate with the "Fast (int8 cache)" compute mode
+without building the int8 cache. It is off by default; until it is turned on, nothing changes.
+
+- **What it covers**: Macs whose GPU has Tensor units (M5 and later) and plain MiniMax H3 video
+  models at their 50 layers (not with skipped layers), whose DiT is a GGUF (Q4_K, Q8_0) or a
+  [ComfyUI int8 (ConvRot)](#comfyui-int8-convrot-dits) safetensors file. HyperFlow H3 Flash
+  never uses the int8 cache.
+- **Where**: in Advanced Settings, Performance tab, choose the compute mode "Fast (int8 cache)";
+  "Use int8 without a cache file (experimental)" appears under it. It does not appear when neither
+  the model's FL2VA nor its Ref2VA transformer supports it. Turned off, the cache is read as before.
+- **Disk space**: each int8 cache it replaces is about 19.3 GB of extra storage you no longer need
+  (FL2VA and Ref2VA have separate caches). It does not reduce memory or the model's own size.
+  Caches already built are not deleted. Turned off, the usual cache is needed again.
+- **From a GGUF**: the int8 weights are made on the GPU as each block is read. In the conditions
+  checked on an M5 (24 GB) — Q4_K FL2VA and Ref2VA, Q8_0 FL2VA — the latents matched the cache's.
+  The whole run takes about 0.4–1.9% longer (Q8_0's 1.9% is a single run) and uses about
+  0.35–0.7 GB more memory; it is not a speed-up. It works with supported LoRAs and pi-H3, but not
+  with reference correction (CodecOPSD).
+- **From ComfyUI int8**: the int8 values are used as stored. Their quantization differs from the
+  cache's, so details change with the same seed; time and memory are about the cache's. No LoRA,
+  pi-H3 or Open-H3 regeneration.
+- **API**: `"gguf_int8_stream"` on `POST /api/generate`, `/api/validate` and `/api/draft` sets it
+  per job (omitted: the app's setting); `GET /api/capabilities` and `weight_source` in
+  `GET /api/project` show the state. See [API](API.md).
 
 ## Sources and supported formats
 
