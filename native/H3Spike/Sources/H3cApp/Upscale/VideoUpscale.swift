@@ -850,12 +850,20 @@ extension GenerationViewModel {
         let destination = project.url.appendingPathComponent(name)
         let started = Date()
         do {
+            var regeneratedFrom: WeightSource?
             if upscaler.regeneratesFromLatent {
-                _ = try await runOpenH3Regeneration(video, to: destination, factor: factor, strength: strength)
+                regeneratedFrom = try await runOpenH3Regeneration(video, to: destination, factor: factor,
+                                                                  strength: strength).weightSource
             } else {
                 try await runUpscale(video.url, to: destination, upscaler: upscaler, factor: factor)
             }
             if var record = video.record {
+                // Open-H3 redrew it: its own run's source, not the
+                // original's. An upscaler keeps the original's.
+                if let regeneratedFrom {
+                    record.weightSource = regeneratedFrom.rawValue
+                    record.clipWeightSources = nil
+                }
                 record.upscaleFactor = factor.rawValue
                 record.video = name
                 record.completedAt = Date()
@@ -955,6 +963,8 @@ extension GenerationViewModel {
             if let regenerated, var record = regenerated.record {
                 let size = try await runOpenH3Regeneration(regenerated, to: destination, factor: factor, strength: strength)
                 made = "\(size.width)×\(size.height)"
+                record.weightSource = size.weightSource.rawValue
+                record.clipWeightSources = nil
                 record.upscaleFactor = factor.rawValue
                 record.video = destination.lastPathComponent
                 record.completedAt = Date()

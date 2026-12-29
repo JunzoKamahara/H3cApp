@@ -601,17 +601,23 @@ final class GenerationViewModel: ObservableObject {
         }
     }
 
-    /// Where the DiT's weights come from for `mode`: the SSD streaming,
-    /// the int8 cache file, or - on the int8 cache choice, where the
-    /// setting asks and the model allows - int8 made from the GGUF.
-    /// `streamChoice`: whether to ask for that, when not the form's.
+    /// Where the DiT's weights come from for `mode` (WeightSourceRule):
+    /// the SSD streaming, the int8 cache file, or - on the int8 cache
+    /// choice, where the setting asks and the model allows - int8 without
+    /// a cache file. `streamChoice`: whether to ask for that, when not the
+    /// form's; the job's own adapters, layers and 参照補正 decide whether
+    /// it can run. Returns the decision, whose problem the caller reports.
+    @discardableResult
     func applyComputeMode(_ mode: ComputeMode, usesReferences: Bool, streamChoice: Bool? = nil,
-                          to params: inout H3GenerationParams) {
-        params.ssdStreaming = mode == .ssdStreaming
-        params.ggufInt8Stream = mode == .attentionCache
-            && usesGGUFInt8Stream(usesReferences: usesReferences, choice: streamChoice)
-        params.attentionCachePath = mode == .attentionCache && !params.ggufInt8Stream
-            ? attentionCachePath(usesReferences: usesReferences) : nil
+                          adapterCount: Int, allLayers: Bool, codecopsdCorrection: Bool,
+                          openH3: Bool = false,
+                          to params: inout H3GenerationParams) -> WeightSourceDecision {
+        let decision = weightSourceDecision(mode: mode, usesReferences: usesReferences,
+                                            streamChoice: streamChoice, adapterCount: adapterCount,
+                                            allLayers: allLayers, codecopsdCorrection: codecopsdCorrection,
+                                            openH3: openH3)
+        decision.apply(to: &params)
+        return decision
     }
 
     /// What a generation started now would actually request.
@@ -810,7 +816,10 @@ final class GenerationViewModel: ObservableObject {
         }
         params.loras = effectiveLoRAs.map { H3LoRAInput(path: $0.path, strength: $0.strength) }
         params.pikaFlex = samplingSettings.pikaFlex
-        applyComputeMode(effectiveComputeMode, usesReferences: currentUsesReferences, to: &params)
+        applyComputeMode(effectiveComputeMode, usesReferences: currentUsesReferences,
+                         adapterCount: params.loras.count,
+                         allLayers: speedSettings.ditLayers >= Int32(defaultDitLayers),
+                         codecopsdCorrection: useCodecOPSDCorrection, to: &params)
         params.continueLatentPath = continuation?.latentURL.path
         params.continueFrames = Int32(clamping: continuation?.frames ?? continuationFrames)
         params.codecopsd = useCodecOPSD
@@ -1489,20 +1498,13 @@ final class GenerationViewModel: ObservableObject {
         }
         if let pikaFlexProblem { return pikaFlexProblem }
         if let codecopsdCorrectionProblem { return codecopsdCorrectionProblem }
-        if effectiveComputeMode == .attentionCache {
-            if !supportsInt8Cache {
-                return String(localized: "このGPUではint8キャッシュを使えません。詳細設定の「計算方式」でSSDストリーミングを選んでください")
-            }
-            if currentUsesGGUFInt8Stream {
-                if speedSettings.ditLayers < Int32(defaultDitLayers) {
-                    return String(localized: "キャッシュファイルなしでint8を使う方式は、層の省略と併用できません。詳細設定で層数を50に戻すか、「キャッシュファイルなしでint8を使う」をオフにしてください")
-                }
-                if int8StreamSource(usesReferences: currentUsesReferences) == .comfyInt8, !effectiveLoRAs.isEmpty {
-                    return String(localized: "ComfyUIのint8をそのまま使う方式は、追加モデル（LoRA・pi-H3）と併用できません。追加モデルをオフにするか、詳細設定の「キャッシュファイルなしでint8を使う」をオフにしてください")
-                }
-            } else if attentionCacheMissing {
-                return String(localized: "int8キャッシュが見つかりません。詳細設定の「計算方式」から作成するか、SSDストリーミングに切り替えてください")
-            }
+        // Where the weights come from, by the rule every path uses
+        // (WeightSourceRule); for つなげて生成, every clip's, before the
+        // first starts.
+        if isChained {
+            if let chainWeightSourceProblem { return chainWeightSourceProblem }
+        } else if let problem = currentWeightSource.problem {
+            return problem.message
         }
         return nil
     }
@@ -1694,6 +1696,14 @@ final class GenerationViewModel: ObservableObject {
         if isChained, let project {
             let run = ChainRun(plans: chainClipPlans(), projectURL: project.url,
                                fixedSeed: seedFixed ? UInt64(seedText) : nil, request: request)
+            // Every clip's source now, from the same settings as the
+            // request; validationMessage has said none of them is refused.
+            run.weightSources = chainWeightSources(run.clipPlans)
+            if let refused = run.weightSources.firstIndex(where: { $0.problem != nil }) {
+                errorMessage = chainWeightSourceProblem
+                    ?? String(localized: "\(refused + 1)本目を生成できません")
+                return
+            }
             chainRun = run
             total = run.plan.count
         }
@@ -1763,12 +1773,15 @@ final class GenerationViewModel: ObservableObject {
         }
         params.references = effectiveReferences
         let computeMode = effectiveComputeMode
-        applyComputeMode(computeMode, usesReferences: currentUsesReferences, to: &params)
+        let loras = effectiveLoRAs
+        applyComputeMode(computeMode, usesReferences: currentUsesReferences,
+                         adapterCount: loras.count,
+                         allLayers: speedSettings.ditLayers >= Int32(defaultDitLayers),
+                         codecopsdCorrection: useCodecOPSDCorrection, to: &params)
         params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         // HyperFlow's AdaLN is its own two-time projection (no curve file).
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { attentionCacheDirectory(for: $0) } : nil
-        let loras = effectiveLoRAs
         params.loras = loras.map { H3LoRAInput(path: $0.path, strength: $0.strength) }
         let speed = speedSettings
         params.ditLayers = speed.ditLayers
@@ -1896,12 +1909,14 @@ final class GenerationViewModel: ObservableObject {
         let fixedSeed = index == 1 ? batch.firstSeed : nil
         var seed = fixedSeed ?? UInt64.random(in: UInt64.min ... UInt64.max)
         var seedWasRandom = fixedSeed == nil
+        var missingFile: String?
         if let chain = chainRun {
             // A chain's clips: the base seed and the next ones after it, so
             // pinning the base seed makes the same chain again.
             request = chainClipRequest(chain, index: index - 1)
             seed = chain.baseSeed &+ UInt64(index - 1)
             seedWasRandom = chain.seedWasRandom
+            missingFile = chainClipMissingFile(request, index: index - 1)
         }
         batchProgress = batch.total > 1
             ? BatchProgress(index: index, total: batch.total, chained: chainRun != nil) : nil
@@ -1937,6 +1952,9 @@ final class GenerationViewModel: ObservableObject {
             var succeeded = false
             var cancelled = false
             do {
+                // A clip whose file went away: the chain stops here, with
+                // the reason, and joins what it made (below).
+                if let missingFile { throw ChainClipFileMissing(message: missingFile) }
                 for try await event in engine.generate(prompt: request.prompt, outputPath: outputPath, params: params) {
                     switch event {
                     case .progress(let phase, let completed, let total):
@@ -2049,7 +2067,10 @@ final class GenerationViewModel: ObservableObject {
             sourceImage: request.params.firstFrame.flatMap(ProjectFiles.sourceImageID(forFrame:)),
             codecopsdRun: result.codecopsd?.recordingCorrection,
             externalConditioning: request.externalConditioning,
-            model: request.model)
+            model: request.model,
+            // What this job ran (WeightSourceRule's decision in its params),
+            // not the form or the setting as they are now.
+            weightSource: request.params.decidedWeightSource?.rawValue)
         GenerationMetadata.tag(url, record: record)
         if let projectURL = request.projectURL {
             if let stored = storeInProject(videoAt: url, projectURL: projectURL, record: record,
@@ -2095,9 +2116,7 @@ final class GenerationViewModel: ObservableObject {
             ccvAttentionCalls: result.ccvAttentionCalls,
             ccvAttentionDirectCalls: result.ccvAttentionDirectCalls,
             solTau: request.params.solTau,
-            ggufInt8Stream: request.params.ggufInt8Stream,
-            comfyInt8Stream: request.params.ggufInt8Stream
-                && int8StreamSource(usesReferences: !request.params.references.isEmpty) == .comfyInt8,
+            weightSource: record.weightSource,
             seed: result.seed,
             seedWasRandom: seedWasRandom,
             loras: request.loras,
@@ -2138,6 +2157,7 @@ final class GenerationViewModel: ObservableObject {
         // spec's Japanese error copy (section 8) - anything unrecognized
         // falls through to the generic message with the real detail kept
         // alongside it rather than guessing at a specific cause.
+        if let missing = error as? ChainClipFileMissing { return missing.message }
         let raw = error.localizedDescription
         if raw.contains("out of memory") || raw.contains("insufficient memory") {
             return String(localized: "この設定ではメモリが足りませんでした。もっと小さいサイズや短い長さをお試しください。（詳細: \(raw)）")

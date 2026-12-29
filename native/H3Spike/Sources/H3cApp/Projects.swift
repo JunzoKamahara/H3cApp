@@ -242,6 +242,15 @@ struct ProjectVideoRecord: Codable {
     /// decoded video the one whose VAEs decoded it). Absent in videos made
     /// before this was recorded and in one brought in from a file.
     var model: GenerationModelRecord? = nil
+    /// Where the DiT's weights came from, as the job decided it
+    /// (WeightSource's raw value: "resident", "ssdBF16", "attentionCache",
+    /// "ggufInt8", "comfyInt8"); "mixed" for a joined video whose clips
+    /// differ. Read as text, so a name a later version adds does not stop
+    /// the record from loading. Absent: not known (made before this was
+    /// recorded), or no DiT ran (decoded from latents, brought in).
+    var weightSource: String? = nil
+    /// A joined video: each clip's weightSource, in the order joined.
+    var clipWeightSources: [String]? = nil
 }
 
 /// Which registered model a video came from: its name and id in Model
@@ -1732,6 +1741,8 @@ extension ResolvedResult {
             ccvAttentionCalls: record.ccvAttentionCalls,
             ccvAttentionDirectCalls: record.ccvAttentionDirectCalls,
             solTau: draft.solTau,
+            weightSource: record.weightSource,
+            clipWeightSources: record.clipWeightSources,
             seed: UInt64(record.seed) ?? 0,
             seedWasRandom: record.seedWasRandom,
             loras: draft.loras.map {

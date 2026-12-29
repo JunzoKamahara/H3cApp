@@ -877,6 +877,10 @@ extension GenerationViewModel {
                     if let model = record.model {
                         item["model"] = ["name": model.name, "id": model.id as Any? ?? NSNull()]
                     }
+                    // Where its DiT weights came from, as the job decided it
+                    // ("mixed" with each clip's in order for a joined video).
+                    if let source = record.weightSource { item["weight_source"] = source }
+                    if let clips = record.clipWeightSources { item["clip_weight_sources"] = clips }
                     // 参照を圧縮: the DiT rows before and after, per reference.
                     if let run = record.codecopsdRun {
                         item["codecopsd"] = run.apiItem
@@ -1486,6 +1490,20 @@ extension GenerationViewModel {
             return .error(400, "\"kind\" must be \"video\" or \"image\"")
         }
         guard !isGenerating else { return .error(409, "a generation is already running") }
+        // A body refused from here on (a 400 or a 409) leaves the form as it
+        // was before it - the window's switches, the stream answer
+        // (ggufInt8StreamOverride) and the LoRAs included - so the next
+        // "from_form" or click runs what the window showed. Only an accepted
+        // job (202) keeps what the body set.
+        let saved = snapshotGenerateForm()
+        let response = startVideoGenerate(json, count: count)
+        if response.status != 202 { restoreGenerateForm(saved) }
+        return response
+    }
+
+    /// The rest of handleGenerateRequest for a video body: sets the form
+    /// from it (or keeps the form for "from_form") and starts the job.
+    private func startVideoGenerate(_ json: [String: Any], count: Int) -> HTTPResponse {
         // This request makes a video, whatever the window's composer shows.
         generationKind = .video
         // "frame_latents": false encodes the first/last frame images even
@@ -1989,23 +2007,6 @@ extension GenerationViewModel {
         }
         compressReferences = compress && !usesPikaFlex
         compressPikaReferences = compress && usesPikaFlex
-        // "gguf_int8_stream": true, once the inputs (which transformer),
-        // the compute mode and the layers are in the form.
-        if ggufInt8StreamOverride == true {
-            if effectiveComputeMode != .attentionCache {
-                return .error(400, "\"gguf_int8_stream\" needs compute_mode attentionCache")
-            }
-            if !ggufInt8StreamAvailable(usesReferences: currentUsesReferences) {
-                let transformer = currentUsesReferences ? "Ref2VA" : "FL2VA"
-                return .error(400, "\"gguf_int8_stream\": the active model's \(transformer) transformer is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors of plain MiniMax-H3, or this GPU has no int8 tensor ops")
-            }
-            if speedSettings.ditLayers < Int32(defaultDitLayers) {
-                return .error(400, "\"gguf_int8_stream\" cannot be combined with dit_layers below \(defaultDitLayers)")
-            }
-            if int8StreamSource(usesReferences: currentUsesReferences) == .comfyInt8, !effectiveLoRAs.isEmpty {
-                return .error(400, "\"gguf_int8_stream\": the active model's ComfyUI int8 weights are used as stored, which takes no LoRA or pi-H3 adapter")
-            }
-        }
         // "codecopsd_correction": true adds 参照補正 (Pika-H3-Flex's Ref2VA
         // adapter with "codecopsd": true); omitted is off. Its file is
         // optional: a request for it without one is a 409, never run
@@ -2030,6 +2031,24 @@ extension GenerationViewModel {
                 if let problem = CodecOPSDCorrection.shared.state.apiProblem {
                     return .error(409, "\"codecopsd_correction\": \(problem)")
                 }
+            }
+        }
+        // "gguf_int8_stream": true, once the inputs (which transformer),
+        // the compute mode, the layers, the adapters and 参照補正 are in the
+        // form: what WeightSourceRule refuses it for is a 400 (the int8
+        // cache file it does not need is no reason).
+        if ggufInt8StreamOverride == true {
+            if effectiveComputeMode != .attentionCache {
+                return .error(400, "\"gguf_int8_stream\" needs compute_mode attentionCache")
+            }
+            if !ggufInt8StreamAvailable(usesReferences: currentUsesReferences) {
+                let transformer = currentUsesReferences ? "Ref2VA" : "FL2VA"
+                return .error(400, "\"gguf_int8_stream\": the active model's \(transformer) transformer is neither a Q4_K/Q8_0 GGUF nor a ComfyUI int8 safetensors of plain MiniMax-H3, or this GPU has no int8 tensor ops")
+            }
+            if let problem = currentWeightSource.problem, problem != .cacheMissing {
+                return .error(400, problem == .streamWithLayerSkip
+                              ? "\"gguf_int8_stream\" cannot be combined with dit_layers below \(defaultDitLayers)"
+                              : problem.apiMessage)
             }
         }
         return nil

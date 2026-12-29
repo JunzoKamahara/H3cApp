@@ -301,11 +301,16 @@ public final class H3ImageEngine: @unchecked Sendable {
                     options: [.userInitiated, .idleSystemSleepDisabled],
                     reason: "Generating image")
                 defer { ProcessInfo.processInfo.endActivity(activity) }
-                // What a video generation leaves in the environment names
-                // the video model's files; none of it applies here.
-                for name in ["H3_ATTENTION_CACHE", "H3_ATTENTION_CACHE_DIR", "H3_INT8_STREAM_MLP", "H3_ADALN_CURVE"] {
-                    unsetenv(name)
-                }
+                // Where a video's DiT weights come from (a cache file, the
+                // GGUF or ComfyUI int8 stream) names the video model's files
+                // and is refused for a still image (h3_dit_setup.c): cleared
+                // for this job and put back as it was afterwards. The
+                // still image's own H3_IMAGE_INT8_DIRECT is left alone.
+                let weightEnvironment = H3EnvironmentSnapshot(names: H3Engine.weightSourceVariables)
+                defer { weightEnvironment.restore() }
+                weightEnvironment.unsetAll()
+                // The video model's AdaLN curve does not apply either.
+                unsetenv("H3_ADALN_CURVE")
                 // As for a video: the text encoder reads one layer ahead
                 // (the default of three on an M5 holds 3.7 GiB more).
                 if getenv("H3_QWEN_PREFETCH_DEPTH") == nil {

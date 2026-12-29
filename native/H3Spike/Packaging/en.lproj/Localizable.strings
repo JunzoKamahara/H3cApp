@@ -2180,3 +2180,14 @@
 "計算方式: %@・GGUFから直接（キャッシュファイルなし）" = "Compute mode: %@, straight from the GGUF (no cache file)";
 "計算方式: %@・ComfyUIのint8をそのまま（キャッシュファイルなし）" = "Compute mode: %@, ComfyUI’s int8 as it is (no cache file)";
 "キャッシュファイルを作らず、モデルのComfyUI形式のint8（safetensors）を、ブロックを読むたびにそのまま使います。キャッシュとは量子化のしかたが違うため、同じシードでも細部が変わります。時間とメモリは、M5でキャッシュを使うときとほぼ同じです。層の省略と、追加モデル（LoRA・pi-H3）とは併用できません。" = "Builds no cache file: the model's int8 weights in ComfyUI's format (safetensors) are used as they are each time a block is read. They are quantized differently from the cache, so details change even with the same seed. On an M5 it takes about the same time and memory as the cache. It cannot be combined with skipping layers or with add-on models (LoRA, pi-H3).";
+"%lld本目（%@）：%@" = "Clip %1$lld (%2$@): %3$@";
+"%lld本目（%@）のint8キャッシュが見つからないため、つなげて生成を止めました: %@" = "Stopped the joined generation: clip %1$lld (%2$@) has no int8 cache: %3$@";
+"計算方式: クリップごとに異なる（%@）" = "Compute mode: differs by clip (%@)";
+"計算方式: %@（重みの読み方: %@）" = "Compute mode: %1$@ (weights read as: %2$@)";
+"計算方式: %@（重みの読み方は記録されていません）" = "Compute mode: %@ (how the weights were read was not recorded)";
+"%lld本目を生成できません" = "Clip %lld cannot be generated";
+"Open-H3 再生成は追加モデル（RefinerとTurbo）を使うので、ComfyUIのint8をそのまま使う方式では動きません。詳細設定の「キャッシュファイルなしでint8を使う」をオフにしてください" = "Open-H3 regeneration adds models of its own (the Refiner and Turbo), so it does not run with ComfyUI’s int8 used as it is. Turn off “Use int8 without a cache file” in the advanced settings";
+"参照補正は、GGUFから直接int8を作る方式とまだ一緒に使えません。参照補正をオフにするか、詳細設定の「キャッシュファイルなしでint8を使う」をオフにしてください" = "Reference correction cannot be used yet with int8 made straight from the GGUF. Turn reference correction off, or turn off “Use int8 without a cache file” in the advanced settings";
+"GGUFから直接" = "straight from the GGUF";
+"ComfyUIのint8をそのまま" = "ComfyUI’s int8 as it is";
+"追加モデル「%@」はAdaLNも補正するため、軽量版（pruned）の%@では同じモデルのtime embedderが要ります（H3_TIME_EMBEDDER）。完全版のモデルを使うか、このLoRAをオフにしてください" = "The add-on model “%@” also corrects AdaLN, so the pruned %@ needs the same model’s time embedder (H3_TIME_EMBEDDER). Use the full model, or turn this LoRA off";

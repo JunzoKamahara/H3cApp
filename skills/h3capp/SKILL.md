@@ -116,8 +116,10 @@ python3 "$S" generate --wait \
   (details differ, about as fast as the cache, no LoRA or pi-H3); `off` reads the
   file; left out, the app's setting. Only in the `attentionCache` compute mode
   with all 50 layers and a transformer that can (`video.gguf_int8_stream` in
-  `capabilities`); otherwise `400` with the reason. `generate-conditioning`
-  takes it too.
+  `capabilities`); otherwise `400` with the reason (also for the GGUF kind
+  with `codecopsd_correction`). A joined generation checks every clip before
+  the first starts: a clip that would need a missing cache file is a `409`
+  naming the clip. `generate-conditioning` takes it too.
 - For more fields (references, first/last frames, LoRAs, joined clips, speed
   settings…) write the whole body as JSON and pass `--json body.json`; flags
   given as well override it. Field names and ranges are in `docs/API.md`. A

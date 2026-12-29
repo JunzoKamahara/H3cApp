@@ -317,6 +317,10 @@ public struct H3GenerationParams: Sendable {
     // attentionCachePath and ssdStreaming (generate() and plan() pass SSD
     // streaming for it). Named for the first of the two.
     public var ggufInt8Stream = false
+    // Which of the two ggufInt8Stream runs, as the caller decided it for
+    // this job (the app's WeightSourceRule). nil: the engine reads the
+    // model's transformer (H3Engine.int8StreamSource) itself.
+    public var int8StreamSource: H3Engine.Int8StreamSource?
     // What the engine keeps for the next generation beyond the conditioning
     // (H3Engine.cacheTargets): the app's 常駐 setting, on a Mac with the
     // memory for it.
@@ -1140,7 +1144,7 @@ public final class H3Engine: @unchecked Sendable {
     public static var fastAttentionAvailable: Bool { h3_fast_attention_available() != 0 }
 
     /// Where H3GenerationParams.ggufInt8Stream takes the int8 blocks from.
-    public enum Int8StreamSource: Sendable {
+    public enum Int8StreamSource: Sendable, Equatable {
         /// A GGUF whose block linears are all Q4_K or Q8_0.
         case gguf
         /// A safetensors DiT in ComfyUI's int8 (ConvRot) form. No LoRA or
@@ -1158,6 +1162,14 @@ public final class H3Engine: @unchecked Sendable {
         if h3_comfy_int8_stream_available(modelDirectory, ref2va) != 0 { return .comfyInt8 }
         return nil
     }
+
+    /// The environment variables that choose where a video job's DiT
+    /// weights come from. generate() owns them for the length of a job;
+    /// H3ImageEngine clears them for a still image.
+    public static let weightSourceVariables = [
+        "H3_GGUF_INT8_STREAM", "H3_COMFY_INT8_STREAM", "H3_ATTENTION_CACHE",
+        "H3_ATTENTION_CACHE_DIR", "H3_INT8_STREAM_MLP",
+    ]
 
     public static func ggufInt8StreamAvailable(modelDirectory: String, usesReferences: Bool) -> Bool {
         int8StreamSource(modelDirectory: modelDirectory, usesReferences: usesReferences) != nil
@@ -1182,10 +1194,7 @@ public final class H3Engine: @unchecked Sendable {
         // plan may run before any generation has, or after one in another
         // mode.
         cParams.plan_text_prefetch_depth = getenv("H3_QWEN_PREFETCH_DEPTH") == nil ? 1 : 0
-        cParams.plan_attention_cache = params.ggufInt8Stream
-            ? (Self.int8StreamSource(modelDirectory: modelDirectory,
-                                     usesReferences: !params.references.isEmpty) == .comfyInt8 ? 3 : 2)
-            : params.attentionCachePath != nil ? 1 : -1
+        cParams.plan_attention_cache = params.weightSource(modelDirectory: modelDirectory).planAttentionCache
         cParams.continue_frames = params.continueFrames
         // The LoRAs' factors are counted; the step rule and what it allows
         // are checked as generate() would.
@@ -1278,40 +1287,37 @@ public final class H3Engine: @unchecked Sendable {
                     reason: "Generating video")
                 defer { ProcessInfo.processInfo.endActivity(activity) }
 
+                // The weight source's variables for this job only: all
+                // five cleared, the source's own set, and every one put back
+                // as it was (unset, empty or a value) on every way out of
+                // this closure - finished, cancelled or failed - so nothing
+                // reaches the next job (a still image's included). The
+                // queue is serial, so no other job sees them meanwhile.
+                let weightEnvironment = H3EnvironmentSnapshot(names: Self.weightSourceVariables)
+                defer { weightEnvironment.restore() }
+                weightEnvironment.unsetAll()
                 // A transformer that is neither kind gets the GGUF
                 // stream's refusal from h3_dit_setup.c.
-                let comfyInt8 = params.ggufInt8Stream && Self.int8StreamSource(
-                    modelDirectory: self.modelDirectory,
-                    usesReferences: !params.references.isEmpty) == .comfyInt8
-                if params.ggufInt8Stream {
+                switch params.weightSource(modelDirectory: self.modelDirectory) {
+                case .comfyInt8:
                     // In place of the cache: h3_dit_setup.c refuses the
                     // stream next to H3_ATTENTION_CACHE.
-                    unsetenv("H3_ATTENTION_CACHE")
-                    unsetenv("H3_INT8_STREAM_MLP")
-                    if comfyInt8 {
-                        setenv("H3_COMFY_INT8_STREAM", "1", 1)
-                    } else {
-                        setenv("H3_GGUF_INT8_STREAM", "fused", 1)
-                    }
-                } else if params.ssdStreaming {
-                    // Exclusive with the int8 cache - see
-                    // H3GenerationParams.ssdStreaming.
-                    unsetenv("H3_ATTENTION_CACHE")
-                    unsetenv("H3_INT8_STREAM_MLP")
-                } else if let attentionCachePath = params.attentionCachePath {
-                    setenv("H3_ATTENTION_CACHE", attentionCachePath, 1)
+                    setenv("H3_COMFY_INT8_STREAM", "1", 1)
+                case .ggufInt8:
+                    setenv("H3_GGUF_INT8_STREAM", "fused", 1)
+                case .attentionCache:
+                    setenv("H3_ATTENTION_CACHE", params.attentionCachePath ?? "", 1)
                     // Same pairing gui/server.py always used with a cache:
                     // stream FC1/FC2 from it too instead of keeping ~10.8GiB
                     // of int8 MLP resident for every block, which on a 24GB
                     // machine turns into memory pressure on longer clips
                     // (and measured +10s of setup even on a short one).
                     setenv("H3_INT8_STREAM_MLP", "1", 1)
-                } else {
-                    unsetenv("H3_ATTENTION_CACHE")
-                    unsetenv("H3_INT8_STREAM_MLP")
+                case .ssdBF16, .resident:
+                    // Exclusive with the int8 cache - see
+                    // H3GenerationParams.ssdStreaming.
+                    break
                 }
-                if !params.ggufInt8Stream || comfyInt8 { unsetenv("H3_GGUF_INT8_STREAM") }
-                if !comfyInt8 { unsetenv("H3_COMFY_INT8_STREAM") }
                 // gui/server.py also pins the Qwen text-encoder prefetch
                 // depth to 1 (default is 3 on M5) to keep its footprint down.
                 if getenv("H3_QWEN_PREFETCH_DEPTH") == nil {

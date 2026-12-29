@@ -494,7 +494,6 @@ extension GenerationViewModel {
             return .failure(HTTPRefusal(.error(400, "params: \(what) is larger than this Mac allows (\(maxPixels) pixels)",
                                                code: "too_large")))
         }
-        let cachePath = attentionCachePath(usesReferences: false)
         // The request's "gguf_int8_stream", else the app's setting: this
         // request does not read the form.
         let streamChoice = spec.ggufInt8Stream ?? preferences.useGGUFInt8Stream
@@ -509,21 +508,30 @@ extension GenerationViewModel {
                                                    code: "unsupported_param")))
             }
         }
-        // A ComfyUI int8 checkpoint streamed as stored takes no adapter
-        // (h3_dit_setup.c refuses it): said here, before the job starts.
-        if adapter != nil, computeMode == .attentionCache,
-           usesGGUFInt8Stream(usesReferences: false, choice: streamChoice),
-           int8StreamSource(usesReferences: false) == .comfyInt8 {
+        // Where its weights come from, by the rule the form uses
+        // (WeightSourceRule): every layer, at most one pi-H3 adapter, no
+        // 参照補正. Said here, before the job starts.
+        let weightSource = weightSourceDecision(mode: computeMode, usesReferences: false,
+                                                streamChoice: streamChoice,
+                                                adapterCount: adapter == nil ? 0 : 1,
+                                                allLayers: true, codecopsdCorrection: false)
+        switch weightSource.problem {
+        case .comfyWithAdapters?:
+            // A ComfyUI int8 checkpoint streamed as stored takes no
+            // adapter (h3_dit_setup.c refuses it).
             return .failure(HTTPRefusal(.error(spec.ggufInt8Stream == true ? 400 : 409,
                                                "the active model's ComfyUI int8 weights streamed without a cache file "
                                                + "(gguf_int8_stream) take no pi-H3 adapter; send \"gguf_int8_stream\": false "
                                                + "(its int8 cache file) or no \"loras\"",
                                                code: "unsupported_combination")))
-        }
-        if computeMode == .attentionCache, !usesGGUFInt8Stream(usesReferences: false, choice: streamChoice),
-           !FileManager.default.fileExists(atPath: cachePath) {
+        case .cacheMissing?:
             return .failure(HTTPRefusal(.error(409, "the int8 cache of the active model is missing; build it in H3cApp first",
                                                code: "attention_cache_missing")))
+        case let problem?:
+            return .failure(HTTPRefusal(.error(spec.ggufInt8Stream == true ? 400 : 409, problem.apiMessage,
+                                               code: problem.apiCode)))
+        case nil:
+            break
         }
         let frames = initial?.frames ?? Int(h3AlignedFrameCount(seconds: Double(spec.seconds)))
         let seconds = initial.map { max(1, Int((Double($0.frames) / 24).rounded())) } ?? spec.seconds
@@ -540,7 +548,7 @@ extension GenerationViewModel {
         params.frames = Int32(frames)
         params.steps = Int32(steps)
         params.denoiseReuse = Int32(reuse)
-        applyComputeMode(computeMode, usesReferences: false, streamChoice: streamChoice, to: &params)
+        weightSource.apply(to: &params)
         params.keptModels = ModelResidency.kept(enabled: preferences.keepsModelsLoaded, computeMode: computeMode)
         params.adalnCurveDirectory = preferences.useAdaLNCurve && modelFamily.can(.adalnCurve)
             ? library.activeModel.map { modelCacheDirectory(path: $0.path, id: $0.id) } : nil

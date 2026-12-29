@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import H3Engine
 
 /// つなげて生成: lengths past what one generation can make (15 s) come from
 /// several clips, each continuing the one before (Continuation.swift), then
@@ -165,6 +166,10 @@ final class ChainRun {
     let startedAt = Date()
     /// The whole chain's request (the first clip's settings).
     let request: GenerationViewModel.GenerationRequest
+    /// Each clip's weight source (chainWeightSources), decided before the
+    /// first clip and kept for the whole run: a change to the settings
+    /// meanwhile does not move a later clip to another source.
+    var weightSources: [WeightSourceDecision] = []
     var clips: [(url: URL, record: ProjectVideoRecord)] = []
 
     init(plans: [ChainClipPlan], projectURL: URL, fixedSeed: UInt64?,
@@ -180,6 +185,11 @@ final class ChainRun {
     }
 }
 
+/// A clip of a running chain whose file went away (chainClipMissingFile).
+struct ChainClipFileMissing: Error {
+    let message: String
+}
+
 extension ProjectFiles {
     /// The frame count in a latent file's header (h3_latent_file_write).
     static func latentFrames(_ url: URL) -> Int? {
@@ -192,6 +202,59 @@ extension ProjectFiles {
 }
 
 extension GenerationViewModel {
+    /// Whether each clip runs the Ref2VA transformer: its references, the
+    /// form's (`formReferences`) where it keeps the form's images.
+    func chainClipsUseReferences(_ plans: [ChainClipPlan], formReferences: [H3ReferenceInput]) -> [Bool] {
+        plans.map { plan in
+            switch plan.images {
+            case .form: return !formReferences.isEmpty
+            case .references(let references): return !references.isEmpty
+            case .none, .frames: return false
+            }
+        }
+    }
+
+    /// Every clip's weight source by WeightSourceRule, from the clip's own
+    /// transformer and the run's settings as they are now: the run keeps
+    /// them (ChainRun.weightSources).
+    func chainWeightSources(_ plans: [ChainClipPlan]) -> [WeightSourceDecision] {
+        let mode = effectiveComputeMode
+        let choice = ggufInt8StreamChoice
+        let adapters = effectiveLoRAs.count
+        let allLayers = speedSettings.ditLayers >= Int32(defaultDitLayers)
+        let correction = useCodecOPSDCorrection
+        return chainClipsUseReferences(plans, formReferences: effectiveReferenceImages).map { references in
+            weightSourceDecision(mode: mode, usesReferences: references, streamChoice: choice,
+                                 adapterCount: adapters, allLayers: allLayers,
+                                 codecopsdCorrection: correction && references)
+        }
+    }
+
+    /// The first clip of the next つなげて生成 that could not run from its
+    /// weight source - a later clip's Ref2VA or FL2VA without its int8
+    /// cache, a ComfyUI int8 clip with an adapter - with its number and
+    /// transformer, so nothing starts; nil when every clip can.
+    var chainWeightSourceProblem: String? {
+        guard isChained else { return nil }
+        let plans = chainClipImagePlans()
+        let references = chainClipsUseReferences(plans, formReferences: effectiveReferenceImages)
+        for (index, decision) in chainWeightSources(plans).enumerated() {
+            guard let problem = decision.problem else { continue }
+            let transformer = references[index] ? "Ref2VA" : "FL2VA"
+            return String(localized: "\(index + 1)本目（\(transformer)）：\(problem.message)")
+        }
+        return nil
+    }
+
+    /// Why clip `index` (from 0) of a running chain cannot start now: its
+    /// int8 cache file went away after the run was checked.
+    func chainClipMissingFile(_ request: GenerationRequest, index: Int) -> String? {
+        guard let path = request.params.attentionCachePath,
+              !FileManager.default.fileExists(atPath: path) else { return nil }
+        let transformer = request.params.references.isEmpty ? "FL2VA" : "Ref2VA"
+        return String(localized: "\(index + 1)本目（\(transformer)）のint8キャッシュが見つからないため、つなげて生成を止めました: \(URL(fileURLWithPath: path).lastPathComponent)")
+    }
+
     /// How late a continuation's sound will run (ProjectVideoRecord
     /// .soundLateness): the source's lateness plus the engine's snapping.
     /// None with forced audio, whose sound is the file's own.
@@ -266,8 +329,9 @@ extension GenerationViewModel {
             request.imageInputMode = nil
             draft.creationMethod = CreationMethod.text.rawValue
         }
-        if request.params.attentionCachePath != nil || request.params.ggufInt8Stream {
-            applyComputeMode(.attentionCache, usesReferences: usesReferences, to: &request.params)
+        // The clip's own transformer's source, as decided at the start.
+        if index < chain.weightSources.count {
+            chain.weightSources[index].apply(to: &request.params)
         }
 
         // Lip sync.
@@ -344,7 +408,9 @@ extension GenerationViewModel {
             soundLateness: 0, latentSoundLateness: last.record.soundLateness ?? 0,
             joinedClips: clips.map { ProjectFiles.stored($0.url.path, in: projectURL) },
             chainPlannedClips: chain.plan.count,
-            model: clips[0].record.model)
+            model: clips[0].record.model,
+            weightSource: WeightSource.joinedRecordName(clips.map(\.record.weightSource)),
+            clipWeightSources: clips.map { $0.record.weightSource ?? WeightSource.unknownRecordName })
         switch await writeJoinedVideo(clips: clips.map { ($0.url, $0.record) }, record: record,
                                       baseName: chain.baseName, projectURL: projectURL) {
         case .success(let url):

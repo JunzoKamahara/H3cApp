@@ -138,7 +138,17 @@ extension GenerationViewModel {
         guard engine != nil, case .ready = engineState else {
             return String(localized: "H3のモデルが読み込まれていません。Open-H3 再生成はH3本体で描き直します。")
         }
+        // Where its weights come from, with the refiner and Turbo it always
+        // adds, whatever LoRAs the form has (WeightSourceRule).
+        if let problem = openH3WeightSource().problem { return problem.message }
         return nil
+    }
+
+    /// The weight source of an Open-H3 regeneration: the FL2VA transformer
+    /// with its two LoRAs, every layer, no 参照補正.
+    func openH3WeightSource() -> WeightSourceDecision {
+        weightSourceDecision(mode: computeMode, usesReferences: false, adapterCount: 2,
+                             allLayers: true, codecopsdCorrection: false, openH3: true)
     }
 
     /// The size a record says its video has (an enlarged copy's, else its
@@ -150,9 +160,12 @@ extension GenerationViewModel {
     }
 
     /// The regeneration of `video` into `destination`: the latent upscaled,
-    /// then a short generation from it at `strength`. Returns the size made.
+    /// then a short generation from it at `strength`. Returns the size made
+    /// and where this run's DiT weights came from (its own decision, not
+    /// the original video's).
     func runOpenH3Regeneration(_ video: ProjectVideo, to destination: URL, factor: UpscaleFactor,
-                               strength: OpenH3Strength) async throws -> (width: Int, height: Int) {
+                               strength: OpenH3Strength) async throws
+        -> (width: Int, height: Int, weightSource: WeightSource) {
         guard let engine, let record = video.record, let latentURL = continuationLatent(of: video),
               let latentInfo = try? H3LatentFileInfo.read(path: latentURL.path),
               let plan = OpenH3Plan.plan(width: latentInfo.pixelWidth, height: latentInfo.pixelHeight,
@@ -163,6 +176,12 @@ extension GenerationViewModel {
             throw VideoUpscale.UpscaleError.unavailable(VideoUpscaler.openH3.unavailableReason ?? "Open-H3")
         }
         if AppWork.shared.isClosingForUpdate { throw VideoUpscale.UpscaleError.closingForUpdate }
+        // Decided once, before the latent is upscaled: a source that cannot
+        // take the two LoRAs, or a missing cache file, stops it here.
+        let weightSource = openH3WeightSource()
+        if let problem = weightSource.problem {
+            throw VideoUpscale.UpscaleError.unavailable(problem.message)
+        }
         upscalingVideoName = video.url.lastPathComponent
         upscalingFactor = factor
         upscaleProgress = 0
@@ -206,7 +225,7 @@ extension GenerationViewModel {
         params.seed = UInt64(record.seed) ?? 1
         // Always the FL2VA transformer: the latent carries the picture, so
         // no references go in, whatever made the clip.
-        applyComputeMode(computeMode, usesReferences: false, to: &params)
+        weightSource.apply(to: &params)
         params.adalnCurveDirectory = preferences.useAdaLNCurve
             ? library.activeModel.map { modelCacheDirectory(path: $0.path, id: $0.id) } : nil
         params.fastAttention = useFastAttention
@@ -232,6 +251,6 @@ extension GenerationViewModel {
             if let share { upscaleProgress = max(upscaleProgress, min(share, 1)) }
         }
         if cancel.isRequested { throw VideoUpscale.UpscaleError.cancelled }
-        return (plan.width, plan.height)
+        return (plan.width, plan.height, weightSource.source)
     }
 }

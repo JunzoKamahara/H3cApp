@@ -66,11 +66,15 @@ final class GGUFInt8StreamAPITests: XCTestCase {
         let model = GenerationViewModel()
         model.ggufInt8StreamOverride = true
         var params = H3GenerationParams()
-        model.applyComputeMode(.attentionCache, usesReferences: false, to: &params)
+        let cache = model.applyComputeMode(.attentionCache, usesReferences: false, adapterCount: 0,
+                                           allLayers: true, codecopsdCorrection: false, to: &params)
+        XCTAssertEqual(cache.source, .attentionCache)
+        XCTAssertEqual(cache.problem, .cacheMissing)
         XCTAssertFalse(params.ggufInt8Stream)
         XCTAssertFalse(params.ssdStreaming)
         XCTAssertNotNil(params.attentionCachePath)
-        model.applyComputeMode(.ssdStreaming, usesReferences: false, streamChoice: true, to: &params)
+        model.applyComputeMode(.ssdStreaming, usesReferences: false, streamChoice: true, adapterCount: 0,
+                               allLayers: true, codecopsdCorrection: false, to: &params)
         XCTAssertFalse(params.ggufInt8Stream)
         XCTAssertTrue(params.ssdStreaming)
         XCTAssertNil(params.attentionCachePath)
@@ -135,7 +139,8 @@ final class GGUFInt8StreamAPITests: XCTestCase {
         XCTAssertTrue(stream["fl2va_source"] is NSNull)
         XCTAssertTrue(stream["ref2va_source"] is NSNull)
         XCTAssertEqual(stream["needs"] as? [String],
-                       ["compute_mode attentionCache", "dit_layers 50", "no LoRA with comfy_int8"])
+                       ["compute_mode attentionCache", "dit_layers 50", "no LoRA with comfy_int8",
+                        "no Open-H3 with comfy_int8", "no codecopsd_correction with gguf"])
         XCTAssertEqual(stream["experimental"] as? Bool, true)
     }
 
