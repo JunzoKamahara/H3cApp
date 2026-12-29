@@ -849,11 +849,22 @@ final class ModelLibrary: ObservableObject {
         }
     }
 
+    /// Diagnostic: H3_DEBUG_LORA_INFO_DELAY_MS holds back this background
+    /// read of a LoRA's header, so a check can find the header not in yet
+    /// (readLoRAInfoNow does not wait for it). Never set by the app.
+    private static let loraInfoDelayNanoseconds: UInt64 = {
+        guard let text = ProcessInfo.processInfo.environment["H3_DEBUG_LORA_INFO_DELAY_MS"],
+              let milliseconds = UInt64(text) else { return 0 }
+        return milliseconds * 1_000_000
+    }()
+
     @discardableResult
     private func requestLoRAInfo(path: String) -> Task<Result<H3LoRAInfo, Error>, Never> {
         if let running = loraInfoTasks[path] { return running }
+        let delay = Self.loraInfoDelayNanoseconds
         let task = Task.detached(priority: .userInitiated) {
-            Result { try H3LoRAInfo.inspect(path: path) }
+            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+            return Result { try H3LoRAInfo.inspect(path: path) }
         }
         loraInfoTasks[path] = task
         Task { [weak self] in
