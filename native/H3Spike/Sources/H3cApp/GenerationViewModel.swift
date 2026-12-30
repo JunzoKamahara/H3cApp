@@ -550,12 +550,36 @@ final class GenerationViewModel: ObservableObject {
     /// from: a non-empty .gguf or .safetensors file (one file or diffusers
     /// shards), followed through links. A folder with only config.json,
     /// or none, does not count.
-    var currentTransformerHasWeights: Bool { transformerFolderHasWeights(currentTransformerDirectory) }
+    /// The answer is kept per folder (the form asks on every redraw, and a
+    /// model can be on an external disk or a NAS); forgotten when an engine
+    /// is installed and when 詳細設定 opens (forgetTransformerFolders).
+    var currentTransformerHasWeights: Bool {
+        let folder = currentTransformerDirectory
+        if let known = transformerWeights[folder] { return known }
+        let found = transformerFolderHasWeights(folder)
+        transformerWeights[folder] = found
+        return found
+    }
 
     /// Whether the active model has a Ref2VA folder at all (Model Manager's
-    /// Ref2VAを追加… is offered only without one).
+    /// Ref2VAを追加… is offered only without one). Kept like
+    /// currentTransformerHasWeights.
     var modelHasRef2VAFolder: Bool {
-        !modelDirectory.isEmpty && FileManager.default.fileExists(atPath: modelDirectory + "/Ref2VA")
+        guard !modelDirectory.isEmpty else { return false }
+        let folder = modelDirectory + "/Ref2VA"
+        if let known = transformerWeights[folder] { return known }
+        let found = FileManager.default.fileExists(atPath: folder)
+        transformerWeights[folder] = found
+        return found
+    }
+
+    /// currentTransformerHasWeights and modelHasRef2VAFolder by path.
+    private var transformerWeights: [String: Bool] = [:]
+
+    /// Asks the disk again next time: 詳細設定 calls this when it opens,
+    /// so weights added while the app runs (Ref2VAを追加…) show up.
+    func forgetTransformerFolders() {
+        transformerWeights = [:]
     }
 
     var attentionCacheMissing: Bool {
@@ -1273,6 +1297,7 @@ final class GenerationViewModel: ObservableObject {
         // The folder may hold other files than when it was last asked about.
         ggufInt8StreamAvailability = [:]
         curveFormTransformers = [:]
+        transformerWeights = [:]
         adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
         if let device = engine.device {
             deviceLine = "\(device.name) · \(device.architecture)"
