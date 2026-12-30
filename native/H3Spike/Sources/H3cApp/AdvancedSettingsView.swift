@@ -78,7 +78,7 @@ struct AdvancedSettingsView: View {
         }
         .frame(width: 540, height: sheetHeight)
         .background(palette.canvas)
-        .onAppear { viewModel.forgetTransformerFolders() }
+        .onAppear { viewModel.forgetModelFolderAnswers() }
     }
 
     /// 720 points, or what the window leaves (with a margin), but not under

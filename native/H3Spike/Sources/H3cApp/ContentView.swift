@@ -37,6 +37,7 @@ struct ContentView: View {
     private var modelManagerSheet: some View {
         ModelManagerView(library: viewModel.library, tutorial: viewModel.tutorial,
                          onActiveModelChange: { id in viewModel.switchModel(to: id) },
+                         onModelFolderChanged: { viewModel.forgetModelFolderAnswers() },
                          isGenerating: viewModel.isGenerating,
                          lorasUnused: !viewModel.modelFamily.can(.lora),
                          startingSection: modelManagerSection)

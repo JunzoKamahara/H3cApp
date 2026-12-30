@@ -551,8 +551,8 @@ final class GenerationViewModel: ObservableObject {
     /// shards), followed through links. A folder with only config.json,
     /// or none, does not count.
     /// The answer is kept per folder (the form asks on every redraw, and a
-    /// model can be on an external disk or a NAS); forgotten when an engine
-    /// is installed and when 詳細設定 opens (forgetTransformerFolders).
+    /// model can be on an external disk or a NAS); forgotten with the other
+    /// answers about the model folder (forgetModelFolderAnswers).
     var currentTransformerHasWeights: Bool {
         let folder = currentTransformerDirectory
         if let known = transformerWeights[folder] { return known }
@@ -576,9 +576,15 @@ final class GenerationViewModel: ObservableObject {
     /// currentTransformerHasWeights and modelHasRef2VAFolder by path.
     private var transformerWeights: [String: Bool] = [:]
 
-    /// Asks the disk again next time: 詳細設定 calls this when it opens,
-    /// so weights added while the app runs (Ref2VAを追加…) show up.
-    func forgetTransformerFolders() {
+    /// Asks the disk again next time for everything kept about the model
+    /// folder: the int8 stream sources, the AdaLN form and the weights
+    /// checks. Called when an engine is installed, when 詳細設定 opens and
+    /// when Ref2VA is added (Model Manager or POST /api/models/add_ref2va),
+    /// so a transformer added while the app runs is seen in full.
+    func forgetModelFolderAnswers() {
+        objectWillChange.send()
+        ggufInt8StreamAvailability = [:]
+        curveFormTransformers = [:]
         transformerWeights = [:]
     }
 
@@ -1295,9 +1301,7 @@ final class GenerationViewModel: ObservableObject {
     private func install(_ engine: H3Engine, modelDirectory modelDir: String) {
         self.engine = engine
         // The folder may hold other files than when it was last asked about.
-        ggufInt8StreamAvailability = [:]
-        curveFormTransformers = [:]
-        transformerWeights = [:]
+        forgetModelFolderAnswers()
         adoptModelFamily(H3ModelFamily.detect(modelDirectory: modelDir))
         if let device = engine.device {
             deviceLine = "\(device.name) · \(device.architecture)"

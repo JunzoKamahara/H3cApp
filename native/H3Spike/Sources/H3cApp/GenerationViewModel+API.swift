@@ -713,6 +713,7 @@ extension GenerationViewModel {
             try await Task.detached(priority: .userInitiated) {
                 try Ref2VAAddPlan.finish(modelPath: path, clones: clones, manifestPart: manifestPart)
             }.value
+            forgetModelFolderAnswers()
             return .json(200, report.merging(["ok": true, "path": path + "/Ref2VA"]) { $1 })
         } catch {
             return .error(500, error.localizedDescription)
