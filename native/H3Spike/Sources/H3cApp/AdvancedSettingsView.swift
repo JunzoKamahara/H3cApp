@@ -203,7 +203,9 @@ struct AdvancedSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
             case .attentionCache?:
-                Text("事前に作ったint8キャッシュを読みながら計算します。速く動作します。キャッシュと、Tensor演算ユニットを搭載したGPU（M5以降）が必要です。")
+                Text(viewModel.currentUsesGGUFInt8Stream
+                     ? "キャッシュファイルを作らず、モデルのファイルからint8を取り出しながら計算します。速く動作します。Tensor演算ユニットを搭載したGPU（M5以降）が必要です。"
+                     : "事前に作ったint8キャッシュを読みながら計算します。速く動作します。キャッシュと、Tensor演算ユニットを搭載したGPU（M5以降）が必要です。")
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
             case .resident?:
@@ -216,9 +218,15 @@ struct AdvancedSettingsView: View {
                     .foregroundStyle(palette.textSecondary)
             }
             if viewModel.supportsInt8Cache && viewModel.computeMode == .attentionCache && viewModel.modelFamily.can(.attentionCache) {
-                ggufInt8StreamSection
-                if !viewModel.currentUsesGGUFInt8Stream {
-                    attentionCacheBuildSection
+                if !viewModel.hasActiveModel {
+                    Text("モデルを選択すると、利用できる高速化方式が表示されます。")
+                        .font(.caption)
+                        .foregroundStyle(palette.textSecondary)
+                } else {
+                    ggufInt8StreamSection
+                    if !viewModel.currentUsesGGUFInt8Stream {
+                        attentionCacheBuildSection
+                    }
                 }
             }
             if viewModel.isHeavySsdStreamingConfig {

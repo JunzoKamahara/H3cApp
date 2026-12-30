@@ -526,6 +526,11 @@ final class GenerationViewModel: ObservableObject {
         return modelDirectory + (usesReferences ? "/Ref2VA/transformer" : "/FL2VA/transformer")
     }
 
+    /// Whether a model is chosen: without one there is no cache path and
+    /// no transformer to look at, so 詳細設定 says to pick a model instead
+    /// of offering a cache build or the cacheless switch.
+    var hasActiveModel: Bool { library.activeModel != nil && !modelDirectory.isEmpty }
+
     var attentionCacheMissing: Bool {
         !FileManager.default.fileExists(atPath: currentAttentionCachePath)
     }

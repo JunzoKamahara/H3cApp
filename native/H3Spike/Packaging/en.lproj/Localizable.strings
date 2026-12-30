@@ -11,6 +11,8 @@
 "閉じる" = "Close";
 "計算方式" = "Compute mode";
 "事前に作ったint8キャッシュを読みながら計算します。速く動作します。キャッシュと、Tensor演算ユニットを搭載したGPU（M5以降）が必要です。" = "Computes while reading a prebuilt int8 cache. Fast. Needs the cache and a GPU with tensor units (M5 or later).";
+"キャッシュファイルを作らず、モデルのファイルからint8を取り出しながら計算します。速く動作します。Tensor演算ユニットを搭載したGPU（M5以降）が必要です。" = "Computes while taking int8 from the model's own file, with no cache file. Fast. Needs a GPU with tensor units (M5 or later).";
+"モデルを選択すると、利用できる高速化方式が表示されます。" = "Choose a model to see which speed-ups it can use.";
 "キャッシュファイルを作らず、起動のたびにモデル全体をメモリ上に展開して計算します。Tensor演算ユニット搭載GPU（M5以降）ではint8に量子化して常駐、それ以外ではBF16のまま常駐するため、大容量メモリのMac向けです。" = "Loads the whole model into memory at every launch instead of using a cache file. On a GPU with tensor units (M5 or later) it stays resident as int8, otherwise as BF16, so it is meant for a Mac with plenty of memory.";
 "元のBF16モデルを、必要なブロックだけSSDから読みながら計算します。メモリは少なくて済みますが遅くなります。キャッシュは使いません。" = "Computes from the original BF16 model, reading only the blocks it needs from the SSD. Uses little memory but is slower. No cache is used.";
 "最大解像度・長い秒数・SSDストリーミングの組み合わせは、メモリ不足でスワップが発生し非常に遅くなることがあります（数時間かかる場合も）。解像度か秒数を下げることをおすすめします。" = "The maximum resolution with a long duration and SSD streaming can run short of memory and swap, becoming very slow (possibly hours). A lower resolution or a shorter duration is recommended.";
