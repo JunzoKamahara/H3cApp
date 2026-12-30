@@ -160,6 +160,7 @@ struct AddRef2VAView: View {
     let model: H3ModelEntry
     var onFinished: () -> Void
     var onCancelled: () -> Void
+    var onModelFolderChanged: () -> Void = {}
 
     private enum GGUFSource: Hashable { case download, file }
 
@@ -423,7 +424,7 @@ struct AddRef2VAView: View {
         } else if finished {
             Label("Ref2VAを追加しました", systemImage: "checkmark.circle.fill")
                 .font(.caption).foregroundStyle(.green)
-            Text("M5の高速モードで参照画像・動画・音声を使うときは、詳細設定の「キャッシュを作成…」でRef2VA用のint8キャッシュを作ってください。")
+            Text("M5でRef2VAを直接読み込む場合、キャッシュは不要です。「参照画像」を選び、詳細設定の「速さ」に「キャッシュを作成…」が表示された場合だけ作成してください。")
                 .font(.caption).foregroundStyle(palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -514,6 +515,9 @@ struct AddRef2VAView: View {
                 Result { try Ref2VAAddPlan.finish(modelPath: path, clones: clones, manifestPart: manifestPart) }
             }.value
             assembling = false
+            // Refresh other windows and the API before showing the result.
+            // Even a failed manifest write can leave Ref2VA in place.
+            onModelFolderChanged()
             switch result {
             case .success: finished = true
             case .failure(let error):

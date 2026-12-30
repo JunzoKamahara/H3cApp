@@ -167,8 +167,9 @@ struct ModelManagerView: View {
         }
         .sheet(item: $addingRef2VA) { model in
             AddRef2VAView(model: model,
-                          onFinished: { addingRef2VA = nil; folderVersion += 1; onModelFolderChanged() },
-                          onCancelled: { addingRef2VA = nil; folderVersion += 1; onModelFolderChanged() })
+                          onFinished: { addingRef2VA = nil; folderVersion += 1 },
+                          onCancelled: { addingRef2VA = nil; folderVersion += 1 },
+                          onModelFolderChanged: onModelFolderChanged)
         }
         .sheet(isPresented: $showingImport) {
             ModelImportView(
