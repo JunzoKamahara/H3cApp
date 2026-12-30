@@ -16,8 +16,8 @@ struct ModelManagerView: View {
     /// reload the engine. Not called for LoRA changes - the stack only takes
     /// effect at the next generate() call, no engine reload needed.
     var onActiveModelChange: (UUID?) -> Void
-    /// A registered model's folder changed (Ref2VA added): what the form
-    /// knows about it is asked again.
+    /// A registered model's folder changed (Ref2VA added): what every
+    /// window's form and the API know about it is asked again.
     var onModelFolderChanged: () -> Void = {}
     /// A generation is running (the model in use can't be removed then).
     var isGenerating = false

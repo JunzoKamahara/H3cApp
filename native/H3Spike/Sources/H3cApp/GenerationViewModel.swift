@@ -320,7 +320,11 @@ final class GenerationViewModel: ObservableObject {
     /// 参照を圧縮 on an image edit (MiniMax H3 Image).
     @Published var compressImageReferences = false
     // The 詳細設定 dialog, opened from the composer's button.
-    @Published var showingAdvancedSettings = false
+    /// Opening 詳細設定 asks the disk again about the model folder first,
+    /// so its first drawing already sees weights or Ref2VA added since.
+    @Published var showingAdvancedSettings = false {
+        didSet { if showingAdvancedSettings && !oldValue { forgetModelFolderAnswers() } }
+    }
     /// A sheet POST /api/window/show puts up over this window, or takes
     /// down (none) - for a script that photographs the window for the
     /// documentation or a check. ContentView, which owns the sheets, sets
@@ -579,13 +583,20 @@ final class GenerationViewModel: ObservableObject {
     /// Asks the disk again next time for everything kept about the model
     /// folder: the int8 stream sources, the AdaLN form and the weights
     /// checks. Called when an engine is installed, when 詳細設定 opens and
-    /// when Ref2VA is added (Model Manager or POST /api/models/add_ref2va),
+    /// (through forgetModelFolderAnswersEverywhere) when Ref2VA is added,
     /// so a transformer added while the app runs is seen in full.
     func forgetModelFolderAnswers() {
         objectWillChange.send()
         ggufInt8StreamAvailability = [:]
         curveFormTransformers = [:]
         transformerWeights = [:]
+    }
+
+    /// forgetModelFolderAnswers in every window's view model and the
+    /// primary one the HTTP API uses: Ref2VA added from one window (or the
+    /// API) changes a folder that others may have asked about.
+    static func forgetModelFolderAnswersEverywhere() {
+        for model in AppModels.shared.allModels { model.forgetModelFolderAnswers() }
     }
 
     var attentionCacheMissing: Bool {
