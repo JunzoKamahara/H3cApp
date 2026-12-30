@@ -18,6 +18,9 @@ struct ContentView: View {
     @State private var hostWindow: NSWindow?
     @AppStorage("h3c-app.projectPanelWidth") private var projectPanelWidth = 380.0
     @State private var showingModelManager = false
+    /// The window's content height, for 詳細設定's sheet: it must fit the
+    /// window or its 閉じる and 既定に戻す buttons fall outside it.
+    @State private var windowHeight: CGFloat = 0
     /// The section モデル管理 opens at when POST /api/window/show asks for one.
     @State private var modelManagerSection: String?
     @State private var showingDownloadWizard = false
@@ -90,6 +93,8 @@ struct ContentView: View {
                 .onHover { viewModel.isPointerOverComposer = $0 }
                 .padding(.bottom, 20)
             }
+            .onAppear { windowHeight = geometry.size.height }
+            .onChange(of: geometry.size.height) { _, height in windowHeight = height }
             .background {
                 // ⌘, opens this window's 詳細設定 - a key only, with no menu
                 // item, and working while the prompt panel is folded away
@@ -218,7 +223,8 @@ struct ContentView: View {
         .sheet(isPresented: $viewModel.showingAdvancedSettings) {
             AdvancedSettingsView(
                 viewModel: viewModel, library: viewModel.library,
-                showingModelManager: $showingModelManager
+                showingModelManager: $showingModelManager,
+                windowHeight: windowHeight
             )
         }
         // The window title (WindowGroup in H3cApp.swift) already names the

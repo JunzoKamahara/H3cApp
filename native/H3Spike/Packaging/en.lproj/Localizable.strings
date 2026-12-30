@@ -32,6 +32,9 @@
 "%lld/50 ブロック" = "%lld/50 blocks";
 "準備中…" = "Preparing…";
 "int8キャッシュがまだありません。" = "There is no int8 cache yet.";
+"このモデルのTransformer（FL2VA）の重みが見つからないため、int8キャッシュを作れません。モデルを取り込み直してください。" = "The weights of this model's transformer (FL2VA) were not found, so the int8 cache cannot be built. Import the model again.";
+"このモデルのRef2VAフォルダに、Transformerの重み（.gguf・.safetensors）がありません。参照画像の生成には、Ref2VAの重みを入れるか、モデルを取り込み直してください。" = "This model's Ref2VA folder has no transformer weights (.gguf or .safetensors). To generate from reference images, put the Ref2VA weights there or import the model again.";
+"このモデルには参照画像用（Ref2VA）がありません。参照画像の生成には、モデル管理の「Ref2VAを追加…」で追加してください。" = "This model has no reference-image part (Ref2VA). To generate from reference images, add it with “Add Ref2VA…” in Model Manager.";
 "キャッシュを作成…" = "Build Cache…";
 "ノイズ除去の再利用（reuse）" = "Denoiser reuse (reuse)";
 "N回に1回だけモデルを計算し、残りは前回までの結果から補って高速化します。大きいほど速く、品質は下がる可能性があります。" = "Runs the model only once every N steps and fills in the rest from earlier results. Higher is faster, and quality may drop.";

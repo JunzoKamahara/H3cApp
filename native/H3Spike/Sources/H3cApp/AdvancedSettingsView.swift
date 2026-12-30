@@ -6,6 +6,10 @@ struct AdvancedSettingsView: View {
     @ObservedObject var viewModel: GenerationViewModel
     @ObservedObject var library: ModelLibrary
     @Binding var showingModelManager: Bool
+    /// The window's content height (0: not known yet). The sheet is 720
+    /// points tall where that fits, shorter in a smaller window, so the
+    /// buttons under the scrolling settings always stay on screen.
+    var windowHeight: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @State private var settingUpEncoder: TextEncoderChoice?
@@ -72,8 +76,16 @@ struct AdvancedSettingsView: View {
             }
             .padding(H3Spacing.lg)
         }
-        .frame(width: 540, height: 720)
+        .frame(width: 540, height: sheetHeight)
         .background(palette.canvas)
+    }
+
+    /// 720 points, or what the window leaves (with a margin), but not under
+    /// the height that still shows the tabs, a little of the settings and
+    /// the buttons.
+    private var sheetHeight: CGFloat {
+        guard windowHeight > 0 else { return 720 }
+        return min(720, max(360, windowHeight - 24))
     }
 
     // MARK: タブ
@@ -337,15 +349,19 @@ struct AdvancedSettingsView: View {
     /// between FL2VA and Ref2VA.
     @ViewBuilder
     private var ggufInt8StreamSection: some View {
-        let source = viewModel.int8StreamSource(usesReferences: viewModel.currentUsesReferences)
-        let here = source != nil
-        if here || viewModel.ggufInt8StreamAvailable(usesReferences: !viewModel.currentUsesReferences) {
+        let here = viewModel.int8StreamSource(usesReferences: viewModel.currentUsesReferences) != nil
+        let other = viewModel.int8StreamSource(usesReferences: !viewModel.currentUsesReferences)
+        // A transformer with no weights is not "unsupported": the note under
+        // the switch says it is missing; here, say what the switch does.
+        let describesOther = !here && !viewModel.currentTransformerHasWeights
+        let source = describesOther ? other : viewModel.int8StreamSource(usesReferences: viewModel.currentUsesReferences)
+        if here || other != nil {
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("キャッシュファイルなしでint8を使う（試験的）", isOn: $viewModel.useGGUFInt8Stream)
                     .font(.caption)
                 Text(source == .comfyInt8
                      ? "キャッシュファイルを作らず、モデルのComfyUI形式のint8（safetensors）を、ブロックを読むたびにそのまま使います。キャッシュとは量子化のしかたが違うため、同じシードでも細部が変わります。時間とメモリは、M5でキャッシュを使うときとほぼ同じです。層の省略と、追加モデル（LoRA・pi-H3）とは併用できません。"
-                     : here
+                     : here || describesOther
                      ? "キャッシュファイルを作らず、モデルのGGUF（Q4_K・Q8_0）から、ブロックを読むたびにGPUでint8を作ります。キャッシュと同じ値で計算するので、映像と音声はキャッシュを使うときと同じになります。時間はM5で約0.4〜1.9%長くなり、メモリは約0.35〜0.7GB増えます。層の省略とは併用できません。"
                      : (viewModel.currentUsesReferences
                         ? "このモデルの参照画像用（Ref2VA）のTransformerは対応していないため、参照画像の生成ではint8キャッシュを使います。"
@@ -377,19 +393,48 @@ struct AdvancedSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(palette.textSecondary)
             } else if viewModel.attentionCacheMissing {
-                HStack {
-                    Text("int8キャッシュがまだありません。")
-                        .font(.caption)
-                        .foregroundStyle(palette.errorColor)
-                    Spacer()
-                    Button("キャッシュを作成…") { viewModel.buildMissingAttentionCache() }
-                        .font(.caption)
+                if viewModel.currentTransformerHasWeights {
+                    HStack {
+                        Text("int8キャッシュがまだありません。")
+                            .font(.caption)
+                            .foregroundStyle(palette.errorColor)
+                        Spacer()
+                        Button("キャッシュを作成…") { viewModel.buildMissingAttentionCache() }
+                            .font(.caption)
+                    }
+                } else {
+                    missingTransformerNote
                 }
             }
             if let cacheBuildError = viewModel.cacheBuildError {
                 Text(cacheBuildError)
                     .font(.caption)
                     .foregroundStyle(palette.errorColor)
+            }
+        }
+    }
+
+    /// In place of the cache build when the job's transformer has no
+    /// weights (a .gguf or .safetensors file): there is nothing to build
+    /// the cache from. For Ref2VA, says how to add it.
+    private var missingTransformerNote: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(!viewModel.currentUsesReferences
+                 ? "このモデルのTransformer（FL2VA）の重みが見つからないため、int8キャッシュを作れません。モデルを取り込み直してください。"
+                 : viewModel.modelHasRef2VAFolder
+                 ? "このモデルのRef2VAフォルダに、Transformerの重み（.gguf・.safetensors）がありません。参照画像の生成には、Ref2VAの重みを入れるか、モデルを取り込み直してください。"
+                 : "このモデルには参照画像用（Ref2VA）がありません。参照画像の生成には、モデル管理の「Ref2VAを追加…」で追加してください。")
+                .font(.caption)
+                .foregroundStyle(palette.errorColor)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            if viewModel.currentUsesReferences && !viewModel.modelHasRef2VAFolder {
+                Button("モデル管理…") {
+                    // One sheet at a time, as for LoRA's 管理….
+                    dismiss()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { showingModelManager = true }
+                }
+                .font(.caption)
             }
         }
     }

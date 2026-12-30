@@ -98,6 +98,21 @@ private let legacyCacheDirectory = NSHomeDirectory() + "/models/cache"
 
 /// Where a model's int8 caches and AdaLN curves live (see
 /// GenerationViewModel.attentionCacheDirectory(for:)).
+/// Whether a transformer folder holds weights: a .gguf or .safetensors file
+/// (one file or diffusers shards) that is not empty, its links followed.
+func transformerFolderHasWeights(_ folder: String) -> Bool {
+    let fm = FileManager.default
+    guard let names = try? fm.contentsOfDirectory(atPath: folder) else { return false }
+    return names.contains { name in
+        guard name.hasSuffix(".gguf") || name.hasSuffix(".safetensors") else { return false }
+        // A dangling link resolves to itself: a link, not a file.
+        let path = (folder + "/" + name as NSString).resolvingSymlinksInPath
+        guard let attributes = try? fm.attributesOfItem(atPath: path),
+              attributes[.type] as? FileAttributeType == .typeRegular else { return false }
+        return ((attributes[.size] as? NSNumber)?.int64Value ?? 0) > 0
+    }
+}
+
 func modelCacheDirectory(path: String, id: UUID) -> String {
     if path == legacyDefaultH3ModelPath, FileManager.default.fileExists(atPath: legacyCacheDirectory) {
         return legacyCacheDirectory
@@ -530,6 +545,18 @@ final class GenerationViewModel: ObservableObject {
     /// no transformer to look at, so 詳細設定 says to pick a model instead
     /// of offering a cache build or the cacheless switch.
     var hasActiveModel: Bool { library.activeModel != nil && !modelDirectory.isEmpty }
+
+    /// Whether this job's transformer folder holds weights to build a cache
+    /// from: a non-empty .gguf or .safetensors file (one file or diffusers
+    /// shards), followed through links. A folder with only config.json,
+    /// or none, does not count.
+    var currentTransformerHasWeights: Bool { transformerFolderHasWeights(currentTransformerDirectory) }
+
+    /// Whether the active model has a Ref2VA folder at all (Model Manager's
+    /// Ref2VAを追加… is offered only without one).
+    var modelHasRef2VAFolder: Bool {
+        !modelDirectory.isEmpty && FileManager.default.fileExists(atPath: modelDirectory + "/Ref2VA")
+    }
 
     var attentionCacheMissing: Bool {
         !FileManager.default.fileExists(atPath: currentAttentionCachePath)
