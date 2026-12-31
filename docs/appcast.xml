@@ -6,6 +6,31 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 <link>https://junzokamahara.github.io/H3cApp/</link>
 <description>H3cApp updates</description>
 <item>
+<title>H3cApp 0.15.2</title>
+<pubDate>Thu, 31 Dec 2026 20:10:43 +0900</pubDate>
+<sparkle:version>60</sparkle:version>
+<sparkle:shortVersionString>0.15.2</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+<h3c:severity>normal</h3c:severity>
+<description xml:lang="ja"><![CDATA[<h2>H3cApp 0.15.2</h2>
+<ul>
+<li>アプリの起動中にRef2VAを追加したとき、「キャッシュファイルなしでint8を使う」の判定がすぐ更新されるようにしました。</li>
+<li>詳細設定のint8キャッシュの案内を、モデルの登録状況に合わせて出すようにしました。小さなウインドウでも「閉じる」「既定に戻す」が見えます。</li>
+<li>ローカルAPIが生成を断る理由を返すようにしました。動画モデルが選ばれていないときに「生成中」と答えていたのを直し、409に理由の <code>code</code> を付けます。</li>
+<li>動画のエンジンは0.15.1から変わっていません。ComfyUIのノードは0.8.0のままお使いください。</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.2">リリースノートと配布ファイル</a>・<a href="https://junzokamahara.github.io/H3cApp/api.html">ローカルAPI</a></p>]]></description>
+<description xml:lang="en"><![CDATA[<h2>H3cApp 0.15.2</h2>
+<ul>
+<li>Adding Ref2VA while the app runs now updates whether “Use int8 without a cache file” can be used, at once.</li>
+<li>The int8 cache advice in Advanced Settings follows whether a model is registered. Close and Reset to Defaults stay visible in small windows.</li>
+<li>The local API says why it refuses a generation: with no video model selected it no longer answers that a generation is running, and its 409 replies carry a <code>code</code>.</li>
+<li>The video engine is unchanged from 0.15.1. Keep using the ComfyUI nodes 0.8.0.</li>
+</ul>
+<p><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.2">Release notes and downloads</a> · <a href="https://junzokamahara.github.io/H3cApp/en/api.html">Local API</a></p>]]></description>
+<enclosure url="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.2/H3cApp-0.15.2.dmg" length="30985735" type="application/x-apple-diskimage" sparkle:edSignature="aT1FS3/PedQZ2OBoSLp9WgKL8kArviNfvxDayC77PR3kFUT0m38O6j+ALXsdUxkLP1xVtkhTqF1EdueLzDWBBQ=="></enclosure>
+</item>
+<item>
 <title>H3cApp 0.15.1</title>
 <pubDate>Tue, 29 Dec 2026 20:54:45 +0900</pubDate>
 <sparkle:version>59</sparkle:version>
@@ -210,6 +235,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 </item>
 </channel>
 </rss><!-- sparkle-signatures:
-edSignature: n+1FZcNA0VhdbXrXhy2ino6C2ehqUzZ3DoqrfRwu6sZwZEVRAeURDunnqfRqQGc+rZd3TrhhKA0SoLwX5sf3AQ==
-length: 21994
+edSignature: fEI0X5QNeuggIHYX0sSwnvi2KFbjoOsy8gyLXzH0Z7RN8DED8vNKj2SYDhofPw1nkmXnAVNAfOBjEyc1R/jRCw==
+length: 24433
 -->

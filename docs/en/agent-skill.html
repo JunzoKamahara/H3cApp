@@ -142,7 +142,7 @@ no speech, no music." \
   --size custom-256x256 --seconds 2 --steps 8</code></pre>
       <ul>
         <li><code>generate --wait</code> shows the progress until the job ends, then prints the job's record as JSON. The output file is in <code>result</code>.</li>
-        <li>If the same app is busy, <code>--wait-busy 600</code> retries for up to 600 seconds. If another copy of H3cApp or a GPU benchmark is running on this Mac, check with its operator first. An idle API or low CPU use cannot tell you whether the GPU is free.</li>
+        <li>If the same app is busy, <code>--wait-busy 600</code> retries for up to 600 seconds. If another copy of H3cApp or a GPU benchmark is running on this Mac, check with its operator first. An idle API or low CPU use cannot tell you whether the GPU is free. From v0.15.2, it stops at once with exit code 3 when no video model is selected or the model failed to load, and retries temporary reasons such as an import or an enlargement whatever language the app shows (it tells them apart by the API’s <code>code</code>).</li>
         <li>To cancel your own job, use <code>cancel JOB_ID</code>. The generic <code>post /api/cancel</code> also requires a <code>job_id</code> in the body.</li>
         <li>After a lost reply, check <code>jobs</code> first. If you retry, use the same body and <code>client_request_id</code>. The <code>--client-request-id</code> option takes precedence over the JSON value.</li>
         <li>For references, LoRAs and other details, write the request body in a JSON file and pass it with <code>--json body.json</code>. The fields are in the <a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.md#api">API reference</a>.</li>

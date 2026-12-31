@@ -142,7 +142,7 @@ no speech, no music." \
   --size custom-256x256 --seconds 2 --steps 8</code></pre>
       <ul>
         <li><code>generate --wait</code> は、ジョブが終わるまで進み具合を表示し、最後にジョブの記録（JSON）を出します。できたファイルは <code>result</code> にあります。</li>
-        <li>同じアプリでほかの生成が実行中なら、<code>--wait-busy 600</code> で600秒間を上限に再試行します。同じMacで別のH3cAppやGPUの性能試験が動いている場合は、生成前にその担当者に確認してください。APIの状態やCPU使用率だけでは判断できません。</li>
+        <li>同じアプリでほかの生成が実行中なら、<code>--wait-busy 600</code> で600秒間を上限に再試行します。同じMacで別のH3cAppやGPUの性能試験が動いている場合は、生成前にその担当者に確認してください。APIの状態やCPU使用率だけでは判断できません。v0.15.2から、動画モデルが選ばれていないときや読み込めなかったときは待たずに終了コード3で止まり、取り込みや拡大のような一時的な理由は、アプリの表示言語にかかわらず再試行します（APIの返す <code>code</code> で見分けます）。</li>
         <li>取り消すには <code>cancel JOB_ID</code> を使います。<code>post /api/cancel</code> でも本文に <code>job_id</code> が必要です。</li>
         <li>通信が途切れた場合は、まず <code>jobs</code> で受付状況を確認します。再送するときは、同じ本文と同じ <code>client_request_id</code> を使います。<code>--client-request-id</code> を指定すると、JSON内の値より優先されます。</li>
         <li>参照画像やLoRAなど細かい指定は、リクエストの本文をJSONファイルに書いて <code>--json body.json</code> で渡します。項目は<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md#api">APIの説明</a>にあります。</li>

@@ -55,7 +55,7 @@
         <p class="lead">H3cApp is a macOS app built on MiniMax H3, a video generation model by MiniMax, and its image models. It draws still images from text, then turns them, or text alone, into short videos with motion and sound. Since v0.10.0 it also makes and edits still images. Generation runs on your Apple Silicon Mac. It is a ready-to-use app, so there is no Python, PyTorch or ComfyUI environment to set up.</p>
         <p class="powered">Powered by <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax H3</a> — an independent app, not an official MiniMax product.</p>
         <div class="cta-row">
-          <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.1/H3cApp-0.15.1.dmg">Download the latest version</a>
+          <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.2/H3cApp-0.15.2.dmg">Download the latest version</a>
           <a class="button button-secondary" href="getting-started.html">How to get started</a>
         </div>
         <p class="cta-note">For Apple Silicon Macs with macOS 15 Sequoia or later. The MiniMax H3 model is a separate download (about 144 GB and up for the official model, or about 35–45 GB as a <a href="gguf.html">quantized model (GGUF)</a>; <a href="choose-model.html">which to choose</a>) and comes under MiniMax H3's own license. Still images need an image model as well (about 10–29 GB).</p>
@@ -69,9 +69,9 @@
     <section class="section updates" id="updates" aria-labelledby="updates-title">
       <h2 id="updates-title">Updates</h2>
       <ul class="update-list">
+        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.2"><strong>v0.15.2</strong><span class="update-date"> (<time datetime="2026-12-31">December 31, 2026</time>) </span>The API now says why it refuses a job, for example when no model is selected. Also fixes for adding Ref2VA and for Advanced Settings</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.1"><strong>v0.15.1</strong><span class="update-date"> (<time datetime="2026-12-30">December 30, 2026</time>) </span>On M5, supported models can run without an extra cache file of about 19 GB (experimental). Added Dense AdaLN LoRA support and updated the ComfyUI nodes to 0.8.0</a></li>
         <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.15.0"><strong>v0.15.0</strong><span class="update-date"> (<time datetime="2026-12-27">December 27, 2026</time>) </span>H3cApp as a ComfyUI backend (APIs for outside text conditioning and latents, and nodes); keeping the video model loaded on Macs with 64 GB or more</a></li>
-        <li><a href="https://github.com/JunzoKamahara/H3cApp/releases/tag/v0.14.6"><strong>v0.14.6</strong><span class="update-date"> (<time datetime="2026-12-24">December 24, 2026</time>) </span>Compress references and Correct references (experimental) for Pika-H3-Flex Ref2VA (the correction is an optional extra model, about 2.6 GB)</a></li>
       </ul>
       <p class="update-guides">From v0.15.0, other tools can use it too: <a href="comfyui.html"><strong>Using from ComfyUI</strong> (installing the nodes, and five sample workflows)</a> · <a href="api.html"><strong>Using the API</strong> (handling the token, using it from another machine)</a></p>
       <p class="small"><a href="updates.html">All updates (every version)</a></p>
@@ -298,14 +298,14 @@
 
     <section class="section" id="download" aria-labelledby="dl-title">
       <h2 id="dl-title">Download</h2>
-      <p>The latest version is on the GitHub releases page. As of December 30, 2026, the latest is v0.15.1 (released December 30, 2026). “Download the latest version” downloads its DMG (<code>H3cApp-0.15.1.dmg</code>) directly.</p>
+      <p>The latest version is on the GitHub releases page. As of December 31, 2026, the latest is v0.15.2 (released December 31, 2026). “Download the latest version” downloads its DMG (<code>H3cApp-0.15.2.dmg</code>) directly.</p>
       <div class="cta-row">
-        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.1/H3cApp-0.15.1.dmg">Download the latest version</a>
+        <a class="button button-primary" href="https://github.com/JunzoKamahara/H3cApp/releases/download/v0.15.2/H3cApp-0.15.2.dmg">Download the latest version</a>
         <a class="button button-secondary" href="getting-started.html#install">Installing</a>
       </div>
       <p class="small">If you enjoy H3cApp, a star on <a href="https://github.com/JunzoKamahara/H3cApp">its GitHub repository</a> helps others find it and encourages further development.</p>
       <div class="note">
-        <p>To pick it from the releases page instead, choose the <strong>.dmg</strong> file, such as <code>H3cApp-0.15.1.dmg</code>, under <strong>Assets</strong> on the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a>. “Source code (zip)” and “Source code (tar.gz)” are for developers and are not used for a normal install.</p>
+        <p>To pick it from the releases page instead, choose the <strong>.dmg</strong> file, such as <code>H3cApp-0.15.2.dmg</code>, under <strong>Assets</strong> on the <a href="https://github.com/JunzoKamahara/H3cApp/releases/latest">latest release page</a>. “Source code (zip)” and “Source code (tar.gz)” are for developers and are not used for a normal install.</p>
       </div>
       <p class="small">See each release's notes for what changed.</p>
     </section>

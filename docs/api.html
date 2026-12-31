@@ -74,7 +74,7 @@
         <li id="nocache"><strong>キャッシュファイルなしのint8</strong>（v0.15.1から、試験的）：生成・検査・下書きの本文の <code>"gguf_int8_stream"</code> で、ジョブごとにオン・オフを指定できます。省略するとアプリの設定に従い、<code>true</code> を明示したときに使うTransformerが対応していなければ <code>400</code> で断ります。つなげて生成で省略し、アプリの設定がオンのときは、対応しないクリップだけ従来のキャッシュを使い、そのキャッシュがなければ <code>409</code> です。<code>GET /api/capabilities</code> の <code>video.gguf_int8_stream</code> で対応を、<code>GET /api/project</code> の動画の <code>weight_source</code>（<code>ggufInt8</code>・<code>comfyInt8</code>・<code>attentionCache</code> など）で使った方式を確かめられます。詳しくは<a href="gguf.html#nocache">GGUFのページ</a>と<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md">APIの説明</a>。</li>
         <li><strong>エンジンが保持しているもの</strong>（v0.15.0から）：次の生成のために残しているものを調べ、解放できます。</li>
       </ul>
-      <p>APIは、アプリが開いている1つの生成の枠を、ウィンドウと分け合って使います。生成は一度に1件で、ウィンドウで生成しているあいだにAPIから送ると「実行中」（<code>409</code>）が返ります。</p>
+      <p>APIは、アプリが開いている1つの生成の枠を、ウィンドウと分け合って使います。生成は一度に1件で、ウィンドウで生成しているあいだにAPIから送ると「実行中」（<code>409</code>）が返ります。v0.15.2から、JSONで送った生成への <code>409</code> には理由を表す <code>code</code> が付きます。生成中は <code>generation_running</code>、取り込みや拡大などの作業中は <code>busy</code>、動画モデルの読み込み中は <code>model_loading</code> で、どれも待てば解消します。動画モデルが選ばれていないときの <code>model_not_selected</code> と、読み込めなかったときの <code>model_load_failed</code> は、待っても解消しません（<a href="https://github.com/JunzoKamahara/H3cApp/blob/main/docs/API.ja.md">APIの説明</a>）。</p>
     </section>
 
     <section class="section section-narrow" id="enable" aria-labelledby="enable-title">
