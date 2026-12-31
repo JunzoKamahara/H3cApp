@@ -1741,6 +1741,7 @@ final class GenerationViewModel: ObservableObject {
         // ModelLibrary.loraInfo); 自動 sampling and the file check need them.
         let pendingLoRAs = library.enabledLoRAs.filter { library.isLoRAInfoPending($0) }
         let copying = referenceImportTask
+        let kind = generationKind
         if copying != nil || !pendingLoRAs.isEmpty {
             isGenerating = true
             isCancelling = false
@@ -1753,7 +1754,9 @@ final class GenerationViewModel: ObservableObject {
                 self.isGenerating = false
                 self.isCancelling = false
                 self.phase = ""
-                if cancelled {
+                // isGenerating keeps the window's kind controls (and the API)
+                // from switching while it waits; a switch anyway makes no job.
+                if cancelled || self.generationKind != kind {
                     self.samplingOverride = nil
                 } else if let message = self.validationMessage {
                     // The headers refused it (a file, dense AdaLN): said,

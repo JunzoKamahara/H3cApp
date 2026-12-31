@@ -1564,6 +1564,8 @@ extension GenerationViewModel {
         let engineID = engine.map { ObjectIdentifier($0) }
         let revision = formRevision
         let choice = ggufInt8StreamChoice
+        // Not part of the draft, so a switch to 画像 leaves formRevision as it was.
+        let kind = generationKind
         await library.loadLoRAInfo(for: pending)
         if generate, earlierJobResponse(json) != nil { return nil }
         if Task.isCancelled || (AppWork.shared.isClosingForUpdate && request.path != "/api/validate") {
@@ -1571,7 +1573,7 @@ extension GenerationViewModel {
         }
         guard project?.openID == openID, library.activeModelID == modelID,
               engine.map({ ObjectIdentifier($0) }) == engineID, revision == formRevision,
-              choice == ggufInt8StreamChoice else {
+              choice == ggufInt8StreamChoice, generationKind == kind else {
             let reason = "the project, model or form changed while checking the LoRAs"
             if request.path == "/api/validate" {
                 return .json(200, ["valid": false, "status": 409, "error": reason, "form_revision": formRevision])
