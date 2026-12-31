@@ -37,6 +37,24 @@ final class WeightSourceTests: XCTestCase {
         XCTAssertNil(WeightSourceRule.decide(request(.resident, tensorOps: false)).problem)
     }
 
+    /// weightSourceDecision asks the disk for the cache file only for the
+    /// cache source on a GPU with int8 tensor ops: every other decision
+    /// must come out the same whatever cacheExists says.
+    func testOnlyTheCacheSourceReadsWhetherTheCacheFileExists() {
+        let others: [WeightSourceRequest] = [
+            request(), request(source: .comfyInt8), request(allLayers: false), request(source: .comfyInt8, adapters: 1),
+            request(source: .comfyInt8, openH3: true), request(correction: true), request(tensorOps: false),
+            request(stream: false, tensorOps: false), request(.resident), request(.ssdStreaming),
+        ]
+        for other in others {
+            var absent = other
+            absent.cacheExists = false
+            XCTAssertEqual(WeightSourceRule.decide(absent), WeightSourceRule.decide(other), "\(other)")
+        }
+        XCTAssertEqual(WeightSourceRule.decide(request(source: nil, cache: false)).problem, .cacheMissing)
+        XCTAssertEqual(WeightSourceRule.decide(request(stream: false, cache: false)).problem, .cacheMissing)
+    }
+
     func testWhatEachSourceRefuses() {
         let cases: [(WeightSourceRequest, WeightSourceProblem?)] = [
             (request(tensorOps: false), .noInt8TensorOps),

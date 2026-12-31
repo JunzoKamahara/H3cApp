@@ -180,14 +180,19 @@ extension GenerationViewModel {
                               adapterCount: Int, allLayers: Bool, codecopsdCorrection: Bool,
                               openH3: Bool = false) -> WeightSourceDecision {
         let cachePath = mode == .attentionCache ? attentionCachePath(usesReferences: usesReferences) : nil
+        let choice = streamChoice ?? ggufInt8StreamChoice
+        let streamSource = mode == .attentionCache ? int8StreamSource(usesReferences: usesReferences) : nil
+        // The disk is asked only when decide reads the answer: the cache
+        // source on a GPU with int8 tensor ops - not for int8 without a
+        // cache file (the form asks on every redraw).
+        let readsCache = mode == .attentionCache && supportsInt8Cache && !(choice && streamSource != nil)
         return WeightSourceRule.decide(WeightSourceRequest(
             computeMode: mode, usesReferences: usesReferences,
-            streamChoice: streamChoice ?? ggufInt8StreamChoice,
-            streamSource: mode == .attentionCache ? int8StreamSource(usesReferences: usesReferences) : nil,
+            streamChoice: choice, streamSource: streamSource,
             supportsInt8Cache: supportsInt8Cache, allLayers: allLayers,
             adapterCount: adapterCount, openH3: openH3, codecopsdCorrection: codecopsdCorrection,
             cachePath: cachePath,
-            cacheExists: cachePath.map { FileManager.default.fileExists(atPath: $0) } ?? false))
+            cacheExists: readsCache && (cachePath.map { FileManager.default.fileExists(atPath: $0) } ?? false)))
     }
 
     /// The jobs of the form's run as it is now: every clip's for つなげて
