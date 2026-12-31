@@ -846,13 +846,18 @@ final class ModelLibrary: ObservableObject {
         return milliseconds * 1_000_000
     }()
 
+    /// Reads one LoRA header, off the main actor. Tests put in one that
+    /// holds a read until they let it go.
+    var loraHeaderReader: @Sendable (String) throws -> H3LoRAInfo = { try H3LoRAInfo.inspect(path: $0) }
+
     @discardableResult
     private func requestLoRAInfo(path: String) -> Task<Result<H3LoRAInfo, Error>, Never> {
         if let running = loraInfoTasks[path] { return running }
         let delay = Self.loraInfoDelayNanoseconds
+        let read = loraHeaderReader
         let task = Task.detached(priority: .userInitiated) {
             if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
-            return Result { try H3LoRAInfo.inspect(path: path) }
+            return Result { try read(path) }
         }
         loraInfoTasks[path] = task
         Task { [weak self] in
