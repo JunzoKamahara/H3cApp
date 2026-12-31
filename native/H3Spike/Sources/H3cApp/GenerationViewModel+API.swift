@@ -710,10 +710,12 @@ extension GenerationViewModel {
                                                     withIntermediateDirectories: true)
             try await Ref2VAAddPlan.downloadSmall(plan.downloads, modelPath: path)
             let manifestPart = part
+            // finish can move Ref2VA into place and then fail to save h3c-import.json.
+            // Refresh the API and all windows before returning either 200 or 500.
+            defer { Self.forgetModelFolderAnswersEverywhere() }
             try await Task.detached(priority: .userInitiated) {
                 try Ref2VAAddPlan.finish(modelPath: path, clones: clones, manifestPart: manifestPart)
             }.value
-            Self.forgetModelFolderAnswersEverywhere()
             return .json(200, report.merging(["ok": true, "path": path + "/Ref2VA"]) { $1 })
         } catch {
             return .error(500, error.localizedDescription)

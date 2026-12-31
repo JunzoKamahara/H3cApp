@@ -114,4 +114,88 @@ final class SafetensorsDiTImportTests: XCTestCase {
         XCTAssertNil(pick.info)
         XCTAssertTrue(pick.error?.contains("comfy_quant") ?? false, pick.error ?? "")
     }
+
+    @MainActor
+    func testAddRef2VAAPIRefreshesAfterManifestFailure() async throws {
+        try await checkRef2VAAddition(failSave: true)
+    }
+
+    @MainActor
+    func testAddRef2VAAPIRefreshesAfterSuccess() async throws {
+        try await checkRef2VAAddition(failSave: false)
+    }
+
+    /// Exercise the POST handler with the same tiny DiT as the import tests.
+    /// A local shared index keeps the planner offline. Use an empty test home
+    /// because the handler uses the app's model list and the API's primary.
+    @MainActor
+    private func checkRef2VAAddition(failSave: Bool) async throws {
+        let fm = FileManager.default
+        guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
+              !home.isEmpty, ModelLibrary.folderIdentity(importBaseDirectory)
+                .hasPrefix(ModelLibrary.folderIdentity(home) + "/") else {
+            throw XCTSkip("run with CFFIXED_USER_HOME set to a fresh test home")
+        }
+        let index = URL(fileURLWithPath: importBaseDirectory).appendingPathComponent("Ref2VA/model_index.json")
+        let model = AppModels.shared.primary
+        guard model.library.models.isEmpty, !fm.fileExists(atPath: index.path) else {
+            throw XCTSkip("use an empty model library and import folder")
+        }
+        try fm.createDirectory(at: index.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: index, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: index) }
+
+        let root = folder.appendingPathComponent("model")
+        try fm.createDirectory(at: root.appendingPathComponent("FL2VA"), withIntermediateDirectories: true)
+        let ditFile = folder.appendingPathComponent("ref2va.safetensors")
+        try write(dit(prefix: "", int8Blocks: []), metadata: [:], to: ditFile)
+        let record = root.appendingPathComponent(ModelImportManifest.fileName)
+        try ModelImportManifest(importedAt: Date(), baseModel: "test", parts: []).save(modelPath: root.path)
+        _ = try XCTUnwrap(ModelImportManifest.load(modelPath: root.path))
+        let before = try Data(contentsOf: record)
+        if failSave { try fm.setAttributes([.immutable: true], ofItemAtPath: record.path) }
+        defer {
+            if failSave { XCTAssertNoThrow(try fm.setAttributes([.immutable: false], ofItemAtPath: record.path)) }
+        }
+
+        let id = UUID()
+        model.library.addModel(path: root.path, throughAPI: true, id: id)
+        defer {
+            model.library.removeModel(id: id)
+            model.loadModel()
+            model.forgetModelFolderAnswers()
+        }
+        // Select the folder. No working generation engine is needed.
+        model.switchModel(to: id)
+        XCTAssertEqual(model.modelDirectory, root.path)
+        XCTAssertFalse(model.modelHasRef2VAFolder) // cache a negative answer
+        func request(dryRun: Bool) throws -> HTTPRequest {
+            let body: [String: Any] = ["id": id.uuidString, "file": ditFile.path, "dry_run": dryRun]
+            return HTTPRequest(method: "POST", path: "/api/models/add_ref2va", query: [:], headers: [:],
+                               body: try JSONSerialization.data(withJSONObject: body))
+        }
+        let preview = try await model.handleAPIRequest(request(dryRun: true))
+        XCTAssertEqual(preview.status, 200)
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent(ref2vaStagingFolderName).path))
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Ref2VA").path))
+        XCTAssertFalse(model.modelHasRef2VAFolder)
+
+        let response = try await model.handleAPIRequest(request(dryRun: false))
+        XCTAssertEqual(response.status, failSave ? 500 : 200)
+        let part = "Ref2VA/transformer/model.safetensors"
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(part)), try Data(contentsOf: ditFile))
+        XCTAssertTrue(model.modelHasRef2VAFolder, "stale negative answer after finish")
+        let saved = try XCTUnwrap(ModelImportManifest.load(modelPath: root.path))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+        if failSave {
+            XCTAssertNotNil(body["error"] as? String)
+            XCTAssertEqual(try Data(contentsOf: record), before)
+        } else {
+            XCTAssertEqual(body["ok"] as? Bool, true)
+            XCTAssertEqual(saved.parts.map(\.role), ["ref2va"])
+            XCTAssertEqual(saved.parts.first?.file, part)
+        }
+        let repeated = try await model.handleAPIRequest(request(dryRun: false))
+        XCTAssertEqual(repeated.status, 409)
+    }
 }
