@@ -441,6 +441,25 @@ class SkillCLI(unittest.TestCase):
         self.assertEqual(len(self.posted()), 2)
         self.assertEqual([c.args[0].get_method() for c in self.http.call_args_list], ["POST", "POST"])
 
+    def test_no_video_model_is_not_retried(self):
+        for code in ("model_not_selected", "model_load_failed"):
+            self.now = 0
+            self.http.reset_mock()
+            self.http.side_effect = [response({"error": "no video model is selected", "code": code}, 409)]
+            self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 3)
+            self.assertEqual(len(self.posted()), 1)
+            self.assertEqual(self.now, 0)
+
+    def test_busy_codes_are_retried_whatever_the_text(self):
+        for code in ("model_loading", "busy", "generation_running"):
+            self.now = 0
+            self.http.reset_mock()
+            self.http.side_effect = [response({"error": "something new", "code": code}, 409),
+                                     response({"job_id": "j", "state": "running"}, 202)]
+            self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 0)
+            first, retry = self.posted()
+            self.assertEqual(first, retry)
+
     def test_conflict_while_another_job_runs_is_not_retried(self):
         # The status would say busy; the 409 itself says the request is wrong.
         message = "client_request_id same was already used for a different request (job j)"

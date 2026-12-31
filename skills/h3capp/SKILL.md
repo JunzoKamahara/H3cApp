@@ -160,6 +160,13 @@ the reason.
   still in flight, check `jobs` and resend with the same `client_request_id`.
   Do not cancel the other job.
 - Otherwise read the reason, fix the request or tell the user what to set up.
+- From v0.15.2 the 409 carries a `code` when the video model is the cause:
+  `model_not_selected` (no MiniMax-H3 model chosen) or `model_load_failed`
+  (with the reason) need the user and are never retried; `model_loading`
+  clears by itself and `--wait-busy` retries it, as it does `generation_running`
+  and `busy`. Older versions answered "a generation is already running" with
+  no model ready: if that repeats while `status` shows no job and
+  `engine_state` is not `ready`, tell the user instead of waiting.
 
 `503` (from v0.14.0) means H3cApp is getting ready to install an update and
 restart: nothing new starts until it has restarted. `--wait-busy` retries it

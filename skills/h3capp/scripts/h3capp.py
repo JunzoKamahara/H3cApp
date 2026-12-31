@@ -416,13 +416,26 @@ TRANSIENT_409 = (
 )
 
 
+# From v0.15.2 a 409 that is not about the request carries a "code": these
+# clear by themselves (the video model finishes loading on its own). With no
+# video model selected, or one that failed to load, the user has to act: never
+# retried - older apps answered those "a generation is already running".
+TRANSIENT_409_CODES = ("generation_running", "busy", "model_loading")
+USER_409_CODES = ("model_not_selected", "model_load_failed")
+
+
 def is_transient_busy(err):
     """True for an answer that waiting can clear: 503 while the app gets ready
-    to update, or a 409 whose text says the app (or the GPU) is busy."""
+    to update, or a 409 whose code or text says the app (or the GPU) is busy."""
     if err.status == 503:
         return True
     if err.status != 409:
         return False
+    code = err.body.get("code") if isinstance(err.body, dict) else None
+    if code in USER_409_CODES:
+        return False
+    if code in TRANSIENT_409_CODES:
+        return True
     message = err.message or ""
     if any(text in message for text in TRANSIENT_409):
         return True
