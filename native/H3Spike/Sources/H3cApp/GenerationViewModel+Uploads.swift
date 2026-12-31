@@ -201,7 +201,7 @@ extension GenerationViewModel {
         // A retry of a request already accepted gets its job, even once its
         // uploads have gone.
         if let earlier = earlierJobResponse(json) { return earlier }
-        guard !isGenerating else { return .error(409, "a generation is already running") }
+        guard !isGenerating else { return .error(409, "a generation is already running", code: "generation_running") }
         let held: UploadLease
         do {
             held = try uploadStore.acquire(ids)

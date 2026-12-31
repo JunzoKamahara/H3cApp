@@ -931,7 +931,7 @@ extension GenerationViewModel {
         guard extra.isEmpty else {
             return .error(400, "an image request takes \(known.sorted().joined(separator: ", ")); not \(extra.sorted().joined(separator: ", "))")
         }
-        guard !isGenerating else { return .error(409, "a generation is already running") }
+        guard !isGenerating else { return .error(409, "a generation is already running", code: "generation_running") }
         guard let requestedPrompt = (json["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !requestedPrompt.isEmpty else { return .error(400, "\"prompt\" is required") }
         var size = imageSizeProfile
@@ -1030,7 +1030,7 @@ extension GenerationViewModel {
             return .error(400, "\"codecopsd\" \(reason)")
         }
         guard canGenerateImage else {
-            return .error(409, imageValidationMessage ?? "a generation is already running")
+            return imageValidationMessage.map { .error(409, $0) } ?? notFreeRefusal()
         }
         generateImages()
         guard isGenerating else { return .error(400, errorMessage ?? projectMessage ?? "the image could not be started") }
@@ -1506,7 +1506,7 @@ extension GenerationViewModel {
         default:
             return .error(400, "\"kind\" must be \"video\" or \"image\"")
         }
-        guard !isGenerating else { return .error(409, "a generation is already running") }
+        guard !isGenerating else { return .error(409, "a generation is already running", code: "generation_running") }
         // A body refused from here on (a 400 or a 409) leaves the form as it
         // was before it - the window's switches, the stream answer
         // (ggufInt8StreamOverride) and the LoRAs included - so the next
@@ -1583,6 +1583,52 @@ extension GenerationViewModel {
         return nil
     }
 
+    /// Why a video can't start when canGenerate is false. The form's own
+    /// reason comes first, as before; validationMessage says nothing while
+    /// the engine isn't ready, which used to fall back to "a generation is
+    /// already running" - a client waiting for that generation to end would
+    /// wait for ever. Still 409 (what clients already handle), with a
+    /// "code" saying which.
+    func videoGenerateRefusal() -> HTTPResponse {
+        if let message = validationMessage { return .error(409, message) }
+        return engineNotReadyRefusal() ?? notFreeRefusal()
+    }
+
+    /// What keeps the video engine from generating, or nil once it is ready.
+    func engineNotReadyRefusal() -> HTTPResponse? {
+        Self.engineNotReadyRefusal(engineState, modelSelected: library.activeModel != nil)
+    }
+
+    static func engineNotReadyRefusal(_ engineState: EngineState, modelSelected: Bool) -> HTTPResponse? {
+        switch engineState {
+        case .loading:
+            return .error(409, "the video model is still loading; try again once GET /api/status shows engine_state \"ready\"",
+                          code: "model_loading")
+        case .failed(let reason):
+            guard modelSelected else {
+                return .error(409, "no video model is selected: add a MiniMax-H3 folder in モデル管理 (Model Manager) "
+                              + "or with POST /api/models/add, or choose one with POST /api/models/select",
+                              code: "model_not_selected")
+            }
+            return .error(409, "the video model could not be loaded: \(reason)", code: "model_load_failed")
+        case .ready:
+            return nil
+        }
+    }
+
+    /// The window is taken by something else for now: a generation, or one
+    /// of the jobs canGenerate and canGenerateImage wait for.
+    func notFreeRefusal() -> HTTPResponse {
+        func busy(_ message: String) -> HTTPResponse { .error(409, message, code: "busy") }
+        if isGenerating { return .error(409, "a generation is already running", code: "generation_running") }
+        if isBuildingCache { return busy("the int8 cache is being built") }
+        if isImportingVideo { return busy("a video is being imported") }
+        if isMovingProjectFiles { return busy("the project's files are being moved") }
+        if decodeJobID != nil { return busy("latents are being decoded") }
+        if encodeVideoJobID != nil { return busy("a video is being encoded to latents") }
+        return busy("the window is busy")
+    }
+
     /// The selection might have changed during an upload. Never inspect a
     /// file on the main actor, or accept a job with an unknown header: a
     /// generate is refused here once its body is in the form (the body's
@@ -1621,7 +1667,7 @@ extension GenerationViewModel {
                 }
                 if let refusal = pendingLoRARefusal() { return refusal }
                 guard canGenerate else {
-                    return .error(409, validationMessage ?? "a generation is already running")
+                    return videoGenerateRefusal()
                 }
                 guard !isChained || project != nil else {
                     return .error(400, "a chained length needs an open project (POST /api/project/new or /api/project/open)")
@@ -1634,7 +1680,7 @@ extension GenerationViewModel {
         if let failure = applyVideoGenerateBody(json, override: &override) { return failure }
         if let refusal = pendingLoRARefusal() { return refusal }
         guard canGenerate else {
-            return .error(409, validationMessage ?? "a generation is already running")
+            return videoGenerateRefusal()
         }
         guard !isChained || project != nil else {
             return .error(400, "a chained length needs an open project (POST /api/project/new or /api/project/open)")

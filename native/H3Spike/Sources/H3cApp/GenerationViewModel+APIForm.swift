@@ -209,7 +209,7 @@ extension GenerationViewModel {
         // encoder, a continuation, custom clips, LoRA files, pi-H3 steps...).
         var problems: [String] = []
         if let pending = pendingLoRARefusal() { problems.append(Self.message(of: pending)) }
-        if engineState != .ready { problems.append("the engine is not ready") }
+        if let notReady = engineNotReadyRefusal() { problems.append(Self.message(of: notReady)) }
         if isGenerating { problems.append("a generation is running") }
         if let message = validationMessage { problems.append(message) }
         if isChained && project == nil {
