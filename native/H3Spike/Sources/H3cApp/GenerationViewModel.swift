@@ -126,6 +126,19 @@ enum EngineState: Equatable {
     case failed(String)
 }
 
+/// Keep the existing UI text and identify work that can finish on its own.
+/// The API can then classify a refusal without inspecting the translation.
+enum GenerationValidationIssue {
+    case busy(String)
+    case other(String)
+
+    var message: String {
+        switch self {
+        case .busy(let text), .other(let text): return text
+        }
+    }
+}
+
 @MainActor
 final class GenerationViewModel: ObservableObject {
     // MARK: Engine readiness (separate from job state and results - design
@@ -1513,20 +1526,31 @@ final class GenerationViewModel: ObservableObject {
                                 : String(localized: "シード値は0〜18446744073709551615の整数にしてください")
     }
 
-    var validationMessage: String? {
-        // Images have their own model and engine: nothing below applies.
-        if generationKind == .image { return imageValidationMessage }
-        if let closing = AppWork.closingMessage { return closing }
+    var validationMessage: String? { validationIssue?.message }
+
+    var validationIssue: GenerationValidationIssue? {
+        if generationKind == .image { return imageValidationIssue }
+        if let closing = AppWork.closingMessage { return .other(closing) }
         guard case .ready = engineState else { return nil } // covered by engine status instead
-        if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return busy }
+        return videoIssueWhenReady
+    }
+
+    var videoIssueWhenReady: GenerationValidationIssue? {
+        if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return .busy(busy) }
         // The form is set to continue the video only once it is in.
         if isImportingVideo {
-            return String(localized: "動画を取り込んでいます。終わると、その続きをつくれます")
+            return .busy(String(localized: "動画を取り込んでいます。終わると、その続きをつくれます"))
         }
-        if isUpscalingVideo {
-            return upscalingIsImage ? String(localized: "画像を拡大しています。終わってから生成してください")
-                                    : String(localized: "動画を拡大しています。終わってから生成してください")
-        }
+        if isUpscalingVideo { return .busy(upscaleBusyMessage) }
+        return videoInputProblem.map(GenerationValidationIssue.other)
+    }
+
+    var upscaleBusyMessage: String {
+        upscalingIsImage ? String(localized: "画像を拡大しています。終わってから生成してください")
+                         : String(localized: "動画を拡大しています。終わってから生成してください")
+    }
+
+    private var videoInputProblem: String? {
         if promptIsEmpty {
             return String(localized: "動画の内容を入力してください")
         }

@@ -164,14 +164,18 @@ the reason.
   `model_not_selected` (no MiniMax-H3 model chosen) or `model_load_failed`
   (with the reason) need the user and are never retried; `model_loading`
   clears by itself and `--wait-busy` retries it, as it does `generation_running`
-  and `busy`. Older versions answered "a generation is already running" with
-  no model ready: if that repeats while `status` shows no job and
-  `engine_state` is not `ready`, tell the user instead of waiting.
+  and `busy`. For other nonempty codes, stop and read the error. Only
+  uncoded replies use the text check. Older versions answered "a generation
+  is already running" with no model ready. If that repeats while `status`
+  shows no job and `engine_state` is not `ready`, tell the user instead of waiting.
 
-`503` (from v0.14.0) means H3cApp is getting ready to install an update and
-restart: nothing new starts until it has restarted. `--wait-busy` retries it
-until its deadline (then exit 3); once the app has quit the script exits 4. Run the command
-again once `status` answers; each run reads the new token. A job running when the app quits ends `interrupted`.
+For `generate-conditioning` (multipart), `503` with `engine_not_ready`
+means the engine is unavailable. Check `engine_state` in `status` before retrying.
+
+For JSON `generate`, `503` can mean H3cApp is preparing to install an update
+and restart. `--wait-busy` retries until its deadline (exit 3). Once the app
+has quit the script exits 4. Run the command again once `status` answers.
+Each run reads the new token. A job running when the app quits ends `interrupted`.
 
 ## Prompt tips for MiniMax H3
 

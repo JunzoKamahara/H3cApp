@@ -101,12 +101,47 @@ final class APINotReadyReasonTests: XCTestCase {
         XCTAssertFalse(problems.contains("the engine is not ready"))
     }
 
+    func testImageImportReturnsBusyWithTheDisplayedReason() async throws {
+        let model = GenerationViewModel()
+        model.isImportingImages = true
+        defer { model.isImportingImages = false }
+        let reason = try XCTUnwrap(model.imageValidationMessage)
+        let response = try await post("/api/generate", ["kind": "image", "prompt": "a teapot"], to: model)
+        XCTAssertEqual(response.status, 409)
+        let answer = try body(response)
+        XCTAssertEqual(answer["code"] as? String, "busy")
+        XCTAssertEqual(answer["error"] as? String, reason)
+        XCTAssertFalse(model.isGenerating)
+    }
+
+    func testVideoWorkIsBusyOnceTheEngineIsReady() throws {
+        // Exercise the checks after the readiness guard without loading weights.
+        let model = GenerationViewModel()
+        model.isImportingVideo = true
+        defer { model.isImportingVideo = false }
+        let importing = try XCTUnwrap(model.videoIssueWhenReady)
+        let answer = try body(importing.apiResponse)
+        XCTAssertEqual(answer["code"] as? String, "busy")
+        XCTAssertEqual(answer["error"] as? String, importing.message)
+        model.isImportingVideo = false
+        model.isUpscalingVideo = true
+        defer { model.isUpscalingVideo = false }
+        let enlarging = try XCTUnwrap(model.videoIssueWhenReady)
+        XCTAssertEqual(try body(enlarging.apiResponse)["code"] as? String, "busy")
+    }
+
     func testImageGenerateWithoutAnImageModelKeepsItsReason() async throws {
-        let model = try modelWithoutVideoModel()
+        // An image request writes its own draft before validation.
+        let model = GenerationViewModel()
+        guard GPULease.heldElsewhereMessage() == nil else { throw XCTSkip("needs an idle GPU") }
         guard model.library.activeImageModel == nil else { throw XCTSkip("an image model is registered") }
         let response = try await post("/api/generate", ["kind": "image", "prompt": "a teapot"], to: model)
         XCTAssertEqual(response.status, 409)
-        let error = try body(response)["error"] as? String ?? ""
+        let answer = try body(response)
+        let error = try XCTUnwrap(answer["error"] as? String)
+        XCTAssertFalse(error.isEmpty)
+        XCTAssertNotEqual(answer["code"] as? String, "busy")
+        XCTAssertNotEqual(answer["code"] as? String, "generation_running")
         XCTAssertFalse(error.contains("already running"), error)
         XCTAssertFalse(model.isGenerating)
     }

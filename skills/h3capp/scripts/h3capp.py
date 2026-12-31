@@ -416,12 +416,9 @@ TRANSIENT_409 = (
 )
 
 
-# From v0.15.2 a 409 that is not about the request carries a "code": these
-# clear by themselves (the video model finishes loading on its own). With no
-# video model selected, or one that failed to load, the user has to act: never
-# retried - older apps answered those "a generation is already running".
+# For a coded 409, retry only known temporary states. A load failure may
+# quote arbitrary error text. Reserve the text check for uncoded replies.
 TRANSIENT_409_CODES = ("generation_running", "busy", "model_loading")
-USER_409_CODES = ("model_not_selected", "model_load_failed")
 
 
 def is_transient_busy(err):
@@ -432,10 +429,8 @@ def is_transient_busy(err):
     if err.status != 409:
         return False
     code = err.body.get("code") if isinstance(err.body, dict) else None
-    if code in USER_409_CODES:
-        return False
-    if code in TRANSIENT_409_CODES:
-        return True
+    if code:
+        return code in TRANSIENT_409_CODES
     message = err.message or ""
     if any(text in message for text in TRANSIENT_409):
         return True

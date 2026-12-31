@@ -25,6 +25,15 @@ let h3APIPort: UInt16 = ProcessInfo.processInfo.environment["H3_API_PORT"]
 /// every request must send it as `Authorization: Bearer <token>`.
 let h3APITokenPath = h3AppSupportDirectory + "/api-token"
 
+extension GenerationValidationIssue {
+    var apiResponse: HTTPResponse {
+        switch self {
+        case .busy(let message): return .error(409, message, code: "busy")
+        case .other(let message): return .error(409, message)
+        }
+    }
+}
+
 extension OpenH3Refusal {
     var apiResponse: HTTPResponse {
         switch self {
@@ -1030,7 +1039,7 @@ extension GenerationViewModel {
             return .error(400, "\"codecopsd\" \(reason)")
         }
         guard canGenerateImage else {
-            return imageValidationMessage.map { .error(409, $0) } ?? notFreeRefusal()
+            return imageValidationIssue?.apiResponse ?? notFreeRefusal()
         }
         generateImages()
         guard isGenerating else { return .error(400, errorMessage ?? projectMessage ?? "the image could not be started") }
@@ -1590,8 +1599,7 @@ extension GenerationViewModel {
     /// wait for ever. Still 409 (what clients already handle), with a
     /// "code" saying which.
     func videoGenerateRefusal() -> HTTPResponse {
-        if let message = validationMessage { return .error(409, message) }
-        return engineNotReadyRefusal() ?? notFreeRefusal()
+        validationIssue?.apiResponse ?? engineNotReadyRefusal() ?? notFreeRefusal()
     }
 
     /// What keeps the video engine from generating, or nil once it is ready.

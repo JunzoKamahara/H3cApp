@@ -194,23 +194,26 @@ extension GenerationViewModel {
     }
 
     /// Why an image cannot be generated now (shown under the prompt).
-    var imageValidationMessage: String? {
-        if let closing = AppWork.closingMessage { return closing }
-        if isImportingImages { return String(localized: "画像を取り込んでいます…") }
-        if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return busy }
+    var imageValidationMessage: String? { imageValidationIssue?.message }
+
+    var imageValidationIssue: GenerationValidationIssue? {
+        if let closing = AppWork.closingMessage { return .other(closing) }
+        if isImportingImages { return .busy(String(localized: "画像を取り込んでいます…")) }
+        if !isGenerating, let busy = GPULease.heldElsewhereMessage() { return .busy(busy) }
         guard let model = library.activeImageModel else {
-            return String(localized: "画像モデルがまだ追加されていません。手元の画像は「取り込む」でプロジェクトに入れられます")
+            return .other(String(localized: "画像モデルがまだ追加されていません。手元の画像は「取り込む」でプロジェクトに入れられます"))
         }
         if !FileManager.default.fileExists(atPath: model.path) {
-            return String(localized: "画像モデル「\(model.name)」のフォルダが見つかりません")
+            return .other(String(localized: "画像モデル「\(model.name)」のフォルダが見つかりません"))
         }
         if let problem = imageTextEncoderProblem(model: model) {
-            return problem
+            return .other(problem)
         }
-        if isUpscalingVideo {
-            return upscalingIsImage ? String(localized: "画像を拡大しています。終わってから生成してください")
-                                    : String(localized: "動画を拡大しています。終わってから生成してください")
-        }
+        if isUpscalingVideo { return .busy(upscaleBusyMessage) }
+        return imageInputProblem(model: model).map(GenerationValidationIssue.other)
+    }
+
+    private func imageInputProblem(model: H3ModelEntry) -> String? {
         if promptIsEmpty {
             return imageEditReferences.isEmpty ? String(localized: "画像の内容を入力してください")
                                                : String(localized: "参照画像をどう変えるかを入力してください")

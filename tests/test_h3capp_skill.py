@@ -450,6 +450,27 @@ class SkillCLI(unittest.TestCase):
             self.assertEqual(len(self.posted()), 1)
             self.assertEqual(self.now, 0)
 
+    def test_explicit_409_code_takes_precedence_over_old_busy_text(self):
+        for code in ("model_not_selected", "model_load_failed", "unsupported_combination", "future_conflict"):
+            with self.subTest(code=code):
+                self.now = 0
+                self.http.reset_mock()
+                self.http.side_effect = [
+                    response({"error": "a generation is already running", "code": code}, 409),
+                    response({"job_id": "unexpected"}, 202),
+                ]
+                self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 3)
+                self.assertEqual(len(self.posted()), 1)
+                self.assertEqual(self.now, 0)
+
+    def test_busy_import_is_retried_in_simplified_chinese(self):
+        self.http.side_effect = [response({"error": "正在导入图像…", "code": "busy"}, 409),
+                                 response({"job_id": "j", "state": "running"}, 202)]
+        self.assertEqual(self.invoke("generate", "--prompt", "test", "--wait-busy", "10"), 0)
+        first, retry = self.posted()
+        self.assertTrue(first["client_request_id"])
+        self.assertEqual(first, retry)
+
     def test_busy_codes_are_retried_whatever_the_text(self):
         for code in ("model_loading", "busy", "generation_running"):
             self.now = 0
