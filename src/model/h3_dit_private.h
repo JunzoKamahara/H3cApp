@@ -12,6 +12,7 @@
 #include "h3_codec_lora.h"
 #include "h3_quant.h"
 #include "h3_gguf_int8.h"
+#include "h3_see.h"
 #include "h3_weights.h"
 #include <errno.h>
 #include <limits.h>
@@ -254,6 +255,13 @@ struct h3_dit {
     int activation_aliases;
     h3_dit_attention_mode attention_mode;
     float sol_tau; /* ccv_sol's threshold from h3_params; 0: H3_SOL_TAU or 0.5 */
+    /* SEE experiment (h3_see.h), read afresh for every generation by
+     * h3_dit_configure_see and cleared by h3_dit_finish_see; NULL/inactive
+     * otherwise. tiles: one array per original layer, built on first use
+     * for the generation's shape. */
+    h3_see_config *see;
+    h3_see_tile *see_tiles[H3_DIT_BLOCKS];
+    uint32_t see_tile_count;
     int sampler;              /* H3_SAMPLER_EULER or H3_SAMPLER_RENOISE */
     uint64_t sampler_seed;    /* drives the re-noise rule's fresh noise */
     float *forced_audio;      /* clean [32,2,T] audio latent, or NULL */

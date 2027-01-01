@@ -772,6 +772,55 @@ int h3_gpu_ccv_sol_attention_bf16(h3_gpu *opaque, h3_gpu_tensor *output,
                                          exact_rows, tau, head_major_output);
 }
 
+static h3_gpu_ccv_sol_attention_experiment_fn h3_gpu_ccv_sol_experiment_impl = NULL;
+static h3_gpu_ccv_sol_counters_fn h3_gpu_ccv_sol_counters_impl = NULL;
+
+void h3_gpu_register_ccv_sol_experiment(
+    h3_gpu_ccv_sol_attention_experiment_fn fn,
+    h3_gpu_ccv_sol_counters_fn counters) {
+    h3_gpu_ccv_sol_experiment_impl = fn;
+    h3_gpu_ccv_sol_counters_impl = counters;
+}
+
+int h3_gpu_ccv_sol_attention_experiment_bf16(
+    h3_gpu *opaque, h3_gpu_tensor *output, const h3_gpu_tensor *query,
+    const h3_gpu_tensor *key, const h3_gpu_tensor *value, uint32_t rows,
+    uint32_t heads, uint32_t head_dim, float scale, uint32_t exact_rows,
+    const h3_gpu_sol_experiment *experiment, int *head_major_output) {
+    if (!h3_gpu_ccv_sol_experiment_impl) {
+        if (head_major_output) *head_major_output = 0;
+        h3_gpu_set_error(GPU(opaque), @"ccv Sol experiment not compiled into "
+                         "this binary (build with CCV_DIR set to a ccv with "
+                         "ccv-sol-see-experiment.patch)");
+        return 0;
+    }
+    return h3_gpu_ccv_sol_experiment_impl(opaque, output, query, key, value,
+                                          rows, heads, head_dim, scale,
+                                          exact_rows, experiment,
+                                          head_major_output);
+}
+
+int h3_gpu_ccv_sol_counters_reset(h3_gpu *opaque, uint32_t slots,
+                                  uint32_t heads) {
+    if (!h3_gpu_ccv_sol_counters_impl) {
+        if (!slots) return 1;
+        h3_gpu_set_error(GPU(opaque), @"ccv Sol route counters not compiled "
+                         "into this binary");
+        return 0;
+    }
+    return h3_gpu_ccv_sol_counters_impl(opaque, slots, heads, NULL, 1);
+}
+
+int h3_gpu_ccv_sol_counters_read(h3_gpu *opaque, uint32_t slots,
+                                 uint32_t heads, uint32_t *out) {
+    if (!h3_gpu_ccv_sol_counters_impl) {
+        h3_gpu_set_error(GPU(opaque), @"ccv Sol route counters not compiled "
+                         "into this binary");
+        return 0;
+    }
+    return h3_gpu_ccv_sol_counters_impl(opaque, slots, heads, out, 0);
+}
+
 static h3_gpu_ccv_release_scratch_fn h3_gpu_ccv_release_scratch_impl = NULL;
 
 void h3_gpu_register_ccv_release_scratch(h3_gpu_ccv_release_scratch_fn fn) {

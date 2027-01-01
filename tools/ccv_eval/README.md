@@ -24,7 +24,25 @@ git apply /path/to/h3c-app/tools/ccv_eval/ccv-sol-metal27-addrspace.patch
 git apply /path/to/h3c-app/tools/ccv_eval/ccv-na-int8-bf16-lse-store.patch
 git apply /path/to/h3c-app/tools/ccv_eval/ccv-na-attention-msl4-options.patch
 git apply /path/to/h3c-app/tools/ccv_eval/ccv-sol-bf16-io.patch
+# Only for the SEE x Sol experiment (H3_SEE_*, see below):
+git apply /path/to/h3c-app/tools/ccv_eval/ccv-sol-see-experiment.patch
 ```
+
+The fifth patch is for an experiment only
+(docs/plans/SEE_SOL_ATTENTION_PLAN.ja.md) and changes nothing unless it is
+called: it adds `ccv_nnc_mfa_encode_sol_attention_experiment`, which
+encodes the same Sol Direct call but builds its route stage with
+`routeMode = 1` (part of the kernel cache key). That route reads a tau per
+head, optional head groups with per-tile position statistics for a
+position-aware threshold, an optional forced all-exact head, and can count
+pairs, protected pairs and exact pairs per head with atomics, or copy the
+route bits and one head's r for checks (Metal buffers 22-28). With every
+head at the call's tau and no position term its output equals the normal
+route's bit for bit. The app reaches it only through the `H3_SEE_*`
+switches; `tools/ccv_eval/h3_sol_replay.cpp` replays a captured Sol Direct
+call (`H3_DUMP_ATTENTION_QKV` + `H3_DUMP_ATTENTION_RAW=1`) through both
+routes and checks identity, one-head isolation, the forced head and r
+(build line in its header).
 
 The fourth patch (Sol Direct, since 2026-12-11) adds a host-only
 `bf16_io` field to `ccv_nnc_mfa_sol_attention_params_t` (0 = FP16, the

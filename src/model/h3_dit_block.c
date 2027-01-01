@@ -212,6 +212,75 @@ static void debug_append_attention_meta(const char *prefix, int truncate,
     fclose(file);
 }
 
+/* 1 when `value` is in the comma-separated list `text` (NULL: 0 only). */
+static int debug_listed(const char *text, int value) {
+    if (!text || !*text) return value == 0;
+    while (*text) {
+        char *end = NULL;
+        long item = strtol(text, &end, 10);
+        if (end == text) return 0;
+        if (item == value) return 1;
+        text = *end == ',' ? end + 1 : end;
+        if (*end && *end != ',') return 0;
+    }
+    return 0;
+}
+
+/* H3_DUMP_ATTENTION_RAW: one tensor as the engine holds it (BF16, rows x
+ * heads x 128 in its current layout) to <prefix>.s<step>.b<block>.<name>.bf16,
+ * and for "q" the shape beside it as JSON. Waits for queued work. Warnings
+ * only, like the other attention dumps. */
+static void debug_dump_attention_raw(h3_dit *dit, const h3_gpu_tensor *tensor,
+                                     const char *name, unsigned index,
+                                     int step, uint32_t rows, int head_major) {
+    const char *prefix = h3_option("H3_DUMP_ATTENTION_QKV");
+    if (!h3_dit_gpu_op(dit, h3_gpu_submit(dit->gpu), NULL, 0,
+                "flush for raw attention dump") ||
+        !h3_dit_gpu_op(dit, h3_gpu_begin(dit->gpu), NULL, 0,
+                "resume after raw attention dump")) {
+        fprintf(stderr, "h3: warning: could not flush GPU for the raw "
+                "attention dump\n");
+        return;
+    }
+    size_t count = (size_t)rows * HEADS * HEAD_DIM;
+    uint16_t *values = malloc(count * sizeof(*values));
+    char path[1024];
+    snprintf(path, sizeof(path), "%s.s%d.b%02u.%s.bf16", prefix, step, index,
+             name);
+    FILE *file = values ? fopen(path, "wb") : NULL;
+    int ok = file && h3_gpu_tensor_read_bf16(tensor, values, count) &&
+        fwrite(values, sizeof(*values), count, file) == count;
+    if (file && fclose(file) != 0) ok = 0;
+    free(values);
+    if (!ok) {
+        fprintf(stderr, "h3: warning: could not write %s\n", path);
+        return;
+    }
+    if (strcmp(name, "q") && strcmp(name, "out")) return;
+    snprintf(path, sizeof(path), "%s.s%d.b%02u.%s.json", prefix, step, index,
+             name);
+    file = fopen(path, "w");
+    if (!file) return;
+    const char *tau = h3_option("H3_SOL_TAU");
+    const char *rounding = h3_option("H3_SOL_DIRECT_ROUNDING");
+    fprintf(file, "{\"tensor\": \"%s\", \"rows\": %u, \"heads\": %d, "
+            "\"head_dim\": %d, \"dtype\": \"bf16\", \"layout\": \"%s\", "
+            "\"block\": %u, \"step\": %d, \"steps\": %d, "
+            "\"video_target_start\": %u, \"latent_t\": %d, \"token_h\": %d, "
+            "\"token_w\": %d, \"scale\": %.9g, \"attention_mode\": %d, "
+            "\"sol_tau\": %.9g, \"sol_tau_env\": \"%s\", "
+            "\"sol_rounding\": \"%s\", \"see\": %d}\n",
+            name, rows, HEADS, HEAD_DIM, head_major ? "head_major" : "row_major",
+            index, step, dit->sigmas.steps, dit->video_target_start,
+            dit->latent_t, dit->latent_h / 2, dit->latent_w / 2,
+            (double)(1.0f / sqrtf((float)HEAD_DIM)), (int)dit->attention_mode,
+            (double)dit->sol_tau, tau ? tau : "", rounding ? rounding : "",
+            dit->see != NULL);
+    fclose(file);
+    fprintf(stderr, "h3: dumped raw attention %s block %u step %d to %s\n",
+            name, index, step, path);
+}
+
 /* Debug-only: dumps this block's Q/K/V (right after QKV projection/RoPE,
  * the exact inputs the production SDPA call below consumes) as contiguous
  * FP16 [1, rows, HEADS, HEAD_DIM] - the raw format
@@ -227,6 +296,18 @@ static void debug_dump_attention_qkv(h3_dit *dit, unsigned index, int step,
     if (!prefix || !*prefix) return;
     const char *block_text = h3_option("H3_DUMP_ATTENTION_BLOCK");
     const char *step_text = h3_option("H3_DUMP_ATTENTION_STEP");
+    if (h3_option("H3_DUMP_ATTENTION_RAW")) {
+        if (!debug_listed(block_text, (int)index) ||
+            !debug_listed(step_text, step)) return;
+        int raw_head_major = h3_gpu_head_major_sdpa_inputs(dit->gpu);
+        debug_dump_attention_raw(dit, dit->query, "q", index, step, rows,
+                                 raw_head_major);
+        debug_dump_attention_raw(dit, dit->key, "k", index, step, rows,
+                                 raw_head_major);
+        debug_dump_attention_raw(dit, dit->value, "v", index, step, rows,
+                                 raw_head_major);
+        return;
+    }
     unsigned want_block = block_text ? (unsigned)atoi(block_text) : 0;
     int want_step = step_text ? atoi(step_text) : 0;
     if (index != want_block || step != want_step) return;
@@ -308,6 +389,13 @@ static void debug_dump_attention_output(h3_dit *dit, unsigned index, int step,
     if (!prefix || !*prefix) return;
     const char *block_text = h3_option("H3_DUMP_ATTENTION_BLOCK");
     const char *step_text = h3_option("H3_DUMP_ATTENTION_STEP");
+    if (h3_option("H3_DUMP_ATTENTION_RAW")) {
+        if (debug_listed(block_text, (int)index) &&
+            debug_listed(step_text, step))
+            debug_dump_attention_raw(dit, dit->attention_heads, "out", index,
+                                     step, rows, head_major);
+        return;
+    }
     unsigned want_block = block_text ? (unsigned)atoi(block_text) : 0;
     int want_step = step_text ? atoi(step_text) : 0;
     if (index != want_block || step != want_step) return;
@@ -459,6 +547,86 @@ static int dump_final_video(h3_dit *dit, const char *prefix, int step,
     if (!ok) h3_dit_fail(error, error_size,
                          "cannot write the final video dump %s", path);
     return ok;
+}
+
+/* Fills one Sol call's SEE experiment: each head's tau (the table's for
+ * this step and original layer, else the generation's tau), the position
+ * groups and this layer's tiles when a bias is on, a forced head, and the
+ * counter slot. Fails for a step the table does not cover or a shape the
+ * tiles cannot describe. */
+static int see_experiment(h3_dit *dit, unsigned index, int step,
+                          uint32_t rows, float tau, float *head_tau,
+                          uint8_t *head_group, h3_gpu_sol_experiment *x,
+                          char *error, size_t error_size) {
+    const h3_see_config *see = dit->see;
+    memset(x, 0, sizeof(*x));
+    x->force_exact_head = see->force_layer == (int)index ? see->force_head : -1;
+    x->counter_slot = see->counts_path ?
+        (int)((unsigned)step * H3_DIT_BLOCKS + index) : -1;
+    x->lambda = see->lambda;
+    x->tau_min = see->tau_min;
+    x->tau_max = see->tau_max;
+    x->offset[1] = see->c_temporal;
+    x->offset[2] = see->c_spatial;
+    if (see->has_table && (step < 0 || step >= (int)H3_SEE_STEPS)) {
+        h3_dit_fail(error, error_size, "SEE: step %d is beyond the tau table",
+                    step);
+        return 0;
+    }
+    for (unsigned head = 0; head < HEADS; head++) {
+        head_tau[head] = see->has_table ?
+            see->tau[((size_t)step * H3_SEE_LAYERS + index) * H3_SEE_HEADS + head] :
+            tau;
+        unsigned group = 0;
+        if (see->position) {
+            int temporal = see->temporal[index * H3_SEE_HEADS + head];
+            if (temporal && (see->position & 1u)) group = 1;
+            if (!temporal && (see->position & 2u)) group = 2;
+        }
+        head_group[head] = (uint8_t)group;
+    }
+    x->head_tau = head_tau;
+    if (!see->position) return 1;
+    uint32_t blocks = (rows + 63u) / 64u;
+    if (dit->see_tile_count && dit->see_tile_count != blocks) {
+        h3_dit_fail(error, error_size, "SEE: the sequence changed size "
+                    "within a generation (%u, then %u key blocks)",
+                    dit->see_tile_count, blocks);
+        return 0;
+    }
+    if (!dit->see_tiles[index]) {
+        h3_see_tile *tiles = calloc(blocks, sizeof(*tiles));
+        int cells = 0;
+        if (!tiles ||
+            !h3_see_build_tiles(tiles, blocks, 64, rows,
+                                dit->video_target_start,
+                                (uint32_t)dit->latent_t,
+                                (uint32_t)dit->latent_h / 2u,
+                                (uint32_t)dit->latent_w / 2u, index,
+                                see->shift, &cells, error, error_size)) {
+            if (!tiles)
+                h3_dit_fail(error, error_size, "out of memory for SEE tiles");
+            free(tiles);
+            return 0;
+        }
+        if (!cells && (see->position & 1u)) {
+            free(tiles);
+            h3_dit_fail(error, error_size, "SEE: temporal cells need a token "
+                        "grid divisible by 3 (%d x %d)", dit->latent_h / 2,
+                        dit->latent_w / 2);
+            return 0;
+        }
+        dit->see_tiles[index] = tiles;
+        dit->see_tile_count = blocks;
+    }
+    x->head_group = head_group;
+    x->tiles = dit->see_tiles[index];
+    x->tile_count = blocks;
+    /* Tiles depend on the layer (the temporal shift), the shape and P. */
+    x->tile_key = ((uint64_t)index << 56) ^ ((uint64_t)rows << 24) ^
+                  (uint64_t)dit->video_target_start ^
+                  ((uint64_t)!see->shift << 55);
+    return 1;
 }
 
 static int run_block_inner(h3_dit *dit, unsigned index, int step,
@@ -635,6 +803,22 @@ static int run_block_inner(h3_dit *dit, unsigned index, int step,
             OP(h3_gpu_begin(dit->gpu), "Sol timing begin");
             clock_gettime(CLOCK_MONOTONIC, &sol_t0);
         }
+        if (dit->see) {
+            /* Experimental (h3_see.h): this layer's taus by its original
+             * number and the step; no fallback to the plain route. */
+            float head_tau[HEADS];
+            uint8_t head_group[HEADS];
+            h3_gpu_sol_experiment x;
+            if (!see_experiment(dit, index, step, rows, tau, head_tau,
+                                head_group, &x, error, error_size))
+                return 0;
+            OP(h3_gpu_ccv_sol_attention_experiment_bf16(
+                dit->gpu, dit->attention_heads, dit->query, dit->key,
+                dit->value, rows, HEADS, HEAD_DIM,
+                1.0f / sqrtf((float)HEAD_DIM), dit->video_target_start, &x,
+                &sol_head_major),
+               "DiT ccv Sol attention (SEE experiment)");
+        } else
         OP(h3_gpu_ccv_sol_attention_bf16(
             dit->gpu, dit->attention_heads, dit->query, dit->key, dit->value,
             rows, HEADS, HEAD_DIM, 1.0f / sqrtf((float)HEAD_DIM),

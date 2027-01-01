@@ -1243,6 +1243,110 @@ void h3_dit_set_sol_tau(h3_dit *dit, float tau) {
     if (dit) dit->sol_tau = tau;
 }
 
+static void see_drop(h3_dit *dit) {
+    free(dit->see);
+    dit->see = NULL;
+    for (unsigned layer = 0; layer < H3_DIT_BLOCKS; layer++) {
+        free(dit->see_tiles[layer]);
+        dit->see_tiles[layer] = NULL;
+    }
+    dit->see_tile_count = 0;
+}
+
+int h3_dit_configure_see(h3_dit *dit, char *error, size_t error_size) {
+    if (!dit) return 0;
+    see_drop(dit);
+    (void)h3_gpu_ccv_sol_counters_reset(dit->gpu, 0, 0);
+    h3_see_config *config = calloc(1, sizeof(*config));
+    if (!config) {
+        h3_dit_fail(error, error_size, "out of memory for the SEE settings");
+        return 0;
+    }
+    if (!h3_see_configure(config, error, error_size)) {
+        free(config);
+        return 0;
+    }
+    if (!config->active) {
+        free(config);
+        return 1;
+    }
+    const char *problem = NULL;
+    if (dit->attention_mode != H3_DIT_ATTENTION_CCV_SOL)
+        problem = "needs Sol attention (sparse_attention / H3SPIKE_SOL=1)";
+    else if (h3_option("H3_SOL_BRIDGE"))
+        problem = "needs Sol Direct, not H3_SOL_BRIDGE";
+    else if (config->has_table && dit->sigmas.steps != (int)H3_SEE_STEPS)
+        problem = "a tau table needs a 2-step schedule";
+    else if (dit->token_reduction)
+        problem = "does not run with token reduction";
+    if (problem) {
+        h3_dit_fail(error, error_size, "SEE experiment %s", problem);
+        free(config);
+        return 0;
+    }
+    if (config->counts_path &&
+        !h3_gpu_ccv_sol_counters_reset(dit->gpu,
+            (uint32_t)dit->sigmas.steps * H3_DIT_BLOCKS, H3_SEE_HEADS)) {
+        h3_dit_fail(error, error_size, "SEE route counters: %s",
+                    h3_gpu_error(dit->gpu));
+        free(config);
+        return 0;
+    }
+    fprintf(stderr, "h3 see: table %s%s, groups %s%s, position %s "
+            "lambda %g c_T %g c_S %g tau %g..%g%s, force %d:%d%s\n",
+            config->has_table ? "sha256 " : "none",
+            config->has_table ? config->table_sha256 : "",
+            config->has_groups ? "sha256 " : "none",
+            config->has_groups ? config->groups_sha256 : "",
+            config->position == 3 ? "TS" : config->position == 2 ? "S" :
+            config->position == 1 ? "T" : "off",
+            (double)config->lambda, (double)config->c_temporal,
+            (double)config->c_spatial, (double)config->tau_min,
+            (double)config->tau_max, config->shift ? "" : " no-shift",
+            config->force_layer, config->force_head,
+            config->counts_path ? ", counting routes" : "");
+    dit->see = config;
+    return 1;
+}
+
+int h3_dit_finish_see(h3_dit *dit, int completed, char *error,
+                      size_t error_size) {
+    if (!dit) return 1;
+    int ok = 1;
+    if (completed && dit->see && dit->see->counts_path) {
+        uint32_t slots = (uint32_t)dit->sigmas.steps * H3_DIT_BLOCKS;
+        size_t count = (size_t)slots * H3_SEE_HEADS * 4;
+        uint32_t *counts = malloc(count * sizeof(*counts));
+        FILE *file = NULL;
+        ok = counts && h3_gpu_ccv_sol_counters_read(dit->gpu, slots,
+                                                    H3_SEE_HEADS, counts);
+        if (ok) {
+            file = fopen(dit->see->counts_path, "a");
+            ok = file != NULL;
+        }
+        for (uint32_t slot = 0; ok && slot < slots; slot++) {
+            for (uint32_t head = 0; head < H3_SEE_HEADS; head++) {
+                const uint32_t *c = counts + ((size_t)slot * H3_SEE_HEADS + head) * 4;
+                if (!c[0]) continue;
+                unsigned layer = slot % H3_DIT_BLOCKS;
+                fprintf(file, "%u,%u,%u,%c,%u,%u,%u,%u\n",
+                        slot / H3_DIT_BLOCKS, layer, head,
+                        dit->see->has_groups ?
+                            (dit->see->temporal[layer * H3_SEE_HEADS + head] ? 'T' : 'S') : '-',
+                        dit->video_target_start, c[0], c[1], c[2]);
+            }
+        }
+        if (file && fclose(file) != 0) ok = 0;
+        if (!ok)
+            h3_dit_fail(error, error_size, "cannot write the SEE route counts "
+                        "to %s", dit->see->counts_path);
+        free(counts);
+    }
+    see_drop(dit);
+    (void)h3_gpu_ccv_sol_counters_reset(dit->gpu, 0, 0);
+    return ok;
+}
+
 void h3_dit_set_sampler(h3_dit *dit, int sampler, uint64_t seed) {
     if (!dit) return;
     dit->sampler = sampler;
@@ -1376,6 +1480,7 @@ static void trace_activation_arena(const h3_dit *dit) {
 
 void h3_dit_free(h3_dit *dit) {
     if (!dit) return;
+    see_drop(dit);
     h3_dit_codec_free(dit);
     trace_activation_arena(dit);
     h3_dit_fbc_log_write(dit);

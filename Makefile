@@ -48,7 +48,7 @@ LDLIBS := $(FRAMEWORKS) -licucore -lm $(MINOS_FLAG)
 # SwiftVR, SeedVR2, the latent upscaler). The upscale module uses the
 # engine, never the other way round.
 LIB_C := h3.c h3_image.c h3_conditioning.c h3_text_rows.c h3_external_text.c h3_av_encode.c h3_params.c h3_references.c h3_plan_generation.c h3_host.c h3_safetensors.c h3_weights.c h3_text_encoder.c h3_text_projection.c h3_qwen35_encoder.c \
-	h3_dit_schedule.c h3_dit.c h3_dit_weights.c h3_dit_setup.c h3_dit_block.c h3_dit_fbc_log.c h3_lora.c h3_hyperflow.c h3_model_family.c \
+	h3_dit_schedule.c h3_dit.c h3_dit_weights.c h3_dit_setup.c h3_dit_block.c h3_dit_fbc_log.c h3_see.c h3_lora.c h3_hyperflow.c h3_model_family.c \
 	h3_video_vae.c h3_video_encoder.c h3_audio_vae.c h3_image_vae.c h3_pixel_head.c \
 	h3_vision_encoder.c h3_multimodal.c h3_attention_cache.c h3_gguf_int8.c h3_adaln_curve.c \
 	h3_quant.c h3_gguf.c h3_lora_extract.c h3_memory.c h3_plan.c h3_refmod.c h3_options.c h3_codec_layout.c h3_codec_mask.c h3_codec_lora.c h3_dit_codec.c \
@@ -337,6 +337,11 @@ $(BIN)/h3_determinism_tests: $(OBJ)/test_determinism.o $(LIB_OBJ)
 $(BIN)/h3_codec_cache_check: $(OBJ)/codec_cache_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
 
+# SEE-Attn tiles (docs/plans/SEE_SOL_ATTENTION_PLAN.ja.md) against the
+# Python geometry in tools/see_attn/geometry.csv.
+$(BIN)/h3_see_tiles_check: $(OBJ)/see_tiles_check.o $(OBJ)/h3_see.o
+	$(CC) -o $@ $^ $(LDLIBS)
+
 # Reference videos in 17-frame clips (T06; needs the released weights).
 $(BIN)/h3_clip_encode_check: $(OBJ)/clip_encode_check.o $(CORE_OBJ) $(CCV_EXTRA_OBJ) $(CCV_LIB)
 	$(CC) -o $@ $(filter-out $(CCV_LIB),$^) $(LDLIBS)
@@ -491,7 +496,7 @@ test: h3_tests h3_text_rows_tests h3_av_latents_tests h3_codecopsd_tests h3_sdpa
 	h3_real_audio_encoder_test h3_real_video_encoder_test \
 	h3_video_encoder_chunks_test h3_plan_tests h3_model_family_tests h3_frame_latent_tests h3_reference_noise_tests h3_image_reference_tests h3_refmod_tests h3_real_refmod_test \
 	h3_real_qwen_vision_test h3_real_multimodal_text_test \
-	h3_real_ref_video_text_test h3_hyperflow_tests h3_hyperflow_real_tests
+	h3_real_ref_video_text_test h3_hyperflow_tests h3_hyperflow_real_tests h3_see_tiles_check
 
 	$(BIN)/h3_tests
 	$(BIN)/h3_text_rows_tests
@@ -514,6 +519,7 @@ test: h3_tests h3_text_rows_tests h3_av_latents_tests h3_codecopsd_tests h3_sdpa
 	$(BIN)/h3_real_vsr_test
 	$(BIN)/h3_gguf_header_tests
 	$(BIN)/h3_quant_tests
+	$(BIN)/h3_see_tiles_check tools/see_attn/geometry.csv
 	@if test -f misc/fixtures/h3_dit.safetensors && \
 	         test -f misc/fixtures/h3_dit_bf16.safetensors; then \
 		$(BIN)/h3_metal_tests misc/fixtures/h3_dit.safetensors; \
@@ -647,7 +653,7 @@ PROGRAMS := h3_llm h3_llm_worker h3_options h3_model_family_tests build_attentio
 	h3_real_qwen_vision_test h3_real_multimodal_text_test h3_real_ref_video_text_test h3_real_prompt_test \
 	h3_real_dit_block_test h3_real_dit_schedule_test h3_real_dit_test h3_image_dit_probe h3_image_text_embed h3_text_projection_embed h3_qwen35_embed h3_tokenize h3_text_rows_batch h3_image_vae_check h3_image_dit_check h3_image_cli h3_image_latent_reencode h3_image_reference_encode h3_semantic_dit_test \
 	h3_dit_bench h3_dit_bench_864 h3_real_video_vae_test h3_real_vsr_test \
-	h3_vsr_bench h3_int8_bench h3_vsr_run h3_semantic_vae_test
+	h3_vsr_bench h3_int8_bench h3_vsr_run h3_semantic_vae_test h3_see_tiles_check
 .PHONY: $(PROGRAMS)
 $(PROGRAMS): %: $(BIN)/%
 $(addprefix $(BIN)/,$(PROGRAMS)): | $(BIN) $(BIN)/h3_shaders.metal

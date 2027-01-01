@@ -2900,6 +2900,12 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     }
     h3_dit_set_attention_mode(dit, h3_resolve_attention_mode(params));
     h3_dit_set_sol_tau(dit, params->sparse_attention_tau);
+    /* Experimental SEE route (h3_see.h): read afresh on every run, so a
+     * retained DiT never carries an earlier run's tables. */
+    if (!h3_dit_configure_see(dit, detail, sizeof(detail))) {
+        h3_set_error(ctx, "%s", detail);
+        goto cleanup;
+    }
     h3_dit_set_sampler(dit, step_rule, params->seed);
     /* Set on every run, so a retained DiT never carries it over. */
     if (!h3_dit_set_forced_audio(dit, forced_latent,
@@ -2927,6 +2933,7 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
     if (!denoised) {
         if (!live_preview.failed) h3_set_error(ctx, "%s", detail);
         h3_dit_set_cancel(dit, NULL);
+        (void)h3_dit_finish_see(dit, 0, NULL, 0);
         h3_dit_release_backend_scratch(dit);
         if (dit_is_cached) {
             ctx->dit = NULL;
@@ -2937,6 +2944,11 @@ static h3_result *h3_generate_impl(h3_ctx *ctx, const char *prompt,
         goto cleanup;
     }
     h3_dit_set_cancel(dit, NULL);
+    if (!h3_dit_finish_see(dit, 1, detail, sizeof(detail))) {
+        h3_dit_release_backend_scratch(dit);
+        h3_set_error(ctx, "%s", detail);
+        goto cleanup;
+    }
     h3_dit_release_backend_scratch(dit);
     h3_dit_set_forced_audio(dit, NULL, 0, NULL, 0);
     /* The pixel head reads the last evaluation, not the denoised latent.

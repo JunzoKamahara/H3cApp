@@ -39,6 +39,12 @@ struct ccv_attention_state {
     id<MTLBuffer> v_f16 = nil;
     id<MTLBuffer> out_f16 = nil;
     size_t capacity_elements = 0;
+    /* SEE experiment (h3_see.h): per-layer position tiles, immutable once
+     * made (keyed by their content's key), and the route counters. */
+    NSMutableDictionary<NSNumber *, id<MTLBuffer>> *see_tiles = nil;
+    id<MTLBuffer> see_counters = nil;
+    void *see_counters_device = nullptr; /* made before ccv's first call */
+    uint32_t see_counter_slots = 0, see_counter_heads = 0;
 };
 
 /* Single-generation, single-threaded assumption matches how h3_dit.c drives
@@ -278,13 +284,14 @@ int ccv_dense_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
  * (the configuration measured in tools/ccv_eval and docs/plans/PI_H3_PLAN.ja.md);
  * rows [0, exact_rows) are outside the approximation interval, so text,
  * conditions and audio stay exact as queries and as keys. */
-int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
-                           const h3_gpu_tensor *query,
-                           const h3_gpu_tensor *key,
-                           const h3_gpu_tensor *value, uint32_t rows,
-                           uint32_t heads, uint32_t head_dim, float scale,
-                           uint32_t exact_rows, float tau,
-                           int *head_major_output) {
+static int sol_attention(h3_gpu *gpu, h3_gpu_tensor *output,
+                         const h3_gpu_tensor *query,
+                         const h3_gpu_tensor *key,
+                         const h3_gpu_tensor *value, uint32_t rows,
+                         uint32_t heads, uint32_t head_dim, float scale,
+                         uint32_t exact_rows, float tau,
+                         const h3_gpu_sol_experiment *experiment,
+                         int *head_major_output) {
     int want_head_major_output = head_major_output && *head_major_output;
     if (head_major_output) *head_major_output = 0;
     id<MTLDevice> device = (__bridge id<MTLDevice>)h3_gpu_raw_device(gpu);
@@ -307,6 +314,11 @@ int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
         g_state.device_key = (__bridge void *)device;
         g_state.q_f16 = g_state.k_f16 = g_state.v_f16 = g_state.out_f16 = nil;
         g_state.capacity_elements = 0;
+        g_state.see_tiles = nil;
+        if (g_state.see_counters_device != (__bridge void *)device) {
+            g_state.see_counters = nil;
+            g_state.see_counter_slots = g_state.see_counter_heads = 0;
+        }
     }
     if (!g_state.context ||
         !ccv_nnc_mfa_context_supported(g_state.context) ||
@@ -344,14 +356,79 @@ int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
             (mtl_buffer_t *)h3_gpu_raw_buffer(output),
         };
         size_t offsets[10] = {};
-        ccv_nnc_mfa_encode_sol_attention(g_state.context, params, batch,
-                                         tensors, offsets);
+        if (experiment) {
+            ccv_nnc_mfa_sol_attention_experiment_t x = {};
+            x.head_tau = experiment->head_tau;
+            x.head_group = experiment->head_group;
+            x.lambda = experiment->lambda;
+            x.tau_min = experiment->tau_min;
+            x.tau_max = experiment->tau_max;
+            for (int g = 0; g < 3; g++) x.group_offset[g] = experiment->offset[g];
+            x.force_exact_head = experiment->force_exact_head;
+            x.debug_head = -1;
+            if (experiment->tiles) {
+                uint32_t blocks = (rows + 63) / 64;
+                if (experiment->tile_count != blocks || !experiment->head_group) {
+                    ccv_nnc_finish_command_batch(batch);
+                    char message[128];
+                    snprintf(message, sizeof(message), "ccv Sol experiment: "
+                             "%u tiles for %u key blocks",
+                             experiment->tile_count, blocks);
+                    h3_gpu_report_error(gpu, message);
+                    return 0;
+                }
+                if (!g_state.see_tiles)
+                    g_state.see_tiles = [NSMutableDictionary dictionary];
+                NSNumber *name = @(experiment->tile_key);
+                id<MTLBuffer> tiles = g_state.see_tiles[name];
+                size_t bytes = (size_t)blocks * sizeof(ccv_nnc_mfa_sol_tile_t);
+                if (!tiles || tiles.length != bytes) {
+                    tiles = [device newBufferWithBytes:experiment->tiles
+                                                length:bytes
+                                               options:MTLResourceStorageModeShared];
+                    if (!tiles) {
+                        ccv_nnc_finish_command_batch(batch);
+                        h3_gpu_report_error(gpu, "ccv Sol experiment: tile "
+                                            "buffer allocation failed");
+                        return 0;
+                    }
+                    g_state.see_tiles[name] = tiles;
+                }
+                x.position_tiles = (mtl_buffer_t *)(__bridge void *)tiles;
+            }
+            if (experiment->counter_slot >= 0) {
+                if (!g_state.see_counters ||
+                    (uint32_t)experiment->counter_slot >= g_state.see_counter_slots ||
+                    heads != g_state.see_counter_heads) {
+                    ccv_nnc_finish_command_batch(batch);
+                    char message[128];
+                    snprintf(message, sizeof(message), "ccv Sol experiment: "
+                             "counter slot %d not allocated",
+                             experiment->counter_slot);
+                    h3_gpu_report_error(gpu, message);
+                    return 0;
+                }
+                x.counters = (mtl_buffer_t *)(__bridge void *)g_state.see_counters;
+                x.counters_offset = (uint64_t)experiment->counter_slot * heads * 16;
+            }
+            ccv_nnc_mfa_encode_sol_attention_experiment(
+                g_state.context, params, &x, batch, tensors, offsets);
+        } else {
+            ccv_nnc_mfa_encode_sol_attention(g_state.context, params, batch,
+                                             tensors, offsets);
+        }
         ccv_nnc_finish_command_batch(batch);
         memlog_after_encode(device, rows, heads, head_dim, head_major, 1, 1);
         *head_major_output = 1;
         h3_gpu_set_head_major_sdpa_inputs(gpu, 0);
         h3_gpu_note_ccv_attention_dispatch(gpu, 1);
         return 1;
+    }
+    if (experiment) {
+        h3_gpu_report_error(gpu, "ccv Sol experiment: needs Sol Direct "
+                            "(head-major inputs and output; not with "
+                            "H3_SOL_BRIDGE)");
+        return 0;
     }
     size_t count = (size_t)rows * heads * head_dim;
     if (!ensure_scratch(device, count)) {
@@ -392,7 +469,66 @@ int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
     return 1;
 }
 
+int ccv_sol_attention_bf16(h3_gpu *gpu, h3_gpu_tensor *output,
+                           const h3_gpu_tensor *query,
+                           const h3_gpu_tensor *key,
+                           const h3_gpu_tensor *value, uint32_t rows,
+                           uint32_t heads, uint32_t head_dim, float scale,
+                           uint32_t exact_rows, float tau,
+                           int *head_major_output) {
+    return sol_attention(gpu, output, query, key, value, rows, heads,
+                         head_dim, scale, exact_rows, tau, nullptr,
+                         head_major_output);
+}
+
+int ccv_sol_attention_experiment_bf16(
+    h3_gpu *gpu, h3_gpu_tensor *output, const h3_gpu_tensor *query,
+    const h3_gpu_tensor *key, const h3_gpu_tensor *value, uint32_t rows,
+    uint32_t heads, uint32_t head_dim, float scale, uint32_t exact_rows,
+    const h3_gpu_sol_experiment *experiment, int *head_major_output) {
+    if (!experiment || !experiment->head_tau || heads > 1024) {
+        if (head_major_output) *head_major_output = 0;
+        h3_gpu_report_error(gpu, "ccv Sol experiment: no head taus");
+        return 0;
+    }
+    return sol_attention(gpu, output, query, key, value, rows, heads,
+                         head_dim, scale, exact_rows, experiment->head_tau[0],
+                         experiment, head_major_output);
+}
+
+int ccv_sol_counters(h3_gpu *gpu, uint32_t slots, uint32_t heads,
+                     uint32_t *out, int reset) {
+    id<MTLDevice> device = (__bridge id<MTLDevice>)h3_gpu_raw_device(gpu);
+    if (reset) {
+        g_state.see_counters = nil;
+        g_state.see_counter_slots = g_state.see_counter_heads = 0;
+        if (!slots) return 1;
+        size_t bytes = (size_t)slots * heads * 16;
+        id<MTLBuffer> buffer = device ? [device newBufferWithLength:bytes
+            options:MTLResourceStorageModeShared] : nil;
+        if (!buffer) {
+            h3_gpu_report_error(gpu, "ccv Sol route counters: allocation "
+                                "failed");
+            return 0;
+        }
+        memset(buffer.contents, 0, bytes);
+        g_state.see_counters = buffer;
+        g_state.see_counters_device = (__bridge void *)device;
+        g_state.see_counter_slots = slots;
+        g_state.see_counter_heads = heads;
+        return 1;
+    }
+    if (!g_state.see_counters || slots != g_state.see_counter_slots ||
+        heads != g_state.see_counter_heads || !out) {
+        h3_gpu_report_error(gpu, "ccv Sol route counters: none of that size");
+        return 0;
+    }
+    memcpy(out, g_state.see_counters.contents, (size_t)slots * heads * 16);
+    return 1;
+}
+
 void ccv_release_scratch(h3_gpu *gpu) {
+    g_state.see_tiles = nil;
     if (!g_state.q_f16 && !g_state.context) return;
     id<MTLDevice> device = (__bridge id<MTLDevice>)h3_gpu_raw_device(gpu);
     size_t before = device ? [device currentAllocatedSize] : 0;
@@ -427,6 +563,8 @@ __attribute__((constructor))
 static void h3_gpu_ccv_attention_register(void) {
     h3_gpu_register_ccv_dense_attention(&ccv_dense_attention_bf16);
     h3_gpu_register_ccv_sol_attention(&ccv_sol_attention_bf16);
+    h3_gpu_register_ccv_sol_experiment(&ccv_sol_attention_experiment_bf16,
+                                       &ccv_sol_counters);
     h3_gpu_register_ccv_release_scratch(&ccv_release_scratch);
     h3_gpu_register_ccv_attention_supported(&ccv_attention_supported);
 }

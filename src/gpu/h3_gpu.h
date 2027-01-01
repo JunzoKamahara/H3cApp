@@ -1120,6 +1120,45 @@ typedef int (*h3_gpu_ccv_sol_attention_fn)(
     uint32_t heads, uint32_t head_dim, float scale, uint32_t exact_rows,
     float tau, int *head_major_output);
 void h3_gpu_register_ccv_sol_attention(h3_gpu_ccv_sol_attention_fn fn);
+/* Experimental (docs/plans/SEE_SOL_ATTENTION_PLAN.ja.md, h3_see.h): Sol
+ * Direct with ccv's experimental route decision - a tau per head, an
+ * optional window position bias, one head forced exact, route counts. Sol
+ * Direct only (head-major BF16 in, head-major output allowed): anything
+ * else fails instead of running the plain route. */
+typedef struct {
+    const float *head_tau;      /* `heads` values */
+    const uint8_t *head_group;  /* `heads` values, 0 none, 1 temporal cells,
+                                 * 2 time chunks; NULL: no position bias */
+    const void *tiles;          /* h3_see_tile[tile_count], NULL: none */
+    uint32_t tile_count;
+    uint64_t tile_key;          /* names the tiles' content (kept on the GPU) */
+    float lambda, tau_min, tau_max, offset[3];
+    int force_exact_head;       /* -1: none */
+    int counter_slot;           /* -1: none; else adds this call's counts
+                                 * to slot `counter_slot` (see below) */
+} h3_gpu_sol_experiment;
+int h3_gpu_ccv_sol_attention_experiment_bf16(
+    h3_gpu *gpu, h3_gpu_tensor *output, const h3_gpu_tensor *query,
+    const h3_gpu_tensor *key, const h3_gpu_tensor *value, uint32_t rows,
+    uint32_t heads, uint32_t head_dim, float scale, uint32_t exact_rows,
+    const h3_gpu_sol_experiment *experiment, int *head_major_output);
+typedef int (*h3_gpu_ccv_sol_attention_experiment_fn)(
+    h3_gpu *gpu, h3_gpu_tensor *output, const h3_gpu_tensor *query,
+    const h3_gpu_tensor *key, const h3_gpu_tensor *value, uint32_t rows,
+    uint32_t heads, uint32_t head_dim, float scale, uint32_t exact_rows,
+    const h3_gpu_sol_experiment *experiment, int *head_major_output);
+/* Route counters: `slots` x `heads` x 4 uint32 (pairs, protected, exact
+ * unprotected, 0). reset allocates and zeroes them (slots 0 frees); read
+ * copies them out once the GPU work that counted has completed. */
+typedef int (*h3_gpu_ccv_sol_counters_fn)(h3_gpu *gpu, uint32_t slots,
+                                          uint32_t heads, uint32_t *out,
+                                          int reset);
+void h3_gpu_register_ccv_sol_experiment(
+    h3_gpu_ccv_sol_attention_experiment_fn fn,
+    h3_gpu_ccv_sol_counters_fn counters);
+int h3_gpu_ccv_sol_counters_reset(h3_gpu *gpu, uint32_t slots, uint32_t heads);
+int h3_gpu_ccv_sol_counters_read(h3_gpu *gpu, uint32_t slots, uint32_t heads,
+                                 uint32_t *out);
 /* Drops the ccv bridge's per-process scratch (its FP16 Q/K/V/out copies and
  * ccv's own int8 scratch; compiled pipelines are kept) once no command on
  * `gpu` is open or in flight. Returns 1 when released or nothing was held,

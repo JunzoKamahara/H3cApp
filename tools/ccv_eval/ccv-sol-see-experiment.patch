@@ -1,0 +1,357 @@
+diff --git a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp
+index ba61251..624432a 100644
+--- a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp
++++ b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.cpp
+@@ -4,8 +4,34 @@
+ #include "kernels/SolAttentionKernel.hpp"
+ #include <cmath>
+ #include <cstddef>
++#include <cstring>
++
++static void encode_sol_attention(ccv_nnc_mfa_context_t* context, ccv_nnc_mfa_sol_attention_params_t params, const ccv_nnc_mfa_sol_attention_experiment_t* experiment, mtl_command_batch_t* command_batch, mtl_buffer_t** tensors, size_t* tensor_offsets);
+ 
+ void ccv_nnc_mfa_encode_sol_attention(ccv_nnc_mfa_context_t* context, ccv_nnc_mfa_sol_attention_params_t params, mtl_command_batch_t* command_batch, mtl_buffer_t** tensors, size_t* tensor_offsets)
++{
++  encode_sol_attention(context, params, nullptr, command_batch, tensors, tensor_offsets);
++}
++
++void ccv_nnc_mfa_encode_sol_attention_experiment(ccv_nnc_mfa_context_t* context, ccv_nnc_mfa_sol_attention_params_t params, const ccv_nnc_mfa_sol_attention_experiment_t* experiment, mtl_command_batch_t* command_batch, mtl_buffer_t** tensors, size_t* tensor_offsets)
++{
++  CCV_NNC_MFA_PRECONDITION(experiment && experiment->head_tau && params.use_neural_accelerators);
++  CCV_NNC_MFA_PRECONDITION(size_t(params.N) * params.H <= 1024);
++  CCV_NNC_MFA_PRECONDITION(!experiment->position_tiles || experiment->head_group);
++  encode_sol_attention(context, params, experiment, command_batch, tensors, tensor_offsets);
++}
++
++// Metal-side layout of the experimental route's control block.
++struct SolExperimentControl {
++  int32_t force_head, debug_head;
++  uint32_t flags;
++  float lambda, tau_min, tau_max;
++  float offset[3];
++  uint32_t reserved;
++};
++static_assert(sizeof(SolExperimentControl) == 40 && sizeof(ccv_nnc_mfa_sol_tile_t) == 16, "Sol experiment layout");
++
++static void encode_sol_attention(ccv_nnc_mfa_context_t* context, ccv_nnc_mfa_sol_attention_params_t params, const ccv_nnc_mfa_sol_attention_experiment_t* experiment, mtl_command_batch_t* command_batch, mtl_buffer_t** tensors, size_t* tensor_offsets)
+ {
+   CCV_NNC_MFA_PRECONDITION(params.N > 0 && params.T > 0 && params.H > 0);
+   CCV_NNC_MFA_PRECONDITION(params.block_size == 16 || params.block_size == 32 || params.block_size == 64);
+@@ -43,7 +69,9 @@ void ccv_nnc_mfa_encode_sol_attention(ccv_nnc_mfa_context_t* context, ccv_nnc_mf
+       // KC/VC entries; PrepareSummaries initializes its own padded KCI/VCH tail.
+       if (stage == Stage::Pool && params.block_size == 64)
+         continue;
+-      const NAInt8SolAttentionDescriptor descriptor = { stage, params.block_size, params.N, params.T, params.H, params.query_block_size, params.bf16_io };
++      const bool experimental_route = experiment && stage == Stage::Route;
++      NAInt8SolAttentionDescriptor descriptor = { stage, params.block_size, params.N, params.T, params.H, params.query_block_size, params.bf16_io };
++      descriptor.routeMode = experimental_route ? 1 : 0;
+       auto value = context->kernel_cache.findKernel<NAInt8SolAttentionKernel, NAInt8SolAttentionDescriptor, NAInt8SolAttentionKernelDescriptor>(descriptor, context->device.get(), DeviceProperties());
+       auto encoder = command_batch->startCommand();
+       encoder->setComputePipelineState(value->pipeline.get());
+@@ -55,6 +83,30 @@ void ccv_nnc_mfa_encode_sol_attention(ccv_nnc_mfa_context_t* context, ccv_nnc_mf
+         encoder->setBuffer(scratch, offsets[i], i + 4);
+       encoder->useResource(scratch, MTL::ResourceUsageRead | MTL::ResourceUsageWrite);
+       encoder->setBytes(&params, metal_params_size, 21);
++      if (experimental_route) {
++        SolExperimentControl control = {};
++        control.force_head = experiment->force_exact_head;
++        control.debug_head = experiment->debug_head;
++        control.flags = (experiment->position_tiles ? 1u : 0u) | (experiment->counters ? 2u : 0u) |
++          (experiment->route_bits_out ? 4u : 0u) | (experiment->r_out && experiment->debug_head >= 0 ? 8u : 0u);
++        control.lambda = experiment->lambda;
++        control.tau_min = experiment->tau_min;
++        control.tau_max = experiment->tau_max;
++        for (int g = 0; g < 3; ++g) control.offset[g] = experiment->group_offset[g];
++        encoder->setBytes(experiment->head_tau, size_t(NH) * sizeof(float), 22);
++        encoder->setBytes(&control, sizeof(control), 23);
++        uint8_t groups[1024] = {};
++        if (experiment->head_group)
++          memcpy(groups, experiment->head_group, NH);
++        encoder->setBytes(groups, (NH + 3) / 4 * 4, 24);
++        // Unused optional buffers are bound to the scratch and never read.
++        mtl_buffer_t* optional[] = { experiment->position_tiles, experiment->counters, experiment->route_bits_out, experiment->r_out };
++        for (int i = 0; i < 4; ++i) {
++          encoder->setBuffer(optional[i] ? optional[i] : scratch, optional[i] && i == 1 ? experiment->counters_offset : 0, 25 + i);
++          if (optional[i])
++            encoder->useResource(optional[i], i == 0 ? MTL::ResourceUsageRead : MTL::ResourceUsageWrite);
++        }
++      }
+       encoder->dispatchThreadgroups(value->kernel->threadgroupsPerGrid(descriptor), MTL::Size(value->kernel->threadgroupSize(descriptor), 1, 1));
+       command_batch->finishCommand(encoder);
+     }
+diff --git a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp
+index 7bb88e9..b3cbe3a 100644
+--- a/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp
++++ b/lib/nnc/mfa/ccv_nnc_mfa_sol_attention.hpp
+@@ -13,9 +13,37 @@ typedef struct {
+   uint32_t bf16_io;
+ } ccv_nnc_mfa_sol_attention_params_t;
+ 
++// Experimental (H3cApp SEE-Attn study): the same Sol attention with a
++// different route decision; every other stage and the normal API are
++// unchanged. Neural accelerator path only (use_neural_accelerators = 1).
++// One 16-byte entry per key block of the whole sequence (J entries), for the
++// position bias: tokens per 3x3 spatial cell (group 1), and up to two time
++// chunks with their token counts (group 2; chunk -1 is an anchor frame).
++typedef struct {
++  uint8_t cell[9];
++  uint8_t count; // video tokens in this block; 0 for blocks outside the video
++  uint8_t n0, n1;
++  int16_t g0, g1;
++} ccv_nnc_mfa_sol_tile_t;
++
++typedef struct {
++  const float* head_tau;        // N * H values (head nh = n * H + h), <= 1024
++  const uint8_t* head_group;    // N * H values: 0 no bias, 1 spatial cells, 2 time chunks
++  mtl_buffer_t* position_tiles; // J entries; NULL: no position bias
++  float lambda, tau_min, tau_max;
++  float group_offset[3];        // c, indexed by head_group
++  int32_t force_exact_head;     // every key block exact for this head; -1 none
++  int32_t debug_head;           // r of each (query group, key block) for this head; -1 none
++  mtl_buffer_t* counters;       // NULL or N * H * 4 uint32 (total, protected, exact unprotected, 0), added to
++  uint64_t counters_offset;     // bytes into counters
++  mtl_buffer_t* route_bits_out; // NULL or N * H * QJ * ceil(J / 32) uint32
++  mtl_buffer_t* r_out;          // NULL or QJ * J float (debug_head; -1 where not computed)
++} ccv_nnc_mfa_sol_attention_experiment_t;
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
++void ccv_nnc_mfa_encode_sol_attention_experiment(ccv_nnc_mfa_context_t* context, ccv_nnc_mfa_sol_attention_params_t params, const ccv_nnc_mfa_sol_attention_experiment_t* experiment, mtl_command_batch_t* command_batch, mtl_buffer_t** tensors, size_t* tensor_offsets);
+ void ccv_nnc_mfa_encode_sol_attention(ccv_nnc_mfa_context_t* context, ccv_nnc_mfa_sol_attention_params_t params, mtl_command_batch_t* command_batch, mtl_buffer_t** tensors, size_t* tensor_offsets);
+ #ifdef __cplusplus
+ }
+diff --git a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp
+index 8b86304..c4a5d9f 100644
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.cpp
+@@ -4,7 +4,7 @@
+ 
+ bool NAInt8SolAttentionDescriptor::operator==(const NAInt8SolAttentionDescriptor& rhs) const
+ {
+-  return stage == rhs.stage && blockSize == rhs.blockSize && N == rhs.N && T == rhs.T && H == rhs.H && queryBlockSize == rhs.queryBlockSize && ioMode == rhs.ioMode;
++  return stage == rhs.stage && blockSize == rhs.blockSize && N == rhs.N && T == rhs.T && H == rhs.H && queryBlockSize == rhs.queryBlockSize && ioMode == rhs.ioMode && routeMode == rhs.routeMode;
+ }
+ 
+ size_t std::hash<NAInt8SolAttentionDescriptor>::operator()(const NAInt8SolAttentionDescriptor& d) const noexcept
+@@ -12,12 +12,12 @@ size_t std::hash<NAInt8SolAttentionDescriptor>::operator()(const NAInt8SolAttent
+   size_t hash = uint32_t(d.stage);
+   for (uint32_t dimension : { d.blockSize, d.N, d.T, d.H, d.queryBlockSize })
+     hash = hash * 31 + dimension;
+-  return hash * 4 + d.ioMode;
++  return (hash * 4 + d.ioMode) * 2 + d.routeMode;
+ }
+ 
+ std::pair<NAInt8SolAttentionKernelDescriptor, PipelineValue<NAInt8SolAttentionKernel>*> NAInt8SolAttentionDescriptor::findKernel(MTL::Device* const device, const DeviceProperties&, NS::Array*, MTL::BinaryArchive*, const std::string&, std::unordered_map<NAInt8SolAttentionKernelDescriptor, std::unique_ptr<NAInt8SolAttentionKernel>>* cache) const noexcept
+ {
+-  const NAInt8SolAttentionKernelDescriptor key = { blockSize, ioMode };
++  const NAInt8SolAttentionKernelDescriptor key = { blockSize, ioMode, routeMode };
+   auto& kernel = (*cache)[key];
+   if (!kernel)
+     kernel = std::make_unique<NAInt8SolAttentionKernel>(key, device);
+diff --git a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp
+index c43e320..6708fa8 100644
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionDescriptor.hpp
+@@ -12,11 +12,14 @@
+ struct NAInt8SolAttentionKernelDescriptor {
+   uint32_t blockSize = 64;
+   uint32_t ioMode = 0; // 0 FP16, 1 BF16, 2 BF16 with the FP16 bridge's rounding
+-  bool operator==(const NAInt8SolAttentionKernelDescriptor& rhs) const { return blockSize == rhs.blockSize && ioMode == rhs.ioMode; }
++  // 0: the normal sol_route; 1: the experimental sol_route (per-head tau,
++  // optional position bias, diagnostics). Only sol_route differs.
++  uint32_t routeMode = 0;
++  bool operator==(const NAInt8SolAttentionKernelDescriptor& rhs) const { return blockSize == rhs.blockSize && ioMode == rhs.ioMode && routeMode == rhs.routeMode; }
+ };
+ 
+ template<> struct std::hash<NAInt8SolAttentionKernelDescriptor> {
+-  size_t operator()(const NAInt8SolAttentionKernelDescriptor& d) const noexcept { return d.blockSize * 4 + d.ioMode; }
++  size_t operator()(const NAInt8SolAttentionKernelDescriptor& d) const noexcept { return (d.blockSize * 4 + d.ioMode) * 2 + d.routeMode; }
+ };
+ 
+ enum class NAInt8SolAttentionStage : uint32_t {
+@@ -29,6 +32,7 @@ struct NAInt8SolAttentionDescriptor {
+   NAInt8SolAttentionStage stage;
+   uint32_t blockSize, N, T, H, queryBlockSize;
+   uint32_t ioMode;
++  uint32_t routeMode = 0;
+ 
+   bool operator==(const NAInt8SolAttentionDescriptor& rhs) const;
+   std::pair<NAInt8SolAttentionKernelDescriptor, PipelineValue<NAInt8SolAttentionKernel>*> findKernel(MTL::Device* const device, const DeviceProperties&, NS::Array*, MTL::BinaryArchive*, const std::string&, std::unordered_map<NAInt8SolAttentionKernelDescriptor, std::unique_ptr<NAInt8SolAttentionKernel>>* cache) const noexcept;
+diff --git a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp
+index 452600b..9618903 100644
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.cpp
+@@ -9,6 +9,7 @@ NAInt8SolAttentionKernel::NAInt8SolAttentionKernel(
+ {
+   blockSize = descriptor.blockSize;
+   ioMode = descriptor.ioMode;
++  routeMode = descriptor.routeMode;
+   source = createSource();
+ 
+   // Metal 4.0 APIs (metal_tensor, MetalPerformancePrimitives) are used;
+@@ -69,7 +70,10 @@ std::string NAInt8SolAttentionKernel::createSource() const noexcept {
+   if (blockSize != 64)
+     createPool(source);
+   createPrepareSummaries(source);
+-  createRoute(source);
++  if (routeMode)
++    createExperimentRoute(source);
++  else
++    createRoute(source);
+   createAttention(source);
+   return source.ToString();
+ }
+@@ -443,6 +447,132 @@ kernel void sol_route(device const float* QC [[buffer(4)]],
+ )";
+ }
+ 
++// Experimental sol_route (routeMode 1; see ccv_nnc_mfa_sol_attention.hpp,
++// ccv_nnc_mfa_sol_attention_experiment_t). The same protection rules and
++// statistics as sol_route; per head tau from a table, one head optionally
++// forced exact, and an optional position bias per (query tile, key tile):
++//   tau_eff = clamp(tau + c[group] - lambda * (r(q,k) - mean_r(q)), lo, hi)
++// where r is the fraction of the tile pair's token pairs a head's window
++// prefers (group 1: same 3x3 spatial cell; group 2: time chunks at most one
++// apart, anchors with everything), from per-tile counts the host computed.
++// With no bias for a head the threshold expression is sol_route's own.
++void NAInt8SolAttentionKernel::createExperimentRoute(CodeWriter& source) const noexcept {
++  source += R"(
++struct SolExperiment {
++  int force_head, debug_head;
++  uint flags; // 1 position bias, 2 counters, 4 route bits copy, 8 r of debug_head
++  float lambda, tau_min, tau_max;
++  float offset[3];
++  uint reserved;
++};
++struct SolTile {
++  uchar cell[9];
++  uchar count;
++  uchar n0, n1;
++  short g0, g1;
++};
++inline float sol_pair_r(const device SolTile& a, const device SolTile& b, uint group) {
++  const float pairs = float(a.count) * float(b.count);
++  if (pairs == 0) return 0;
++  float hit = 0;
++  if (group == 1) {
++    for (uint c = 0; c < 9; ++c) hit += float(a.cell[c]) * float(b.cell[c]);
++  } else {
++    const short ga[2] = { a.g0, a.g1 }, gb[2] = { b.g0, b.g1 };
++    const float na[2] = { float(a.n0), float(a.n1) }, nb[2] = { float(b.n0), float(b.n1) };
++    for (uint i = 0; i < 2; ++i)
++      for (uint k = 0; k < 2; ++k)
++        if (ga[i] == -1 || gb[k] == -1 || abs(int(ga[i]) - int(gb[k])) <= 1) hit += na[i] * nb[k];
++  }
++  return hit / pairs;
++}
++kernel void sol_route(device const float* QC [[buffer(4)]],
++  device const half* KC [[buffer(5)]], device const float2* stats [[buffer(7)]],
++  device uchar* routes [[buffer(8)]], constant Params& p [[buffer(21)]],
++  device uint* route_bits [[buffer(20)]],
++  constant float* head_tau [[buffer(22)]], constant SolExperiment& x [[buffer(23)]],
++  constant uchar* head_group [[buffer(24)]], device const SolTile* tiles [[buffer(25)]],
++  device atomic_uint* counters [[buffer(26)]], device uint* bits_out [[buffer(27)]],
++  device float* r_out [[buffer(28)]],
++  uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
++  uint sg [[simdgroup_index_in_threadgroup]], uint2 group [[threadgroup_position_in_grid]]) {
++  const uint J = (SOL_T + {{BLOCK_SIZE}} - 1) / {{BLOCK_SIZE}}, qb = group.x, nh = group.y;
++  const uint QJ = (SOL_T + SOL_QB - 1) / SOL_QB;
++  QC += (ulong(nh) * QJ + qb) * 128;
++  KC += ulong(nh) * ((J + 63) / 64 * 64) * 128;
++  routes += (ulong(nh) * QJ + qb) * J;
++  const float g = p.scale * 1.4426950408889634f;
++  float mu = 0, variance = 0;
++  for (uint d = lane; d < 128; d += 32) {
++    const float q = QC[d];
++    const float2 s = stats[nh * 128 + d];
++    mu += q * s.x; variance += q * q * s.y;
++  }
++  const float tau = head_tau[nh];
++  const float threshold = g * simd_sum(mu) + tau * sqrt(g * g * simd_sum(variance) + 1e-6f);
++  const float base = g * simd_sum(mu), spread = sqrt(g * g * simd_sum(variance) + 1e-6f);
++  const bool exact_query = qb * SOL_QB < p.begin || min((qb + 1) * SOL_QB, SOL_T) > p.end;
++  const bool forced = int(nh) == x.force_head;
++  // Position bias needs Q64 = B64 so a query group is one tile.
++  const uint pgroup = (x.flags & 1) && SOL_QB == {{BLOCK_SIZE}} ? head_group[nh] : 0;
++  const uint qtile = qb * SOL_QB / {{BLOCK_SIZE}};
++  float mean_r = 0;
++  threadgroup float partial_sum[4], partial_count[4];
++  if (pgroup && !exact_query && !forced) {
++    float sum = 0, count = 0;
++    for (uint j = tid; j < J; j += 128) {
++      const bool candidate = !(j * {{BLOCK_SIZE}} < p.begin || min((j + 1) * {{BLOCK_SIZE}}, SOL_T) > p.end || abs(int(qtile) - int(j)) <= p.local_block_radius);
++      if (candidate) { sum += sol_pair_r(tiles[qtile], tiles[j], pgroup); count += 1; }
++    }
++    sum = simd_sum(sum); count = simd_sum(count);
++    if (lane == 0) { partial_sum[sg] = sum; partial_count[sg] = count; }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    sum = partial_sum[0] + partial_sum[1] + partial_sum[2] + partial_sum[3];
++    count = partial_count[0] + partial_count[1] + partial_count[2] + partial_count[3];
++    mean_r = count > 0 ? sum / count : 0;
++  }
++  const float bias_offset = pgroup ? x.offset[pgroup] : 0;
++  uint n_total = 0, n_protected = 0, n_exact = 0;
++  for (uint j = sg; j < J; j += 4) {
++    float dot = 0;
++    for (uint d = lane; d < 128; d += 32) dot += QC[d] * float(KC[j * 128 + d]);
++    const float score = simd_sum(dot) * g;
++    const bool protected_pair = exact_query || j * {{BLOCK_SIZE}} < p.begin || min((j + 1) * {{BLOCK_SIZE}}, SOL_T) > p.end || abs(int(qb * SOL_QB / {{BLOCK_SIZE}}) - int(j)) <= p.local_block_radius;
++    bool exact;
++    float r = -1;
++    if (protected_pair || forced) {
++      exact = true;
++    } else if (pgroup) {
++      r = sol_pair_r(tiles[qtile], tiles[j], pgroup);
++      const float tau_eff = clamp(tau + bias_offset - x.lambda * (r - mean_r), x.tau_min, x.tau_max);
++      exact = score > base + tau_eff * spread;
++    } else {
++      exact = score > threshold;
++    }
++    if (lane == 0) {
++      routes[j] = exact;
++      n_total += 1; n_protected += protected_pair; n_exact += exact && !protected_pair;
++      if ((x.flags & 8) && int(nh) == x.debug_head) r_out[ulong(qb) * J + j] = r;
++    }
++  }
++  if ((x.flags & 2) && lane == 0) {
++    atomic_fetch_add_explicit(&counters[nh * 4 + 0], n_total, memory_order_relaxed);
++    atomic_fetch_add_explicit(&counters[nh * 4 + 1], n_protected, memory_order_relaxed);
++    atomic_fetch_add_explicit(&counters[nh * 4 + 2], n_exact, memory_order_relaxed);
++  }
++  threadgroup_barrier(mem_flags::mem_device);
++  const uint words = (J + 31) / 32;
++  for (uint word = tid; word < words; word += 128) {
++    uint bits = 0;
++    for (uint bit = 0; bit < 32 && word * 32 + bit < J; ++bit)
++      bits |= uint(routes[word * 32 + bit] != 0) << bit;
++    route_bits[(ulong(nh) * QJ + qb) * words + word] = bits;
++    if (x.flags & 4) bits_out[(ulong(nh) * QJ + qb) * words + word] = bits;
++  }
++}
++)";
++}
++
+ void NAInt8SolAttentionKernel::createAttention(CodeWriter& source) const noexcept {
+   source += R"(
+ kernel void sol_attention(device sol_io_t* O_buf [[buffer(3)]],
+diff --git a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp
+index 11eb7b0..f33e94b 100644
+--- a/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp
++++ b/lib/nnc/mfa/kernels/NAInt8SolAttentionKernel.hpp
+@@ -21,6 +21,7 @@ struct NAInt8SolAttentionKernel {
+ private:
+   uint32_t blockSize;
+   uint32_t ioMode;
++  uint32_t routeMode;
+ 
+   std::string createSource() const noexcept;
+   void createConstants(CodeWriter& source) const noexcept;
+@@ -30,6 +31,7 @@ private:
+   void createPool(CodeWriter& source) const noexcept;
+   void createPrepareSummaries(CodeWriter& source) const noexcept;
+   void createRoute(CodeWriter& source) const noexcept;
++  void createExperimentRoute(CodeWriter& source) const noexcept;
+   void createAttention(CodeWriter& source) const noexcept;
+   void loopAttention(CodeWriter& source, bool summary) const noexcept;
+   void accumulateAttention(CodeWriter& source, bool summary) const noexcept;
