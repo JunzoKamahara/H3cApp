@@ -1,0 +1,4 @@
+# Official SEE-Attn files and tables derived from them stay local (see README.ja.md).
+see-input/
+private-tables/
+my_*.csv
